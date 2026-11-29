@@ -4,17 +4,23 @@
 # byte (tests/ci.md#release-packages). The draft has no notes: they are added
 # and the release is published by hand.
 #
-# It passes only when the latest CI run of the tagged commit exists and passed,
-# every package artifact of that run is still available, and every package and
-# checksum file is attached to the draft. When CI is still running, or its
-# packages expired or were deleted by a newer master run, rerun this workflow
-# after CI passes, or first run CI on the tag (Actions -> CI -> Run workflow,
-# choosing the tag) to rebuild them.
+# It passes only when the latest push or dispatch CI run of the tagged commit
+# passed, every package artifact of that run is still available, and every
+# package and checksum file is uploaded to the draft. Push the tag after the
+# commit's CI has passed; if CI was still running, rerun this workflow when it
+# passes. If the packages expired or a newer master run deleted them, run CI on
+# the tag (Actions -> CI -> Run workflow, choosing the tag), then rerun this
+# workflow. GitHub creates no tag event when more than three tags are pushed at
+# once, so push one release tag at a time.
+#
+# The decisions (which run, which release, what to replace, whether everything
+# arrived) live in scripts/ci_release_packages.py with unit tests; the steps
+# below only call the GitHub API.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
 
 permissions:
   contents: read
@@ -22,10 +28,11 @@ permissions:
 jobs:
   draft:
     name: Draft release from the commit's CI packages
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
-      # Create the draft and attach assets; read the CI run and its artifacts.
+      # Create the draft and upload assets; read the CI run and its artifacts.
       contents: write
       actions: read
     concurrency:
@@ -47,58 +54,36 @@ jobs:
         run: |
           commit=$(git rev-parse "$GITHUB_REF^{commit}")
           if ! git merge-base --is-ancestor "$commit" origin/master; then
-            echo "::error::$TAG points at $commit, which is not on master"
+            echo "::error::$TAG points at $commit, which is not on master; push that commit to master, then rerun this workflow"
             exit 1
           fi
-          version=$(python3 scripts/ci_release_packages.py version --tag "$TAG")
+          python3 scripts/ci_release_packages.py version --tag "$TAG"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # The latest run of ci.yml for the commit, by creation time. Scheduled
-      # runs only audit dependencies and build nothing, so they are not
-      # candidates; a rerun updates its run's status and conclusion in place.
+      # Scheduled CI runs only audit dependencies and build no packages, so
+      # only push and dispatch runs count; a rerun updates its run in place.
       - name: Find the commit's latest CI run and require that it passed
         id: ci
         shell: bash
         env:
           COMMIT: ${{ steps.tag.outputs.commit }}
         run: |
-          run=$(gh api --method GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" \
-            -f head_sha="$COMMIT" -f per_page=100 \
-            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")]
-                  | sort_by(.created_at) | last // empty
-                  | [.id, .status, (.conclusion // "none"), .html_url] | @tsv')
-          if [ -z "$run" ]; then
-            echo "::error::no CI run exists for $COMMIT; run CI on $TAG, then rerun this workflow"
-            exit 1
-          fi
-          IFS=$'\t' read -r id status conclusion url <<< "$run"
-          echo "latest CI run of $COMMIT: $url ($status, $conclusion)"
-          if [ "$status" != completed ]; then
-            echo "::error::the latest CI run of $COMMIT is $status ($url); rerun this workflow after it passes"
-            exit 1
-          fi
-          if [ "$conclusion" != success ]; then
-            echo "::error::the latest CI run of $COMMIT concluded $conclusion ($url)"
-            exit 1
-          fi
-          echo "run_id=$id" >> "$GITHUB_OUTPUT"
+          gh api --method GET --paginate "repos/$GH_REPO/actions/workflows/ci.yml/runs" \
+            -f head_sha="$COMMIT" -f per_page=100 > "$RUNNER_TEMP/runs.json"
+          run_id=$(python3 scripts/ci_release_packages.py ci-run \
+            --commit "$COMMIT" --tag "$TAG" < "$RUNNER_TEMP/runs.json")
+          echo "latest CI run of $COMMIT: $run_id (passed)"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
 
       - name: Require every package artifact of that run
         shell: bash
         env:
           RUN_ID: ${{ steps.ci.outputs.run_id }}
         run: |
-          available=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.expired == false) | .name')
-          missing=()
-          for name in $(python3 scripts/ci_release_packages.py artifacts); do
-            grep -qxF "$name" <<< "$available" || missing+=("$name")
-          done
-          if [ ${#missing[@]} -ne 0 ]; then
-            echo "::error::CI run $RUN_ID no longer has: ${missing[*]} (expired or deleted by a newer master run); run CI on $TAG, then rerun this workflow"
-            exit 1
-          fi
+          gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            > "$RUNNER_TEMP/artifacts.json"
+          python3 scripts/ci_release_packages.py run-artifacts \
+            --run-id "$RUN_ID" --tag "$TAG" < "$RUNNER_TEMP/artifacts.json"
 
       - name: Download the packages
         uses: actions/download-artifact@v4
@@ -112,60 +97,54 @@ jobs:
       - name: Verify the package set, checksums and archive contents
         run: python3 scripts/ci_release_packages.py verify dist
 
-      # Reuse a draft of an earlier attempt; never touch a published release.
-      # A new draft's id comes from the create response: the release list may
-      # not show a just-created draft yet.
+      # Reuse this tag's draft from an earlier attempt; never touch a published
+      # release. A new draft's id and upload URL come from the create response
+      # (a just-created draft may not be listed yet), and it targets the tagged
+      # commit, so a draft left by an attempt on another commit is refused.
       - name: Create the draft release
         id: release
         shell: bash
+        env:
+          COMMIT: ${{ steps.tag.outputs.commit }}
         run: |
-          matches=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-            | jq -c --arg tag "$TAG" '.[] | select(.tag_name == $tag) | {id, draft}')
-          count=$(grep -c . <<< "$matches" || true)
-          if [ "$count" -eq 0 ]; then
-            matches=$(gh api --method POST "repos/$GH_REPO/releases" \
-              -f tag_name="$TAG" -f name="$TAG" -f body="" -F draft=true \
-              --jq '{id, draft} | tojson')
-            count=$(grep -c . <<< "$matches" || true)
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          target=$(python3 scripts/ci_release_packages.py release \
+            --tag "$TAG" --commit "$COMMIT" < "$RUNNER_TEMP/releases.json")
+          if [ "$target" = create ]; then
+            gh api --method POST "repos/$GH_REPO/releases" \
+              -f tag_name="$TAG" -f target_commitish="$COMMIT" -f name="$TAG" -f body="" \
+              -F draft=true > "$RUNNER_TEMP/created.json"
+            target=$(python3 scripts/ci_release_packages.py release \
+              --tag "$TAG" --commit "$COMMIT" < "$RUNNER_TEMP/created.json")
           fi
-          if [ "$count" -ne 1 ]; then
-            echo "::error::expected one release for $TAG, found $count: $matches"
-            exit 1
-          fi
-          id=$(jq -r .id <<< "$matches")
-          if [ "$(jq -r .draft <<< "$matches")" != true ]; then
-            echo "::error::release $TAG ($id) is already published; this workflow only fills drafts"
-            exit 1
-          fi
+          IFS=$'\t' read -r id upload_url <<< "$target"
           echo "release $TAG: draft $id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "upload_url=$upload_url" >> "$GITHUB_OUTPUT"
 
-      # By release id, so no tag lookup has to find the draft; an asset of the
-      # same name from an earlier attempt is replaced.
-      - name: Attach the packages
+      # Package assets of an earlier attempt are replaced. Each upload's
+      # response is the evidence the last step checks, so no listing has to
+      # show the new assets yet.
+      - name: Upload the packages
         shell: bash
         env:
           RELEASE_ID: ${{ steps.release.outputs.id }}
-        run: |
-          assets=$(gh api --paginate "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" \
-            | jq -c '.[] | {id, name}')
-          for path in dist/*; do
-            name=$(basename "$path")
-            old=$(jq -r --arg name "$name" 'select(.name == $name) | .id' <<< "$assets")
-            if [ -n "$old" ]; then
-              gh api --method DELETE "repos/$GH_REPO/releases/assets/$old"
-            fi
-            gh api --method POST \
-              "https://uploads.github.com/repos/$GH_REPO/releases/$RELEASE_ID/assets?name=$name" \
-              -H "Content-Type: application/octet-stream" --input "$path" --silent
-            echo "attached $name"
-          done
-
-      - name: Require every package attached to the draft
-        shell: bash
-        env:
-          RELEASE_ID: ${{ steps.release.outputs.id }}
+          UPLOAD_URL: ${{ steps.release.outputs.upload_url }}
         run: |
           gh api --paginate "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" \
-            --jq '.[] | {name, size, state}' \
-            | python3 scripts/ci_release_packages.py assets dist
+            > "$RUNNER_TEMP/assets.json"
+          replaced=$(python3 scripts/ci_release_packages.py replaced-assets < "$RUNNER_TEMP/assets.json")
+          for asset in $replaced; do
+            gh api --method DELETE "repos/$GH_REPO/releases/assets/$asset"
+          done
+          : > "$RUNNER_TEMP/uploaded.json"
+          for path in dist/*; do
+            name=$(basename "$path")
+            gh api --method POST "$UPLOAD_URL?name=$name" \
+              -H "Content-Type: application/octet-stream" --input "$path" \
+              >> "$RUNNER_TEMP/uploaded.json"
+            echo "uploaded $name"
+          done
+
+      - name: Require every package uploaded with its size and digest
+        run: python3 scripts/ci_release_packages.py uploaded dist < "$RUNNER_TEMP/uploaded.json"

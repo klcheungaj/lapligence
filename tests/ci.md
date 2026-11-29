@@ -11,8 +11,9 @@ lists the rules a change must keep. Platform pitfalls are in
 ## Triggers and pipelines
 
 - Ubuntu gates and five-platform builds run on master pushes and manual
-  dispatch only. A pushed `v*` tag runs `release.yml`, which builds and tests
-  nothing ([release packages](#release-packages)).
+  dispatch only. A pushed version tag (`v<major>.<minor>.<patch>...`) runs
+  `release.yml`, which builds and tests nothing
+  ([release packages](#release-packages)).
 - Each platform (`windows-x86_64`, `windows-arm64`, `macos-arm64`,
   `linux-x86_64`, `linux-arm64`) is an independent caller job. Its `build` job
   builds once: `cargo nextest archive --cargo-profile release` compiles the
@@ -20,7 +21,7 @@ lists the rules a change must keep. Platform pitfalls are in
   executables ([release packages](#release-packages)); its `test` job needs
   only that `build`, downloads the archive and runs the full suite
   (`--no-fail-fast`). A run passes only when all five callers, lint,
-  sanitizers and audit pass.
+  sanitizers, audit and (on master) the package cleanup pass.
 - The release profile uses thin LTO for Rust and LTO for the native frontend
   ([LTO](../docs/cross_platform.md#link-time-optimization)); build jobs set
   `LLG_SLANG_LTO=1` so a toolchain without it fails instead of shipping
@@ -163,25 +164,38 @@ lists the rules a change must keep. Platform pitfalls are in
   `cli_info` from a small release test binary to catch allocator/libc startup
   failures.
 - Every CI run uploads the five packages with their checksums as artifacts
-  `lapligence-<os>-<arch>` (kept 7 days). Each master run first deletes the
-  package artifacts of earlier runs, whether or not it passes, because the
-  account-wide 500 MB artifact allowance is shared; test archives and
+  `lapligence-<os>-<arch>` (kept 7 days). Each master run deletes the package
+  artifacts that earlier runs have already uploaded, whether or not it passes,
+  because the account-wide 500 MB artifact allowance is shared. The job runs
+  beside the others, so an overlapping earlier run's later uploads survive
+  until the next master run; an artifact another run deleted first counts as
+  deleted, and any other API error fails the run. Test archives and
   diagnostics keep their own retention.
-- `release.yml` runs on a pushed `v*` tag and never rebuilds or retests. It
+- `release.yml` runs on a pushed version tag and never rebuilds or retests. It
   passes only when the tag points at a master commit and names the
   `Cargo.toml` version, that commit's latest CI run (push or dispatch, by
-  creation time) completed successfully, all five package artifacts of that
-  run are available, `scripts/ci_release_packages.py verify` accepts their
-  checksums and exact file lists, and every file is attached to the draft.
-  It creates a draft release without notes (or fills an earlier draft of the
-  tag, replacing matching asset names) and never edits a published release;
-  notes and publishing are manual. Expired or deleted packages: run CI on the
-  tag by dispatch, then rerun the release.
-- `scripts/ci_release_packages.py` owns the platform list, package names,
-  version and expected contents. Naming: `lapligence-<version>-<os>-<arch>.<ext>`
-  with the `Cargo.toml` version; os `linux`/`windows`/`macos`, arch
-  `x86_64`/`arm64`; `tar.gz` on Unix, `zip` on Windows. Contents: both
-  executables (Windows arm64: `llg_ls.exe` only), `readme.md` and `LICENSE`;
-  each archive has a `.sha256` file.
+  creation time; scheduled runs only audit and are not candidates) completed
+  successfully, all five package artifacts of that run are available,
+  `verify` accepts their checksums and exact file lists, and every upload's
+  response shows the file with its size (and digest when GitHub reports one).
+  It creates a draft release without notes, targeting the tagged commit, or
+  fills that tag's earlier draft, replacing its package assets; it refuses a
+  published release and a draft made for another commit. Notes and
+  publishing are manual.
+- Push the tag after the commit's CI passed; if CI was still running, rerun
+  the release when it passes. Expired or deleted packages: run CI on the tag
+  by dispatch, then rerun the release. Push one release tag at a time: GitHub
+  creates no tag event when more than three tags are pushed at once.
+- `scripts/ci_release_packages.py` owns the platform list, package and
+  artifact names, version and expected contents, and every release decision
+  (CI run, release to fill, assets to replace, artifacts to delete, upload
+  check) as subcommands reading the API's JSON on stdin, unit-tested in
+  `test_ci_release_packages.py`; the workflows only call the API. It reads
+  only `[package] version` with a line parser and fails on any other form, so
+  it needs neither `tomllib` nor `tomli` on Python 3.9/3.10. Naming:
+  `lapligence-<version>-<os>-<arch>.<ext>` with the `Cargo.toml` version; os
+  `linux`/`windows`/`macos`, arch `x86_64`/`arm64`; `tar.gz` on Unix, `zip` on
+  Windows. Contents: both executables (Windows arm64: `llg_ls.exe` only),
+  `readme.md` and `LICENSE`; each archive has a `.sha256` file.
 - Configuration is not validated platform support; keep platform evidence in
   ignored `persistence/platforms.md`.

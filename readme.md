@@ -54,9 +54,11 @@ CI tests and builds all targets above on pushes to `master`, or when you select
 a branch or tag under **Actions → CI → Run workflow**, and keeps that run's
 packages for 7 days (the next `master` run deletes them). Pushing a tag such as
 `v1.2.3` on a `master` commit creates a draft release holding the packages of
-that commit's latest passed CI run, without building or testing again; the tag
-must match the `Cargo.toml` version. Add the notes and publish the draft by
-hand. For a tag such as `v1.2.3`, download packages use
+that commit's latest CI run, without building or testing again. That run must
+have passed and the tag must match the `Cargo.toml` version, so push the tag
+after the commit's CI passes (or rerun the Release workflow once it has). Push
+one release tag at a time, then add the notes and publish the draft by hand.
+For a tag such as `v1.2.3`, download packages use
 `lapligence-1.2.3-<os>-<arch>.<ext>`: `os` is `linux`, `windows`, or `macos`,
 and `arch` is `x86_64` or `arm64` for the targets above. Windows packages are ZIP
 files; Linux and macOS packages are `.tar.gz` files. Each includes `llg`,
@@ -66,8 +68,8 @@ package holds `llg_ls.exe`, `readme.md` and `LICENSE` only. Running a locally bu
 files accompany the packages.
 
 The generated simulator uses a bundled pure-C11 stackless coroutine runtime.
-The release workflow configures generated-model build/run checks for MSVC x64
-only; Windows on ARM has no simulator lane. Configured lanes remain unvalidated until
+CI's Windows x86_64 build job configures generated-model build/run checks for
+MSVC x64 only; Windows on ARM has no simulator lane. Configured lanes remain unvalidated until
 native results are recorded.
 Other table entries likewise remain configuration, not support claims.
 

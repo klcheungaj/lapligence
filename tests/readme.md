@@ -1387,6 +1387,8 @@ python3 -m unittest discover -s scripts -p test_ci_same_binaries.py  # packaged 
 python3 -m unittest discover -s scripts -p test_ci_build_timings.py  # CI model-build timing summary
 python3 -m unittest discover -s scripts -p test_ci_windows_runner.py  # Windows CI runner cost probe
 python3 -m unittest discover -s scripts -p test_ci_resource_sampler.py  # CI test-job resource sampler
+python3 -m unittest discover -s scripts -p test_ci_dependency_report.py  # weekly dependency report
+python3 -m unittest discover -s scripts -p test_ci_release_packages.py  # release packages and decisions
 ```
 
 Native launcher selection and CMake cache-state regressions run with

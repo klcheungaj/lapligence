@@ -325,10 +325,13 @@ jobs:
           du -sh target || true
 
       - name: Package macOS executables
+        id: package-macos
         if: inputs.platform == 'macos'
         shell: bash
         run: |
           archive=$(python scripts/ci_release_packages.py archive "${{ inputs.platform }}-${{ inputs.package_arch }}")
+          artifact=$(python scripts/ci_release_packages.py artifact "${{ inputs.platform }}-${{ inputs.package_arch }}")
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
           mkdir -p dist/package
           install -m 755 "target/${{ inputs.target }}/release/llg_ls" dist/package/llg_ls
           install -m 755 "target/${{ inputs.target }}/release/llg" dist/package/llg
@@ -344,11 +347,15 @@ jobs:
           fi
 
       - name: Package Windows executables
+        id: package-windows
         if: inputs.platform == 'windows'
         shell: pwsh
         run: |
           $archive = & python scripts/ci_release_packages.py archive "windows-${{ inputs.package_arch }}"
           if ($LASTEXITCODE -ne 0) { throw "no package name for windows-${{ inputs.package_arch }}" }
+          $artifact = & python scripts/ci_release_packages.py artifact "windows-${{ inputs.package_arch }}"
+          if ($LASTEXITCODE -ne 0) { throw "no artifact name for windows-${{ inputs.package_arch }}" }
+          "artifact=$artifact" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           New-Item -ItemType Directory -Force -Path dist/package | Out-Null
           Copy-Item -LiteralPath "target/${{ inputs.target }}/release/llg_ls.exe" -Destination dist/package/
           if ("${{ inputs.lsp_only }}" -ne "true") {
@@ -370,14 +377,13 @@ jobs:
       - name: Upload packaged executables
         uses: actions/upload-artifact@v4
         with:
-          name: lapligence-${{ inputs.platform }}-${{ inputs.package_arch }}
+          name: ${{ steps.package-macos.outputs.artifact || steps.package-windows.outputs.artifact }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
           path: |
             dist/*.tar.gz
             dist/*.zip
-            dist/*.sha256
             dist/*.sha256
 
       # Last step, after every step that reads target/: drop llg, target/slang,
@@ -390,8 +396,8 @@ jobs:
   # The full release-profile suite runs from the archive built above on a
   # fresh runner of the same kind, so the build job does not hold its runner
   # while tests run and a test failure leaves the executable audits and
-  # packages unaffected. Any failure still blocks the release job. No Rust
-  # toolchain is needed to run an archive.
+  # packages unaffected. Any failure still fails the CI run, which release.yml
+  # requires to pass. No Rust toolchain is needed to run an archive.
   test:
     # One shard keeps the plain name that required checks refer to.
     name: ${{ strategy.job-total > 1 && format('test {0}', matrix.shard) || 'test' }}
