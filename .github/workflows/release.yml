@@ -113,31 +113,53 @@ jobs:
         run: python3 scripts/ci_release_packages.py verify dist
 
       # Reuse a draft of an earlier attempt; never touch a published release.
+      # A new draft's id comes from the create response: the release list may
+      # not show a just-created draft yet.
       - name: Create the draft release
         id: release
         shell: bash
         run: |
-          existing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-            | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | [.id, .draft] | @tsv')
-          if [ -z "$existing" ]; then
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes ""
-            existing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-              | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | [.id, .draft] | @tsv')
+          matches=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            | jq -c --arg tag "$TAG" '.[] | select(.tag_name == $tag) | {id, draft}')
+          count=$(grep -c . <<< "$matches" || true)
+          if [ "$count" -eq 0 ]; then
+            matches=$(gh api --method POST "repos/$GH_REPO/releases" \
+              -f tag_name="$TAG" -f name="$TAG" -f body="" -F draft=true \
+              --jq '{id, draft} | tojson')
+            count=$(grep -c . <<< "$matches" || true)
           fi
-          if [ "$(wc -l <<< "$existing")" -ne 1 ]; then
-            echo "::error::expected one release for $TAG, found: $existing"
+          if [ "$count" -ne 1 ]; then
+            echo "::error::expected one release for $TAG, found $count: $matches"
             exit 1
           fi
-          IFS=$'\t' read -r id draft <<< "$existing"
-          if [ "$draft" != true ]; then
-            echo "::error::release $TAG is already published; this workflow only fills drafts"
+          id=$(jq -r .id <<< "$matches")
+          if [ "$(jq -r .draft <<< "$matches")" != true ]; then
+            echo "::error::release $TAG ($id) is already published; this workflow only fills drafts"
             exit 1
           fi
+          echo "release $TAG: draft $id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
+      # By release id, so no tag lookup has to find the draft; an asset of the
+      # same name from an earlier attempt is replaced.
       - name: Attach the packages
         shell: bash
-        run: gh release upload "$TAG" dist/* --clobber
+        env:
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        run: |
+          assets=$(gh api --paginate "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" \
+            | jq -c '.[] | {id, name}')
+          for path in dist/*; do
+            name=$(basename "$path")
+            old=$(jq -r --arg name "$name" 'select(.name == $name) | .id' <<< "$assets")
+            if [ -n "$old" ]; then
+              gh api --method DELETE "repos/$GH_REPO/releases/assets/$old"
+            fi
+            gh api --method POST \
+              "https://uploads.github.com/repos/$GH_REPO/releases/$RELEASE_ID/assets?name=$name" \
+              -H "Content-Type: application/octet-stream" --input "$path" --silent
+            echo "attached $name"
+          done
 
       - name: Require every package attached to the draft
         shell: bash
