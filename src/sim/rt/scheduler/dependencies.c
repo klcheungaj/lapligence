@@ -1357,7 +1357,8 @@ static void publish_bound_markers(const void* target, uint8_t kind) {
 }
 
 static llg_clock_signal_t* clock_signal_find(const sv4_t* signal) {
-    return (llg_clock_signal_t*)address_index_find(&g.clock_signals, signal);
+    return (llg_clock_signal_t*)address_index_find(&g.clock_signals, signal,
+                                                   offsetof(llg_clock_signal_t, signal));
 }
 
 // The record of what `signal` clocks, created empty on first use.
@@ -1365,7 +1366,8 @@ static llg_clock_signal_t* clock_signal_get(const sv4_t* signal) {
     llg_clock_signal_t* users = clock_signal_find(signal);
     if (users) return users;
     users = (llg_clock_signal_t*)llg_checked_calloc(1, sizeof(*users), "clock signal");
-    address_index_insert(&g.clock_signals, signal, users);
+    users->signal = signal;
+    address_index_insert(&g.clock_signals, users, offsetof(llg_clock_signal_t, signal));
     users->next = g.clock_signal_records;
     g.clock_signal_records = users;
     return users;

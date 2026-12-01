@@ -1,7 +1,8 @@
 
 // The record of a signal registered with or without history.
 static llg_sampled_value_t* sampled_record(const sv4_t* signal) {
-    return (llg_sampled_value_t*)address_index_find(&g.sampled_index, signal);
+    return (llg_sampled_value_t*)address_index_find(&g.sampled_index, signal,
+                                                    offsetof(llg_sampled_value_t, signal));
 }
 
 // The record of a signal registered with history, else NULL.
@@ -72,7 +73,8 @@ static void sampled_register(sv4_t* signal, uint64_t history_ticks) {
     } else {
         item = (llg_sampled_value_t*)llg_checked_malloc(1, sizeof(*item),
                                                         "sampled value");
-        address_index_insert(&g.sampled_index, signal, item);
+        item->signal = signal;
+        address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
     }
     item->signal = signal;
     item->value = sv4_clone(signal);
@@ -109,7 +111,7 @@ void llg_sampled_register_value(sv4_t* signal) {
     item->history_tail = NULL;
     item->history_ticks = 0;
     item->historied = 0;
-    address_index_insert(&g.sampled_index, signal, item);
+    address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
     item->next = g.sampled_values;
     g.sampled_values = item;
 }
@@ -136,19 +138,21 @@ void llg_sampled_register_real(double* signal) {
         g.finish = 1;
         return;
     }
-    if (address_index_find(&g.sampled_real_index, signal)) return;
+    if (address_index_find(&g.sampled_real_index, signal, offsetof(llg_sampled_real_t, signal)))
+        return;
     llg_sampled_real_t* item = (llg_sampled_real_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled real value");
     item->signal = signal;
     item->value = *signal;
-    address_index_insert(&g.sampled_real_index, signal, item);
+    address_index_insert(&g.sampled_real_index, item, offsetof(llg_sampled_real_t, signal));
     item->next = g.sampled_reals;
     g.sampled_reals = item;
 }
 
 double llg_sampled_real(const double* signal) {
     llg_sampled_real_t* item =
-        (llg_sampled_real_t*)address_index_find(&g.sampled_real_index, signal);
+        (llg_sampled_real_t*)address_index_find(&g.sampled_real_index, signal,
+                                                offsetof(llg_sampled_real_t, signal));
     if (item) return item->value;
     report_unregistered_sampled_signal();
     return 0.0;
