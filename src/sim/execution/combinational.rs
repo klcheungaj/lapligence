@@ -470,9 +470,76 @@ impl MemberGraph {
     }
 
     /// By member: its position in a topological order of the strongly
-    /// connected components, the members of one component in process order.
-    /// The walk keeps its own stack: logic is as deep as the design makes it.
+    /// connected components. Among the components whose writers are all
+    /// placed, the one with the lowest member comes next, and the members of
+    /// one component follow each other in process order. So the order stays
+    /// as close to the processes' own order as the dependencies allow, and
+    /// members that run one after the other tend to sit in one instance.
     fn topological_positions(&self) -> Vec<u32> {
+        let (component, components) = self.components();
+        let nodes = self.nodes();
+        // The nodes of each component, ascending, and the number of edges
+        // that enter it from another component.
+        let mut starts = vec![0u32; components as usize + 1];
+        for &of in &component {
+            starts[of as usize + 1] += 1;
+        }
+        for at in 0..components as usize {
+            starts[at + 1] += starts[at];
+        }
+        let mut next = starts.clone();
+        let mut grouped = vec![0u32; nodes];
+        for node in 0..nodes as u32 {
+            let slot = &mut next[component[node as usize] as usize];
+            grouped[*slot as usize] = node;
+            *slot += 1;
+        }
+        let mut entering = vec![0u32; components as usize];
+        for node in 0..nodes as u32 {
+            for &successor in self.successors(node) {
+                if component[successor as usize] != component[node as usize] {
+                    entering[component[successor as usize] as usize] += 1;
+                }
+            }
+        }
+        // Ready components by their lowest node: a member's index, which is
+        // below that of every storage node, or a storage node's for storage
+        // no loop joins to a member.
+        let mut ready = (0..components)
+            .filter(|&at| entering[at as usize] == 0)
+            .map(|at| std::cmp::Reverse((grouped[starts[at as usize] as usize], at)))
+            .collect::<std::collections::BinaryHeap<_>>();
+        let mut position = vec![0u32; self.members];
+        let mut placed = 0u32;
+        while let Some(std::cmp::Reverse((_, at))) = ready.pop() {
+            let members = &grouped[starts[at as usize] as usize..starts[at as usize + 1] as usize];
+            for &node in members {
+                if (node as usize) < self.members {
+                    position[node as usize] = placed;
+                    placed += 1;
+                }
+                for &successor in self.successors(node) {
+                    let to = component[successor as usize];
+                    if to == at {
+                        continue;
+                    }
+                    entering[to as usize] -= 1;
+                    if entering[to as usize] == 0 {
+                        ready.push(std::cmp::Reverse((
+                            grouped[starts[to as usize] as usize],
+                            to,
+                        )));
+                    }
+                }
+            }
+        }
+        position
+    }
+
+    /// By node: its strongly connected component, and the number of
+    /// components. The walk keeps its own stack: logic is as deep as the
+    /// design makes it.
+    fn components(&self) -> (Vec<u32>, u32) {
         const UNSEEN: u32 = u32::MAX;
         let nodes = self.nodes();
         let mut index = vec![UNSEEN; nodes];
@@ -481,8 +548,6 @@ impl MemberGraph {
         let mut stack = Vec::new();
         let mut walk: Vec<(u32, u32)> = Vec::new();
         let mut next_index = 0u32;
-        // Components in the order the walk closes them: a component closes
-        // after every component it reaches.
         let mut component = vec![0u32; nodes];
         let mut components = 0u32;
         for root in 0..nodes as u32 {
@@ -524,14 +589,7 @@ impl MemberGraph {
                 }
             }
         }
-        // The last component closed is first in topological order.
-        let mut order = (0..self.members as u32).collect::<Vec<_>>();
-        order.sort_unstable_by_key(|&member| (components - component[member as usize], member));
-        let mut position = vec![0u32; self.members];
-        for (at, &member) in order.iter().enumerate() {
-            position[member as usize] = at as u32;
-        }
-        position
+        (component, components)
     }
 
     /// By member: the first member of its cluster. Storage joins the members
