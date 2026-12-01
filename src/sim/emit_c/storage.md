@@ -27,6 +27,13 @@ callee effects also fail closed. A new admitted form requires an explicit
 descriptor-retention argument and tests. Expression temporaries and runtime
 helper scopes keep their existing heap path.
 
+A blocking whole or selected write to a packed local in a proven frame cell
+is `llg_ba_local` (`Frame::blocking_store`): what the proof excludes is every
+observer of the cell, so the runtime stores the value under the region rules
+of `llg_ba` and publishes nothing. Heap-backed locals, every other target and
+all locals of a model with the VPI catalog (whose automatics an application
+can reach) keep `llg_ba_from`.
+
 The runtime exact-pointer index includes both kinds of cell. Scope end destroys
 payloads and forgets R1 clock history before unregistering/reusing intrusive
 storage; intrusive end with an outstanding retain is a fatal contract violation.
