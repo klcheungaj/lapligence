@@ -350,6 +350,7 @@ static void free_clocking_edges(void) {
     g.clocking_capacity = 0;
     g.clocking_count = 0;
     g.clocking_used = 0;
+    clocking_bounds_reset();
 }
 
 static void free_clocking_drives(void) {
@@ -569,6 +570,8 @@ void llg_rt_cleanup(void) {
     llg_dependency_buckets = NULL;
     llg_dependency_bucket_count = 0;
     llg_dependency_binding_count = 0;
+    // Scopes released by anything above wait in the cache until here.
+    value_scope_cache_release();
     llg_rt_co_cache_release();
 }
 

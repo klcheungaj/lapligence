@@ -219,6 +219,27 @@ static size_t clocking_edge_hash(const void* signal) {
     return address_hash(signal);
 }
 
+/* The lowest and highest address ever registered while the table held an
+ * entry. A released descriptor outside them (the cells of a scope lie far
+ * from the model's signals) was never registered: forgetting it is one
+ * comparison instead of a probe. */
+static uintptr_t clocking_low = UINTPTR_MAX;
+static uintptr_t clocking_high;
+static uintptr_t clocking_extent;
+
+static void clocking_bounds_reset(void) {
+    clocking_low = UINTPTR_MAX;
+    clocking_high = 0;
+    clocking_extent = 0;
+}
+
+static void clocking_bounds_admit(const sv4_t* signal) {
+    uintptr_t address = (uintptr_t)signal;
+    if (address < clocking_low) clocking_low = address;
+    if (address > clocking_high) clocking_high = address;
+    clocking_extent = clocking_high - clocking_low + 1;
+}
+
 static void clocking_index_rebuild(size_t capacity) {
     llg_clocking_edge_t** index = (llg_clocking_edge_t**)llg_checked_calloc(
         capacity, sizeof(*index), "clocking history index");
@@ -275,12 +296,14 @@ static llg_clocking_edge_t* clocking_edge_get(sv4_t* signal) {
     g.clocking_edges = edge;
     g.clocking_index[slot] = edge;
     ++g.clocking_count;
+    clocking_bounds_admit(signal);
     return edge;
 }
 
 void llg_clocking_forget_signal(sv4_t* signal) {
     if (LLG_CO_UNLIKELY((g.change_rows | g.change_unrowed) != 0)) change_forget(signal);
     if (!g.clocking_count || !signal) return;
+    if ((uintptr_t)signal - clocking_low >= clocking_extent) return;
     size_t slot = clocking_edge_slot(signal);
     llg_clocking_edge_t* edge = g.clocking_index[slot];
     if (!edge) return;
@@ -289,7 +312,7 @@ void llg_clocking_forget_signal(sv4_t* signal) {
     else g.clocking_edges = edge->next;
     if (edge->next) edge->next->prev = edge->prev;
     g.clocking_index[slot] = &clocking_deleted_entry;
-    --g.clocking_count;
+    if (!--g.clocking_count) clocking_bounds_reset();
     free(edge);
 }
 
