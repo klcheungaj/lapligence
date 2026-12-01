@@ -89,9 +89,10 @@ fn future_function_call_argument_is_a_located_limit() {
     sim_cli::reject_case_with_id(
         SUITE,
         "neg_future_call_argument",
-        "CODEGEN-001",
+        "CODEGEN-002",
         Some("10:52"),
-        "$future_gclk argument in `tb` is not supported: it must be a static packed or real expression",
+        "illegal call of `tb.f` in a concurrent assertion: it writes `tb.n`, which is not one of \
+         its automatic variables",
     );
 }
 

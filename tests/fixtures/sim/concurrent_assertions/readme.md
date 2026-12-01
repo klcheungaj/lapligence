@@ -68,6 +68,11 @@ itself and never fails, so its line stays empty. Clauses
   both lists stay empty (sampled values would fail at 35).
 - 16.9.3 L22762: "expression1 and expression2 may be any expression allowed
   in assertions" (`p_past`).
+- 16.9.4 L22888: "$future_gclk ( expression )", with no restriction on a call
+  in the argument beyond 16.9.3. `function_call_future.sv` checks each call
+  form against the same expression written inline (both fail twice, where
+  `a` steps by 2); the reference needs an extra option for these functions,
+  so this file has no reference run.
 
 The negative fixtures keep located errors: `function_call_writes`,
 `function_call_display`, `function_call_static_local` and

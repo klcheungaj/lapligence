@@ -3164,9 +3164,7 @@ when it is an `expect` statement, when it contains an asynchronous
 (`.triggered`, `.matched`, `@(seq)`). Inside such an assertion a real-valued
 operand outside the future function arguments and expression forms other than
 operators, selects, casts and concatenations around the future calls are
-rejected the same way. A function call as a future function's argument is
-rejected at the argument ("$future_gclk argument ... must be a static packed
-or real expression"). A future value of a sequence local variable is a
+rejected the same way. A future value of a sequence local variable is a
 frontend error (16.9.3). The
 assertion coverage counters of these assertions count an attempt and its
 result when its clock event is evaluated at the next global clock tick (as

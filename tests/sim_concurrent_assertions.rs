@@ -431,6 +431,19 @@ fn concurrent_assertions_evaluate_function_calls_in_every_boolean_position() {
 }
 
 #[test]
+fn concurrent_assertions_evaluate_function_calls_in_global_clocking_future_functions() {
+    // The call forms fail exactly where the inline forms do; the reference
+    // needs an extra option for these functions, so no reference output.
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "function_call_future",
+        "fails call=2 inline=2\n",
+        "INFO: function_call_future.sv:14:87: [SIM-001] (tb @ 100 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
 fn concurrent_assertions_reject_function_calls_with_side_effects_or_state() {
     const ILLEGAL: &str = "IEEE 1800-2009 16.6: a function in an assertion expression has only \
                            input and const ref formals, is automatic or preserves no state, and \
