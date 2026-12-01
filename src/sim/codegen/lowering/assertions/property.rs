@@ -1431,13 +1431,13 @@ impl Codegen<'_> {
                 }
                 let value = this.lower_expr(path, init.source)?;
                 if value.is_real() || !this.sampled_compatible(&value) {
-                    return Err(this.locate_error(
-                        init.local,
-                        format!(
-                            "local variable `{}` needs one packed sampled initial value",
-                            this.node(init.local).name
-                        ),
-                    ));
+                    let message = format!(
+                        "local variable `{}` needs one packed sampled initial value",
+                        this.node(init.local).name
+                    );
+                    return Err(
+                        this.locate_error(init.local, this.sampled_operand_error(&value, message))
+                    );
                 }
                 if staged && init.port.is_some() {
                     let bindings = this
@@ -1556,8 +1556,9 @@ impl Codegen<'_> {
         let lower = |this: &mut Self| {
             let condition = this.lower_boolean_expr(path, node)?;
             if condition.is_real() || !this.sampled_compatible(&condition) {
-                return Err(format!(
-                    "property condition must be a packed sampled expression in `{path}`"
+                return Err(this.sampled_operand_error(
+                    &condition,
+                    format!("property condition must be a packed sampled expression in `{path}`"),
                 ));
             }
             Ok(property_truth(condition))
@@ -1615,8 +1616,11 @@ impl Codegen<'_> {
         for expression in std::iter::once(&selector).chain(lowered.iter().flat_map(|item| &item.0))
         {
             if expression.is_real() || !self.sampled_compatible(expression) {
-                return Err(format!(
-                    "property case expressions must be packed sampled expressions in `{path}`"
+                return Err(self.sampled_operand_error(
+                    expression,
+                    format!(
+                        "property case expressions must be packed sampled expressions in `{path}`"
+                    ),
                 ));
             }
         }

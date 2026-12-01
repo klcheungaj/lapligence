@@ -246,6 +246,10 @@ pub(super) struct Frame<'a, 'm> {
     /// outside every process.
     event_update: bool,
     sampled_reads: bool,
+    /// A concurrent assertion callback (predicates, atoms, match items,
+    /// sampled domains and clock gates): function calls are inlined into a
+    /// private read-only frame, never called (`pure_callback_call`).
+    assertion_calls: bool,
     item_callback: bool,
     sequence_addresses: HashMap<String, Binding>,
     activations: Vec<Activation>,
@@ -603,6 +607,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             deferred_action: false,
             event_update: false,
             sampled_reads: ctx.sampled,
+            assertion_calls: false,
             item_callback: false,
             sequence_addresses: HashMap::new(),
             activations: Vec::new(),

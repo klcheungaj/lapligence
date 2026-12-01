@@ -153,11 +153,9 @@ fn callback_composite_cannot_hide_a_visible_or_reference_target() {
             slice: 1,
             direction: IrStreamDirection::LeftToRight,
         };
-        assert!(!super::super::pure_calls::private_callback_target(
-            &target, None
-        ));
+        assert!(!crate::sim::ir::private_callback_target(&target, None));
     }
-    assert!(!super::super::pure_calls::private_callback_target(
+    assert!(!crate::sim::ir::private_callback_target(
         &IrLhs::Stream {
             parts: Vec::new(),
             width: 0,

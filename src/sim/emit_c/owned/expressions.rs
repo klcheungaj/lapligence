@@ -12,7 +12,7 @@ impl Frame<'_, '_> {
                 IrExprKind::CallFn(call) => return self.pure_callback_call(call),
                 IrExprKind::Mutation(mutation)
                     if self.formal_overrides.is_empty()
-                        || !super::pure_calls::private_callback_target(
+                        || !crate::sim::ir::private_callback_target(
                             &mutation.lhs,
                             self.callback_results.last().copied().flatten(),
                         ) =>
@@ -23,6 +23,16 @@ impl Frame<'_, '_> {
                     return Err(pending("side-effect-capable evaluator expressions"))
                 }
                 _ => {}
+            }
+        } else if self.assertion_calls {
+            // A function called in a concurrent assertion runs in a private
+            // read-only frame: 16.6 admits only functions without side effects
+            // or state, which the lowering checked (`assertions/calls.rs`).
+            if let IrExprKind::CallFn(call) = &expr.kind {
+                self.read_only_callback = true;
+                let value = self.pure_callback_call(call);
+                self.read_only_callback = false;
+                return value;
             }
         }
         let result = match &expr.kind {

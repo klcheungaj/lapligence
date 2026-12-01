@@ -7137,3 +7137,39 @@ fn s46_d18_instance_coverage_without_per_instance() {
         ),
     );
 }
+
+#[test]
+fn ac_d1_call_reads_sampled_values() {
+    run_decision(
+        "AC-D1_call_reads_sampled_values",
+        include_str!("fixtures/sim/lrm_decisions/AC-D1_call_reads_sampled_values.out"),
+    );
+}
+
+#[test]
+fn ac_d2_side_effect_call_rejected() {
+    // Negative case: the expected stdout is empty because compilation fails.
+    assert!(
+        include_str!("fixtures/sim/lrm_decisions/AC-D2_side_effect_call_rejected.out").is_empty()
+    );
+    sim_cli::reject_case(
+        SUITE,
+        "AC-D2_side_effect_call_rejected",
+        "AC-D2_side_effect_call_rejected.sv:19:40 illegal call of `tb.note` in a concurrent \
+         assertion: it writes `tb.seen`",
+    );
+}
+
+#[test]
+fn ac_d2_static_state_call_rejected() {
+    // Negative case: the expected stdout is empty because compilation fails.
+    assert!(
+        include_str!("fixtures/sim/lrm_decisions/AC-D2_static_state_call_rejected.out").is_empty()
+    );
+    sim_cli::reject_case(
+        SUITE,
+        "AC-D2_static_state_call_rejected",
+        "AC-D2_static_state_call_rejected.sv:19:40 calling `tb.count` in a concurrent assertion \
+         is not supported: the static function has static variables (`c`)",
+    );
+}

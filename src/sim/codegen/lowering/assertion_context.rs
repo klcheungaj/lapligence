@@ -179,7 +179,10 @@ impl<'a> Codegen<'a> {
         if value.is_real() || !self.sampled_compatible(&value) {
             return Err(crate::sim::codegen::error::located(
                 &location,
-                format!("local variable `{name}` needs one packed sampled initial value"),
+                self.sampled_operand_error(
+                    &value,
+                    format!("local variable `{name}` needs one packed sampled initial value"),
+                ),
             ));
         }
         let initializer = assertions::local_assignment(binding, value);

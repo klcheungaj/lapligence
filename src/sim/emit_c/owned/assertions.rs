@@ -23,6 +23,7 @@ fn assertion_capture_name(index: usize) -> String {
 
 fn callback_frame<'a, 'm>(ctx: &'a RCtx<'m>) -> Frame<'a, 'm> {
     let mut frame = Frame::new(ctx);
+    frame.assertion_calls = true;
     frame.line("(void)data;");
     frame.line("int depth = 0; (void)depth;");
     frame

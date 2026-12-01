@@ -57,7 +57,15 @@ copy-out; continue executes the step, break/return do not. Reject task/method/sy
 steps not admitted by the function-step path.
 
 Numeric expression callbacks are automatic and effect-free, or static with a proof
-that every normal return ignores previous state. Analyze abrupt exits separately;
+that every normal return ignores previous state. Which calls and bodies a private read-only
+frame inlines is decided once, in `ir::callback_inline` (`callback_call_blocker`,
+`callback_safe_statements`), for the emitter's `pure_callback_call` and for
+concurrent assertions: a function call in an assertion operand, a sampled
+value function argument or procedural `$sampled` is inlined into the
+assertion evaluation and reads sampled values, its body included (decision
+AC-D1; current ones in a disable condition or clock `iff`). The assertion
+lowering (`assertions/calls.rs`) rejects with its location what that frame
+cannot run, in the words of the IEEE 1800-2009 16.6 rule it breaks (AC-D2). Analyze abrupt exits separately;
 loops consume their own break/continue, unmodeled flow fails closed. Private
 assignment-bearing arithmetic/stream leaves are allowed only after proving every
 target private; reject external refs, scheduler/net writes, timing, NBAs, static
