@@ -1307,10 +1307,24 @@ static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* pay
         const llg_wait_dependency_t* dependency = &payload->dependencies[i];
         if (dependency->sig == target) {
             if (dependency->width) {
-                sv4_t selected = sv4_part_select(dependency->value ? *dependency->value : *target,
-                    (int64_t)dependency->lsb + dependency->width - 1, dependency->lsb);
+                const sv4_t* value = dependency->value ? dependency->value : target;
+#if LLG_SV4_USE_GMP
+                // The snapshot has the width of the selection (the arm takes
+                // it) and compact values are canonical, so the bits are
+                // compared where they are and extracted only when they
+                // changed: most publications of a vector leave most of its
+                // selections as they were.
+                if (llg_sv4_range_same(*value, dependency->lsb, payload->last[i])) continue;
+                wake = 1;
+                sv4_replace(&payload->last[i], sv4_part_select(
+                    *value, (int64_t)dependency->lsb + dependency->width - 1,
+                    dependency->lsb));
+#else
+                sv4_t selected = sv4_part_select(
+                    *value, (int64_t)dependency->lsb + dependency->width - 1, dependency->lsb);
                 if (!sv4_same(payload->last[i], selected)) wake = 1;
                 sv4_move(&payload->last[i], &selected);
+#endif
             } else wake = 1;
         }
     }
