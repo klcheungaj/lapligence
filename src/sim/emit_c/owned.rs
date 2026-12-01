@@ -246,9 +246,11 @@ pub(super) struct Frame<'a, 'm> {
     /// outside every process.
     event_update: bool,
     sampled_reads: bool,
-    /// A concurrent assertion callback (predicates, atoms, match items,
-    /// sampled domains and clock gates): function calls are inlined into a
-    /// private read-only frame, never called (`pure_callback_call`).
+    /// A concurrent assertion callback (predicates, atoms, local
+    /// initializers, sampled domains and clock gates) or a sampled value
+    /// function argument: function calls are inlined into a private
+    /// read-only frame, never called (`pure_callback_call`). Match-item
+    /// frames keep ordinary calls.
     assertion_calls: bool,
     item_callback: bool,
     sequence_addresses: HashMap<String, Binding>,

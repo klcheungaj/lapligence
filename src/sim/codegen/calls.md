@@ -63,7 +63,8 @@ frame inlines is decided once, in `ir::callback_inline` (`callback_call_blocker`
 concurrent assertions: a function call in an assertion operand, a sampled
 value function argument or procedural `$sampled` is inlined into the
 assertion evaluation and reads sampled values, its body included (decision
-AC-D1; current ones in a disable condition or clock `iff`). The assertion
+AC-D1; current ones in a disable condition or clock `iff`); a match item's
+local variable assignment keeps ordinary calls. The assertion
 lowering (`assertions/calls.rs`) rejects with its location what that frame
 cannot run, in the words of the IEEE 1800-2009 16.6 rule it breaks (AC-D2). Analyze abrupt exits separately;
 loops consume their own break/continue, unmodeled flow fails closed. Private

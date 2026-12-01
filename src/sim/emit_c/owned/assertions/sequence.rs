@@ -58,6 +58,9 @@ pub(super) fn render(
     let match_name = format!("llg_assertion_sequence_{index}_{role}_match");
     if !sequence.match_items().is_empty() {
         let mut frame = callback_frame(&ctx);
+        // A match item's assignment calls its functions as ordinary calls:
+        // their effects run in the Observed region (`fin_002f`).
+        frame.assertion_calls = false;
         bind_sequence(&mut frame, sequence);
         frame.line("switch (item) {");
         for (i, expression) in sequence.match_items().iter().enumerate() {
