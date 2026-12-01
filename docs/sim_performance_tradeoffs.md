@@ -872,9 +872,11 @@ processes or clock edges, at the cost of a few bytes per object.
 
 ### Concurrent assertion hot parts
 
-- **Trade-off:** every publication of a model with concurrent assertions walks
+- **Trade-off:** every publication of a model with concurrent assertions walked
   all of them to find those its signal clocks
-  (`assertion_clock_signal_changed`), and it also walked all of them for
+  (`assertion_clock_signal_changed`; since
+  [the clock-signal records](#sampled-records-and-clock-consumers-found-by-address)
+  only an edge of one of their clocks does), and it also walked all of them for
   asynchronous `accept_on`/`reject_on` controls
   (`assertion_abort_condition_changed`). The fields the clock walk reads
   before it acts lay on 6-8 of the 9-10 lines of the 584-byte record, so 100
@@ -1272,6 +1274,121 @@ processes or clock edges, at the cost of a few bytes per object.
   after it. Wall clock (48 rows, 100 alternating pairs in both orders):
   sarr4096 82% faster, the burst rows 10% and 3% faster, m_worst 2% faster; most other rows within 0.5%. Rows slower by more than 0.5% were timed again against the base relinked with its globals at the new address: m_nba2, plain4096, m_assert, zero-delay and the glitch and worst waveform rows then fall within noise (data placement). k1_onestep (+1.6%), k1_history (+1.0%), svec16 (+1.5%) and m_glitch_vec-wave (+1.9%) stay slower with equal or fewer instructions (k1 rows run identical instruction counts), so the remainder is the placement of the grown runtime code.
 
+### Sampled records and clock consumers found by address
+
+- **Trade-off:** a model with one concurrent assertion registers every packed
+  signal for Preponed sampling (3,229-16,459 records in the designs measured
+  here). Each sampled read walked the list of all records, each published
+  change walked all assertions for their clocks, and each settled change
+  walked all sampled-value edge clocks: a read cost O(signals) and a change
+  O(assertions + clocks). Walks need no memory; an index costs a table and a
+  hash per lookup.
+- **Decision:** sampled records (with and without history, and the real
+  ones) and the clock signals sit in insert-only open-addressing indexes
+  keyed by the signal's address (`llg_address_index_t`, `state.c`). A slot is
+  one pointer to the record, which holds its key, and a table is at most
+  three quarters full: 11-21 bytes per record (with the key beside the
+  pointer and half-full tables it was 32-64 bytes and 2% of the peak memory
+  of a model with 16,459 records). The record of a clock signal
+  (`llg_clock_signal_t`) lists the sampled-value clocks on it and the
+  assertions it clocks, leading or extra, by ascending position in
+  `g.assertion_hot`. A publication looks its signal up once
+  (`clock_consumers_changed`): a signal that clocks nothing returns after one
+  probe, and an edge visits the assertions it clocks in registration order,
+  the order of the walk it replaces, so outputs and generated C are
+  unchanged. The hot-part array of
+  [concurrent assertion hot parts](#concurrent-assertion-hot-parts) stays: an
+  edge of a shared clock still reads one line per assertion.
+- **Evidence:** callgrind on steady-state windows of seven testbenches of a
+  user design with 46-220 assertions each. Before, the sampled read took
+  60%, 45%, 22% and 19% of the instructions of four of them, the assertion
+  walk 4-14% and the sampled-clock walk up to 13%; after, the read is under
+  1.5%, the assertion walk under 4% and `address_index_find` 0.3-0.5%.
+  `perf/values/assertions.sv` (500 cycles) executes 35.6% fewer
+  instructions. Wall clock, medians of three alternating pairs on separate
+  cores, all changes of this and the next three sections together: 120.0 s
+  to 21.7 s, 216.5 s to 57.9 s, 125.3 s to 97.3 s and 25.1 s to 13.7 s on
+  those four testbenches, and 43.5 s to 33.5 s, 78.1 s to 62.4 s and 36.6 s
+  to 33.0 s on the three with few or no sampled reads. Outputs are
+  identical.
+
+### Single-driver nets without resolution
+
+- **Trade-off:** every net write went through the driver interval tree and
+  the strength resolver, also when the net has one driver, as nearly every
+  net of an RTL design does: about 2,360 instructions per changing write of
+  a narrow wire, 14-26% of four testbenches. A second representation of such
+  nets (plain variables) would remove more, but changes net lowering, the VPI
+  net objects and force/release.
+- **Decision:** the representation stays. On the compact backend
+  `llg_net_compute_range` copies the driver's bits when the net has one
+  driver that can drive both values and resolves as wire, wand or wor
+  (`llg_net_single_driver`): such a net is its driver, bit for bit, X and Z
+  included. Pull and supply nets, a highz strength, several drivers and the
+  legacy backend (whose planes its resolver normalizes) resolve as before,
+  and force, delays, switch networks and the start X keep their paths.
+  Resolved bits of at most 64 and the one-bit edge snapshots of a ranged
+  write need no registered owner on that backend, as in `sig_write_as`, and
+  the driven-extent scan of a narrow value starts at its width instead of
+  bit 63.
+- **Evidence:** a changing write of a one-driver wire costs about 1,140
+  instructions instead of 2,360 (resolution 579 to 67, registered owners 523
+  to 0, extent scan 199 to 75). `perf/values/rtl_datapath.sv` executes
+  19.5% (narrow) and 19.0% (wide) fewer instructions with all changes of
+  these sections, `perf/designs/prio_mux.sv` 8.8% fewer.
+
+### Blocking stores to unobserved frame cells
+
+- **Trade-off:** a blocking write to a local used the signal write path
+  whatever the local: the runtime looked the cell up in the scope index,
+  pinned it with two allocations, published to consumers the frame-cell
+  proof had already excluded and released the pin, 720-830 instructions for
+  a loop counter update and 10-13% of four testbenches. Skipping publication
+  needs a proof that nothing observes the cell.
+- **Decision:** the emitter already proves which locals no wait, reference,
+  fork capture, monitor, force or foreign code can reach and keeps exactly
+  those in frame cells (`frame_cells.rs`). Whole and selected blocking writes
+  to such a packed cell are `llg_ba_local`, which keeps the region rules of
+  `llg_ba` and the re-evaluation of asynchronous `accept_on`/`reject_on`
+  controls and stores the value, about 40 instructions. Heap-backed locals,
+  every other target and all locals of a model with the VPI catalog keep
+  `llg_ba_from`.
+- **Evidence:** the generated C of 308 of 3,471 standalone fixtures and perf
+  designs changes, only by this call (3,752 sites, the same models in both
+  optimizer modes); none changes with `--vpi`. A 27-iteration function of
+  one testbench drops from 56,500 to about 23,400 instructions per call.
+
+### Released heap value scopes kept for reuse
+
+- **Trade-off:** a heap value scope is two allocations, the node and its
+  cells. Every assertion evaluator call and every block with temporaries
+  opens and closes one, so the allocator took about a tenth of the
+  instructions of assertion-heavy models. One allocation for both was
+  measured first: it is as good where scopes open and close one at a time,
+  but blocks of 160 bytes and more leave the allocator's fast bins, and a
+  burst of scopes (2,000 clocked processes waking together) then executed
+  3.6% more instructions. Releasing a scope also probed the clocking history
+  index once per cell.
+- **Decision:** the most recently released scopes of each cell count below
+  `LLG_VALUE_SCOPE_CACHE_COUNTS` (9) wait, node and cells, in a cache of
+  `LLG_VALUE_SCOPE_CACHE_DEPTH` (4) per count for the next scope of that
+  count (`value_scope_cache_keep`); a burst beyond the depth allocates as
+  before, with the block sizes it had. A native object shares its node's
+  allocation, as private cells already did. The clocking history index keeps
+  the address bounds of its registrations; forgetting storage outside them,
+  which scope cells are unless a wait named one, is one comparison
+  (`llg_clocking_forget_signal`). The cache holds at most 36 blocks of up to
+  290 bytes; the peak memory of every measured row is unchanged.
+- **Evidence:** the 2,000-register corpus row executes 0.7% fewer
+  instructions than the base (3.6% more with one allocation per scope) and
+  `perf/values/assertions.sv` 4.7% fewer than with one allocation per scope
+  (35.6% fewer than the base). Over 18 rows (`perf/designs`, corpus and
+  value workloads) every output is identical and peak RSS is within one
+  256 KiB heap step of the base in both directions; 17 rows execute fewer
+  instructions and one start-up row of 0.7 million executes 0.3% more
+  (2,100 instructions: the release of the new tables at cleanup and changed
+  inlining in the write path).
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
@@ -1287,4 +1404,6 @@ processes or clock edges, at the cost of a few bytes per object.
 | Computed-goto resume dispatch (GNU C) | Dispatch lines take 0–0.05% of samples; adds a compiler-specific path | Rejected |
 | Split process identity from frames | Frees large finished frames early, but finished frames are 16 B each in the corpus (0.2% of peak RSS); costs an extra allocation per live process | Deferred |
 | Coroutine chain record 48 → 40 B | Saves 8 B per process, no speed gain; changes every runtime service signature and the coroutine ABI | Deferred until another ABI change |
+| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected until the record is smaller or updates of single-writer clocked targets need no record |
+| One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
