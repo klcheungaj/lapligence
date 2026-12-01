@@ -167,8 +167,8 @@ each process that only computes stores from what it is sensitive to a rank
 (`llg_comb_ranks_begin`: one table entry per startup process in spawn order,
 0 for the others), a place in a topological order of the logic. A member's
 first turn is its startup turn, queued in spawn order (T0-D2). Every later
-enqueue of a member into Active (`enqueue_region`) marks its rank in a pending
-set instead (a bitmap over the ranks with one summary level, `p->queued ==
+wake of a member (`wake_proc_at`) marks its rank in a pending set instead of
+queueing it (a bitmap over the ranks with one summary level, `p->queued ==
 LLG_QUEUED_COMB`), and `run_region_queue(Active)` takes the pending member of
 lowest rank (`comb_take`) before it takes a process from the queue, also a
 rank below the one that just ran. So logic settles in rank order, each member
@@ -184,21 +184,26 @@ process, ends the registration (`comb_end_wait`) and the ordinary path
 registers afresh. The rule that a waiter armed after a change record's first
 write is outside that record is kept without moving a subscription: a member
 notes `g.change_serial` when it arms, and the check of a record whose serial is
-not higher does not wake it (`publish_waiters_packed` passes the record's
-serial, UINT64_MAX outside a record), so a member never wakes on its own
-writes. Its subscriptions take every publication, so a selected dependency's
-snapshot stays current while the member waits to run. The subscriptions of
-members sit together at the end of each row's list, from `comb_first`
-(`comb_subscriptions_gather`; every other subscriber registers at the head).
-In the turn of a member that is one assignment to one target and calls
-nothing (`LLG_COMB_DIRECT` in its table entry, `g.comb.direct` during the
-turn), the value a deferred write leaves is the value at the check, so
-`change_observed` asks for a change record only when something in front of
-`comb_first`, or a consumer that runs at the check, observes the row, and a
-write without a record marks the members behind `comb_first` itself
-(`comb_mark_readers`), exactly those its check would have woken. Every other
-writer keeps the record. A new consumer of a check must therefore be counted
-in `checks` or subscribe in front of the members, as every existing one does
+not higher does not wake it (`wake_proc_at` gets the record's serial from
+`publish_waiters_packed`, UINT64_MAX outside a record), so a member never
+wakes on its own writes. A wait with a selected dependency keeps its
+subscriptions live while the member waits to run, so that the snapshot follows
+every publication; the subscriptions of any other wait sleep (`wait` NULL)
+from the wake to the arm, so a write of storage that only woken members read
+opens no change record. The subscriptions of members stand together at the
+end of each row's list (`comb_subscriptions_gather`; every other subscriber
+registers at the head). In the turn of a member that is one assignment to one
+target and calls nothing (`LLG_COMB_DIRECT` in its table entry,
+`g.comb.direct` from `comb_take` to the end of the turn), the value a deferred
+write leaves is the value at the check, so `change_observed` asks for a change
+record only when a consumer that runs at the check observes the row or its
+first armed subscription is not a member's, and a write without a record marks
+the members itself (`comb_mark_readers`), exactly those its check would have
+woken. Every other writer keeps the record. A new consumer of a check must
+therefore be counted in `checks` or subscribe at the head of the row, as every
+existing one does. The row (`llg_wait_source_t`) and the process record keep
+their sizes: a larger row moves to the allocator's next size class and changes
+the cost of unrelated allocations
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
 Waiters see a change at a check, not at each write (T1-D11, `dependencies.c`
