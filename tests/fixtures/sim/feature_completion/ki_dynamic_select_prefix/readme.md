@@ -1,7 +1,8 @@
 # KI dynamic select prefix
 
 A constant part-select, indexed part-select, bit-select or member below a
-runtime selector (`v[i][7:0]`, `m[1][j][3:0]`, `ps[i].lo[3:0]`) reads, and
+runtime selector (`v[i][7:0]`, `m[1][j][3:0]`, `ps[i].lo[3:0]`, the bit of
+an instance-array terminal `e[k +: 2]` that one instance gets) reads, and
 writes, the longest static prefix that encloses the runtime selector: all of
 `v`, the row `m[1]`, all of `ps`. A reader must wake on a change of any bit
 of that prefix, and a writer covers its whole expansion. Before this fix the
@@ -10,9 +11,9 @@ selector named element 0, with its bit positions scaled by the element
 count: `v[i][7:0]` of a `logic [3:0][159:0] v` waited on bits 0 to 159 only,
 so a change of `v[1][7:0]` with `i = 1` never re-evaluated the reader. The
 suite is `tests/sim_feature_completion/ki_dynamic_select_prefix.rs`; every
-fixture has top `tb` and a `timescale 1ns/1ps. The `.out` file and the
-diagnostics below are derived by hand from the clauses; `llg` with this fix
-and the industry-standard simulator print the same `.out` text.
+fixture has top `tb` and a `` `timescale 1ns / 1ps `` directive. The `.out`
+files and the diagnostics below are derived by hand from the clauses; `llg`
+with this fix and the industry-standard simulator print the same `.out` text.
 
 ## Clauses
 
@@ -43,6 +44,10 @@ IEEE 1800-2009, `SystemVerilog-1800-2009.txt`:
   the value of the expression. [...] A change of value in any operand of the
   expression without a change in the result of the expression shall not be
   detected as an event."
+- 23.3.3.5 L41555-41557: "If the port connection is a packed array, each
+  instance shall get a part-select of the port connection, starting with all
+  right-hand indices to match the rightmost part-select and iterating through
+  the rightmost dimension first."
 - 6.5 L4657-4659: "it shall be an error to have multiple continuous
   assignments or a mixture of procedural and continuous assignments writing
   to any term in the expansion of a written longest static prefix of a
@@ -77,6 +82,24 @@ control `@(v[i][7:0])` from t1 on.
 constant select of a constant element keeps its exact bits, and `v[i][9]` is
 one multidimensional select whose runtime first index already bounded it by
 `v`. The test runs the fixture in default, `--no-opt` and `--vpi` mode.
+
+## `instance_array_terminals`
+
+The selectors hold `k = 5` and `j = 2`, which t1 prints. Each instance of
+`ue[1:0]` gets one bit of `e[k +: 2] = e[6:5]` (23.3.3.5): `ue[0]` the right
+bit `e[5]`, `ue[1]` the left bit `e[6]`. Each instance of `up[1:0]` gets one
+bit of `pv[2][1:0]`, inverted by the `2'b11` operand.
+
+- t1: everything is zero: `w = 00`, `x = 11`.
+- t2: `e[5] = 1`: `w = 01`.
+- t3: `e[6] = 1`: `w = 11`.
+- t4: `pv[2] = 0001`: `x = 01 ^ 11 = 10`.
+- t5: `pv[0] = 1111` lies outside `pv[2]`: nothing changes.
+
+Before this fix `ue[0]` waited on `e[4:1]` and `ue[1]` on `e[8:5]`, so `w`
+stayed `00` at t2 and read `10` from t3 on. `x` waited on all of `pv` before
+too and pins that form. The test runs the fixture in default and `--no-opt`
+mode.
 
 ## Negatives
 

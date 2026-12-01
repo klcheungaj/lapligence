@@ -27,6 +27,19 @@ fn constant_selects_below_runtime_selectors_wake_on_the_whole_prefix() {
 }
 
 #[test]
+fn instance_array_terminals_below_runtime_selectors_wake_on_the_whole_prefix() {
+    sim_cli::run_case(
+        SUITE,
+        "instance_array_terminals",
+        include_str!(
+            "../fixtures/sim/feature_completion/ki_dynamic_select_prefix/instance_array_terminals.out"
+        ),
+        "INFO: instance_array_terminals.sv:36:5: [SIM-001] (tb @ 5 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
 fn writers_of_a_runtime_select_cover_its_whole_prefix() {
     sim_cli::reject_case_with_id(
         SUITE,
