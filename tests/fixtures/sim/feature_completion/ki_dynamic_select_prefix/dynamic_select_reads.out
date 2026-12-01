@@ -1,0 +1,8 @@
+t1 lo=23 hi=cd up=2 dn=d row=0 col=0 mem=0 bit=0 fixed=67 comb=23 star=cd events=0
+t2 lo=c3 hi=cd up=c dn=d row=0 col=0 mem=0 bit=1 fixed=67 comb=c3 star=cd events=1
+t3 lo=c3 hi=5a up=c dn=a row=0 col=0 mem=0 bit=1 fixed=67 comb=c3 star=5a events=1
+t4 lo=c3 hi=5a up=c dn=a row=6 col=0 mem=0 bit=1 fixed=67 comb=c3 star=5a events=1
+t5 lo=c3 hi=5a up=c dn=a row=6 col=7 mem=0 bit=1 fixed=67 comb=c3 star=5a events=1
+t6 lo=c3 hi=5a up=c dn=a row=6 col=7 mem=4 bit=1 fixed=67 comb=c3 star=5a events=1
+t7 lo=c3 hi=5a up=c dn=a row=6 col=7 mem=4 bit=1 fixed=ff comb=c3 star=5a events=1
+t8 lo=ff hi=5a up=f dn=a row=6 col=7 mem=0 bit=0 fixed=ff comb=ff star=5a events=2

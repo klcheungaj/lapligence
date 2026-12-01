@@ -196,6 +196,9 @@ mod sim_039;
 #[path = "sim_feature_completion/ki_cond_containers.rs"]
 mod ki_cond_containers;
 
+#[path = "sim_feature_completion/ki_dynamic_select_prefix.rs"]
+mod ki_dynamic_select_prefix;
+
 #[path = "sim_feature_completion/ki_packed_range.rs"]
 mod ki_packed_range;
 

@@ -508,12 +508,26 @@ impl<'a> Codegen<'a> {
         node: NodeId,
         bindings: &RefBindings,
     ) -> Option<IrDependency> {
+        self.packed_storage_prefix_stop(node, bindings)
+            .map(|(prefix, _)| prefix)
+    }
+
+    /// [`Self::packed_storage_prefix_bound`] and whether a runtime selector
+    /// inside `node` stopped it: that prefix encloses `node` without locating
+    /// it, so a constant select of `node` has no fixed place in it and is
+    /// bounded by the same prefix (SV 11.5.3: the longest static prefix of
+    /// `m[i][1]` is `m`).
+    fn packed_storage_prefix_stop(
+        &self,
+        node: NodeId,
+        bindings: &RefBindings,
+    ) -> Option<(IrDependency, bool)> {
         if let Some(select) = self.packed_element_member_select(node) {
             // A member of a packed-array element: the member's bits when the
             // element is static, otherwise the element chain's own prefix.
-            let prefix = self.packed_storage_prefix_bound(select, bindings)?;
+            let (prefix, stopped) = self.packed_storage_prefix_stop(select, bindings)?;
             let NodeKind::Expr(ExprKind::HierPath { parts, .. }) = self.kind(node) else {
-                return Some(prefix);
+                return Some((prefix, stopped));
             };
             let element = self
                 .query_descriptor(select)
@@ -521,10 +535,11 @@ impl<'a> Codegen<'a> {
             let member = self.packed_member_layout(select, &parts[1..]);
             let (storage, lsb, width) = self.dependency_span(&prefix)?;
             return Some(match (element, member) {
-                (Some(element), Some(member)) if element == width => {
-                    self.slice_dependency(storage, lsb.checked_add(member.lsb)?, member.width)
-                }
-                _ => prefix,
+                (Some(element), Some(member)) if element == width => (
+                    self.slice_dependency(storage, lsb.checked_add(member.lsb)?, member.width),
+                    false,
+                ),
+                _ => (prefix, stopped),
             });
         }
         if let NodeKind::Expr(ExprKind::HierPath { parts, refs }) = self.kind(node) {
@@ -538,7 +553,7 @@ impl<'a> Codegen<'a> {
             {
                 let (storage, mut offset, _) = self.dependency_span(prefix)?;
                 if base_index + 1 == parts.len() {
-                    return Some(prefix.clone());
+                    return Some((prefix.clone(), false));
                 }
                 let mut layout = self.db.aggregate_layout(target)?;
                 let mut selected = None;
@@ -568,19 +583,18 @@ impl<'a> Codegen<'a> {
                         layout = member.aggregate_layout()?;
                     }
                 }
-                return Some(self.slice_dependency(storage, offset, selected?));
+                return Some((self.slice_dependency(storage, offset, selected?), false));
             }
         }
         if let Some((info, member)) = self.packed_member_info(node) {
-            return Some(self.slice_dependency(
-                self.signal_dependency(&info),
-                member.lsb,
-                member.width,
+            return Some((
+                self.slice_dependency(self.signal_dependency(&info), member.lsb, member.width),
+                false,
             ));
         }
         if let Some(dependencies) = self.unpacked_storage_dependencies(node) {
             if let [dependency] = dependencies.as_slice() {
-                return Some(dependency.clone());
+                return Some((dependency.clone(), false));
             }
         }
         let (base, indices, bounds) = match self.kind(node) {
@@ -599,7 +613,7 @@ impl<'a> Codegen<'a> {
             }) => (*base, vec![], Some((*base_expr, *width_expr, Some(*neg)))),
             _ => {
                 if let Some(expression) = self.modport_expression_target(node) {
-                    return self.packed_storage_prefix_bound(expression, bindings);
+                    return self.packed_storage_prefix_stop(expression, bindings);
                 }
                 let target = match self.kind(node) {
                     NodeKind::Expr(ExprKind::Ref {
@@ -608,7 +622,7 @@ impl<'a> Codegen<'a> {
                     _ => node,
                 };
                 if let Some(prefix) = bindings.get(&target) {
-                    return Some(prefix.clone());
+                    return Some((prefix.clone(), false));
                 }
                 let info = self
                     .signal_of(target)
@@ -617,7 +631,7 @@ impl<'a> Codegen<'a> {
                     .or_else(|| self.hier_path_signal(node));
                 return info
                     .filter(|info| !info.real)
-                    .map(|info| self.signal_dependency(info));
+                    .map(|info| (self.signal_dependency(info), false));
             }
         };
         if !indices.is_empty() {
@@ -626,10 +640,15 @@ impl<'a> Codegen<'a> {
                 self.add_fixed_array_dependency(array, &indices, &mut HashSet::new(), &mut out);
                 return out
                     .into_iter()
-                    .find(|dep| matches!(dep, IrDependency::ArrayElement { .. }));
+                    .find(|dep| matches!(dep, IrDependency::ArrayElement { .. }))
+                    .map(|dep| (dep, false));
             }
         }
-        let prefix = self.packed_storage_prefix_bound(base, bindings)?;
+        let (prefix, stopped) = self.packed_storage_prefix_stop(base, bindings)?;
+        if stopped {
+            // `v[i][7:0]`: the bits of `[7:0]` depend on `i`.
+            return Some((prefix, true));
+        }
         let (storage, offset, base_width) = self.dependency_span(&prefix)?;
         let ranges = match self
             .query_descriptor(base)
@@ -651,10 +670,10 @@ impl<'a> Codegen<'a> {
         let mut width = base_width;
         if let Some((a, b, indexed)) = bounds {
             let Ok(a) = self.eval_bound_i128(a) else {
-                return Some(prefix);
+                return Some((prefix, true));
             };
             let Ok(b) = self.eval_bound_i128(b) else {
-                return Some(prefix);
+                return Some((prefix, true));
             };
             let dim = PackedSelectDim::new(base_width, ranges.first().copied()).ok()?;
             let (offset, selected) = match indexed {
@@ -667,7 +686,7 @@ impl<'a> Codegen<'a> {
         } else {
             for (index, range) in indices.iter().zip(&ranges) {
                 let Ok(value) = self.eval_bound_i128(*index) else {
-                    return Some(self.slice_dependency(storage, lsb, width));
+                    return Some((self.slice_dependency(storage, lsb, width), true));
                 };
                 let dim = PackedSelectDim::new(width, Some(*range)).ok()?;
                 let (offset, selected) = dim.element(value).ok()?;
@@ -675,7 +694,7 @@ impl<'a> Codegen<'a> {
                 width = selected;
             }
         }
-        (width != 0).then(|| self.slice_dependency(storage, lsb, width))
+        (width != 0).then(|| (self.slice_dependency(storage, lsb, width), false))
     }
 
     fn exclude_written_prefixes(

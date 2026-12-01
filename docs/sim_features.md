@@ -1661,7 +1661,10 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   retargets the write, the previous element keeps its value, an unknown or
   out-of-range selector writes nothing, a pending delayed update is replaced by
   the newest evaluation's target and value (the LRM is silent), and the longest
-  static prefix (SV §11.5.3) is the written storage. Net targets and gate
+  static prefix (SV §11.5.3) is the written storage, also for a constant select
+  below a runtime one, as it is the read storage of such a select
+  ([ki_dynamic_select_prefix](../tests/fixtures/sim/feature_completion/ki_dynamic_select_prefix/readme.md)).
+  Net targets and gate
   terminals keep constant selects. V §6.1 **[1995]**.
 - 🟦 **Hierarchical continuous assignments** — Module-scope `assign` into a
   net of another instance through downward, multi-level, generate-if/for,
