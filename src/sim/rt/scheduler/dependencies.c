@@ -1025,29 +1025,29 @@ static int32_t change_bound(llg_change_t* change, const void* key) {
 // what observes the row. In the turn of a combinational member that stores
 // each target once (g.comb.direct), the value at the check is the value at
 // the write, so the members waiting on the row are marked at the write
-// (comb_mark_readers) and only the other observers count: the subscribers
-// in front of the members' subscriptions and the consumers that run at the
-// check.
+// (comb_mark_readers) and only the other observers count: a consumer that
+// runs at the check, or another subscriber. The members' subscriptions stand
+// behind every other subscriber (comb_subscriptions_gather), so the first
+// armed subscription tells which kind the row has.
 static inline int32_t change_observed(const llg_wait_source_t* source) {
-    if (LLG_CO_LIKELY(!g.comb.direct) || !source || !source->comb_first)
-        return wait_source_observed(source);
+    if (LLG_CO_LIKELY(!g.comb.direct) || !source) return wait_source_observed(source);
     if (source->checks) return 1;
-    for (const llg_wait_subscription_t* node = source->head; node != source->comb_first;
-         node = node->next)
-        if (node->wait) return 1;
+    for (const llg_wait_subscription_t* node = source->head; node; node = node->next)
+        if (node->wait) return !node->wait->proc || !node->wait->proc->comb_state;
     return 0;
 }
 
 // A deferred write that opened no record, in the turn of a member that
 // stores each target once: the members waiting on the row see the change
 // now, exactly as the check of a record would show it to them. Every
-// subscription takes the publication, so a selected dependency keeps its
-// snapshot current; only an armed member wakes (the writer is not armed).
+// member's subscription takes the publication, so a selected dependency
+// keeps its snapshot current; only an armed member wakes (the writer is not
+// armed).
 static void comb_mark_readers(llg_wait_source_t* source, sv4_t* target) {
-    for (llg_wait_subscription_t* node = source->comb_first; node; node = node->next) {
+    for (llg_wait_subscription_t* node = source->head; node; node = node->next) {
         llg_wait_t* w = node->wait;
-        // A publication cursor, or a subscription that is no member's any more.
-        if (!w || !w->proc->comb_state) continue;
+        // A publication cursor, or a subscription that is no member's.
+        if (!w || !w->proc || !w->proc->comb_state) continue;
         if (publish_deps_wake(&w->payload.expression, target)) comb_wake(w->proc, UINT64_MAX);
     }
 }
@@ -1401,10 +1401,7 @@ static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
         } else if (w->kind != W_MIXED || w->payload.rare) {
             wake = publish_waiter_rare(w, target);
         }
-        if (wake && !wait_held_by_suspension(w)) {
-            if (w->proc->comb_state) comb_wake(w->proc, serial);
-            else wake_proc(w->proc);
-        }
+        if (wake && !wait_held_by_suspension(w)) wake_proc_at(w->proc, serial);
     }
 }
 
@@ -1681,7 +1678,7 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     } else {
         int32_t noted = source && source->change;
         if (LLG_CO_UNLIKELY(source && source->write_walkers)) wait_write_walk(source, target, NULL);
-        if (LLG_CO_UNLIKELY(g.comb.direct) && source && !noted && source->comb_first)
+        if (LLG_CO_UNLIKELY(g.comb.direct) && source && !noted)
             comb_mark_readers(source, target);
         if (noted) {
             source->change->contents = contents;
@@ -1897,8 +1894,7 @@ static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target
             if (LLG_CO_UNLIKELY(w->proc->wait_ordered))
                 wait_change_note(w->proc->retained_wait->changes, target,
                                  LLG_WAIT_CHANGE_WHOLE);
-            if (w->proc->comb_state) comb_wake(w->proc, serial);
-            else wake_proc(w->proc);
+            wake_proc_at(w->proc, serial);
         }
     }
 }

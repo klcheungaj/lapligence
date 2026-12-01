@@ -74,8 +74,8 @@ static int32_t run_region_queue(llg_region_t region) {
             g.process_turn_active = 1;
             net_defer_active = 1;
             change_defer_active = 1;
-            g.comb.direct = process->comb_direct;
             llg_co_status_t status = llg_co_run(&process->chain);
+            // Set by comb_take for the turn of a member it took.
             g.comb.direct = 0;
             change_defer_active = 0;
             g.process_turn_active = 0;

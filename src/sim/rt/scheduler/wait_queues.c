@@ -7,11 +7,6 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
         return;
     }
     if (p->queued) return;
-    // A member's first turn was queued at its spawn, before it had a rank.
-    if (p->comb_rank && region == LLG_REGION_ACTIVE) {
-        comb_enqueue(p);
-        return;
-    }
     p->region = region;
     p->next_region = NULL;
     p->queued = LLG_QUEUED_REGION;
@@ -133,11 +128,10 @@ static LLG_OUTLYING void wait_source_unkeep(llg_wait_source_t* source) {
 }
 
 static void wait_subscription_unlink(llg_wait_subscription_t* node) {
-    llg_wait_source_t* source = node->source;
-    if (LLG_CO_UNLIKELY(source->comb_first == node)) comb_subscription_unlinked(node);
     *node->prev_link = node->next;
     if (node->next) node->next->prev_link = node->prev_link;
     node->prev_link = NULL;
+    llg_wait_source_t* source = node->source;
     if (!source->head) {
         *source->prev_link = source->next;
         if (source->next) source->next->prev_link = source->prev_link;
@@ -350,8 +344,9 @@ static void wait_retained_drop(llg_proc_t* proc) {
     if (!retained) return;
     proc->retained_wait = NULL;
     for (size_t i = 0; i < retained->n_subscriptions; i++) {
-        if (retained->changes) retained->subscriptions[i].source->write_walkers--;
-        wait_subscription_unlink(&retained->subscriptions[i]);
+        llg_wait_subscription_t* node = &retained->subscriptions[i];
+        if (retained->changes) node->source->write_walkers--;
+        wait_subscription_unlink(node);
     }
     free(retained->subscriptions);
     if (retained->changes) free(retained->changes->changes);

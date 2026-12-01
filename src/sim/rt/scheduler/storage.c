@@ -423,10 +423,6 @@ struct llg_wait_source {
     // check terminals, switch controls or check consumers observe it
     // (wait_source_keep, wait_source_unkeep).
     llg_wait_subscription_t* keep;
-    // The first subscription of a combinational member whose wait stays
-    // registered (combinational.c): those subscriptions sit together at the
-    // end of the list, behind every other subscriber. NULL when none is.
-    llg_wait_subscription_t* comb_first;
     // Live force expressions that read the storage.
     uint32_t force_reads;
     // How many consumers that see one change per check instead of each write
@@ -477,6 +473,10 @@ typedef struct {
     // serial of the newest change record when the member last armed. The
     // check of a record that is not newer does not wake it.
     uint64_t comb_armed_at;
+    // Such a wait has a selected dependency, whose snapshot must follow
+    // every publication: its subscriptions stay live while the member waits
+    // to run. Without one they are dormant until it arms again.
+    int32_t comb_selected;
 } llg_wait_retained_t;
 
 typedef struct llg_wait {
@@ -883,17 +883,17 @@ static void free_assertion_clock_events(struct llg_concurrent_assertion* asserti
 static int32_t proc_is_delayed_call(const llg_proc_t* proc);
 static void free_delayed_calls(void);
 static void wake_proc(llg_proc_t* p);
+static void wake_proc_at(llg_proc_t* p, uint64_t serial);
 static void comb_enqueue(llg_proc_t* p);
 static void comb_wake(llg_proc_t* p, uint64_t serial);
 static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, int32_t n);
-static void comb_keep_registered(llg_proc_t* self);
-static void comb_subscription_unlinked(llg_wait_subscription_t* node);
-static LLG_OUTLYING void comb_end_wait(llg_proc_t* p);
-static LLG_OUTLYING void comb_remove(llg_proc_t* p);
-static LLG_OUTLYING void comb_forget(llg_proc_t* p);
+static LLG_COLD LLG_OUTLYING void comb_keep_registered(llg_proc_t* self);
+static LLG_COLD LLG_OUTLYING void comb_end_wait(llg_proc_t* p);
+static LLG_COLD LLG_OUTLYING void comb_remove(llg_proc_t* p);
+static LLG_COLD LLG_OUTLYING void comb_forget(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_startup_spawned(llg_proc_t* p);
 static llg_proc_t* comb_take(void);
-static LLG_OUTLYING void comb_release(void);
+static LLG_COLD LLG_OUTLYING void comb_release(void);
 static int32_t wait_held_by_suspension(llg_wait_t* w);
 static void wake_assertion_waiter(uint64_t identity);
 static void semaphore_waiter_unlink(llg_wait_t* wait);

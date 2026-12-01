@@ -123,6 +123,7 @@ static llg_proc_t* comb_take(void) {
     comb->low = comb->pending_count ? index + 1u : comb->count;
     llg_proc_t* p = comb->members[index];
     p->queued = 0;
+    comb->direct = p->comb_direct;
     return p;
 }
 
@@ -135,55 +136,55 @@ static llg_proc_t* comb_take(void) {
 // evaluation, so its wait is registered once and stays: the wake clears a
 // flag and the arm sets it. The rule of the cursor is kept by serials. Change
 // records are numbered as they open; a member notes the newest serial when it
-// arms, and the check of a record that is not newer does not wake it. Its
-// subscriptions keep their snapshots current at every publication, also while
-// it waits to run.
+// arms, and the check of a record that is not newer does not wake it. A
+// selected dependency keeps a snapshot, which must follow every publication,
+// also while the member waits to run, so the subscriptions of a wait with one
+// stay live then. Those of any other wait are dormant from the wake to the
+// arm, like a retained wait's: a write of storage that only such members
+// read, all of them already woken, has nobody to open a change record for.
 
-// The subscriptions of the members sit together at the end of each source's
-// list, from the row's `comb_first`: every other subscriber registers at the
-// head, so a write finds the other observers of a row in front of that node
-// (change_observed) and its member readers from it on (comb_mark_readers).
-// Only a publication cursor passes through them.
+// The subscriptions of the members stand together at the end of each
+// source's list: every other subscriber registers at the head, so a write
+// finds another observer of a row before it meets a member's subscription
+// (change_observed). Only a publication cursor, and the subscription of a
+// member whose registration ended, passes between them.
 
 static int32_t comb_subscription(const llg_wait_subscription_t* node) {
     return node->wait && node->wait->proc && node->wait->proc->comb_state;
 }
 
-// Move the subscriptions of a member that just registered behind the others.
-static void comb_subscriptions_gather(llg_wait_retained_t* retained) {
+// Move the subscriptions of a member that just registered behind the other
+// subscribers: in front of the first member's subscription, else to the end.
+static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_retained_t* retained) {
     for (size_t i = 0; i < retained->n_subscriptions; i++) {
         llg_wait_subscription_t* node = &retained->subscriptions[i];
-        llg_wait_source_t* source = node->source;
         *node->prev_link = node->next;
         if (node->next) node->next->prev_link = node->prev_link;
-        llg_wait_subscription_t** slot;
-        if (source->comb_first) {
-            slot = source->comb_first->prev_link;
-        } else {
-            slot = &source->head;
-            while (*slot) slot = &(*slot)->next;
-        }
+        llg_wait_subscription_t** slot = &node->source->head;
+        while (*slot && !comb_subscription(*slot)) slot = &(*slot)->next;
         wait_subscription_insert(node, slot);
-        source->comb_first = node;
     }
 }
 
-// `node`, the first member subscription of its row, leaves the list or stops
-// being a member's: the next one takes its place.
-static void comb_subscription_unlinked(llg_wait_subscription_t* node) {
-    llg_wait_subscription_t* next = node->next;
-    while (next && !comb_subscription(next)) next = next->next;
-    node->source->comb_first = next;
-}
-
 // The first arm of a member registered an ordinary retained wait; keep it.
-static void comb_keep_registered(llg_proc_t* self) {
+static LLG_COLD LLG_OUTLYING void comb_keep_registered(llg_proc_t* self) {
     if (self->wait_control != LLG_WAIT_EVENT ||
         self->wait.resume_region != LLG_REGION_ACTIVE)
         return;
+    llg_wait_retained_t* retained = self->retained_wait;
     self->comb_state = LLG_COMB_ARMED;
-    self->retained_wait->comb_armed_at = g.change_serial;
-    comb_subscriptions_gather(self->retained_wait);
+    retained->comb_armed_at = g.change_serial;
+    retained->comb_selected = 0;
+    for (int32_t i = 0; i < retained->n; i++)
+        if (retained->dependencies[i].width) retained->comb_selected = 1;
+    comb_subscriptions_gather(retained);
+}
+
+// The subscriptions of a member's wait without a selected dependency sleep
+// (`wait` NULL) while the member is woken.
+static inline void comb_subscriptions_set(llg_wait_retained_t* retained, llg_wait_t* wait) {
+    for (size_t i = 0; i < retained->n_subscriptions; i++)
+        retained->subscriptions[i].wait = wait;
 }
 
 // A member arms again. Returns 0 after ending the registration when the wait
@@ -200,6 +201,7 @@ static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, i
         self->has_wait_resume_region = 0;
         self->comb_state = LLG_COMB_ARMED;
         retained->comb_armed_at = g.change_serial;
+        if (!retained->comb_selected) comb_subscriptions_set(retained, &self->wait);
         g.wait_count += self->deadlock_counted;
         process_status_set(self, LLG_PROCESS_WAITING);
         return 1;
@@ -211,8 +213,10 @@ static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, i
 // A publication that changed what an armed member is sensitive to. `serial`
 // is that of the change record being checked, UINT64_MAX outside a record.
 static void comb_wake(llg_proc_t* p, uint64_t serial) {
-    if (p->comb_state != LLG_COMB_ARMED || p->retained_wait->comb_armed_at >= serial) return;
+    llg_wait_retained_t* retained = p->retained_wait;
+    if (p->comb_state != LLG_COMB_ARMED || retained->comb_armed_at >= serial) return;
     p->comb_state = LLG_COMB_WOKEN;
+    if (!retained->comb_selected) comb_subscriptions_set(retained, NULL);
     g.wait_count -= p->deadlock_counted;
     process_status_set(p, LLG_PROCESS_RUNNING);
     comb_enqueue(p);
@@ -220,28 +224,23 @@ static void comb_wake(llg_proc_t* p, uint64_t serial) {
 
 // End the registration of a member's wait: the process arms another wait,
 // ends or is killed. Leaves an ordinary process without a wait.
-static LLG_OUTLYING void comb_end_wait(llg_proc_t* p) {
+static LLG_COLD LLG_OUTLYING void comb_end_wait(llg_proc_t* p) {
     if (!p->comb_state) return;
     if (p->comb_state == LLG_COMB_ARMED) g.wait_count -= p->deadlock_counted;
     p->comb_state = 0;
-    llg_wait_retained_t* retained = p->retained_wait;
-    for (size_t i = 0; i < retained->n_subscriptions; i++) {
-        llg_wait_subscription_t* node = &retained->subscriptions[i];
-        if (node->source->comb_first == node) comb_subscription_unlinked(node);
-    }
     remove_waiters_entry(&p->wait);
     wait_payload_release(&p->wait);
 }
 
 // A pending member leaves the set without running (kill, cleanup).
-static LLG_OUTLYING void comb_remove(llg_proc_t* p) {
+static LLG_COLD LLG_OUTLYING void comb_remove(llg_proc_t* p) {
     comb_clear(&g.comb, p->comb_rank - 1);
     if (!g.comb.pending_count) g.comb.low = g.comb.count;
     p->queued = 0;
 }
 
 // The record of a member is going away.
-static LLG_OUTLYING void comb_forget(llg_proc_t* p) {
+static LLG_COLD LLG_OUTLYING void comb_forget(llg_proc_t* p) {
     llg_comb_t* comb = &g.comb;
     if (p->queued == LLG_QUEUED_COMB) comb_remove(p);
     if (comb->members && comb->members[p->comb_rank - 1] == p)
@@ -249,7 +248,7 @@ static LLG_OUTLYING void comb_forget(llg_proc_t* p) {
     p->comb_rank = 0;
 }
 
-static LLG_OUTLYING void comb_release(void) {
+static LLG_COLD LLG_OUTLYING void comb_release(void) {
     llg_comb_t* comb = &g.comb;
     free(comb->members);
     free(comb->pending);
