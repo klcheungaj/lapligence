@@ -719,3 +719,19 @@ void llg_ba(sv4_t* target, sv4_t value) {
 void llg_ba_from(sv4_t* target, const sv4_t* value) {
     llg_ba(target, *value);
 }
+
+void llg_ba_local(sv4_t* target, const sv4_t* value) {
+    // The region rules of sig_write_as: a store in a read-only region is
+    // reported, or applied in a Postponed private evaluation.
+    if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
+        !clocking_sample_publication) {
+        if (region_private_store("signal write")) sv4_copy(target, value);
+        return;
+    }
+    if (llg_sv4_width(*target) == llg_sv4_width(*value) && sv4_same(*target, *value)) return;
+    sv4_copy(target, value);
+    // Every changing write re-evaluates the asynchronous accept_on/reject_on
+    // controls (sig_publish); nothing else observes this cell.
+    if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+        assertion_abort_condition_changed();
+}

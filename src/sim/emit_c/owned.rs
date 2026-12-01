@@ -300,6 +300,10 @@ pub(super) struct Frame<'a, 'm> {
     /// Process C name that owns this frame's file-scope batch tables.
     batch_owner: Option<String>,
     cell_eligibility: frame_cells::CellEligibility,
+    /// Addresses of the packed locals this frame keeps in proven frame cells:
+    /// nothing can observe them, so a blocking whole write is a plain store
+    /// (`store_unobserved`).
+    unobserved_cells: BTreeSet<String>,
     stack_cells: String,
     /// Calls of a recursive subprogram's coroutine that enter the chain
     /// arena (see `execution::recursion`); empty for every other frame.
@@ -633,6 +637,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             net_batches: net_batches::ProcessTables::default(),
             batch_owner: None,
             cell_eligibility: frame_cells::CellEligibility::default(),
+            unobserved_cells: BTreeSet::new(),
             stack_cells: String::new(),
             recursive_targets: BTreeSet::new(),
             suspendable_slots: &NO_FUNCTIONS,
@@ -1376,11 +1381,15 @@ impl<'a, 'm> Frame<'a, 'm> {
                 if width == 0 { "double" } else { "sv4_t" },
                 (width == 0).then_some("NULL"),
             );
-            self.declare_named_cached(
+            let address = self.declare_named_cached(
                 if width == 0 { "double*" } else { "sv4_t*" },
                 &pointer,
                 cell,
-            )
+            );
+            if width != 0 {
+                self.unobserved_cells.insert(address.clone());
+            }
+            address
         } else if width == 0 {
             // Another coroutine may publish through this address while ours is
             // suspended. A native C stack address cannot survive a stackless

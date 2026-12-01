@@ -32,6 +32,13 @@ static void exercise_index(void) {
         CHECK(find_clocking_edge(&signals[i])->signal == &signals[i]);
     }
     CHECK(g.clocking_count == count);
+    /* The bounds hold every registered address; forgetting storage outside
+     * them, which was never registered, changes nothing. */
+    CHECK(clocking_low == (uintptr_t)&signals[0]);
+    CHECK(clocking_low + clocking_extent - 1 == (uintptr_t)&signals[count - 1]);
+    llg_clocking_forget_signal(&zero);
+    llg_clocking_forget_signal(signals + count);
+    CHECK(g.clocking_count == count);
     /* A second registration keeps the entry and its occurrence. */
     llg_rt_clocking_history_signal(&signals[1]);
     CHECK(g.clocking_count == count);
@@ -128,6 +135,7 @@ static void exercise_index(void) {
     llg_rt_cleanup();
     CHECK(g.clocking_index == NULL && g.clocking_edges == NULL);
     CHECK(g.clocking_count == 0 && g.clocking_used == 0);
+    CHECK(clocking_extent == 0);
     free(signals);
     sv4_destroy(&zero);
     sv4_destroy(&one);

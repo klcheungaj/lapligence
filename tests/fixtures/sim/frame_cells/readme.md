@@ -26,3 +26,14 @@ keeps its locals in stack cells: the check reads only the current initializer.
 13.4.4 L18993: "Calling a function that tries to schedule an event that cannot become
 active until after that function returns shall be allowed provided that the thread calling
 the function is created by an initial procedure, always procedure, or fork block".
+
+`local_stores.sv` checks blocking stores to locals in frame cells, which the
+runtime stores without publication (`llg_ba_local`): whole, selected,
+truncating and sign-extending writes, a loop that overwrites a local under an
+X condition, and a local kept across delays; a local that a fork branch waits
+on keeps the publishing write and wakes its waiter.
+`SystemVerilog-1800-2009.txt` 10.4.1 L13003: "A blocking procedural assignment
+statement shall be executed before the execution of the statements that
+follow it in a sequential block (see 9.3.1)."; 12.4 L17130: "If it evaluates
+to false (that is, has a zero value or the value is x or z), the first
+statement shall not execute."

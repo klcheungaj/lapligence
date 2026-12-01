@@ -1,10 +1,14 @@
 
+// The record of a signal registered with or without history.
+static llg_sampled_value_t* sampled_record(const sv4_t* signal) {
+    return (llg_sampled_value_t*)address_index_find(&g.sampled_index, signal,
+                                                    offsetof(llg_sampled_value_t, signal));
+}
+
+// The record of a signal registered with history, else NULL.
 static llg_sampled_value_t* find_sampled_value(const sv4_t* signal) {
-    if (!signal) return NULL;
-    for (llg_sampled_value_t* item = g.sampled; item; item = item->next) {
-        if (item->signal == signal) return item;
-    }
-    return NULL;
+    llg_sampled_value_t* item = sampled_record(signal);
+    return item && item->historied ? item : NULL;
 }
 
 static void report_unregistered_sampled_signal(void) {
@@ -54,31 +58,30 @@ static void sampled_register(sv4_t* signal, uint64_t history_ticks) {
         g.finish = 1;
         return;
     }
-    for (llg_sampled_value_t* item = g.sampled; item; item = item->next) {
-        if (item->signal == signal) {
-            if (item->history_ticks < history_ticks) item->history_ticks = history_ticks;
-            return;
-        }
+    llg_sampled_value_t* item = sampled_record(signal);
+    if (item && item->historied) {
+        if (item->history_ticks < history_ticks) item->history_ticks = history_ticks;
+        return;
     }
-    // A value-only registration is promoted, so each signal is sampled once.
-    llg_sampled_value_t* item = NULL;
-    for (llg_sampled_value_t** link = &g.sampled_values; *link;
-         link = &(*link)->next) {
-        if ((*link)->signal == signal) {
-            item = *link;
-            *link = item->next;
-            sv4_destroy(&item->value);
-            break;
-        }
-    }
-    if (!item)
+    if (item) {
+        // A value-only registration is promoted, so each signal is sampled
+        // once; its record keeps its index entry.
+        llg_sampled_value_t** link = &g.sampled_values;
+        while (*link != item) link = &(*link)->next;
+        *link = item->next;
+        sv4_destroy(&item->value);
+    } else {
         item = (llg_sampled_value_t*)llg_checked_malloc(1, sizeof(*item),
                                                         "sampled value");
+        item->signal = signal;
+        address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
+    }
     item->signal = signal;
     item->value = sv4_clone(signal);
     item->history = NULL;
     item->history_tail = NULL;
     item->history_ticks = history_ticks;
+    item->historied = 1;
     sampled_history_record(item, signal);
     item->next = g.sampled;
     g.sampled = item;
@@ -99,25 +102,23 @@ void llg_sampled_register_value(sv4_t* signal) {
         g.finish = 1;
         return;
     }
-    if (find_sampled_value(signal)) return;
-    for (llg_sampled_value_t* item = g.sampled_values; item; item = item->next) {
-        if (item->signal == signal) return;
-    }
+    if (sampled_record(signal)) return;
     llg_sampled_value_t* item = (llg_sampled_value_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled value");
     item->signal = signal;
     item->value = sv4_clone(signal);
     item->history = NULL;
+    item->history_tail = NULL;
+    item->history_ticks = 0;
+    item->historied = 0;
+    address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
     item->next = g.sampled_values;
     g.sampled_values = item;
 }
 
 const sv4_t* llg_sampled_value(const sv4_t* signal) {
-    llg_sampled_value_t* item = find_sampled_value(signal);
+    llg_sampled_value_t* item = sampled_record(signal);
     if (item) return &item->value;
-    for (item = g.sampled_values; item; item = item->next) {
-        if (item->signal == signal) return &item->value;
-    }
     report_unregistered_sampled_signal();
     return NULL;
 }
@@ -137,21 +138,22 @@ void llg_sampled_register_real(double* signal) {
         g.finish = 1;
         return;
     }
-    for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next) {
-        if (item->signal == signal) return;
-    }
+    if (address_index_find(&g.sampled_real_index, signal, offsetof(llg_sampled_real_t, signal)))
+        return;
     llg_sampled_real_t* item = (llg_sampled_real_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled real value");
     item->signal = signal;
     item->value = *signal;
+    address_index_insert(&g.sampled_real_index, item, offsetof(llg_sampled_real_t, signal));
     item->next = g.sampled_reals;
     g.sampled_reals = item;
 }
 
 double llg_sampled_real(const double* signal) {
-    for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next) {
-        if (item->signal == signal) return item->value;
-    }
+    llg_sampled_real_t* item =
+        (llg_sampled_real_t*)address_index_find(&g.sampled_real_index, signal,
+                                                offsetof(llg_sampled_real_t, signal));
+    if (item) return item->value;
     report_unregistered_sampled_signal();
     return 0.0;
 }
@@ -401,6 +403,9 @@ int32_t llg_sampled_clock_register_edge(uint64_t identity, sv4_t* signal, int32_
     clock->data = data;
     clock->next_edge = g.sampled_edge_clocks;
     g.sampled_edge_clocks = clock;
+    llg_clock_signal_t* users = clock_signal_get(signal);
+    clock->next_signal = users->sampled;
+    users->sampled = clock;
     // The entry marks the signal for changes in a turn (dependencies.c).
     clocking_edge_get(signal)->keep_ticks = 1;
     return 1;
@@ -516,12 +521,11 @@ void llg_sampled_clock_tick(uint64_t identity) {
     sampled_clock_record(clock);
 }
 
-static void sampled_domain_clock_signal_changed(sv4_t* signal, sv4_t old,
+// `users` is the record of the changed signal, which has edge clocks.
+static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users, sv4_t old,
                                                 sv4_t value, int32_t deferred) {
-    for (llg_sampled_clock_t* clock = g.sampled_edge_clocks; clock;
-         clock = clock->next_edge) {
-        if (clock->signal != signal || !ev_matches_changed(old, value, clock->edge))
-            continue;
+    for (llg_sampled_clock_t* clock = users->sampled; clock; clock = clock->next_signal) {
+        if (!ev_matches_changed(old, value, clock->edge)) continue;
         if (clock->gate && !(deferred ? clock->gate_open : clock->gate(clock->data)))
             continue;
         sampled_clock_record(clock);
@@ -532,10 +536,10 @@ static void sampled_domain_clock_signal_changed(sv4_t* signal, sv4_t old,
  * reaches only at its check. A change that ends on the clock's edge ended on a
  * write matching it, so the last matching write is the one that counts. */
 static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
-    for (llg_sampled_clock_t* clock = g.sampled_edge_clocks; clock;
-         clock = clock->next_edge) {
-        if (clock->signal == signal && clock->gate &&
-            ev_matches_changed(old, value, clock->edge))
+    const llg_clock_signal_t* users = clock_signal_find(signal);
+    if (!users) return;
+    for (llg_sampled_clock_t* clock = users->sampled; clock; clock = clock->next_signal) {
+        if (clock->gate && ev_matches_changed(old, value, clock->edge))
             clock->gate_open = (uint8_t)(clock->gate(clock->data) != 0);
     }
 }

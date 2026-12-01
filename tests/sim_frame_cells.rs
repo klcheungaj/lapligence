@@ -65,6 +65,30 @@ fn ref_timing_task_local_event_and_detached_capture_keep_heap_cells() {
     }
 }
 
+/// Blocking stores to locals in proven frame cells publish nothing
+/// (`llg_ba_local`); a local a fork branch waits on keeps the publishing
+/// write and wakes its waiter. lzc8: the highest set bit i gives 7 - i, no
+/// set bit (or only an X bit, which is not true) gives 8. mix(8'hA7, -6):
+/// bits 7:0 = A7, 11:8 = 7, 15:12 = 7 ^ 4'hF = 8; mix(8'h3C, 5): 3C, C,
+/// C ^ 0 = C. count_up(4) adds 1..4 over four time units; the watched local
+/// changes three time units later.
+#[test]
+fn blocking_stores_to_frame_cells_keep_values_and_observed_locals_wake() {
+    sim_cli::run_case(
+        "frame_cells",
+        "local_stores",
+        "lzc 8 7 0 3 8\nmix 87a7 cc3c\nsum 10 at 4\nwoke 9 at 7\n",
+        "",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("local_stores", &options);
+        assert!(source.contains("llg_ba_local("));
+        // The observed local is no frame cell: its write still publishes.
+        assert!(source.contains("llg_ba_from("));
+    }
+}
+
 #[test]
 fn automatic_nba_followed_by_return_preserves_frontend_rejection() {
     sim_cli::reject_case_with_args(

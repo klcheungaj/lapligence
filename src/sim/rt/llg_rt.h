@@ -3781,6 +3781,11 @@ void llg_ba(sv4_t* target, sv4_t value);
 // unoptimized AArch64 (and other ABIs passing large structs through a
 // caller-owned copy) do not reserve a separate stack copy per call site.
 void llg_ba_from(sv4_t* target, const sv4_t* value);
+// A blocking whole write to a packed local in a frame cell that the emitter
+// proved unobservable: no wait, reference, fork capture, monitor, force,
+// foreign code or VPI application can name it (emit_c frame_cells.rs). It
+// stores the value under the region rules of llg_ba and publishes nothing.
+void llg_ba_local(sv4_t* target, const sv4_t* value);
 // Commit a write through a canonical `ref` descriptor immediately. Selected
 // aliases update the original storage once, preserving normal wakeups and
 // force/continuous-assignment checks.

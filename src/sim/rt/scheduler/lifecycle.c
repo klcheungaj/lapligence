@@ -76,6 +76,8 @@ static LLG_OUTLYING void free_sampled_cells(void) {
 
 static void free_sampled_values(void) {
     if (g.sampled_cells) free_sampled_cells();
+    address_index_release(&g.sampled_index);
+    address_index_release(&g.sampled_real_index);
     while (g.sampled_reals) {
         llg_sampled_real_t* next = g.sampled_reals->next;
         free(g.sampled_reals);
@@ -348,6 +350,7 @@ static void free_clocking_edges(void) {
     g.clocking_capacity = 0;
     g.clocking_count = 0;
     g.clocking_used = 0;
+    clocking_bounds_reset();
 }
 
 static void free_clocking_drives(void) {
@@ -474,6 +477,7 @@ void llg_rt_cleanup(void) {
     free_region_callbacks();
     free_sampled_values();
     free_assertions();
+    free_clock_signals();
     llg_acov_events_release();
     llg_fcov_release();
     llg_tcov_finish();
@@ -566,6 +570,8 @@ void llg_rt_cleanup(void) {
     llg_dependency_buckets = NULL;
     llg_dependency_bucket_count = 0;
     llg_dependency_binding_count = 0;
+    // Scopes released by anything above wait in the cache until here.
+    value_scope_cache_release();
     llg_rt_co_cache_release();
 }
 
