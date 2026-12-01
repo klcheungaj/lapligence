@@ -7,9 +7,14 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
         return;
     }
     if (p->queued) return;
+    // A member's first turn was queued at its spawn, before it had a rank.
+    if (p->comb_rank && region == LLG_REGION_ACTIVE) {
+        comb_enqueue(p);
+        return;
+    }
     p->region = region;
     p->next_region = NULL;
-    p->queued = 1;
+    p->queued = LLG_QUEUED_REGION;
     llg_proc_queue_t* queue = &g.process_queues[region];
     if (queue->tail) {
         queue->tail->next_region = p;
@@ -558,6 +563,10 @@ static llg_proc_t* dequeue_region(llg_region_t region) {
 }
 
 static void remove_region_entry(llg_proc_t* p) {
+    if (p->queued == LLG_QUEUED_COMB) {
+        comb_remove(p);
+        return;
+    }
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
         llg_proc_queue_t* queue = &g.process_queues[i];
         llg_proc_t** pp = &queue->head;

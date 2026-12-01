@@ -12,6 +12,7 @@
 #include "scheduler/activations.c"
 #include "scheduler/value_scopes.c"
 #include "scheduler/wait_queues.c"
+#include "scheduler/combinational.c"
 #include "scheduler/deferred_assertions.c"
 #include "scheduler/wakeup.c"
 #include "scheduler/mailboxes.c"

@@ -35,14 +35,18 @@ static llg_region_callback_t* take_region_callback(llg_region_t region) {
 }
 
 static int32_t region_pending(llg_region_t region) {
-    return g.process_queues[region].head != NULL || callback_pending(region);
+    return g.process_queues[region].head != NULL || callback_pending(region) ||
+           (region == LLG_REGION_ACTIVE && g.comb.pending_count);
 }
 
 static int32_t run_region_queue(llg_region_t region) {
     g.current_region = region;
     while (!g.finish) {
         llg_region_callback_t* callback = take_region_callback(region);
-        llg_proc_t* process = callback ? NULL : dequeue_region(region);
+        // Pending combinational members run before the queue (T1-D15).
+        llg_proc_t* process = callback ? NULL
+            : region == LLG_REGION_ACTIVE && g.comb.pending_count ? comb_take()
+            : dequeue_region(region);
         if (!callback && !process) {
             // Deferred net updates may wake more work in this region.
             if (llg_net_flush_deferred()) continue;

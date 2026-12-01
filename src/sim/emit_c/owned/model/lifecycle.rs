@@ -135,6 +135,9 @@ impl StartupKind {
     }
 }
 
+/// Entries of the combinational rank table on one source line.
+const RANKS_PER_LINE: usize = 16;
+
 struct StartupCall {
     kind: StartupKind,
     args: Vec<String>,
@@ -764,7 +767,40 @@ pub(in crate::sim::emit_c) fn main(
             args: vec![name.clone(), c_string_literal(label)],
         });
     }
+    // One rank per startup process, in the order `model.spawns` gives the
+    // spawns above (a merged class spawn keeps its members' order).
+    let combinational = execution.combinational();
+    if combinational.members() > 0 {
+        let ranks = model
+            .spawns
+            .iter()
+            .map(|name| {
+                executable_by_name
+                    .get(name.as_str())
+                    .map_or(0, |item| combinational.rank(item))
+            })
+            .collect::<Vec<_>>();
+        tables.source.push_str(&format!(
+            "static const uint32_t llg_comb_rank_table[{}] = {{\n",
+            ranks.len()
+        ));
+        for row in ranks.chunks(RANKS_PER_LINE) {
+            let row = row.iter().map(u32::to_string).collect::<Vec<_>>();
+            tables
+                .source
+                .push_str(&format!("    {},\n", row.join(", ")));
+        }
+        tables.source.push_str("};\n");
+        out.push_str(&format!(
+            "    llg_comb_ranks_begin(llg_comb_rank_table, {}u, {}u);\n",
+            ranks.len(),
+            combinational.members()
+        ));
+    }
     tables.render(&spawns, &mut out);
+    if combinational.members() > 0 {
+        out.push_str("    llg_comb_ranks_end();\n");
+    }
     out.push_str(
         "    return 0;\nstart_failed:\n    (void)llg_model_close();\n    return 1;\n}\n\n",
     );

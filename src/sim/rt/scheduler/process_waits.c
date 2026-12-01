@@ -48,7 +48,9 @@ static llg_proc_t* spawn_process(const llg_co_desc_t* desc,
 static llg_proc_t* spawn_in_region(const llg_co_desc_t* desc,
                                    const char* name, llg_region_t region,
                                    llg_program_t* program, int32_t is_initial) {
-    return spawn_process(desc, name, region, program, is_initial, 0, 1);
+    llg_proc_t* p = spawn_process(desc, name, region, program, is_initial, 0, 1);
+    if (LLG_CO_UNLIKELY(g.comb.startup_ranks != NULL)) comb_startup_spawned(p);
+    return p;
 }
 
 llg_proc_t* llg_spawn_in_region(const llg_co_desc_t* desc,

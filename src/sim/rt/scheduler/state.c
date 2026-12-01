@@ -59,6 +59,21 @@ typedef struct {
     llg_proc_t* tail;
 } llg_proc_queue_t;
 
+// The combinational members and those waiting to run (combinational.c).
+typedef struct {
+    llg_proc_t** members;   // by rank - 1; NULL once the process is gone
+    uint64_t* pending;      // bit rank - 1: woken, not yet run
+    uint64_t* summary;      // bit w: pending[w] is not zero
+    uint32_t count;         // ranks the model gave
+    uint32_t pending_count;
+    uint32_t low;           // no pending bit lies below this index
+    // The model's table while its startup processes spawn: one rank per
+    // process in spawn order.
+    const uint32_t* startup_ranks;
+    size_t startup_count;
+    size_t startup_next;
+} llg_comb_t;
+
 typedef struct {
     llg_wait_t* head;
     llg_wait_t* tail;
@@ -1088,6 +1103,7 @@ typedef struct {
     // The same images ordered by `base`, for the address lookup of a write.
     llg_sampled_cells_t** sampled_cell_index;
     size_t sampled_cell_index_count;
+    llg_comb_t comb;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

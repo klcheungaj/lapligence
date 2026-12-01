@@ -683,6 +683,10 @@ typedef struct llg_program {
 static llg_value_scope_t* root_value_scopes;
 static llg_value_scope_t* all_value_scopes;
 
+// Where a process waits for its turn (llg_proc_t.queued): the queue of its
+// region, or the pending set of the combinational members.
+enum { LLG_QUEUED_REGION = 1, LLG_QUEUED_COMB = 2 };
+
 struct llg_proc {
     llg_region_t wait_resume_region;
     int32_t has_wait_resume_region;
@@ -761,8 +765,11 @@ struct llg_proc {
     const char* name;
     llg_proc_t* next_region;
     llg_region_t region;
-    int32_t queued;
+    int32_t queued; // 0, LLG_QUEUED_REGION or LLG_QUEUED_COMB
     int32_t status;
+    // Rank of a combinational member from 1, else 0 (combinational.c); in
+    // the padding before the budgets.
+    uint32_t comb_rank;
     uint64_t budget_steps;
     uint64_t budget_time;
     llg_wait_t wait;
@@ -858,6 +865,12 @@ static void free_assertion_clock_events(struct llg_concurrent_assertion* asserti
 static int32_t proc_is_delayed_call(const llg_proc_t* proc);
 static void free_delayed_calls(void);
 static void wake_proc(llg_proc_t* p);
+static void comb_enqueue(llg_proc_t* p);
+static LLG_OUTLYING void comb_remove(llg_proc_t* p);
+static LLG_OUTLYING void comb_forget(llg_proc_t* p);
+static LLG_COLD LLG_OUTLYING void comb_startup_spawned(llg_proc_t* p);
+static llg_proc_t* comb_take(void);
+static LLG_OUTLYING void comb_release(void);
 static int32_t wait_held_by_suspension(llg_wait_t* w);
 static void wake_assertion_waiter(uint64_t identity);
 static void semaphore_waiter_unlink(llg_wait_t* wait);

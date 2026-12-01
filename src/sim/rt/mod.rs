@@ -123,6 +123,7 @@ pub fn runtime_sources() -> (&'static str, &'static str) {
             include_str!("scheduler/activations.c"),
             include_str!("scheduler/value_scopes.c"),
             include_str!("scheduler/wait_queues.c"),
+            include_str!("scheduler/combinational.c"),
             include_str!("scheduler/deferred_assertions.c"),
             include_str!("scheduler/wakeup.c"),
             include_str!("scheduler/mailboxes.c"),
