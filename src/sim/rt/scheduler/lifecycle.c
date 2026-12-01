@@ -76,6 +76,8 @@ static LLG_OUTLYING void free_sampled_cells(void) {
 
 static void free_sampled_values(void) {
     if (g.sampled_cells) free_sampled_cells();
+    address_index_release(&g.sampled_index);
+    address_index_release(&g.sampled_real_index);
     while (g.sampled_reals) {
         llg_sampled_real_t* next = g.sampled_reals->next;
         free(g.sampled_reals);

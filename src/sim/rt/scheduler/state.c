@@ -134,6 +134,72 @@ enum {
     LLG_ASSERTION_RULE_FAIL = 3,
 };
 
+/* Insert-only index from an address to the runtime record registered for it
+ * (sampled values, clock signals). Keys are compared for identity only; the
+ * records stay owned by their lists and the index is dropped at cleanup. A
+ * lookup is one hash and a short probe, where a list walk grows with the
+ * number of registered records. */
+typedef struct {
+    const void* key;
+    void* item;
+} llg_address_slot_t;
+typedef struct {
+    llg_address_slot_t* slots; // open addressing, linear probe
+    size_t capacity;           // zero or a power of two
+    size_t count;
+} llg_address_index_t;
+#define LLG_ADDRESS_INDEX_INITIAL 16u
+
+static size_t address_hash(const void* key) {
+    uint64_t hash = (uint64_t)(uintptr_t)key;
+    hash ^= hash >> 30;
+    hash *= UINT64_C(0xbf58476d1ce4e5b9);
+    hash ^= hash >> 27;
+    hash *= UINT64_C(0x94d049bb133111eb);
+    hash ^= hash >> 31;
+    return (size_t)hash;
+}
+
+static void* address_index_find(const llg_address_index_t* index, const void* key) {
+    if (!index->count || !key) return NULL;
+    size_t mask = index->capacity - 1;
+    for (size_t slot = address_hash(key) & mask; index->slots[slot].key;
+         slot = (slot + 1) & mask)
+        if (index->slots[slot].key == key) return index->slots[slot].item;
+    return NULL;
+}
+
+// `key` must be non-null and absent; the table stays at most half full.
+static void address_index_insert(llg_address_index_t* index, const void* key, void* item) {
+    if (index->count >= index->capacity / 2) {
+        if (index->capacity > SIZE_MAX / 2)
+            llg_fatal_allocation("address index", index->capacity, 2);
+        size_t capacity = index->capacity ? index->capacity * 2 : LLG_ADDRESS_INDEX_INITIAL;
+        llg_address_slot_t* slots = (llg_address_slot_t*)llg_checked_calloc(
+            capacity, sizeof(*slots), "address index");
+        for (size_t old = 0; old < index->capacity; old++) {
+            if (!index->slots[old].key) continue;
+            size_t slot = address_hash(index->slots[old].key) & (capacity - 1);
+            while (slots[slot].key) slot = (slot + 1) & (capacity - 1);
+            slots[slot] = index->slots[old];
+        }
+        free(index->slots);
+        index->slots = slots;
+        index->capacity = capacity;
+    }
+    size_t mask = index->capacity - 1;
+    size_t slot = address_hash(key) & mask;
+    while (index->slots[slot].key) slot = (slot + 1) & mask;
+    index->slots[slot].key = key;
+    index->slots[slot].item = item;
+    index->count++;
+}
+
+static void address_index_release(llg_address_index_t* index) {
+    free(index->slots);
+    *index = (llg_address_index_t){0};
+}
+
 typedef struct llg_sampled_value {
     struct llg_sampled_value* next;
     sv4_t* signal;
@@ -141,6 +207,7 @@ typedef struct llg_sampled_value {
     struct llg_sampled_history* history; // newest first, one entry per slot
     struct llg_sampled_history* history_tail;
     uint64_t history_ticks; // deepest clocking skew read from this history
+    uint8_t historied;      // on g.sampled (keeps history), else g.sampled_values
 } llg_sampled_value_t;
 
 /* Preponed snapshot of one real variable; the value is numeric, never a
@@ -805,6 +872,9 @@ typedef struct {
     llg_sampled_value_t* sampled;
     llg_sampled_value_t* sampled_values; // Preponed value only, no history
     llg_sampled_real_t* sampled_reals;
+    // Every record of the three lists above by its signal's address.
+    llg_address_index_t sampled_index;
+    llg_address_index_t sampled_real_index;
     // Dense identity tables owned by the runtime; entries are owners.
     llg_sampled_clock_t** sampled_clocks;
     size_t sampled_clocks_capacity;

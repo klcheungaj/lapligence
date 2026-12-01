@@ -2692,6 +2692,75 @@ static void deferred_termination_issue(void* data) {
     llg_rt_request_finish();
 }
 
+// Sampled records are found by address, whatever their number and whichever
+// list holds them: value-only, with history, promoted, or real.
+#define SAMPLED_PROBE_SIGNALS 300
+#define SAMPLED_PROBE_REALS 40
+static sv4_t sampled_probe_signals[SAMPLED_PROBE_SIGNALS];
+static double sampled_probe_reals[SAMPLED_PROBE_REALS];
+static int32_t sampled_probe_checks;
+
+static void sampled_probe_check(uint64_t offset) {
+    for (int32_t i = 0; i < SAMPLED_PROBE_SIGNALS; i++) {
+        const sv4_t* sampled = llg_sampled_value(&sampled_probe_signals[i]);
+        CHECK(sampled && sv4_same(*sampled, test_temp(SV4_C((uint64_t)i + offset, 16))));
+    }
+    for (int32_t i = 0; i < SAMPLED_PROBE_REALS; i++)
+        CHECK(llg_sampled_real(&sampled_probe_reals[i]) == (double)i + (double)offset);
+    sampled_probe_checks++;
+}
+
+static void sampled_probe_later(void* data) {
+    (void)data;
+    // The next step's Preponed sample holds what the first step wrote.
+    sampled_probe_check(1);
+}
+
+static void sampled_probe_first(void* data) {
+    (void)data;
+    for (int32_t i = 0; i < SAMPLED_PROBE_SIGNALS; i++)
+        llg_ba(&sampled_probe_signals[i], test_temp(SV4_C((uint64_t)i + 1u, 16)));
+    for (int32_t i = 0; i < SAMPLED_PROBE_REALS; i++) sampled_probe_reals[i] += 1.0;
+    // Writes of this step do not reach its Preponed values.
+    sampled_probe_check(0);
+    CHECK(llg_schedule_region_callback_after(
+              LLG_REGION_ACTIVE, sampled_probe_later, NULL, 1) == 1);
+}
+
+static void test_sampled_records(void) {
+    llg_rt_init();
+    for (int32_t i = 0; i < SAMPLED_PROBE_SIGNALS; i++) {
+        sv4_replace(&sampled_probe_signals[i], SV4_C((uint64_t)i, 16));
+        if (i % 3 == 0) llg_sampled_register(&sampled_probe_signals[i]);
+        else llg_sampled_register_value(&sampled_probe_signals[i]);
+    }
+    // Promotions and repeated registrations keep one record per signal.
+    for (int32_t i = 0; i < SAMPLED_PROBE_SIGNALS; i += 5)
+        llg_sampled_register_history(&sampled_probe_signals[i], 4);
+    for (int32_t i = 0; i < SAMPLED_PROBE_SIGNALS; i++)
+        llg_sampled_register_value(&sampled_probe_signals[i]);
+    for (int32_t i = 0; i < SAMPLED_PROBE_REALS; i++) {
+        sampled_probe_reals[i] = (double)i;
+        llg_sampled_register_real(&sampled_probe_reals[i]);
+        llg_sampled_register_real(&sampled_probe_reals[i]);
+    }
+    sampled_probe_checks = 0;
+    sampled_probe_check(0);
+    CHECK(llg_schedule_region_callback(
+              LLG_REGION_ACTIVE, sampled_probe_first, NULL) == 1);
+    llg_rt_run();
+    CHECK(sampled_probe_checks == 3);
+    CHECK(!llg_rt_failed());
+    // A signal nobody registered has no record: the read reports it.
+    sv4_t stray = SV4_C(0, 16);
+    CHECK(llg_sampled_value(&stray) == NULL);
+    CHECK(llg_rt_failed());
+    sv4_destroy(&stray);
+    llg_rt_init();
+    for (int32_t i = 0; i < SAMPLED_PROBE_SIGNALS; i++)
+        sv4_destroy(&sampled_probe_signals[i]);
+}
+
 static void test_deferred_assertion_termination(void) {
     llg_rt_init();
     deferred_termination_seen = 0;
@@ -2930,6 +2999,8 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_activation_frame_cancellation();
     test_clear_temporaries();
     test_deferred_assertion_termination();
+    test_clear_temporaries();
+    test_sampled_records();
     test_clear_temporaries();
     if (failures == 0) {
         selftest_report(stdout, LLG_SEVERITY_INFO, 0, "llg_rt selftest: all ok");

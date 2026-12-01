@@ -216,13 +216,7 @@ enum {
 static llg_clocking_edge_t clocking_deleted_entry;
 
 static size_t clocking_edge_hash(const void* signal) {
-    uint64_t hash = (uint64_t)(uintptr_t)signal;
-    hash ^= hash >> 30;
-    hash *= UINT64_C(0xbf58476d1ce4e5b9);
-    hash ^= hash >> 27;
-    hash *= UINT64_C(0x94d049bb133111eb);
-    hash ^= hash >> 31;
-    return (size_t)hash;
+    return address_hash(signal);
 }
 
 static void clocking_index_rebuild(size_t capacity) {

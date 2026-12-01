@@ -1,10 +1,13 @@
 
+// The record of a signal registered with or without history.
+static llg_sampled_value_t* sampled_record(const sv4_t* signal) {
+    return (llg_sampled_value_t*)address_index_find(&g.sampled_index, signal);
+}
+
+// The record of a signal registered with history, else NULL.
 static llg_sampled_value_t* find_sampled_value(const sv4_t* signal) {
-    if (!signal) return NULL;
-    for (llg_sampled_value_t* item = g.sampled; item; item = item->next) {
-        if (item->signal == signal) return item;
-    }
-    return NULL;
+    llg_sampled_value_t* item = sampled_record(signal);
+    return item && item->historied ? item : NULL;
 }
 
 static void report_unregistered_sampled_signal(void) {
@@ -54,31 +57,29 @@ static void sampled_register(sv4_t* signal, uint64_t history_ticks) {
         g.finish = 1;
         return;
     }
-    for (llg_sampled_value_t* item = g.sampled; item; item = item->next) {
-        if (item->signal == signal) {
-            if (item->history_ticks < history_ticks) item->history_ticks = history_ticks;
-            return;
-        }
+    llg_sampled_value_t* item = sampled_record(signal);
+    if (item && item->historied) {
+        if (item->history_ticks < history_ticks) item->history_ticks = history_ticks;
+        return;
     }
-    // A value-only registration is promoted, so each signal is sampled once.
-    llg_sampled_value_t* item = NULL;
-    for (llg_sampled_value_t** link = &g.sampled_values; *link;
-         link = &(*link)->next) {
-        if ((*link)->signal == signal) {
-            item = *link;
-            *link = item->next;
-            sv4_destroy(&item->value);
-            break;
-        }
-    }
-    if (!item)
+    if (item) {
+        // A value-only registration is promoted, so each signal is sampled
+        // once; its record keeps its index entry.
+        llg_sampled_value_t** link = &g.sampled_values;
+        while (*link != item) link = &(*link)->next;
+        *link = item->next;
+        sv4_destroy(&item->value);
+    } else {
         item = (llg_sampled_value_t*)llg_checked_malloc(1, sizeof(*item),
                                                         "sampled value");
+        address_index_insert(&g.sampled_index, signal, item);
+    }
     item->signal = signal;
     item->value = sv4_clone(signal);
     item->history = NULL;
     item->history_tail = NULL;
     item->history_ticks = history_ticks;
+    item->historied = 1;
     sampled_history_record(item, signal);
     item->next = g.sampled;
     g.sampled = item;
@@ -99,25 +100,23 @@ void llg_sampled_register_value(sv4_t* signal) {
         g.finish = 1;
         return;
     }
-    if (find_sampled_value(signal)) return;
-    for (llg_sampled_value_t* item = g.sampled_values; item; item = item->next) {
-        if (item->signal == signal) return;
-    }
+    if (sampled_record(signal)) return;
     llg_sampled_value_t* item = (llg_sampled_value_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled value");
     item->signal = signal;
     item->value = sv4_clone(signal);
     item->history = NULL;
+    item->history_tail = NULL;
+    item->history_ticks = 0;
+    item->historied = 0;
+    address_index_insert(&g.sampled_index, signal, item);
     item->next = g.sampled_values;
     g.sampled_values = item;
 }
 
 const sv4_t* llg_sampled_value(const sv4_t* signal) {
-    llg_sampled_value_t* item = find_sampled_value(signal);
+    llg_sampled_value_t* item = sampled_record(signal);
     if (item) return &item->value;
-    for (item = g.sampled_values; item; item = item->next) {
-        if (item->signal == signal) return &item->value;
-    }
     report_unregistered_sampled_signal();
     return NULL;
 }
@@ -137,21 +136,20 @@ void llg_sampled_register_real(double* signal) {
         g.finish = 1;
         return;
     }
-    for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next) {
-        if (item->signal == signal) return;
-    }
+    if (address_index_find(&g.sampled_real_index, signal)) return;
     llg_sampled_real_t* item = (llg_sampled_real_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled real value");
     item->signal = signal;
     item->value = *signal;
+    address_index_insert(&g.sampled_real_index, signal, item);
     item->next = g.sampled_reals;
     g.sampled_reals = item;
 }
 
 double llg_sampled_real(const double* signal) {
-    for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next) {
-        if (item->signal == signal) return item->value;
-    }
+    llg_sampled_real_t* item =
+        (llg_sampled_real_t*)address_index_find(&g.sampled_real_index, signal);
+    if (item) return item->value;
     report_unregistered_sampled_signal();
     return 0.0;
 }
