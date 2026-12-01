@@ -1,8 +1,9 @@
-// Decision AC-D1: a function called in a concurrent assertion is evaluated
-// over sampled values, its body included: the variables its body reads take
-// their sampled values like its actuals (a `const ref` actual too), and so do
-// those of a call in a `$sampled` argument. A disable condition and a clock
-// `iff` read current values instead.
+// Decision AC-D1: a function called in a concurrent assertion takes its
+// actuals' sampled values (a `const ref` actual too), while its body reads
+// the current values of the variables it reads when the assertion is
+// evaluated (Observed region). In the argument of a sampled value function,
+// procedural `$sampled` included, the body reads sampled values too. A
+// disable condition and a clock `iff` read current values throughout.
 //
 // IEEE 1800-2009 16.6 (SystemVerilog-1800-2009.txt L21556-21557): "The
 // Boolean expressions used in defining a sequence or property expression
@@ -10,19 +11,16 @@
 // local variables as described in 16.10)". 16.9.3 L22669-22670: "The
 // $sampled function returns the value of the expression sampled in the
 // Preponed region of the simulation time step in which the function is
-// called." L22679-22680: "The use of $sampled in assertions, although
-// allowed, is redundant, as the result of the function is identical to the
-// sampled value of the expression itself used in the assertion." The text
-// does not single out the variables a called function's body reads.
+// called." The text does not say what the body of a called function reads;
+// llg follows the industry-standard behaviour, which this case's expected
+// output records.
 //
 // `m`, `mem[1]` and `cr_v` change by nonblocking assignment at each posedge,
-// so their sampled and current values differ when the assertions evaluate.
-// Every assertion compares a call with the sampled operand it reads and
-// passes. Some simulators evaluate the body of a call in an assertion with
-// current values (a_var and a_arr would then fail at every posedge) while
-// sampling the whole `$sampled` argument; llg follows the text for both.
-// Every 10 ns a process writes `a` and `p` with blocking assignments before
-// `$sampled(plus_p(a))`, which therefore returns the old a + old p.
+// so their sampled and current values differ when the assertions evaluate:
+// `a_var` and `a_arr`, whose bodies read `m` and `mem[1]`, fail at every
+// clock, while `a_cref` and `a_arg`, which pass the operand as an actual,
+// pass. Every 10 ns a process writes `a` and `p` with blocking assignments
+// before `$sampled(plus_p(a))`, which therefore returns the old a + old p.
 `timescale 1ns/1ps
 module tb;
   logic clk = 0;

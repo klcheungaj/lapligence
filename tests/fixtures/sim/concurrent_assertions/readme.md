@@ -60,7 +60,12 @@ itself and never fails, so its line stays empty. Clauses
   property expression shall be evaluated over the sampled values of all
   variables (other than local variables as described in 16.10)". Every
   `p_*` time follows from the sampled `a` (incremented by a nonblocking
-  assignment at each posedge, so `a` is (t - 5) / 10 at posedge t).
+  assignment at each posedge, so `a` is (t - 5) / 10 at posedge t). The
+  text does not say what a called function's body reads: `function_call_bodies.sv`
+  (expected output: the reference run of the same file) has bodies that read
+  module variables, which take current values in an assertion operand
+  (`plain` fails at every clock) and sampled ones in the argument of
+  `$sampled` and `$past` and `$stable` (decision AC-D1).
 - 16.6 L21561: "The expressions in a disable condition are evaluated using
   the current values of variables (not sampled)". `rst` rises by a
   nonblocking assignment at 35 ns, the posedge where `a` is 3: the current
@@ -77,7 +82,8 @@ itself and never fails, so its line stays empty. Clauses
 The negative fixtures keep located errors: `function_call_writes`,
 `function_call_display`, `function_call_static_local` and
 `function_call_random` break the 16.6 side-effect and state rule (decision
-AC-D2); `function_call_queue_read` reads a queue, of which llg keeps no
-sampled value (16.6.1 L21592-21593 lists "Associative arrays" and "Dynamic
-arrays" among the types not allowed); `function_call_output` is the frontend's
+AC-D2); `function_call_queue_read` reads a queue in the called body, which
+llg does not evaluate in an assertion call (16.6.1 L21592-21593 lists
+"Associative arrays" and "Dynamic arrays" among the types not allowed in
+assertion expressions); `function_call_output` is the frontend's
 rejection of an output formal (16.6 L21547-21548).

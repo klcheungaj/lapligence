@@ -341,9 +341,11 @@ impl Frame<'_, '_> {
             .into_iter()
             .map(|(formal, actual)| (formal, self.containers.insert(formal, actual)))
             .collect();
-        // In a sampled frame the body reads sampled values too: a call in an
-        // assertion is evaluated over the sampled values of all variables
-        // (decision AC-D1, IEEE 1800-2009 16.6, 16.9.3).
+        // The actuals above were read in the caller's context. The body reads
+        // current values unless it runs in a sampled value function argument
+        // or a history sample (decision AC-D1).
+        let sampled_reads = self.sampled_reads;
+        self.sampled_reads = sampled_reads && self.sampled_call_bodies;
         let mut outcome = Ok(());
         for statement in &body {
             if let Err(error) = self.statement(statement) {
@@ -351,6 +353,7 @@ impl Frame<'_, '_> {
                 break;
             }
         }
+        self.sampled_reads = sampled_reads;
         for (formal, previous) in shadowed {
             match previous {
                 Some(previous) => self.containers.insert(formal, previous),

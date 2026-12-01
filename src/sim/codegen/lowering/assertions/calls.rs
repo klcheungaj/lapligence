@@ -4,9 +4,10 @@
 //! ref arguments (const ref is allowed)" and "shall be automatic (or preserve
 //! no state information) and have no side effects". A call is evaluated by
 //! the assertion callback itself: its body runs inline in a private
-//! read-only frame, and both its actuals and the variables its body reads
-//! take their sampled values (current ones in a disable condition or clock
-//! gate; decision AC-D1). The checks are those of that frame
+//! read-only frame. Its actuals take their sampled values (current ones in a
+//! disable condition or clock gate); its body reads current values, or
+//! sampled ones in a sampled value function argument (decision AC-D1). The
+//! checks are those of that frame
 //! (`ir::callback_call_blocker`, `ir::callback_safe_statements`) plus the
 //! effects emission alone would find, worded as the 16.6 rule each enforces.
 
@@ -97,16 +98,15 @@ impl Codegen<'_> {
                         },
                     ))
                 }
-                // The body reads sampled values (AC-D1); these keep none.
+                // llg keeps no sampled value of these, and the inline frame
+                // reads none of them in any assertion context.
                 IrExprKind::Container(_) => Some(unsupported(
                     &name,
-                    "its body reads a queue, dynamic array or associative array, of which llg \
-                     keeps no sampled value",
+                    "its body reads a queue, dynamic array or associative array",
                 )),
-                IrExprKind::ObjectQuery(_) => Some(unsupported(
-                    &name,
-                    "its body reads class objects, of which llg keeps no sampled value",
-                )),
+                IrExprKind::ObjectQuery(_) => {
+                    Some(unsupported(&name, "its body reads class objects"))
+                }
                 IrExprKind::SysFunc(function) if function.read_only_callback_effect() => {
                     Some(illegal(
                         &name,

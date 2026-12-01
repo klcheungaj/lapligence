@@ -431,6 +431,18 @@ fn concurrent_assertions_evaluate_function_calls_in_every_boolean_position() {
 }
 
 #[test]
+fn concurrent_assertion_call_bodies_read_current_values_outside_sampled_functions() {
+    // Expected output: the reference run of the same file (readme.md).
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "function_call_bodies",
+        "samp:\npast:\nstable:\narr:\nplain: 5 15 25 35 45 55\n",
+        "INFO: function_call_bodies.sv:36:5: [SIM-001] (tb @ 60 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
 fn concurrent_assertions_evaluate_function_calls_in_global_clocking_future_functions() {
     // The call forms fail exactly where the inline forms do; the reference
     // needs an extra option for these functions, so no reference output.
@@ -498,7 +510,7 @@ fn concurrent_assertions_reject_function_calls_without_sampled_values_or_with_ou
         "CODEGEN-001",
         Some("14:53"),
         "calling `tb.empty_now` in a concurrent assertion is not supported: its body reads a \
-         queue, dynamic array or associative array, of which llg keeps no sampled value",
+         queue, dynamic array or associative array",
     );
     sim_cli::reject_case(
         "concurrent_assertions",

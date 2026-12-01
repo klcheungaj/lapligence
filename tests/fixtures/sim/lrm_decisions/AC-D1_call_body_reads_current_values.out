@@ -2,4 +2,4 @@
 20000 a=2 p=102 v=102
 30000 a=3 p=103 v=104
 40000 a=4 p=104 v=106
-fails var=0 arr=0 cref=0 arg=0
+fails var=4 arr=4 cref=0 arg=0

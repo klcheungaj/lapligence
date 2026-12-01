@@ -4,13 +4,23 @@ use super::*;
 impl Frame<'_, '_> {
     /// Evaluate a sampled-value function argument: variables read their
     /// sampled values and function calls run as in a concurrent assertion
-    /// (IEEE 1800-2009 16.9.3 admits "any expression allowed in assertions").
+    /// (IEEE 1800-2009 16.9.3 admits "any expression allowed in assertions"),
+    /// their bodies over sampled values too (decision AC-D1).
     fn sampled_expression(&mut self, argument: &IrExpr) -> Result<Value, String> {
-        let previous = (self.sampled_reads, self.assertion_calls);
+        let previous = (
+            self.sampled_reads,
+            self.assertion_calls,
+            self.sampled_call_bodies,
+        );
         self.sampled_reads = true;
         self.assertion_calls = true;
+        self.sampled_call_bodies = true;
         let value = self.expression(argument);
-        (self.sampled_reads, self.assertion_calls) = previous;
+        (
+            self.sampled_reads,
+            self.assertion_calls,
+            self.sampled_call_bodies,
+        ) = previous;
         value
     }
 

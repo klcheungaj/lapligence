@@ -1,8 +1,8 @@
 // llg-test-fixture: tests/fixtures/sim/concurrent_assertions/function_call_queue_read.sv
 // IEEE 1800-2009 16.6.1 excludes dynamic arrays and queues from assertion
-// expressions, and a function called there reads sampled values (decision
-// AC-D1): llg keeps no sampled value of a queue, so a body that reads one
-// is rejected with its location.
+// expressions. llg keeps no sampled value of a queue and does not evaluate
+// a called body that reads one in any assertion context, so the call is
+// rejected with its location.
 `timescale 1ns/1ps
 module tb;
   logic clk = 0;

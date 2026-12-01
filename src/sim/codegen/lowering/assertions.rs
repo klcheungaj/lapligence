@@ -2943,8 +2943,8 @@ pub(super) fn note_sampled_callees(
 }
 
 /// The signals and arrays the bodies of `callees`, and of every function
-/// they call, read. A call in a sampled expression runs its body in the
-/// sampled frame (decision AC-D1), so these read sampled values there.
+/// they call, read. A call in a sampled value function argument or a
+/// history sample reads sampled values in its body (decision AC-D1).
 pub(super) fn sampled_body_reads(
     model: &IrModel,
     callees: impl IntoIterator<Item = usize>,
@@ -2979,10 +2979,13 @@ pub(super) fn sampled_body_reads(
 /// Preponed cell image: the cells history domains sample, those any
 /// concurrent assertion or end point reads (operands, locals, match items,
 /// abort conditions), those `$sampled` arguments select (`procedural`) and
-/// those the bodies of functions these call read (`procedural_callees` for
-/// `$sampled` arguments). Generated C reads only images in sampled contexts,
-/// so an array another optimization pass later stops reading keeps a
-/// harmless image; no other array pays anything.
+/// those read by the bodies of functions called where a body reads sampled
+/// values: history domain samples, sampled value function arguments in
+/// assertions and `$sampled` arguments (`procedural_callees`). A call
+/// elsewhere in an assertion reads current values in its body (decision
+/// AC-D1), so its arrays need no image. Generated C reads only images in
+/// sampled contexts, so an array another optimization pass later stops
+/// reading keeps a harmless image; no other array pays anything.
 pub(super) fn mark_sampled_cell_arrays(
     model: &mut IrModel,
     procedural: &std::collections::BTreeSet<usize>,
@@ -2990,8 +2993,8 @@ pub(super) fn mark_sampled_cell_arrays(
 ) {
     let mut arrays = procedural.clone();
     let mut callees = procedural_callees.clone();
-    let mut note = |expression: &mut IrExpr| {
-        crate::sim::opt::walk_expr_mut(expression, &mut |part| match part.kind() {
+    for domain in &mut model.sampled_domains {
+        crate::sim::opt::walk_expr_mut(&mut domain.sample, &mut |part| match part.kind() {
             IrExprKind::ArrayRead { arr, .. } => {
                 arrays.insert(*arr);
             }
@@ -3000,13 +3003,25 @@ pub(super) fn mark_sampled_cell_arrays(
             }
             _ => {}
         });
-    };
-    for domain in &mut model.sampled_domains {
-        note(&mut domain.sample);
     }
     for assertion in &mut model.assertions {
         for expression in assertion.expressions_mut() {
-            note(expression);
+            crate::sim::opt::walk_expr_mut(expression, &mut |part| {
+                if let IrExprKind::ArrayRead { arr, .. } = part.kind() {
+                    arrays.insert(*arr);
+                }
+                if let IrExprKind::SysFunc(function) = &mut part.kind {
+                    if let crate::sim::ir::IrSysFunc::Sampled(call) = &mut **function {
+                        if !matches!(
+                            call.kind,
+                            crate::sim::ir::IrSampledFunc::Captured
+                                | crate::sim::ir::IrSampledFunc::Queued
+                        ) {
+                            note_sampled_callees(&call.argument, &mut callees);
+                        }
+                    }
+                }
+            });
         }
     }
     if !callees.is_empty() {
@@ -3089,8 +3104,8 @@ pub(super) fn sampled_signal_reads(
                     pending.push(&call.argument);
                 }
             }
-            // Only the actuals of a call read sampled values; its body reads
-            // current ones (decision AC-D1).
+            // The actuals of a call; what its body reads where it reads
+            // sampled values comes from `sampled_body_reads`.
             IrExprKind::CallFn(call) => {
                 pending.extend(
                     crate::sim::ir::callback_argument_values(model, call).unwrap_or_default(),

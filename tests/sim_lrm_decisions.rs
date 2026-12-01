@@ -7139,10 +7139,10 @@ fn s46_d18_instance_coverage_without_per_instance() {
 }
 
 #[test]
-fn ac_d1_call_reads_sampled_values() {
+fn ac_d1_call_body_reads_current_values() {
     run_decision(
-        "AC-D1_call_reads_sampled_values",
-        include_str!("fixtures/sim/lrm_decisions/AC-D1_call_reads_sampled_values.out"),
+        "AC-D1_call_body_reads_current_values",
+        include_str!("fixtures/sim/lrm_decisions/AC-D1_call_body_reads_current_values.out"),
     );
 }
 
