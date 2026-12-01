@@ -22,6 +22,12 @@ static int32_t expression_qualifies(const llg_expr_event_spec_t* spec) {
 
 // Wake a suspended process: clear its wait node and schedule it.
 static void wake_proc(llg_proc_t* p) {
+    // A member's wait stays registered; a wake outside a change record's
+    // check reaches it whenever it is armed.
+    if (p->comb_state) {
+        comb_wake(p, UINT64_MAX);
+        return;
+    }
     llg_wait_t* w = &p->wait;
     if (w->kind == W_NONE) return;
     if (p->deferred_last && wait_is_deferred_flush_point(w->kind))

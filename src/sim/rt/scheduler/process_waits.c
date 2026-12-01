@@ -291,6 +291,7 @@ static void proc_complete(llg_proc_t* self) {
     // boundary.  Release children before unwinding the creator's activation
     // and frame; their copied captures remain retained by the child process.
     start_pending_fork_children(self);
+    if (LLG_CO_UNLIKELY(self->comb_state)) comb_end_wait(self);
     wait_retained_drop(self);
     self->completed = 1;
     // SV 9.7: "KILLED means the process was forcibly killed (via kill or
@@ -442,6 +443,7 @@ llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
     llg_runtime_service_enter(self, "dependency wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
+    if (self->comb_state && comb_rearm(self, deps, n)) return LLG_CO_ARM_SUSPEND;
     llg_wait_t* w = &self->wait;
     w->kind = W_DEPS;
     w->resume_region = take_wait_resume_region(self);
@@ -496,6 +498,7 @@ llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
     }
     register_wait();
     self->wait_ordered = (uint8_t)ordered;
+    if (self->comb_rank && retained && !ordered) comb_keep_registered(self);
     return LLG_CO_ARM_SUSPEND;
 }
 

@@ -936,6 +936,12 @@ static void change_attach(llg_change_t* change, llg_wait_source_t* source) {
     source->change = change;
 }
 
+// The serial of the record whose check walks from `cursor`: a check passes
+// the cursor of its record, the first member of llg_change_t.
+static inline uint64_t change_cursor_serial(const llg_wait_subscription_t* cursor) {
+    return ((const llg_change_t*)(const void*)cursor)->serial;
+}
+
 static llg_change_t* change_open(llg_wait_source_t* source, llg_change_kind_t kind) {
     llg_change_t* change = change_take(kind);
     change_attach(change, source);
@@ -1315,8 +1321,12 @@ static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* pay
 // copy put its own lines in the cache although a step runs few of them. The
 // walk keeps the one-signal waits inline and calls out for the lists, so a
 // design that uses one kind runs a few dense lines.
+// `serial` is the serial of the change record being checked, or UINT64_MAX
+// for a publication outside a record: a combinational member whose wait
+// stays registered is in the range of a record only if it armed before the
+// record opened (comb_wake).
 static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
-                                                sv4_t* target) {
+                                                sv4_t* target, uint64_t serial) {
     llg_wait_t* w;
     while ((w = wait_source_next(cursor)) != NULL) {
         int32_t wake = 0;
@@ -1344,7 +1354,10 @@ static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
         } else if (w->kind != W_MIXED || w->payload.rare) {
             wake = publish_waiter_rare(w, target);
         }
-        if (wake && !wait_held_by_suspension(w)) wake_proc(w->proc);
+        if (wake && !wait_held_by_suspension(w)) {
+            if (w->proc->comb_state) comb_wake(w->proc, serial);
+            else wake_proc(w->proc);
+        }
     }
 }
 
@@ -1449,12 +1462,12 @@ LLG_CO_INLINE void sig_settle(sv4_t* target, llg_wait_source_t* source,
     if (LLG_CO_UNLIKELY(g.clocking_count != 0)) clocking_record_edge(target, old, value);
     clock_consumers_changed(target, old, value, cursor != NULL);
     if (cursor) {
-        publish_waiters_packed(cursor, target);
+        publish_waiters_packed(cursor, target, change_cursor_serial(cursor));
     } else if (source) {
         llg_wait_subscription_t own = {0};
         own.source = source;
         wait_subscription_insert(&own, &source->head);
-        publish_waiters_packed(&own, target);
+        publish_waiters_packed(&own, target, UINT64_MAX);
         wait_subscription_unlink(&own);
     }
     if (LLG_CO_UNLIKELY(g.deferred_triggers)) deferred_trigger_source_change(target, NULL);
@@ -1810,7 +1823,8 @@ static int32_t sig_write_range(sv4_t* target, uint32_t offset, sv4_t value) {
     return sig_write_ranges(target, offset, value, 0, (sv4_t)SV4_EMPTY, 0);
 }
 
-static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target) {
+static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target,
+                                 uint64_t serial) {
     llg_wait_t* w;
     while ((w = wait_source_next(cursor)) != NULL) {
         int32_t wake = 0;
@@ -1834,7 +1848,8 @@ static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target
             if (LLG_CO_UNLIKELY(w->proc->wait_ordered))
                 wait_change_note(w->proc->retained_wait->changes, target,
                                  LLG_WAIT_CHANGE_WHOLE);
-            wake_proc(w->proc);
+            if (w->proc->comb_state) comb_wake(w->proc, serial);
+            else wake_proc(w->proc);
         }
     }
 }
@@ -1844,12 +1859,12 @@ static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target
 static LLG_NOINLINE void real_settle(double* target, llg_wait_source_t* source,
                                      llg_wait_subscription_t* cursor) {
     if (cursor) {
-        publish_waiters_real(cursor, target);
+        publish_waiters_real(cursor, target, change_cursor_serial(cursor));
     } else if (source) {
         llg_wait_subscription_t own = {0};
         own.source = source;
         wait_subscription_insert(&own, &source->head);
-        publish_waiters_real(&own, target);
+        publish_waiters_real(&own, target, UINT64_MAX);
         wait_subscription_unlink(&own);
     }
     if (LLG_CO_UNLIKELY(g.deferred_triggers)) deferred_trigger_source_change(NULL, target);

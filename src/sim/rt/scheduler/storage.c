@@ -469,6 +469,10 @@ typedef struct {
     size_t n_subscriptions;
     // Change order of an ordered wait (llg_wait_changes), else NULL.
     struct llg_wait_change_log* changes;
+    // A combinational member's wait stays registered (combinational.c): the
+    // serial of the newest change record when the member last armed. The
+    // check of a record that is not newer does not wake it.
+    uint64_t comb_armed_at;
 } llg_wait_retained_t;
 
 typedef struct llg_wait {
@@ -686,10 +690,17 @@ static llg_value_scope_t* all_value_scopes;
 // Where a process waits for its turn (llg_proc_t.queued): the queue of its
 // region, or the pending set of the combinational members.
 enum { LLG_QUEUED_REGION = 1, LLG_QUEUED_COMB = 2 };
+// llg_proc_t.comb_state.
+enum { LLG_COMB_ARMED = 1, LLG_COMB_WOKEN = 2 };
 
 struct llg_proc {
     llg_region_t wait_resume_region;
-    int32_t has_wait_resume_region;
+    uint8_t has_wait_resume_region;
+    // 0, or the state of a combinational member whose dependency wait stays
+    // registered: LLG_COMB_ARMED while it waits, LLG_COMB_WOKEN from its wake
+    // until it arms again (combinational.c). Shares the word of the flag
+    // above, so the record keeps its size.
+    uint8_t comb_state;
     // Flags are bytes so the suspension state below fits the same padding.
     uint8_t completed;
     uint8_t killed;
@@ -866,6 +877,10 @@ static int32_t proc_is_delayed_call(const llg_proc_t* proc);
 static void free_delayed_calls(void);
 static void wake_proc(llg_proc_t* p);
 static void comb_enqueue(llg_proc_t* p);
+static void comb_wake(llg_proc_t* p, uint64_t serial);
+static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, int32_t n);
+static void comb_keep_registered(llg_proc_t* self);
+static LLG_OUTLYING void comb_end_wait(llg_proc_t* p);
 static LLG_OUTLYING void comb_remove(llg_proc_t* p);
 static LLG_OUTLYING void comb_forget(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_startup_spawned(llg_proc_t* p);

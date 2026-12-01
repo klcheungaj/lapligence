@@ -124,6 +124,70 @@ static llg_proc_t* comb_take(void) {
     return p;
 }
 
+// ── A member's wait stays registered ─────────────────────────────────────────
+//
+// An ordinary dependency wait is unlinked when it wakes and linked again when
+// the process arms, at the head of each source's list: behind the cursor of a
+// change record that opened earlier, so a process never wakes on what it wrote
+// in the turn that ends with the arm. A member arms the same list after every
+// evaluation, so its wait is registered once and stays: the wake clears a
+// flag and the arm sets it. The rule of the cursor is kept by serials. Change
+// records are numbered as they open; a member notes the newest serial when it
+// arms, and the check of a record that is not newer does not wake it. Its
+// subscriptions keep their snapshots current at every publication, also while
+// it waits to run.
+
+// The first arm of a member registered an ordinary retained wait; keep it.
+static void comb_keep_registered(llg_proc_t* self) {
+    if (self->wait_control != LLG_WAIT_EVENT ||
+        self->wait.resume_region != LLG_REGION_ACTIVE)
+        return;
+    self->comb_state = LLG_COMB_ARMED;
+    self->retained_wait->comb_armed_at = g.change_serial;
+}
+
+// A member arms again. Returns 0 after ending the registration when the wait
+// is another one (a list resolved through a handle that was rebound, an
+// ordered or refreshing wait): the caller then registers it afresh.
+static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, int32_t n) {
+    llg_wait_retained_t* retained = self->retained_wait;
+    if (LLG_CO_LIKELY(self->comb_state == LLG_COMB_WOKEN && self->next_wait_event &&
+                      !self->next_wait_refresh && !self->next_wait_ordered &&
+                      retained->n == n &&
+                      (!self->has_wait_resume_region ||
+                       self->wait_resume_region == LLG_REGION_ACTIVE) &&
+                      memcmp(retained->dependencies, deps, (size_t)n * sizeof(*deps)) == 0)) {
+        self->has_wait_resume_region = 0;
+        self->comb_state = LLG_COMB_ARMED;
+        retained->comb_armed_at = g.change_serial;
+        g.wait_count += self->deadlock_counted;
+        process_status_set(self, LLG_PROCESS_WAITING);
+        return 1;
+    }
+    comb_end_wait(self);
+    return 0;
+}
+
+// A publication that changed what an armed member is sensitive to. `serial`
+// is that of the change record being checked, UINT64_MAX outside a record.
+static void comb_wake(llg_proc_t* p, uint64_t serial) {
+    if (p->comb_state != LLG_COMB_ARMED || p->retained_wait->comb_armed_at >= serial) return;
+    p->comb_state = LLG_COMB_WOKEN;
+    g.wait_count -= p->deadlock_counted;
+    process_status_set(p, LLG_PROCESS_RUNNING);
+    comb_enqueue(p);
+}
+
+// End the registration of a member's wait: the process arms another wait,
+// ends or is killed. Leaves an ordinary process without a wait.
+static LLG_OUTLYING void comb_end_wait(llg_proc_t* p) {
+    if (!p->comb_state) return;
+    if (p->comb_state == LLG_COMB_ARMED) g.wait_count -= p->deadlock_counted;
+    p->comb_state = 0;
+    remove_waiters_entry(&p->wait);
+    wait_payload_release(&p->wait);
+}
+
 // A pending member leaves the set without running (kill, cleanup).
 static LLG_OUTLYING void comb_remove(llg_proc_t* p) {
     comb_clear(&g.comb, p->comb_rank - 1);
