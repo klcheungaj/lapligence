@@ -155,7 +155,16 @@ flatten MSB-to-LSB, with
 ascending indexed-minus starts checked as base-width+1 before materialization.
 Retain self/duplicate/net-kind/cross-scope restrictions. Hierarchical/concatenated
 continuous targets use resolved sites, not function/task-output or procedural-net
-write paths.
+write paths. A concatenated continuous target whose operands are partly alias
+bits (merged port views, net-array cells) and partly ordinary nets or variables
+is `AliasTarget::Mixed` (`continuous_alias_target`): the value is captured once
+at the target's width, alias operands contribute through their groups' slots
+and every other operand is written from its range of the value through its
+lowered part (`mixed_continuous_drivers`), all in one evaluation, so one delay
+covers the whole target. Other alias writers (port links, gates, pattern
+leaves, clocking drives) still reject such a mix. Net-array cells named by a
+concatenated continuous target count that assignment as a cell source
+(`continuous_net_array_cells`).
 
 Delayed contributions start X; genuinely driverless nets start Z. Inertial updates
 own one Active event per site/array element without suspending their evaluator.

@@ -161,6 +161,19 @@ impl Codegen<'_> {
             }
             return Ok(());
         }
+        // Each operand of a concatenated target is its own lvalue (IEEE
+        // 1800-2009 Table 10-1), so the cells it names have this source too.
+        if let NodeKind::Expr(ExprKind::Operation {
+            op: Operation::Concat,
+            operands,
+            ..
+        }) = self.kind(target)
+        {
+            for operand in operands.clone() {
+                self.continuous_net_array_cells(operand, cells)?;
+            }
+            return Ok(());
+        }
         let Some((array, _)) = self.array_net_target_parts(target) else {
             return Ok(());
         };

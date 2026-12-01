@@ -1518,6 +1518,98 @@ fn plain_selected_ports_show_their_bits_without_a_lag() {
     );
 }
 
+/// The fixture's output as the trusted reference simulator printed it; each
+/// value also follows by hand from the concatenation order (IEEE 1800-2009
+/// 11.4.12: the leftmost operand takes the most significant bits).
+const MIXED_CONCAT_TARGETS: &str = "t1 split: hi=01 mid=000011 lo=0101\n\
+t1 generate: hi=01 mid=100011 lo0=0101 lo1=1010\n\
+t1 nested: nab=1101 p=0 v=11\n\
+t1 selects: so=0111 w=1000\n\
+t1 resolved: ro=10 t=1x\n\
+t1 delayed: dlo=1x q=xx\n\
+t1 array cell: ao=10 na1=10 na0=10\n\
+t1 input select: c=0110 k=1 y=00\n\
+t1 input concat: g=011 q=0 k=1 y=1001\n\
+t1 rhs select: to=10 r=0101\n\
+t3 split: hi=01 mid=000011 lo=0101\n\
+t3 generate: hi=01 mid=100011 lo0=0101 lo1=1010\n\
+t3 nested: nab=1101 p=0 v=11\n\
+t3 selects: so=0111 w=1000\n\
+t3 resolved: ro=10 t=1x\n\
+t3 delayed: dlo=11 q=10\n\
+t3 array cell: ao=10 na1=10 na0=10\n\
+t3 input select: c=0110 k=1 y=00\n\
+t3 input concat: g=011 q=0 k=1 y=1001\n\
+t3 rhs select: to=10 r=0101\n\
+t4 split: hi=00 mid=000100 lo=1010\n\
+t4 generate: hi=10 mid=011100 lo0=1010 lo1=0101\n\
+t4 nested: nab=0110 p=1 v=00\n\
+t4 selects: so=0001 w=1110\n\
+t4 resolved: ro=00 t=11\n\
+t4 delayed: dlo=11 q=10\n\
+t4 array cell: ao=00 na1=11 na0=10\n\
+t4 input select: c=1001 k=0 y=11\n\
+t4 input concat: g=100 q=1 k=0 y=0110\n\
+t4 rhs select: to=00 r=1010\n\
+t6 split: hi=00 mid=000100 lo=1010\n\
+t6 generate: hi=10 mid=011100 lo0=1010 lo1=0101\n\
+t6 nested: nab=0110 p=1 v=00\n\
+t6 selects: so=0001 w=1110\n\
+t6 resolved: ro=00 t=11\n\
+t6 delayed: dlo=10 q=11\n\
+t6 array cell: ao=00 na1=11 na0=10\n\
+t6 input select: c=1001 k=0 y=11\n\
+t6 input concat: g=100 q=1 k=0 y=0110\n\
+t6 rhs select: to=00 r=1010\n";
+
+/// A continuous assignment whose concatenated target mixes bits a port merge
+/// aliases (A21-D5) with ordinary nets, variables, resolved nets and net-array
+/// cells drives each operand through its own path (it stopped with
+/// CODEGEN-009 before).
+#[test]
+fn concatenated_targets_mix_merged_and_ordinary_bits() {
+    let finish = "INFO: mixed_concat_targets.sv:153:5: [SIM-001] (tb @ 6 ns) $finish called\n";
+    sim_cli::run_case(
+        "port_collapse",
+        "mixed_concat_targets",
+        MIXED_CONCAT_TARGETS,
+        finish,
+        &[],
+    );
+    sim_cli::run_case_with_args(
+        "port_collapse",
+        "mixed_concat_targets",
+        MIXED_CONCAT_TARGETS,
+        finish,
+        &[],
+        &["--vpi"],
+    );
+}
+
+/// The nearest illegal form: a variable operand of a mixed target that a
+/// second continuous assignment also writes (IEEE 1800-2009 6.5).
+#[test]
+fn a_mixed_target_variable_keeps_the_single_continuous_writer_rule() {
+    let error = render_error(
+        "module child(input wire [2:0] d, output wire hi);
+  logic [1:0] v;
+  assign {hi, v} = d;
+  assign v = 2'b00;
+endmodule
+module tb;
+  logic [2:0] d;
+  wire [1:0] hi;
+  child u(.d(d), .hi(hi[0]));
+  assign hi[1] = 1'b0;
+endmodule
+",
+    );
+    assert!(
+        error.contains("multiple continuous assignments to variable storage `tb.u.v`"),
+        "{error}"
+    );
+}
+
 #[test]
 fn vpi_models_merge_the_same_selected_nets() {
     sim_cli::run_case_with_args(

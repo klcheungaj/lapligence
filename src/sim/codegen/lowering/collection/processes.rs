@@ -1,6 +1,7 @@
 //! Processes.
 
 use super::super::containers::PatternAssignmentKind;
+use super::nets::AliasTarget;
 use super::writer_index::WriterIndex;
 use super::*;
 use crate::sim::codegen::error::located;
@@ -444,7 +445,8 @@ impl<'a> Codegen<'a> {
         // Callee resolution in the RHS and elaborated alias bounds needs the
         // owning instance.
         self.inst = inst;
-        let alias_bindings = self.alias_lvalue_bindings(ca, lhs)?;
+        let alias_target = self.continuous_alias_target(ca, lhs)?;
+        let plain_target = alias_target == AliasTarget::Plain;
         let has_structural_driver = self.has_structural_driver(ca);
         if has_structural_driver && !self.net_lvalue_selects_are_constant(lhs) {
             return Err(format!(
@@ -533,7 +535,7 @@ impl<'a> Codegen<'a> {
         // owner, like a descriptor port link; flattening it would generate
         // code proportional to the logical extent.
         let descriptor_target = !has_structural_driver
-            && alias_bindings.is_none()
+            && plain_target
             && matches!(self.kind(ca), NodeKind::ContAssign { delay: None, .. })
             && self.lhs_is_variable_storage(lhs)
             && self
@@ -569,7 +571,7 @@ impl<'a> Codegen<'a> {
             }
         }
         if !has_structural_driver
-            && alias_bindings.is_none()
+            && plain_target
             && (self.is_string_expr(path, lhs)
                 || self.native_record_target(lhs)
                 || self.column_record_storage(lhs).is_some())
@@ -584,8 +586,8 @@ impl<'a> Codegen<'a> {
                 return Err(self.locate_error(
                     ca,
                     format!(
-                        "continuous assignment `{}` has no structural driver mapping for resolved net group {}",
-                        self.display_name(ca),
+                        "{} has no structural driver mapping for resolved net group {}",
+                        self.driver_site_label(ca),
                         group
                     ),
                 ));
@@ -594,7 +596,9 @@ impl<'a> Codegen<'a> {
         }
         let rhs_ir = self.lower_expr(path, rhs)?;
         let rhs_ir = apply_lhs_assignment_context(&self.model, &lh, rhs_ir);
-        let body = if let Some(bindings) = alias_bindings {
+        let body = if let AliasTarget::Mixed(operands) = &alias_target {
+            self.mixed_continuous_drivers(path, ca, &lh, operands, rhs_ir, scaled_delay.clone())?
+        } else if let AliasTarget::Alias(bindings) = alias_target {
             let rhs_name = format!("_alias_rhs_{}", ca.index());
             let rhs_value = IrExpr::new(
                 IrExprKind::LocalRead(rhs_name.clone()),
@@ -744,6 +748,118 @@ impl<'a> Codegen<'a> {
             body
         })?;
         Ok(vec![scheduled])
+    }
+
+    /// The drivers of a continuous assignment whose concatenated target mixes
+    /// alias bits with ordinary storage ([`AliasTarget::Mixed`]). The value
+    /// is captured once at the target's width; alias operands contribute
+    /// through their groups' driver slots and each ordinary operand is
+    /// written from its own range of the value through its lowered (and
+    /// structurally remapped) part of `lhs`. Every part is written in the
+    /// one evaluation, so a delay still applies to the target as one vector
+    /// (IEEE 1364-2001 6.1.3, [`Self::publish_alias_drivers`]).
+    fn mixed_continuous_drivers(
+        &mut self,
+        path: &str,
+        ca: NodeId,
+        lhs: &IrLhs,
+        operands: &[AliasTarget],
+        rhs: IrExpr,
+        delay: Option<IrInertialDelay>,
+    ) -> Result<Vec<IrStmt>, String> {
+        let IrLhs::Stream { width, .. } = lhs else {
+            return Err(self.locate_error(
+                ca,
+                format!(
+                    "{} has a concatenated target that did not lower to its parts",
+                    self.driver_site_label(ca)
+                ),
+            ));
+        };
+        let width = *width;
+        let value = if rhs.width() != width {
+            IrExpr::convert_to(rhs.clone(), width, rhs.signed())
+        } else {
+            rhs
+        };
+        let name = format!("_alias_rhs_{}", ca.index());
+        let captured = IrExpr::new(
+            IrExprKind::LocalRead(name.clone()),
+            width,
+            value.signed(),
+            None,
+        );
+        let mut bindings = Vec::new();
+        let mut plain = Vec::new();
+        self.split_mixed_target(ca, lhs, operands, 0, &mut bindings, &mut plain)?;
+        let mut assignments =
+            self.alias_driver_assignments_of_width(ca, &bindings, &captured, width, |_| 0)?;
+        for (part, msb, part_width) in plain {
+            // `msb` counts from the value's MSB; the select counts from bit 0.
+            let right = width - msb - part_width;
+            assignments.push((
+                part,
+                IrExpr::new(
+                    IrExprKind::PartSel {
+                        base: Box::new(captured.clone()),
+                        left: i64::from(right + part_width - 1),
+                        right: i64::from(right),
+                    },
+                    part_width,
+                    false,
+                    None,
+                ),
+            ));
+        }
+        self.publish_alias_drivers(path, ca, name, value, assignments, delay)
+    }
+
+    /// Pair the operands of a mixed target with the parts of its lowered
+    /// concatenation `lhs`, starting `msb` bits below the value's MSB:
+    /// alias bindings are renumbered to whole-value positions and every
+    /// ordinary part is returned with its position and width.
+    fn split_mixed_target(
+        &self,
+        ca: NodeId,
+        lhs: &IrLhs,
+        operands: &[AliasTarget],
+        msb: u32,
+        bindings: &mut Vec<(IrNetAliasBinding, u32)>,
+        plain: &mut Vec<(IrLhs, u32, u32)>,
+    ) -> Result<(), String> {
+        let parts = match lhs {
+            IrLhs::Stream {
+                parts,
+                slice: 1,
+                direction: IrStreamDirection::LeftToRight,
+                ..
+            } if parts.len() == operands.len() => parts,
+            _ => {
+                return Err(self.locate_error(
+                    ca,
+                    format!(
+                        "{} has a concatenated target that did not lower to its parts",
+                        self.driver_site_label(ca)
+                    ),
+                ))
+            }
+        };
+        let mut position = msb;
+        for ((part, part_width), operand) in parts.iter().zip(operands) {
+            match operand {
+                AliasTarget::Plain => plain.push((part.clone(), position, *part_width)),
+                AliasTarget::Alias(operand_bindings) => bindings.extend(
+                    operand_bindings
+                        .iter()
+                        .map(|(binding, bit)| (binding.clone(), position + bit)),
+                ),
+                AliasTarget::Mixed(inner) => {
+                    self.split_mixed_target(ca, part, inner, position, bindings, plain)?;
+                }
+            }
+            position += part_width;
+        }
+        Ok(())
     }
 
     /// Reads that re-evaluate a continuous assignment: the RHS operands and
@@ -929,8 +1045,8 @@ impl<'a> Codegen<'a> {
                     return Err(self.locate_error(
                         source,
                         format!(
-                            "continuous assignment `{}` has no structural driver mapping for resolved net group {}",
-                            self.display_name(source),
+                            "{} has no structural driver mapping for resolved net group {}",
+                            self.driver_site_label(source),
                             group
                         ),
                     ));

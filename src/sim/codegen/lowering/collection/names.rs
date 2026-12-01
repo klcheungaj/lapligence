@@ -477,6 +477,29 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// How a located lowering message names a driver site: its kind and
+    /// scoped name, or its kind and scope when the site has no name of its
+    /// own (a continuous assignment, an unnamed gate), where
+    /// [`Self::display_name`] would end in an empty component.
+    pub(super) fn driver_site_label(&self, id: NodeId) -> String {
+        let node = self.node(id);
+        let kind = match node.kind {
+            NodeKind::ContAssign { .. } => "continuous assignment",
+            NodeKind::Port { .. } => "port",
+            NodeKind::Gate { .. } => "gate",
+            _ => "driver",
+        };
+        match node.parent {
+            Some(parent) if node.name.is_empty() => {
+                format!(
+                    "{kind} in `{}`",
+                    self.source_path(&self.scope_path_of(parent))
+                )
+            }
+            _ => format!("{kind} `{}`", self.display_name(id)),
+        }
+    }
+
     /// Full HDL hierarchy for waveform metadata, with ASCII unit-separator
     /// bytes between components.  The separator is not legal inside a source
     /// identifier, unlike `.`, so an escaped identifier such as `\a.b` cannot

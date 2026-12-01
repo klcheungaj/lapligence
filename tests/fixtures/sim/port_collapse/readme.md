@@ -163,3 +163,48 @@ on either side of a port has the net type uwire, a warning shall be issued if
 the nets are not merged into a single net". 6.6.2 L4794-4795: "It shall be an
 error to connect any bit of a uwire net to more than one driver." The
 simulator tried does not parse `uwire`, so these follow the text.
+
+## `mixed_concat_targets.sv`
+
+A continuous assignment whose concatenated target mixes bits that a port
+merge aliases (A21-D5) with ordinary storage drives every operand: the
+aliased operands through their merged nets, the others like any target.
+The expected output is the trusted simulator's, run at `--vpi` too.
+
+Clauses (SystemVerilog-1800-2009.txt):
+
+- Table 10-1 L12727-12730, continuous assignment: "Net or variable (vector
+  or scalar) / Constant bit-select of a vector net or packed variable /
+  Constant part-select of a vector net or packed variable / Concatenation or
+  nested concatenation of any of the above left-hand sides".
+- 10.3 L12761-12762: "Continuous assignments shall drive values onto nets or
+  variables, both vector (packed) and scalar. This assignment shall occur
+  whenever the value of the right-hand side changes."
+- 11.4.12 L15220 and L15235-15236: "A concatenation is the result of the
+  joining together of bits resulting from one or more expressions." "The
+  concatenation is treated as a packed vector of bits. It can be used on the
+  left-hand side of an assignment or in an expression." (its example, L15229
+  and L15233, lists the operands from the most significant bit).
+- 23.3.3 L41452-41454 (above): a port is a continuous assignment, so a
+  formal merged with a select of its actual shows the bits the assignment
+  drives through it.
+
+Lines (each printed at 1, 3, 4 and 6 ns; the inputs change at 3 ns):
+
+- `split`: `{hi, mid, lo} = d` with `hi`, `mid` on `hi[0]`, `mid[2:0]` of
+  the top: 8'hB5 gives `hi=01 mid=000011 lo=0101`, 8'h4A
+  `hi=00 mid=000100 lo=1010`.
+- `generate`: the same child per element of packed-array outputs in a
+  generate loop.
+- `nested`: `{{a, p}, {v, b}} = d` with a variable `v` and a local net `p`.
+- `selects`: `{o[1], w[2:1], o[0]} = d`, selects of the merged formal around
+  a select of a local net that two other assignments drive.
+- `resolved`: `{o, t} = d` where `t` also has the driver `2'bz1`: `t=1x`,
+  then `t=11`.
+- `delayed`: `assign #2 {o, q} = d`: x until 2 ns, the new value 2 ns after
+  the change (`dlo=11 q=10` at 4 ns, `dlo=10 q=11` at 6 ns).
+- `array cell`: `{o, na[1]} = d` with a net-array cell.
+- `input select`, `input concat`: the target's merged bits are a select
+  (`.x(c[2:1])`) or a concatenation (`.x({g, q})`) of a child input, as in a
+  decode bus split into fields.
+- `rhs select`: `{o, r} = d[4:0]`.

@@ -1735,7 +1735,9 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   merge into the same kind of group, VPI models included (decisions A21-D4,
   A21-D6; `--vpi-port-delays` keeps every port separate for VPI port delays);
   constant selects, net-array elements and concatenations of nets merge bit
-  by bit with the formal (A21-D5); net delays and
+  by bit with the formal (A21-D5), and a continuous assignment whose
+  concatenated target mixes such merged bits with ordinary nets or variables
+  drives each operand; net delays and
   `uwire` sides keep a copy (known issue).
   V §12.3.10 / Table 45; SV §§23.3.3.1, 23.3.3.6–23.3.3.7 / Table 23-1 **[1995]**.
 - 🟨 **True aliases** — Same-declared-net-type packed networks, fully indexed

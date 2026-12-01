@@ -818,3 +818,64 @@ fn converting_ports_join_only_when_a_reader_asked() {
     assert_eq!(joined, ["tb.b.n"]);
     assert_eq!(masked, ["tb.a.i"]);
 }
+
+#[test]
+fn concatenated_targets_split_only_where_alias_and_ordinary_bits_mix() {
+    let database = checked_database(
+        "mixed_targets.sv",
+        "module child(input wire [3:0] d, output wire hi, output wire [1:0] two);\n\
+         \x20 wire [2:0] lo;\n\
+         \x20 assign {hi, lo} = d;\n\
+         \x20 assign two = d[1:0];\n\
+         endmodule\n\
+         module tb;\n\
+         \x20 logic [3:0] d;\n\
+         \x20 wire [1:0] hi;\n\
+         \x20 wire [3:0] two;\n\
+         \x20 wire [1:0] p;\n\
+         \x20 logic q;\n\
+         \x20 child u(.d(d), .hi(hi[0]), .two(two[2:1]));\n\
+         \x20 assign hi[1] = 1'b0;\n\
+         \x20 assign {p, q} = 3'b101;\n\
+         endmodule\n",
+        "tb",
+    );
+    let semantic = crate::sim::semantic::SemanticModel::from_db(&database);
+    let mut cg = Codegen::new(&semantic);
+    // Selected port actuals merge bit by bit (A21-D5), as in a generated model.
+    cg.merge_ports = true;
+    prepare_nets(&mut cg);
+    let assignments: HashMap<u32, NodeId> = database
+        .node_ids()
+        .filter(|node| matches!(cg.kind(*node), NodeKind::ContAssign { .. }))
+        .map(|node| (cg.node(node).line, node))
+        .collect();
+    let classify = |cg: &mut Codegen<'_>, line: u32| {
+        let ca = assignments[&line];
+        cg.inst = cg.owning_inst(ca).expect("owning instance");
+        let lhs = cg.node(ca).children[0];
+        (ca, lhs, cg.continuous_alias_target(ca, lhs).unwrap())
+    };
+    // The output formal `hi` is a view of `tb.hi[0]`; the local `lo` is not.
+    let (ca, lhs, mixed) = classify(&mut cg, 3);
+    match &mixed {
+        AliasTarget::Mixed(operands) => {
+            assert!(
+                matches!(&operands[..], [AliasTarget::Alias(bits), AliasTarget::Plain] if bits.len() == 1)
+            );
+        }
+        other => panic!("expected a mixed target, got {other:?}"),
+    }
+    assert_eq!(cg.driver_site_label(ca), "continuous assignment in `tb.u`");
+    // Other alias callers still reject the mix, naming the site by scope.
+    let error = cg.alias_lvalue_bindings(ca, lhs).unwrap_err();
+    assert!(
+        error.contains("continuous assignment in `tb.u` mixes aliased and ordinary net bits"),
+        "{error}"
+    );
+    assert!(matches!(classify(&mut cg, 4).2, AliasTarget::Alias(bits) if bits.len() == 2));
+    assert!(matches!(classify(&mut cg, 13).2, AliasTarget::Alias(bits) if bits.len() == 1));
+    let (top, _, plain) = classify(&mut cg, 14);
+    assert_eq!(plain, AliasTarget::Plain);
+    assert_eq!(cg.driver_site_label(top), "continuous assignment in `tb`");
+}

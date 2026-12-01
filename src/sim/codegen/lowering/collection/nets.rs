@@ -40,6 +40,22 @@ thread_local! {
 /// The structural driver sites of one net and their (strength0, strength1).
 type DriverSites = Vec<(NodeId, (u8, u8))>;
 
+/// How the bits of one continuous-assignment target meet net alias views
+/// ([`Codegen::continuous_alias_target`]).
+#[derive(Debug, PartialEq)]
+pub(super) enum AliasTarget {
+    /// No bit is an alias bit: the ordinary lvalue path writes it.
+    Plain,
+    /// Every bit drives canonical alias group bits; each binding carries its
+    /// MSB-first position in the target value.
+    Alias(Vec<(IrNetAliasBinding, u32)>),
+    /// A concatenation whose operands, in MSB-to-LSB order, are partly
+    /// alias bits and partly ordinary storage (for example an output formal
+    /// merged with a select of its actual next to a local net).  Positions
+    /// in an operand's bindings are relative to that operand.
+    Mixed(Vec<AliasTarget>),
+}
+
 impl AliasBitView {
     fn len(&self) -> usize {
         match self {
@@ -900,6 +916,52 @@ impl<'a> Codegen<'a> {
             .map_err(|error| self.locate_error(lhs, error))
     }
 
+    /// Classify a continuous-assignment target: like
+    /// [`Self::alias_lvalue_bindings`], but a concatenation whose operands
+    /// are partly alias bits and partly ordinary nets or variables is
+    /// [`AliasTarget::Mixed`] instead of an error, so the caller can drive
+    /// each operand through its own path (IEEE 1800-2009 Table 10-1 admits any
+    /// such net or variable concatenation as the target).  Only a
+    /// concatenation that may touch an alias is split, so every other
+    /// target keeps the one-pass classification.
+    pub(super) fn continuous_alias_target(
+        &self,
+        source: NodeId,
+        lhs: NodeId,
+    ) -> Result<AliasTarget, String> {
+        if let NodeKind::Expr(ExprKind::Operation {
+            op: Operation::Concat,
+            reordered,
+            operands,
+            ..
+        }) = self.kind(lhs)
+        {
+            if self.expression_may_touch_alias(lhs) {
+                let mut operands = operands.clone();
+                if *reordered {
+                    operands.reverse();
+                }
+                let targets = operands
+                    .into_iter()
+                    .map(|operand| self.continuous_alias_target(source, operand))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let aliased = targets
+                    .iter()
+                    .any(|target| !matches!(target, AliasTarget::Plain));
+                let plain = targets
+                    .iter()
+                    .any(|target| !matches!(target, AliasTarget::Alias(_)));
+                if aliased && plain {
+                    return Ok(AliasTarget::Mixed(targets));
+                }
+            }
+        }
+        Ok(match self.alias_lvalue_bindings(source, lhs)? {
+            Some(bindings) => AliasTarget::Alias(bindings),
+            None => AliasTarget::Plain,
+        })
+    }
+
     /// [`Self::alias_lvalue_bindings`] before its failure is located.
     fn alias_lvalue_bindings_unlocated(
         &self,
@@ -942,10 +1004,7 @@ impl<'a> Codegen<'a> {
         if let Some((array, _)) = self.array_net_target_parts(lhs) {
             if array.is_net {
                 let elements = self.array_net_target_elements(lhs)?.ok_or_else(|| {
-                    format!(
-                        "continuous assignment `{}` has no net-array target",
-                        self.display_name(source)
-                    )
+                    format!("{} has no net-array target", self.driver_site_label(source))
                 })?;
                 let storage = &self.model.arrays[array.ir];
                 let mut result = Vec::new();
@@ -1020,8 +1079,8 @@ impl<'a> Codegen<'a> {
             return Err(self.locate_error(
                 source,
                 format!(
-                    "continuous assignment `{}` mixes aliased and ordinary net bits",
-                    self.display_name(source)
+                    "{} mixes aliased and ordinary net bits",
+                    self.driver_site_label(source)
                 ),
             ));
         }
@@ -1072,36 +1131,53 @@ impl<'a> Codegen<'a> {
         rhs: &IrExpr,
         terminal_for_group: F,
     ) -> Result<Vec<(IrLhs, IrExpr)>, String> {
+        let target_width = bindings.iter().try_fold(0_u32, |width, (_, rhs_bit)| {
+            let bit_width = rhs_bit.checked_add(1).ok_or_else(|| {
+                self.locate_error(
+                    source,
+                    format!(
+                        "{} has an alias RHS bit outside its width",
+                        self.driver_site_label(source)
+                    ),
+                )
+            })?;
+            Ok::<_, String>(width.max(bit_width))
+        })?;
+        self.alias_driver_assignments_of_width(
+            source,
+            bindings,
+            rhs,
+            target_width,
+            terminal_for_group,
+        )
+    }
+
+    /// [`Self::alias_driver_assignments`] for a target `target_width` bits
+    /// wide, which may exceed the alias positions when ordinary storage
+    /// holds the target's other bits ([`AliasTarget::Mixed`]).
+    pub(super) fn alias_driver_assignments_of_width<F: Fn(usize) -> usize>(
+        &self,
+        source: NodeId,
+        bindings: &[(IrNetAliasBinding, u32)],
+        rhs: &IrExpr,
+        target_width: u32,
+        terminal_for_group: F,
+    ) -> Result<Vec<(IrLhs, IrExpr)>, String> {
         if rhs.is_real() {
             return Err(self.locate_error(
                 source,
                 format!(
-                    "continuous assignment `{}` has a real RHS for a packed net alias",
-                    self.display_name(source)
+                    "{} has a real RHS for a packed net alias",
+                    self.driver_site_label(source)
                 ),
             ));
         }
         if bindings.is_empty() || rhs.width() == 0 {
             return Err(self.locate_error(
                 source,
-                format!(
-                    "continuous assignment `{}` has no alias bits",
-                    self.display_name(source)
-                ),
+                format!("{} has no alias bits", self.driver_site_label(source)),
             ));
         }
-        let target_width = bindings.iter().try_fold(0_u32, |width, (_, rhs_bit)| {
-            let bit_width = rhs_bit.checked_add(1).ok_or_else(|| {
-                self.locate_error(
-                    source,
-                    format!(
-                        "continuous assignment `{}` has an alias RHS bit outside its width",
-                        self.display_name(source)
-                    ),
-                )
-            })?;
-            Ok::<_, String>(width.max(bit_width))
-        })?;
         // Convert before gathering ranges so padding and truncation match
         // the ordinary assignment path.
         let rhs = if target_width != rhs.width() {
@@ -1118,8 +1194,8 @@ impl<'a> Codegen<'a> {
                     return Err(self.locate_error(
                         source,
                         format!(
-                            "continuous assignment `{}` drives one aliased net bit from multiple RHS bits",
-                            self.display_name(source)
+                            "{} drives one aliased net bit from multiple RHS bits",
+                            self.driver_site_label(source)
                         ),
                     ));
                 }
@@ -1143,8 +1219,8 @@ impl<'a> Codegen<'a> {
                     self.locate_error(
                         source,
                         format!(
-                            "continuous assignment `{}` has no structural driver mapping for alias group {}",
-                            self.display_name(source),
+                            "{} has no structural driver mapping for alias group {}",
+                            self.driver_site_label(source),
                             group
                         ),
                     )
