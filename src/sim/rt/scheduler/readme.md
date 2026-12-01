@@ -343,7 +343,12 @@ every bit keeps its value sequence and only the order of same-time update
 events changes (4.7). A delayed driver of a constant part of a net slot
 (`llg_inertial_part_net`) keeps only those bits. Other writes outside a
 process turn (startup, callbacks) resolve at once. Generated nets provide exact-size
-driver interval nodes and overlap scratch storage. Selected writes replace their
+driver interval nodes and overlap scratch storage. A net with one driver that
+can drive both values on a wire, wand or wor net takes that driver's bits as
+they are, without collecting or resolving (`llg_net_single_driver`, compact
+backend); a pull or supply net and a driver with a highz strength still
+resolve. Published bits of at most 64 need no registered owner there, as in
+`sig_write_as`. Selected writes replace their
 previous interval, release it to Z when a selector moves, and resolve/publish only
 the union of old and new ranges against overlapping drivers; a selected driver
 that turns off over exactly its range keeps its interval node (Z adds no drive).

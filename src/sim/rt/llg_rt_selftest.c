@@ -1631,6 +1631,81 @@ static void test_fork_join(void) {
 
 // ── Collapsed inout-net tests ─────────────────────────────────────────────────
 
+// A net with one driver takes its driver's bits unresolved when the driver
+// can drive both values on a wire, wand or wor net; every other single-driver
+// net resolves. Either way each write must leave the net equal to the full
+// resolution of its driver, the oracle here, for whole and selected writes.
+static uint64_t single_driver_word(uint64_t* state) {
+    *state = *state * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+    return *state ^ (*state >> 29);
+}
+
+static void test_single_driver_nets(void) {
+    const uint32_t widths[] = { 1, 31, 64, 65, 130 };
+    const int32_t modes[] = {
+        LLG_RESOLVE_WIRE, LLG_RESOLVE_WAND, LLG_RESOLVE_WOR, LLG_RESOLVE_TRI0,
+        LLG_RESOLVE_TRI1, LLG_RESOLVE_SUPPLY0, LLG_RESOLVE_SUPPLY1
+    };
+    const uint8_t strengths[][2] = {
+        { LLG_STRENGTH_STRONG, LLG_STRENGTH_STRONG },
+        { LLG_STRENGTH_PULL, LLG_STRENGTH_WEAK },
+        { LLG_STRENGTH_HIGHZ, LLG_STRENGTH_STRONG },
+        { LLG_STRENGTH_STRONG, LLG_STRENGTH_HIGHZ },
+    };
+    uint64_t state = 1;
+    for (size_t w = 0; w < sizeof(widths) / sizeof(widths[0]); w++) {
+        for (size_t m = 0; m < sizeof(modes) / sizeof(modes[0]); m++) {
+            for (size_t s = 0; s < sizeof(strengths) / sizeof(strengths[0]); s++) {
+                uint32_t width = widths[w];
+                sv4_t cell = sv4_fill(3, width, 0);
+                sv4_t* const drivers[] = { &cell };
+                llg_net_driver_index_t index[1];
+                int32_t scratch[1];
+                llg_net_t net = { .resolved = SV4_EMPTY, .width = width,
+                                  .resolution = (int8_t)modes[m], .n_drivers = 1,
+                                  .drivers = drivers, .strength0 = &strengths[s][0],
+                                  .strength1 = &strengths[s][1], .driver_index = index,
+                                  .overlap_scratch = scratch, .index_root = -1 };
+                // The start value of the undriven net (0 or 1 with a pull or
+                // supply source of its own).
+                sv4_replace(&net.resolved,
+                            sv4_resolve_strengths((const sv4_t* const*)drivers,
+                                                  &strengths[s][0], &strengths[s][1], 1,
+                                                  width, 0, modes[m]));
+                llg_net_index_reset(&net);
+                for (int32_t step = 0; step < 12; step++) {
+                    uint64_t bits[3], x[3], z[3];
+                    for (int32_t limb = 0; limb < 3; limb++) {
+                        bits[limb] = single_driver_word(&state);
+                        // Steps alternate known values with X and Z bits.
+                        x[limb] = step % 3 == 1 ? single_driver_word(&state) : 0;
+                        z[limb] = step % 3 == 2 ? single_driver_word(&state) : 0;
+                    }
+                    if (step == 5) z[0] = z[1] = z[2] = UINT64_MAX; // all Z: no drive
+                    sv4_t value = sv4_from_limbs(bits, x, z, width, 0);
+                    if (step % 4 == 3 && width > 4) {
+                        // Selected driver: the slot restarts from Z around it.
+                        sv4_t part = sv4_part_select(value, 3, 1);
+                        llg_net_write_selected(&net, 0, part,
+                                               sv4_select_plan_part(width, 3, 1), 0);
+                        sv4_destroy(&part);
+                    } else {
+                        llg_net_write(&net, 0, value);
+                    }
+                    sv4_destroy(&value);
+                    sv4_t expected = sv4_resolve_strengths(
+                        (const sv4_t* const*)drivers, &strengths[s][0], &strengths[s][1], 1,
+                        width, 0, modes[m]);
+                    CHECK(sv4_same(net.resolved, expected));
+                    sv4_destroy(&expected);
+                }
+                sv4_destroy(&net.resolved);
+                sv4_destroy(&cell);
+            }
+        }
+    }
+}
+
 static void test_llg_net(void) {
     // A range result is exactly the corresponding slice of full resolution,
     // including unaligned limbs, selected driver indices and strength rules.
@@ -2969,6 +3044,8 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_ordered_dependency_waits();
     test_clear_temporaries();
     test_llg_net();
+    test_clear_temporaries();
+    test_single_driver_nets();
     test_clear_temporaries();
     test_scheduler();
     test_clear_temporaries();

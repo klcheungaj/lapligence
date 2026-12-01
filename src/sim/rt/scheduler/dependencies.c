@@ -1755,8 +1755,14 @@ static int32_t sig_write_ranges(sv4_t* target,
         return 0;
     }
     llg_value_scope_t* target_pin = value_target_pin(target);
+#if LLG_SV4_USE_GMP
+    // One-bit values own no allocation on the compact backend (see
+    // sig_write_as), so the snapshots need no registered owner.
+    sv4_t edges[2] = {SV4_EMPTY, SV4_EMPTY};
+#else
     llg_value_scope_t* snapshots = value_scope_begin_private(2);
     sv4_t* edges = llg_value_scope_values(snapshots);
+#endif
     // Every directional packed edge rule consumes only the LSB. Publication
     // has already established that some bit changed, so these stable one-bit
     // snapshots also preserve any-change behavior through nested callbacks.
@@ -1768,7 +1774,9 @@ static int32_t sig_write_ranges(sv4_t* target,
     if (second_changed) sig_range_copy(target, second_offset, &second);
     sv4_replace(&edges[1], sv4_bit_select(*target, 0));
     sig_publish(target, edges[0], edges[1], source, deferred, NULL, NULL);
+#if !LLG_SV4_USE_GMP
     llg_value_scope_end(snapshots);
+#endif
     if (target_pin) llg_value_scope_end(target_pin);
     return 1;
 }
