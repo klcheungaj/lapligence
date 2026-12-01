@@ -134,6 +134,75 @@ enum {
     LLG_ASSERTION_RULE_FAIL = 3,
 };
 
+/* Insert-only index from an address to the runtime record registered for it
+ * (sampled values, clock signals). A slot holds the record alone: each record
+ * type keeps its key, a pointer compared for identity, at a fixed offset that
+ * the callers of one index pass. The records stay owned by their lists and
+ * the index is dropped at cleanup. A lookup is one hash and a short probe,
+ * where a list walk grows with the number of registered records. */
+typedef struct {
+    void** items;    // open addressing, linear probe; NULL is an empty slot
+    size_t capacity; // zero or a power of two
+    size_t count;
+} llg_address_index_t;
+#define LLG_ADDRESS_INDEX_INITIAL 16u
+
+static size_t address_hash(const void* key) {
+    uint64_t hash = (uint64_t)(uintptr_t)key;
+    hash ^= hash >> 30;
+    hash *= UINT64_C(0xbf58476d1ce4e5b9);
+    hash ^= hash >> 27;
+    hash *= UINT64_C(0x94d049bb133111eb);
+    hash ^= hash >> 31;
+    return (size_t)hash;
+}
+
+static const void* address_index_key(const void* item, size_t key_offset) {
+    const void* key;
+    memcpy(&key, (const uint8_t*)item + key_offset, sizeof(key));
+    return key;
+}
+
+static void* address_index_find(const llg_address_index_t* index, const void* key,
+                                size_t key_offset) {
+    if (!index->count || !key) return NULL;
+    size_t mask = index->capacity - 1;
+    for (size_t slot = address_hash(key) & mask; index->items[slot]; slot = (slot + 1) & mask)
+        if (address_index_key(index->items[slot], key_offset) == key) return index->items[slot];
+    return NULL;
+}
+
+// The key of `item` must be non-null and absent; the table stays at most
+// three quarters full.
+static void address_index_insert(llg_address_index_t* index, void* item, size_t key_offset) {
+    if (index->count >= index->capacity - index->capacity / 4) {
+        if (index->capacity > SIZE_MAX / 2)
+            llg_fatal_allocation("address index", index->capacity, 2);
+        size_t capacity = index->capacity ? index->capacity * 2 : LLG_ADDRESS_INDEX_INITIAL;
+        void** items = (void**)llg_checked_calloc(capacity, sizeof(*items), "address index");
+        for (size_t old = 0; old < index->capacity; old++) {
+            if (!index->items[old]) continue;
+            size_t slot =
+                address_hash(address_index_key(index->items[old], key_offset)) & (capacity - 1);
+            while (items[slot]) slot = (slot + 1) & (capacity - 1);
+            items[slot] = index->items[old];
+        }
+        free(index->items);
+        index->items = items;
+        index->capacity = capacity;
+    }
+    size_t mask = index->capacity - 1;
+    size_t slot = address_hash(address_index_key(item, key_offset)) & mask;
+    while (index->items[slot]) slot = (slot + 1) & mask;
+    index->items[slot] = item;
+    index->count++;
+}
+
+static void address_index_release(llg_address_index_t* index) {
+    free(index->items);
+    *index = (llg_address_index_t){0};
+}
+
 typedef struct llg_sampled_value {
     struct llg_sampled_value* next;
     sv4_t* signal;
@@ -141,6 +210,7 @@ typedef struct llg_sampled_value {
     struct llg_sampled_history* history; // newest first, one entry per slot
     struct llg_sampled_history* history_tail;
     uint64_t history_ticks; // deepest clocking skew read from this history
+    uint8_t historied;      // on g.sampled (keeps history), else g.sampled_values
 } llg_sampled_value_t;
 
 /* Preponed snapshot of one real variable; the value is numeric, never a
@@ -205,6 +275,8 @@ typedef struct llg_sampled_domain {
  * generated waiting process. */
 typedef struct llg_sampled_clock {
     struct llg_sampled_clock* next_edge;
+    // The next edge clock on the same signal, in next_edge order.
+    struct llg_sampled_clock* next_signal;
     sv4_t* signal;
     int32_t edge;
     llg_sampled_gate_fn gate;
@@ -219,9 +291,24 @@ typedef struct llg_sampled_clock {
     uint8_t gate_open;
 } llg_sampled_clock_t;
 
+/* What one signal clocks: the sampled-value edge clocks on it, in the order of
+ * g.sampled_edge_clocks, and the concurrent assertions with it as leading or
+ * extra clock, by ascending position in g.assertion_hot (registration
+ * order). Found through g.clock_signals, so a change of a signal that clocks
+ * nothing costs one probe and an edge visits only what it clocks. Records
+ * last until cleanup, like the registrations they index. */
+typedef struct llg_clock_signal {
+    struct llg_clock_signal* next; // every record
+    const sv4_t* signal;
+    llg_sampled_clock_t* sampled;
+    size_t* assertions;
+    size_t assertion_count;
+    size_t assertion_capacity;
+} llg_clock_signal_t;
+
 static llg_sampled_value_t* find_sampled_value(const sv4_t* signal);
 static void sampled_record_write(sv4_t* signal);
-static void sampled_domain_clock_signal_changed(sv4_t* signal, sv4_t old,
+static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users, sv4_t old,
                                                 sv4_t value, int32_t deferred);
 static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value);
 
@@ -496,13 +583,13 @@ typedef struct {
     size_t capacity;
 } llg_acov_event_queue_t;
 
-/* The part of a concurrent assertion that the walk over every assertion on
- * each publication reads before it acts (assertion_clock_signal_changed),
+/* The part of a concurrent assertion that the walk over the assertions a
+ * changed signal clocks reads before it acts (assertion_clock_signal_changed),
  * as does the walk over the asynchronous accept_on/reject_on controls
  * (assertion_abort_condition_changed): one 64-byte line. The hot parts of
  * all assertions are one array in registration order (g.assertion_hot), so
  * the clock walk reads one line per assertion where the whole record took
- * 6-8, and the address of the next entry does not wait for a load. `record`
+ * 6-8. `record`
  * is the rest of the assertion, whose `hot` points back here. Narrow fields
  * hold the registration's validated values (kind, edge) and 0/1 flags. */
 typedef struct llg_assertion_hot {
@@ -805,10 +892,16 @@ typedef struct {
     llg_sampled_value_t* sampled;
     llg_sampled_value_t* sampled_values; // Preponed value only, no history
     llg_sampled_real_t* sampled_reals;
+    // Every record of the three lists above by its signal's address.
+    llg_address_index_t sampled_index;
+    llg_address_index_t sampled_real_index;
     // Dense identity tables owned by the runtime; entries are owners.
     llg_sampled_clock_t** sampled_clocks;
     size_t sampled_clocks_capacity;
     llg_sampled_clock_t* sampled_edge_clocks;
+    // Signals with a sampled-value edge clock or an assertion clock on them.
+    llg_address_index_t clock_signals;
+    llg_clock_signal_t* clock_signal_records;
     llg_sampled_domain_t** sampled_domains;
     size_t sampled_domains_capacity;
     llg_clocking_edge_t* clocking_edges;

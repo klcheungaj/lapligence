@@ -187,7 +187,8 @@ static int32_t llg_net_driven_extent(const sv4_t* value, uint32_t* low,
         if (!driven) continue;
         uint32_t first = 0;
         while (!((driven >> first) & 1u)) first++;
-        uint32_t last = 63u;
+        // No bit above the limb's width is set: a narrow net starts there.
+        uint32_t last = remaining >= 64u ? 63u : remaining - 1u;
         while (!((driven >> last) & 1u)) last--;
         if (!found) *low = (uint32_t)limb * 64u + first;
         *high = (uint32_t)limb * 64u + last;
@@ -196,14 +197,42 @@ static int32_t llg_net_driven_extent(const sv4_t* value, uint32_t* low,
     return found;
 }
 
+// Whether the net's drivers resolve to its one driver's value, bit for bit:
+// a single driver that can drive both values on a wire, wand or wor net (0,
+// 1, X and Z alike; an all-Z driver leaves the net Z). tri0/tri1 and supply
+// nets add a source of their own, and a highz strength drops the value it
+// cannot drive, so those resolve. Only the compact backend has one encoding
+// per state; the legacy reference's planes pass through its resolver, which
+// normalizes them.
+static int32_t llg_net_single_driver(const llg_net_t* net) {
+#if LLG_SV4_USE_GMP
+    return net->n_drivers == 1 && net->resolution <= LLG_RESOLVE_WOR && net->drivers[0] &&
+           llg_sv4_width(*net->drivers[0]) == net->width &&
+           (!net->strength0 || !net->strength1 || (net->strength0[0] && net->strength1[0]));
+#else
+    (void)net;
+    return 0;
+#endif
+}
+
 static sv4_t llg_net_compute_range(llg_net_t* net, uint32_t low,
                                    uint32_t width) {
-    int32_t count = 0;
-    llg_net_index_collect(net, net->index_root, low, low + width - 1u, &count);
-    sv4_t value = sv4_resolve_strengths_range(
-        (const sv4_t* const*)net->drivers, net->strength0, net->strength1,
-        net->overlap_scratch, count, net->width, low, width,
-        net->is_signed, net->resolution);
+    sv4_t value;
+    if (llg_net_single_driver(net)) {
+        // Most nets of a design: nothing to collect or resolve.
+        const sv4_t* driver = net->drivers[0];
+        value = low == 0 && width == net->width
+            ? sv4_clone(driver)
+            : sv4_part_select(*driver, (int64_t)low + (int64_t)width - 1, (int64_t)low);
+        llg_sv4_set_signed(&value, net->is_signed);
+    } else {
+        int32_t count = 0;
+        llg_net_index_collect(net, net->index_root, low, low + width - 1u, &count);
+        value = sv4_resolve_strengths_range(
+            (const sv4_t* const*)net->drivers, net->strength0, net->strength1,
+            net->overlap_scratch, count, net->width, low, width,
+            net->is_signed, net->resolution);
+    }
     if (net->switch_net) switch_overlay_value(net, &value, low, width);
     return value;
 }
@@ -962,6 +991,17 @@ static int32_t llg_net_defer(llg_net_t* net, int32_t whole, uint32_t low, uint32
 }
 
 static void llg_net_publish_computed_range(llg_net_t* net, uint32_t low, uint32_t high) {
+#if LLG_SV4_USE_GMP
+    // As in sig_write_as: on the compact backend a value of at most 64 bits
+    // owns no allocation, so a callback that abandons the writer leaves
+    // nothing behind and the resolved bits need no registered owner.
+    if (high - low < 64u) {
+        sv4_t computed = llg_net_compute_range(net, low, high - low + 1u);
+        llg_net_publish_range(net, low, computed);
+        llg_net_strength_publish(net);
+        return;
+    }
+#endif
     llg_value_scope_t* scope = value_scope_begin_private(1);
     sv4_t* owned = llg_value_scope_values(scope);
     sv4_replace(owned, llg_net_compute_range(net, low, high - low + 1u));

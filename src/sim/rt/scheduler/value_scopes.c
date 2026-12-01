@@ -237,6 +237,61 @@ static void value_scope_index_remove(llg_value_scope_t* scope) {
     }
 }
 
+/* The node of a private scope or of a native object carries its payload at
+ * LLG_VALUE_SCOPE_PAYLOAD, a multiple of the strictest fundamental alignment,
+ * in the same allocation. */
+#define LLG_VALUE_SCOPE_PAYLOAD ((sizeof(llg_value_scope_t) + 15u) & ~(size_t)15u)
+
+// A zeroed, unregistered node followed by `count * size` zeroed payload bytes.
+static llg_value_scope_t* value_scope_allocate(size_t count, size_t size, const char* what) {
+    if (count > (SIZE_MAX - LLG_VALUE_SCOPE_PAYLOAD) / size)
+        llg_fatal_allocation(what, count, size);
+    return (llg_value_scope_t*)llg_checked_calloc(
+        1, LLG_VALUE_SCOPE_PAYLOAD + count * size, what);
+}
+
+static void* value_scope_payload(llg_value_scope_t* scope) {
+    return (uint8_t*)scope + LLG_VALUE_SCOPE_PAYLOAD;
+}
+
+static int32_t value_scope_cells_separate(const llg_value_scope_t* scope) {
+    return scope->values && (const void*)scope->values != (const uint8_t*)scope +
+                                                             LLG_VALUE_SCOPE_PAYLOAD;
+}
+
+/* The most recently released heap scopes of each small cell count, node and
+ * cells, kept for the next scope of that count. An assertion evaluator call
+ * or a block opens and closes one scope, which otherwise allocated and freed
+ * two blocks each time (a tenth of the instructions of assertion-heavy
+ * models). A burst of scopes beyond the depth allocates as before, so the
+ * cache holds at most LLG_VALUE_SCOPE_CACHE_COUNTS * LLG_VALUE_SCOPE_CACHE_DEPTH
+ * small blocks. */
+#define LLG_VALUE_SCOPE_CACHE_COUNTS 9u
+#define LLG_VALUE_SCOPE_CACHE_DEPTH 4u
+static llg_value_scope_t*
+    value_scope_cache[LLG_VALUE_SCOPE_CACHE_COUNTS][LLG_VALUE_SCOPE_CACHE_DEPTH];
+static uint8_t value_scope_cached[LLG_VALUE_SCOPE_CACHE_COUNTS];
+
+// Keep a released scope with separate cells; its cells are destroyed.
+static int32_t value_scope_cache_keep(llg_value_scope_t* scope) {
+    size_t count = scope->count;
+    if (count >= LLG_VALUE_SCOPE_CACHE_COUNTS || scope->object || scope->destroy_object ||
+        value_scope_cached[count] == LLG_VALUE_SCOPE_CACHE_DEPTH)
+        return 0;
+    value_scope_cache[count][value_scope_cached[count]++] = scope;
+    return 1;
+}
+
+static void value_scope_cache_release(void) {
+    for (size_t count = 0; count < LLG_VALUE_SCOPE_CACHE_COUNTS; count++) {
+        while (value_scope_cached[count]) {
+            llg_value_scope_t* scope = value_scope_cache[count][--value_scope_cached[count]];
+            free(scope->values);
+            free(scope);
+        }
+    }
+}
+
 /* Scope references protect descriptor addresses, not just their limb payloads.
  * A queued NBA may outlive both lexical scope exit and its issuing process. */
 static void value_scope_release(llg_value_scope_t* scope) {
@@ -256,10 +311,14 @@ static void value_scope_release(llg_value_scope_t* scope) {
     }
     value_scope_index_remove(scope);
     sv4_destroy_array(scope->values, scope->count);
-    if (!scope->intrusive && !private_scope) free(scope->values);
     if (scope->destroy_object) scope->destroy_object(scope->object);
     if (!scope->intrusive) {
-        free(scope->object);
+        // A private scope's cells and a native object share the node's
+        // allocation; other cells are a block of their own.
+        if (value_scope_cells_separate(scope)) {
+            if (value_scope_cache_keep(scope)) return;
+            free(scope->values);
+        }
         free(scope);
     } else {
         *scope = (llg_value_scope_t){0};
@@ -294,10 +353,17 @@ static llg_value_scope_t* value_scope_register(llg_value_scope_t* scope) {
 }
 
 llg_value_scope_t* llg_value_scope_begin(size_t count) {
-    llg_value_scope_t* scope = (llg_value_scope_t*)llg_checked_calloc(
-        1, sizeof(*scope), "value owner scope");
-    scope->values = count ? (sv4_t*)llg_checked_calloc(
-        count, sizeof(sv4_t), "scoped values") : NULL;
+    llg_value_scope_t* scope;
+    if (count && count < LLG_VALUE_SCOPE_CACHE_COUNTS && value_scope_cached[count]) {
+        scope = value_scope_cache[count][--value_scope_cached[count]];
+        sv4_t* values = scope->values;
+        memset(values, 0, count * sizeof(*values));
+        *scope = (llg_value_scope_t){.values = values};
+    } else {
+        scope = (llg_value_scope_t*)llg_checked_calloc(1, sizeof(*scope), "value owner scope");
+        scope->values = count ? (sv4_t*)llg_checked_calloc(
+            count, sizeof(sv4_t), "scoped values") : NULL;
+    }
     scope->count = count;
     return value_scope_register(scope);
 }
@@ -308,11 +374,8 @@ llg_value_scope_t* llg_value_scope_begin(size_t count) {
  * Node and cells share one allocation; unwind still destroys them. */
 static llg_value_scope_t* value_scope_begin_private(size_t count) {
     if (!LLG_GATE_FAST_PATH) return llg_value_scope_begin(count);
-    if (count > (SIZE_MAX - sizeof(llg_value_scope_t)) / sizeof(sv4_t))
-        llg_fatal_allocation("value owner scope", count, sizeof(sv4_t));
-    llg_value_scope_t* scope = (llg_value_scope_t*)llg_checked_calloc(
-        1, sizeof(*scope) + count * sizeof(sv4_t), "value owner scope");
-    scope->values = count ? (sv4_t*)(scope + 1) : NULL;
+    llg_value_scope_t* scope = value_scope_allocate(count, sizeof(sv4_t), "value owner scope");
+    scope->values = count ? (sv4_t*)value_scope_payload(scope) : NULL;
     scope->count = count;
     scope->destroy_object = value_scope_private_tag;
     return value_scope_register(scope);
@@ -332,11 +395,10 @@ llg_value_scope_t* llg_value_scope_register_object(llg_value_scope_t* node,
 }
 
 llg_value_scope_t* llg_value_scope_begin_object(size_t size, void (*destroy)(void*)) {
-    llg_value_scope_t* scope = llg_value_scope_begin(0);
-    scope->object = size ? llg_checked_calloc(1, size, "scoped native object") : NULL;
+    llg_value_scope_t* scope = value_scope_allocate(size, 1, "scoped native object");
+    scope->object = size ? value_scope_payload(scope) : NULL;
     scope->destroy_object = destroy;
-    value_scope_index_add(scope);
-    return scope;
+    return value_scope_register(scope);
 }
 
 void* llg_value_scope_object(llg_value_scope_t* scope) {

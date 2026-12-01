@@ -1054,11 +1054,8 @@ impl<'a, 'm> Frame<'a, 'm> {
                         binding.signed,
                     );
                     self.set_selected(selection, &updated.code, &value.code);
-                    self.line(format!(
-                        "llg_ba_from({}, {});",
-                        binding.address,
-                        updated.address()
-                    ));
+                    let store = self.blocking_store(&binding.address, &updated.address());
+                    self.line(store);
                     self.discard(updated);
                 }
             }
@@ -1071,7 +1068,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     "llg_nba_net_after(&{name}, {slot}, {}, {ticks});",
                     value.code
                 ),
-                (None, false) => format!("llg_ba_from({}, {});", binding.address, value.address()),
+                (None, false) => self.blocking_store(&binding.address, &value.address()),
                 (None, true) => format!(
                     "llg_nba_after({}, {}, {ticks});",
                     binding.address, value.code
@@ -1084,6 +1081,19 @@ impl<'a, 'm> Frame<'a, 'm> {
         self.line("}");
         self.discard(value);
         self.cancellation_check_covering(cancellation_mark)
+    }
+
+    /// The blocking whole write of the packed value at `value` into `target`.
+    /// A local in a proven frame cell (`frame_cells.rs`) has no waiter,
+    /// reference, fork capture, monitor, force or foreign reader, so the
+    /// runtime only stores it; a model with the VPI catalog exposes its
+    /// automatics to the application and keeps the publishing write.
+    fn blocking_store(&self, target: &str, value: &str) -> String {
+        if self.unobserved_cells.contains(target) && !self.ctx.model.vpi_catalog {
+            format!("llg_ba_local({target}, {value});")
+        } else {
+            format!("llg_ba_from({target}, {value});")
+        }
     }
 
     pub(super) fn array_read(

@@ -25,13 +25,7 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
 #define LLG_WAIT_SOURCES_INITIAL 16u
 
 static size_t wait_source_hash(const void* key) {
-    uint64_t hash = (uint64_t)(uintptr_t)key;
-    hash ^= hash >> 30;
-    hash *= UINT64_C(0xbf58476d1ce4e5b9);
-    hash ^= hash >> 27;
-    hash *= UINT64_C(0x94d049bb133111eb);
-    hash ^= hash >> 31;
-    return (size_t)hash;
+    return address_hash(key);
 }
 
 static void wait_sources_reserve(void) {

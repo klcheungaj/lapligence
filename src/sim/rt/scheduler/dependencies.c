@@ -216,13 +216,28 @@ enum {
 static llg_clocking_edge_t clocking_deleted_entry;
 
 static size_t clocking_edge_hash(const void* signal) {
-    uint64_t hash = (uint64_t)(uintptr_t)signal;
-    hash ^= hash >> 30;
-    hash *= UINT64_C(0xbf58476d1ce4e5b9);
-    hash ^= hash >> 27;
-    hash *= UINT64_C(0x94d049bb133111eb);
-    hash ^= hash >> 31;
-    return (size_t)hash;
+    return address_hash(signal);
+}
+
+/* The lowest and highest address ever registered while the table held an
+ * entry. A released descriptor outside them (the cells of a scope lie far
+ * from the model's signals) was never registered: forgetting it is one
+ * comparison instead of a probe. */
+static uintptr_t clocking_low = UINTPTR_MAX;
+static uintptr_t clocking_high;
+static uintptr_t clocking_extent;
+
+static void clocking_bounds_reset(void) {
+    clocking_low = UINTPTR_MAX;
+    clocking_high = 0;
+    clocking_extent = 0;
+}
+
+static void clocking_bounds_admit(const sv4_t* signal) {
+    uintptr_t address = (uintptr_t)signal;
+    if (address < clocking_low) clocking_low = address;
+    if (address > clocking_high) clocking_high = address;
+    clocking_extent = clocking_high - clocking_low + 1;
 }
 
 static void clocking_index_rebuild(size_t capacity) {
@@ -281,12 +296,14 @@ static llg_clocking_edge_t* clocking_edge_get(sv4_t* signal) {
     g.clocking_edges = edge;
     g.clocking_index[slot] = edge;
     ++g.clocking_count;
+    clocking_bounds_admit(signal);
     return edge;
 }
 
 void llg_clocking_forget_signal(sv4_t* signal) {
     if (LLG_CO_UNLIKELY((g.change_rows | g.change_unrowed) != 0)) change_forget(signal);
     if (!g.clocking_count || !signal) return;
+    if ((uintptr_t)signal - clocking_low >= clocking_extent) return;
     size_t slot = clocking_edge_slot(signal);
     llg_clocking_edge_t* edge = g.clocking_index[slot];
     if (!edge) return;
@@ -295,7 +312,7 @@ void llg_clocking_forget_signal(sv4_t* signal) {
     else g.clocking_edges = edge->next;
     if (edge->next) edge->next->prev = edge->prev;
     g.clocking_index[slot] = &clocking_deleted_entry;
-    --g.clocking_count;
+    if (!--g.clocking_count) clocking_bounds_reset();
     free(edge);
 }
 
@@ -1339,20 +1356,76 @@ static void publish_bound_markers(const void* target, uint8_t kind) {
     }
 }
 
+static llg_clock_signal_t* clock_signal_find(const sv4_t* signal) {
+    return (llg_clock_signal_t*)address_index_find(&g.clock_signals, signal,
+                                                   offsetof(llg_clock_signal_t, signal));
+}
+
+// The record of what `signal` clocks, created empty on first use.
+static llg_clock_signal_t* clock_signal_get(const sv4_t* signal) {
+    llg_clock_signal_t* users = clock_signal_find(signal);
+    if (users) return users;
+    users = (llg_clock_signal_t*)llg_checked_calloc(1, sizeof(*users), "clock signal");
+    users->signal = signal;
+    address_index_insert(&g.clock_signals, users, offsetof(llg_clock_signal_t, signal));
+    users->next = g.clock_signal_records;
+    g.clock_signal_records = users;
+    return users;
+}
+
+// Note that the assertion at `position` of g.assertion_hot consumes edges of
+// `signal`. The positions stay ascending and unique: an extra clock can be
+// added to an assertion after later assertions took the same signal.
+static void clock_signal_add_assertion(const sv4_t* signal, size_t position) {
+    llg_clock_signal_t* users = clock_signal_get(signal);
+    size_t at = users->assertion_count;
+    while (at && users->assertions[at - 1] > position) at--;
+    if (at && users->assertions[at - 1] == position) return;
+    if (users->assertion_count == users->assertion_capacity) {
+        size_t capacity = users->assertion_capacity ? users->assertion_capacity * 2 : 4;
+        size_t* grown = (size_t*)llg_checked_malloc(capacity, sizeof(*grown),
+                                                    "clock signal assertions");
+        if (users->assertion_count)
+            memcpy(grown, users->assertions, users->assertion_count * sizeof(*grown));
+        free(users->assertions);
+        users->assertions = grown;
+        users->assertion_capacity = capacity;
+    }
+    memmove(&users->assertions[at + 1], &users->assertions[at],
+            (users->assertion_count - at) * sizeof(*users->assertions));
+    users->assertions[at] = position;
+    users->assertion_count++;
+}
+
+static void free_clock_signals(void) {
+    while (g.clock_signal_records) {
+        llg_clock_signal_t* next = g.clock_signal_records->next;
+        free(g.clock_signal_records->assertions);
+        free(g.clock_signal_records);
+        g.clock_signal_records = next;
+    }
+    address_index_release(&g.clock_signals);
+}
+
 // Clocking drives, sampled-value clocks and assertion clocks. Each is called
 // only when it has entries: `sv4_t` arguments passed by value cost a copy
 // per call on the hottest path. The tests are predicted not taken so that
 // they sit together on the settle's hot path, with the calls behind it.
+// One lookup of the signal serves both kinds of clock: most changes are of
+// signals that clock nothing.
 LLG_CO_INLINE void clock_consumers_changed(sv4_t* target, sv4_t old, sv4_t value,
                                           int32_t deferred) {
     if (LLG_CO_UNLIKELY(g.clocking_drives != NULL) && clocking_drive_source_pending(target))
         clocking_drive_signal_match(target, old, value);
-    if (LLG_CO_UNLIKELY(g.sampled_edge_clocks != NULL))
-        sampled_domain_clock_signal_changed(target, old, value, deferred);
+    const llg_clock_signal_t* users =
+        LLG_CO_UNLIKELY(g.clock_signals.count != 0) ? clock_signal_find(target) : NULL;
+    if (LLG_CO_UNLIKELY(users != NULL) && users->sampled)
+        sampled_domain_clock_signal_changed(users, old, value, deferred);
     // Queue the clock event after asynchronous controls have seen the new
     // value. This keeps a clock that also changes an accept/reject condition
     // from being discarded before its sampled control can resolve it.
-    if (LLG_CO_UNLIKELY(g.assertions != NULL)) assertion_clock_signal_changed(target, old, value);
+    if (LLG_CO_UNLIKELY(g.assertions != NULL))
+        assertion_clock_signal_changed(users, target, old, value);
 }
 
 // How a publication reaches the markers bound to its storage.
@@ -1707,8 +1780,14 @@ static int32_t sig_write_ranges(sv4_t* target,
         return 0;
     }
     llg_value_scope_t* target_pin = value_target_pin(target);
+#if LLG_SV4_USE_GMP
+    // One-bit values own no allocation on the compact backend (see
+    // sig_write_as), so the snapshots need no registered owner.
+    sv4_t edges[2] = {SV4_EMPTY, SV4_EMPTY};
+#else
     llg_value_scope_t* snapshots = value_scope_begin_private(2);
     sv4_t* edges = llg_value_scope_values(snapshots);
+#endif
     // Every directional packed edge rule consumes only the LSB. Publication
     // has already established that some bit changed, so these stable one-bit
     // snapshots also preserve any-change behavior through nested callbacks.
@@ -1720,7 +1799,9 @@ static int32_t sig_write_ranges(sv4_t* target,
     if (second_changed) sig_range_copy(target, second_offset, &second);
     sv4_replace(&edges[1], sv4_bit_select(*target, 0));
     sig_publish(target, edges[0], edges[1], source, deferred, NULL, NULL);
+#if !LLG_SV4_USE_GMP
     llg_value_scope_end(snapshots);
+#endif
     if (target_pin) llg_value_scope_end(target_pin);
     return 1;
 }

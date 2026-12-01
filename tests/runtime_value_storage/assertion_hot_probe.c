@@ -4,8 +4,10 @@
 /* The hot parts of concurrent assertions (scheduler/state.c,
  * llg_assertion_hot_t): one line-aligned array in registration order whose
  * entries and records point at each other through every growth of the
- * array, the per-publication walks that read them, and the list of the
- * assertions with an asynchronous accept_on/reject_on (g.async_aborts). */
+ * array, the per-publication walks that read them, the record of what each
+ * clock signal clocks (g.clock_signals), which the clock walk follows, and
+ * the list of the assertions with an asynchronous accept_on/reject_on
+ * (g.async_aborts). */
 
 #define CLOCKS 3u
 #define ASSERTIONS 37u
@@ -104,7 +106,8 @@ static void check_clock_walk(sv4_t* clocks, sv4_t* disable, unsigned off, unsign
             free_assertion_clock_events(a);
         }
         g.assertion_edges_pending = 0;
-        assertion_clock_signal_changed(&clocks[clock], zero, one);
+        assertion_clock_signal_changed(clock_signal_find(&clocks[clock]), &clocks[clock], zero,
+                                       one);
         unsigned marked = 0;
         for (unsigned index = 0; index < ASSERTIONS; index++) {
             int leading = index % CLOCKS == clock && edge_of(index) == LLG_EV_POSEDGE;
@@ -118,6 +121,42 @@ static void check_clock_walk(sv4_t* clocks, sv4_t* disable, unsigned off, unsign
         CHECK(marked != 0 && g.assertion_edges_pending == 1);
     }
     sv4_replace(disable, sv4_zero(1, 0));
+    sv4_destroy(&zero);
+    sv4_destroy(&one);
+}
+
+/* Each clock's record lists exactly the assertions with that leading or
+ * extra clock, each once, by ascending position: an extra clock joins the
+ * list of a signal that later assertions already took. A signal that clocks
+ * nothing has no record, and its change marks no assertion. */
+static void check_clock_records(sv4_t* clocks, sv4_t* disable) {
+    for (unsigned clock = 0; clock < CLOCKS; clock++) {
+        const llg_clock_signal_t* users = clock_signal_find(&clocks[clock]);
+        CHECK(users != NULL);
+        if (!users) continue;
+        size_t at = 0;
+        for (unsigned index = 0; index < ASSERTIONS; index++) {
+            if (index % CLOCKS != clock && !(sequence_of(index) && clock == EXTRA_CLOCK)) continue;
+            CHECK(at < users->assertion_count && users->assertions[at] == index);
+            at++;
+        }
+        CHECK(at == users->assertion_count);
+    }
+    CHECK(clock_signal_find(disable) == NULL);
+    sv4_t zero = sv4_zero(1, 0);
+    sv4_t one = sv4_from_u64(1, 1, 0);
+    for (llg_concurrent_assertion_t* a = g.assertions; a; a = a->next) {
+        a->edge_pending = 0;
+        free_assertion_clock_events(a);
+    }
+    g.assertion_edges_pending = 0;
+    uint64_t order = llg_assertion_event_order;
+    assertion_clock_signal_changed(clock_signal_find(disable), disable, zero, one);
+    /* Every publication still takes its place in the event order. */
+    CHECK(llg_assertion_event_order == order + 1);
+    CHECK(g.assertion_edges_pending == 0);
+    for (const llg_concurrent_assertion_t* a = g.assertions; a; a = a->next)
+        CHECK(!a->edge_pending && !a->clock_events);
     sv4_destroy(&zero);
     sv4_destroy(&one);
 }
@@ -162,6 +201,7 @@ static void exercise(void) {
     }
     CHECK(g.assertion_hot_capacity == 64);
     check_fields(clocks, &disable);
+    check_clock_records(clocks, &disable);
     for (unsigned clock = 0; clock < CLOCKS; clock++)
         check_clock_walk(clocks, &disable, ASSERTIONS, clock);
     check_abort_walk(ASSERTIONS);
@@ -179,6 +219,7 @@ static void exercise(void) {
     CHECK(g.assertion_hot == NULL && g.assertion_hot_block == NULL);
     CHECK(g.assertion_count == 0 && g.assertion_hot_capacity == 0);
     CHECK(g.async_aborts == NULL && g.async_aborts_tail == NULL);
+    CHECK(g.clock_signals.count == 0 && g.clock_signal_records == NULL);
     for (unsigned index = 0; index < CLOCKS; index++) sv4_destroy(&clocks[index]);
     sv4_destroy(&disable);
 }
