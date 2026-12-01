@@ -167,16 +167,15 @@ static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_retained_t*
 }
 
 // The first arm of a member registered an ordinary retained wait; keep it.
-static LLG_COLD LLG_OUTLYING void comb_keep_registered(llg_proc_t* self) {
+// `selected` tells that the list has a selected dependency.
+static LLG_COLD LLG_OUTLYING void comb_keep_registered(llg_proc_t* self, int32_t selected) {
     if (self->wait_control != LLG_WAIT_EVENT ||
         self->wait.resume_region != LLG_REGION_ACTIVE)
         return;
     llg_wait_retained_t* retained = self->retained_wait;
     self->comb_state = LLG_COMB_ARMED;
     retained->comb_armed_at = g.change_serial;
-    retained->comb_selected = 0;
-    for (int32_t i = 0; i < retained->n; i++)
-        if (retained->dependencies[i].width) retained->comb_selected = 1;
+    retained->comb_selected = selected;
     comb_subscriptions_gather(retained);
 }
 

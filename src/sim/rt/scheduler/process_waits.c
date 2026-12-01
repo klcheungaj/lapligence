@@ -479,6 +479,7 @@ llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
         payload->last = (sv4_t*)llg_checked_calloc(
             (size_t)n, sizeof(sv4_t), "packed-prefix wait snapshots");
     }
+    int32_t selected = 0;
     for (int32_t i = 0; i < n; i++) {
         if ((deps[i].sig == NULL) == (deps[i].real == NULL)) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "typed wait dependency must name one storage kind");
@@ -486,6 +487,7 @@ llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
         }
         payload->dependencies[i] = deps[i];
         if (deps[i].width) {
+            selected = 1;
             sv4_t* value = deps[i].value ? deps[i].value : deps[i].sig;
             if (!value || deps[i].real || deps[i].lsb >= llg_sv4_width(*value) ||
                 deps[i].width > llg_sv4_width(*value) - deps[i].lsb) {
@@ -498,7 +500,7 @@ llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
     }
     register_wait();
     self->wait_ordered = (uint8_t)ordered;
-    if (self->comb_rank && retained && !ordered) comb_keep_registered(self);
+    if (self->comb_rank && retained && !ordered) comb_keep_registered(self, selected);
     return LLG_CO_ARM_SUSPEND;
 }
 

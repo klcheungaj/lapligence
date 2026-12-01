@@ -887,7 +887,7 @@ static void wake_proc_at(llg_proc_t* p, uint64_t serial);
 static void comb_enqueue(llg_proc_t* p);
 static void comb_wake(llg_proc_t* p, uint64_t serial);
 static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, int32_t n);
-static LLG_COLD LLG_OUTLYING void comb_keep_registered(llg_proc_t* self);
+static LLG_COLD LLG_OUTLYING void comb_keep_registered(llg_proc_t* self, int32_t selected);
 static LLG_COLD LLG_OUTLYING void comb_end_wait(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_remove(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_forget(llg_proc_t* p);
