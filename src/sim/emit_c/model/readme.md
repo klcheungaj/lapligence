@@ -44,7 +44,13 @@ contiguous slice of that table. Runtime queues and VPI must close before these
 loops destroy values and clear alias lists; repeated start/close rebuilds them.
 Runs of consecutive constant startup calls (spawns, finals,
 waveform registrations) use argument tables and loops in their original order;
-registrations still fail startup. Generated identifiers are standard C (never
+registrations still fail startup. A model with combinational members
+(`ExecutionModel::combinational`) brackets its startup spawns with
+`llg_comb_ranks_begin(llg_comb_rank_table, count, members)` and
+`llg_comb_ranks_end()`: the table holds one entry per name of
+`IrModel::spawns`, in that order (a merged class spawn keeps its members'
+order), 0 for a process that is no member, so no spawn call, descriptor or
+process body differs between members and other processes. Generated identifiers are standard C (never
 `$`, checked by the all-fixture lint).
 
 The VPI catalog (`model/vpi.rs`) emits its object rows and expression/

@@ -15,7 +15,11 @@ spawn ordering in `lowering.rs`; SystemVerilog static initializers are no
 change (T0-D1). Carry exact always-kind and typed writes through validation;
 writer, timing and flip-flop violations reject independently of lint. Ordinary
 `always` remains a procedural loop with cooperative, source-located back-edge
-budgets, not a comb/run-once replacement.
+budgets, not a comb/run-once replacement. Which of these processes the runtime
+evaluates as combinational members, and in which order, is decided from the
+lowered processes ([execution](../execution/readme.md), decision T1-D15):
+lowering keeps their sensitivity lists and write sets exact and decides
+nothing about order.
 
 Final procedures spawn after the run in the order of decision S09-D12:
 `collection/final_order.rs` walks the active instance tree once the processes
