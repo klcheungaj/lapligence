@@ -1333,20 +1333,74 @@ static void publish_bound_markers(const void* target, uint8_t kind) {
     }
 }
 
+static llg_clock_signal_t* clock_signal_find(const sv4_t* signal) {
+    return (llg_clock_signal_t*)address_index_find(&g.clock_signals, signal);
+}
+
+// The record of what `signal` clocks, created empty on first use.
+static llg_clock_signal_t* clock_signal_get(const sv4_t* signal) {
+    llg_clock_signal_t* users = clock_signal_find(signal);
+    if (users) return users;
+    users = (llg_clock_signal_t*)llg_checked_calloc(1, sizeof(*users), "clock signal");
+    address_index_insert(&g.clock_signals, signal, users);
+    users->next = g.clock_signal_records;
+    g.clock_signal_records = users;
+    return users;
+}
+
+// Note that the assertion at `position` of g.assertion_hot consumes edges of
+// `signal`. The positions stay ascending and unique: an extra clock can be
+// added to an assertion after later assertions took the same signal.
+static void clock_signal_add_assertion(const sv4_t* signal, size_t position) {
+    llg_clock_signal_t* users = clock_signal_get(signal);
+    size_t at = users->assertion_count;
+    while (at && users->assertions[at - 1] > position) at--;
+    if (at && users->assertions[at - 1] == position) return;
+    if (users->assertion_count == users->assertion_capacity) {
+        size_t capacity = users->assertion_capacity ? users->assertion_capacity * 2 : 4;
+        size_t* grown = (size_t*)llg_checked_malloc(capacity, sizeof(*grown),
+                                                    "clock signal assertions");
+        if (users->assertion_count)
+            memcpy(grown, users->assertions, users->assertion_count * sizeof(*grown));
+        free(users->assertions);
+        users->assertions = grown;
+        users->assertion_capacity = capacity;
+    }
+    memmove(&users->assertions[at + 1], &users->assertions[at],
+            (users->assertion_count - at) * sizeof(*users->assertions));
+    users->assertions[at] = position;
+    users->assertion_count++;
+}
+
+static void free_clock_signals(void) {
+    while (g.clock_signal_records) {
+        llg_clock_signal_t* next = g.clock_signal_records->next;
+        free(g.clock_signal_records->assertions);
+        free(g.clock_signal_records);
+        g.clock_signal_records = next;
+    }
+    address_index_release(&g.clock_signals);
+}
+
 // Clocking drives, sampled-value clocks and assertion clocks. Each is called
 // only when it has entries: `sv4_t` arguments passed by value cost a copy
 // per call on the hottest path. The tests are predicted not taken so that
 // they sit together on the settle's hot path, with the calls behind it.
+// One lookup of the signal serves both kinds of clock: most changes are of
+// signals that clock nothing.
 LLG_CO_INLINE void clock_consumers_changed(sv4_t* target, sv4_t old, sv4_t value,
                                           int32_t deferred) {
     if (LLG_CO_UNLIKELY(g.clocking_drives != NULL) && clocking_drive_source_pending(target))
         clocking_drive_signal_match(target, old, value);
-    if (LLG_CO_UNLIKELY(g.sampled_edge_clocks != NULL))
-        sampled_domain_clock_signal_changed(target, old, value, deferred);
+    const llg_clock_signal_t* users =
+        LLG_CO_UNLIKELY(g.clock_signals.count != 0) ? clock_signal_find(target) : NULL;
+    if (LLG_CO_UNLIKELY(users != NULL) && users->sampled)
+        sampled_domain_clock_signal_changed(users, old, value, deferred);
     // Queue the clock event after asynchronous controls have seen the new
     // value. This keeps a clock that also changes an accept/reject condition
     // from being discarded before its sampled control can resolve it.
-    if (LLG_CO_UNLIKELY(g.assertions != NULL)) assertion_clock_signal_changed(target, old, value);
+    if (LLG_CO_UNLIKELY(g.assertions != NULL))
+        assertion_clock_signal_changed(users, target, old, value);
 }
 
 // How a publication reaches the markers bound to its storage.

@@ -476,6 +476,7 @@ void llg_rt_cleanup(void) {
     free_region_callbacks();
     free_sampled_values();
     free_assertions();
+    free_clock_signals();
     llg_acov_events_release();
     llg_fcov_release();
     llg_tcov_finish();

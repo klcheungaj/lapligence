@@ -850,8 +850,9 @@ static void mailbox_unlink_wait(llg_wait_t* w);
 static void mailbox_value_destroy(llg_mailbox_value_t* value);
 static LLG_OUTLYING void assertion_disable_signal_changed(sv4_t* signal);
 static LLG_OUTLYING void assertion_abort_condition_changed(void);
-static void assertion_clock_signal_changed(sv4_t* signal, sv4_t old,
-                                           sv4_t value);
+struct llg_clock_signal;
+static void assertion_clock_signal_changed(const struct llg_clock_signal* users, sv4_t* signal,
+                                           sv4_t old, sv4_t value);
 struct llg_concurrent_assertion;
 static void free_assertion_clock_events(struct llg_concurrent_assertion* assertion);
 static int32_t proc_is_delayed_call(const llg_proc_t* proc);

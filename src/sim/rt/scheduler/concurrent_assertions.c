@@ -470,6 +470,7 @@ static void assertion_add_extra_clock(llg_concurrent_assertion_t* assertion,
         hot->extra_clocks = clocks;
     }
     hot->extra_clocks[hot->extra_clock_count++] = (llg_property_clock_t){signal, edge};
+    clock_signal_add_assertion(signal, (size_t)(hot - g.assertion_hot));
     clocking_edge_get(signal)->keep_ticks = 1;
 }
 
@@ -514,8 +515,10 @@ static void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
     assertion->clock_history_tail = saved;
 }
 
-static void assertion_clock_signal_changed(sv4_t* signal, sv4_t old,
-                                           sv4_t value) {
+// `users` is the record of what `signal` clocks, or NULL when it clocks
+// nothing.
+static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_t* signal,
+                                           sv4_t old, sv4_t value) {
     if (!signal) return;
     if (llg_assertion_event_order == UINT64_MAX) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "concurrent assertion event-order overflow");
@@ -524,14 +527,13 @@ static void assertion_clock_signal_changed(sv4_t* signal, sv4_t old,
         return;
     }
     uint64_t order = llg_assertion_event_order++;
-    // Each assertion's tests read its hot part only; the rest of the record
-    // is read when the signal is one of its clocks. Most publications are of
-    // no clock of a given assertion, and nothing below acts then, so its
-    // leading clock and extra-clock count settle that first. The caller runs
-    // only with assertions registered, so the array exists.
-    llg_assertion_hot_t* const end = g.assertion_hot + g.assertion_count;
-    for (llg_assertion_hot_t* hot = g.assertion_hot; hot != end; hot++) {
-        if (hot->clock != signal && !hot->extra_clock_count) continue;
+    // Most publications are of a signal that clocks no assertion, and nothing
+    // below acts then. An edge visits the assertions it clocks in
+    // registration order; each one's tests read its hot part only, and the
+    // rest of the record is read when it acts.
+    if (!users) return;
+    for (size_t at = 0; at < users->assertion_count; at++) {
+        llg_assertion_hot_t* hot = &g.assertion_hot[users->assertions[at]];
         if (!assertion_clock_live(hot) ||
             (hot->kind == LLG_ASSERTION_EXPECT && !hot->expect_active))
             continue;
@@ -1063,6 +1065,7 @@ static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_new(sv4_t* cloc
     memset(hot, 0, sizeof(*hot));
     hot->record = assertion;
     hot->clock = clock;
+    if (clock) clock_signal_add_assertion(clock, (size_t)(hot - g.assertion_hot));
     hot->edge = (uint8_t)edge;
     hot->disable = disable;
     hot->kind = (uint8_t)kind;

@@ -272,6 +272,8 @@ typedef struct llg_sampled_domain {
  * generated waiting process. */
 typedef struct llg_sampled_clock {
     struct llg_sampled_clock* next_edge;
+    // The next edge clock on the same signal, in next_edge order.
+    struct llg_sampled_clock* next_signal;
     sv4_t* signal;
     int32_t edge;
     llg_sampled_gate_fn gate;
@@ -286,9 +288,23 @@ typedef struct llg_sampled_clock {
     uint8_t gate_open;
 } llg_sampled_clock_t;
 
+/* What one signal clocks: the sampled-value edge clocks on it, in the order of
+ * g.sampled_edge_clocks, and the concurrent assertions with it as leading or
+ * extra clock, by ascending position in g.assertion_hot (registration
+ * order). Found through g.clock_signals, so a change of a signal that clocks
+ * nothing costs one probe and an edge visits only what it clocks. Records
+ * last until cleanup, like the registrations they index. */
+typedef struct llg_clock_signal {
+    struct llg_clock_signal* next; // every record
+    llg_sampled_clock_t* sampled;
+    size_t* assertions;
+    size_t assertion_count;
+    size_t assertion_capacity;
+} llg_clock_signal_t;
+
 static llg_sampled_value_t* find_sampled_value(const sv4_t* signal);
 static void sampled_record_write(sv4_t* signal);
-static void sampled_domain_clock_signal_changed(sv4_t* signal, sv4_t old,
+static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users, sv4_t old,
                                                 sv4_t value, int32_t deferred);
 static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value);
 
@@ -563,13 +579,13 @@ typedef struct {
     size_t capacity;
 } llg_acov_event_queue_t;
 
-/* The part of a concurrent assertion that the walk over every assertion on
- * each publication reads before it acts (assertion_clock_signal_changed),
+/* The part of a concurrent assertion that the walk over the assertions a
+ * changed signal clocks reads before it acts (assertion_clock_signal_changed),
  * as does the walk over the asynchronous accept_on/reject_on controls
  * (assertion_abort_condition_changed): one 64-byte line. The hot parts of
  * all assertions are one array in registration order (g.assertion_hot), so
  * the clock walk reads one line per assertion where the whole record took
- * 6-8, and the address of the next entry does not wait for a load. `record`
+ * 6-8. `record`
  * is the rest of the assertion, whose `hot` points back here. Narrow fields
  * hold the registration's validated values (kind, edge) and 0/1 flags. */
 typedef struct llg_assertion_hot {
@@ -879,6 +895,9 @@ typedef struct {
     llg_sampled_clock_t** sampled_clocks;
     size_t sampled_clocks_capacity;
     llg_sampled_clock_t* sampled_edge_clocks;
+    // Signals with a sampled-value edge clock or an assertion clock on them.
+    llg_address_index_t clock_signals;
+    llg_clock_signal_t* clock_signal_records;
     llg_sampled_domain_t** sampled_domains;
     size_t sampled_domains_capacity;
     llg_clocking_edge_t* clocking_edges;
