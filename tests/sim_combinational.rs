@@ -26,6 +26,9 @@ fn render(stem: &str, options: &OptConfig) -> String {
         .model_c
 }
 
+/// The runtime's `LLG_COMB_DIRECT`: the member stores each target once.
+const DIRECT: u32 = 1 << 31;
+
 /// The entries of the model's rank table, in spawn order.
 fn rank_table(source: &str) -> Vec<u32> {
     let start = source
@@ -38,21 +41,27 @@ fn rank_table(source: &str) -> Vec<u32> {
         .split(',')
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
-        .map(|entry| entry.parse().expect("a rank"))
+        .map(|entry| entry.trim_end_matches('u').parse().expect("a rank"))
         .collect()
 }
 
-/// The ranks of the members of `stem`, ascending, which must be `1..=n`
-/// and the same with and without optimization.
-fn member_ranks(stem: &str) -> Vec<u32> {
+/// How many processes of `stem` are members, and how many of them store
+/// each target once. The table must be the same with and without
+/// optimization and hold every rank of `1..=members` once.
+fn members(stem: &str) -> (usize, usize) {
     let optimized = rank_table(&render(stem, &OptConfig::default()));
     let plain = rank_table(&render(stem, &OptConfig::none()));
     assert_eq!(
         optimized, plain,
         "{stem}: ranks differ between optimizer modes"
     );
+    let direct = optimized
+        .iter()
+        .filter(|entry| **entry & DIRECT != 0)
+        .count();
     let mut ranks = optimized
         .into_iter()
+        .map(|entry| entry & !DIRECT)
         .filter(|rank| *rank != 0)
         .collect::<Vec<_>>();
     ranks.sort_unstable();
@@ -61,7 +70,7 @@ fn member_ranks(stem: &str) -> Vec<u32> {
         (1..=ranks.len() as u32).collect::<Vec<_>>(),
         "{stem}: every rank once"
     );
-    ranks
+    (ranks.len(), direct)
 }
 
 #[test]
@@ -76,7 +85,8 @@ fn logic_across_shared_instances_settles_once_per_input_change() {
     // Five stages of three processes each, the net `r`, and the links of the
     // four input ports whose actual is a net (a variable input formal shares
     // storage only with a variable actual, A21-D1; the first stage's is `a`).
-    assert_eq!(member_ranks("chain").len(), 20);
+    // One assignment without a call: each stage's `o`, `r` and the links.
+    assert_eq!(members("chain"), (20, 10));
     // The stages still share their bodies.
     assert!(render("chain", &OptConfig::default()).contains("llg_model_spawn_class("));
 }
@@ -90,7 +100,8 @@ fn processes_with_another_effect_or_a_delay_are_no_members() {
         "INFO: eligibility.sv:54:5: [SIM-001] (tb @ 30 ns) $finish called\n",
         &[],
     );
-    assert_eq!(member_ranks("eligibility").len(), 5);
+    // All but the latch, whose statement is an `if`, are one assignment.
+    assert_eq!(members("eligibility"), (5, 4));
 }
 
 #[test]
@@ -102,8 +113,9 @@ fn combinational_loops_settle_before_the_logic_behind_them() {
         "INFO: feedback.sv:33:5: [SIM-001] (tb @ 50 ns) $finish called\n",
         &[],
     );
-    // q, qn, both, held and next.
-    assert_eq!(member_ranks("feedback").len(), 5);
+    // q, qn, both, held and next; `held` repeats its store while its own
+    // target changes.
+    assert_eq!(members("feedback"), (5, 4));
 }
 
 #[test]
@@ -115,5 +127,5 @@ fn monitors_strobes_and_forces_see_member_stores() {
         "INFO: observers.sv:25:8: [SIM-001] (tb @ 50 ns) $finish called\n",
         &[],
     );
-    assert_eq!(member_ranks("observers").len(), 3);
+    assert_eq!(members("observers"), (3, 3));
 }

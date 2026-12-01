@@ -423,6 +423,10 @@ struct llg_wait_source {
     // check terminals, switch controls or check consumers observe it
     // (wait_source_keep, wait_source_unkeep).
     llg_wait_subscription_t* keep;
+    // The first subscription of a combinational member whose wait stays
+    // registered (combinational.c): those subscriptions sit together at the
+    // end of the list, behind every other subscriber. NULL when none is.
+    llg_wait_subscription_t* comb_first;
     // Live force expressions that read the storage.
     uint32_t force_reads;
     // How many consumers that see one change per check instead of each write
@@ -701,6 +705,9 @@ struct llg_proc {
     // until it arms again (combinational.c). Shares the word of the flag
     // above, so the record keeps its size.
     uint8_t comb_state;
+    // A member whose evaluation stores each target once: its stores mark the
+    // members that read them at the write (LLG_COMB_DIRECT).
+    uint8_t comb_direct;
     // Flags are bytes so the suspension state below fits the same padding.
     uint8_t completed;
     uint8_t killed;
@@ -880,6 +887,7 @@ static void comb_enqueue(llg_proc_t* p);
 static void comb_wake(llg_proc_t* p, uint64_t serial);
 static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, int32_t n);
 static void comb_keep_registered(llg_proc_t* self);
+static void comb_subscription_unlinked(llg_wait_subscription_t* node);
 static LLG_OUTLYING void comb_end_wait(llg_proc_t* p);
 static LLG_OUTLYING void comb_remove(llg_proc_t* p);
 static LLG_OUTLYING void comb_forget(llg_proc_t* p);

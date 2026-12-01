@@ -22,22 +22,36 @@ use std::collections::HashMap;
 
 use super::{ExecutionEffect, ExecutionProcess, ExecutionTerminator, ScheduleRegion, TriggerPlan};
 use crate::sim::ir::{
-    continuous_writes, IrContinuousDriver, IrDependency, IrModel, IrProcess, IrProcessKind, IrStmt,
+    continuous_writes, IrContinuousDriver, IrDependency, IrLhs, IrModel, IrProcess, IrProcessKind,
+    IrStmt,
 };
 
 /// The rank of every combinational member of a model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CombinationalOrder {
     /// By lowered process (`ExecutionProcess::semantic_process`): the
-    /// member's rank, from 1, or 0 for any other process.
+    /// member's rank, from 1, or 0 for any other process; with
+    /// [`Self::DIRECT`] for a member that stores each target once.
     ranks: Vec<u32>,
     members: u32,
     clusters: u32,
 }
 
 impl CombinationalOrder {
+    /// Added to the table entry of a member whose evaluation stores each of
+    /// its targets once and calls nothing (the runtime's `LLG_COMB_DIRECT`):
+    /// the value such a store leaves is the value the turn ends with, so the
+    /// runtime marks the members that read it at the store.
+    const DIRECT: u32 = 1 << 31;
+
     /// The rank of `process`, from 1, or 0 when it is no member.
     pub fn rank(&self, process: &ExecutionProcess) -> u32 {
+        self.table_entry(process) & !Self::DIRECT
+    }
+
+    /// The entry of `process` in the model's rank table: its rank, with the
+    /// runtime's `LLG_COMB_DIRECT` when it stores each target once.
+    pub fn table_entry(&self, process: &ExecutionProcess) -> u32 {
         self.ranks
             .get(process.semantic_process)
             .copied()
@@ -54,12 +68,14 @@ impl CombinationalOrder {
         self.clusters as usize
     }
 
-    /// Order the members of `processes`. `effects` gives the effects of one
-    /// block's operations, without those of its terminator.
+    /// Order the members of `processes`. `effects` gives the effects of
+    /// statements, without those of a terminator; with [`Calls::Stateless`]
+    /// a call of a function that keeps nothing between calls counts as its
+    /// body alone.
     pub(super) fn of(
         ir: &IrModel,
         processes: &[ExecutionProcess],
-        mut effects: impl FnMut(&[IrStmt]) -> Vec<ExecutionEffect>,
+        mut effects: impl FnMut(&[IrStmt], Calls) -> Vec<ExecutionEffect>,
     ) -> Self {
         let mut ranks = vec![0; ir.processes.len()];
         let staged = StagedNets::new(ir);
@@ -71,7 +87,7 @@ impl CombinationalOrder {
             .collect::<Vec<_>>();
         // A model past the runtime's rank type has no members: the ranks are
         // an order, so dropping some of them would change it.
-        if members.is_empty() || u32::try_from(members.len()).is_err() {
+        if members.is_empty() || members.len() >= Self::DIRECT as usize {
             return Self {
                 ranks,
                 members: 0,
@@ -93,7 +109,10 @@ impl CombinationalOrder {
         let mut order = (0..members.len() as u32).collect::<Vec<_>>();
         order.sort_unstable_by_key(|&member| (cluster[member as usize], position[member as usize]));
         for (rank, &member) in order.iter().enumerate() {
-            ranks[processes[members[member as usize]].semantic_process] = rank as u32 + 1;
+            let process = &processes[members[member as usize]];
+            let direct = stores_each_target_once(ir, process, &mut effects);
+            ranks[process.semantic_process] =
+                (rank as u32 + 1) | if direct { Self::DIRECT } else { 0 };
         }
         let clusters = cluster
             .iter()
@@ -114,7 +133,7 @@ fn is_member(
     ir: &IrModel,
     process: &ExecutionProcess,
     staged: &StagedNets,
-    effects: &mut impl FnMut(&[IrStmt]) -> Vec<ExecutionEffect>,
+    effects: &mut impl FnMut(&[IrStmt], Calls) -> Vec<ExecutionEffect>,
 ) -> bool {
     let Some(semantic) = ir.processes.get(process.semantic_process) else {
         return false;
@@ -151,12 +170,60 @@ fn is_member(
     // Only stores: every other effect (a delayed or nonblocking update, a
     // suspension, a trigger, a fork, a disable, a system or foreign call)
     // has an order of its own among the processes that a member gives up.
-    effects(body).iter().all(|effect| {
+    stores_only(&effects(body, Calls::Stateless))
+}
+
+/// How an effect walk for the member question treats calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Calls {
+    /// Every call is a runtime service, as for every other consumer.
+    Services,
+    /// A call of a function that keeps nothing between calls adds only the
+    /// effects of its body.
+    Stateless,
+}
+
+fn stores_only(effects: &[ExecutionEffect]) -> bool {
+    effects.iter().all(|effect| {
         matches!(
             effect,
             ExecutionEffect::ImmediateStore | ExecutionEffect::Terminate
         )
     })
+}
+
+/// Whether an evaluation of member `process` is one assignment to one target
+/// that calls nothing: no second store of the turn can undo the first, so
+/// the value at the store is the value at the check that ends the turn.
+fn stores_each_target_once(
+    ir: &IrModel,
+    process: &ExecutionProcess,
+    effects: &mut impl FnMut(&[IrStmt], Calls) -> Vec<ExecutionEffect>,
+) -> bool {
+    let Some((_, body)) = ir
+        .processes
+        .get(process.semantic_process)
+        .and_then(|semantic| evaluation(semantic, process))
+    else {
+        return false;
+    };
+    let mut statements = body;
+    loop {
+        let [statement] = statements else {
+            return false;
+        };
+        match statement.unlocated() {
+            IrStmt::Block(inner) => statements = inner,
+            IrStmt::Assign {
+                lhs, nba: false, ..
+            } => {
+                // A concatenation target is several stores.
+                return !matches!(lhs, IrLhs::Stream { .. })
+                    && stores_only(&effects(body, Calls::Services));
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// The nets whose drivers' writes pass through a stage that schedules the
@@ -561,8 +628,7 @@ mod tests {
         )
     }
 
-    /// The ranks of `processes`, in their order.
-    fn ranks(processes: Vec<IrProcess>) -> (Vec<u32>, usize) {
+    fn lowered(processes: Vec<IrProcess>) -> ExecutionModel {
         let signals = NAMES
             .iter()
             .map(|name| {
@@ -590,7 +656,12 @@ mod tests {
             },
         )
         .unwrap();
-        let model = ExecutionModel::lower(ir).unwrap();
+        ExecutionModel::lower(ir).unwrap()
+    }
+
+    /// The ranks of `processes`, in their order, and the number of clusters.
+    fn ranks(processes: Vec<IrProcess>) -> (Vec<u32>, usize) {
+        let model = lowered(processes);
         let order = model.combinational();
         let ranks = model
             .processes()
@@ -682,6 +753,38 @@ mod tests {
         ]);
         assert_eq!(ranks, [1, 0, 0, 0, 0]);
         assert_eq!(clusters, 1);
+    }
+
+    #[test]
+    fn only_one_assignment_to_one_target_is_marked_direct() {
+        let sens = || IrShape::SensLoop {
+            reads: sensitive_to(&[A, B]),
+        };
+        let model = lowered(vec![
+            driver("one", X, &[A]),
+            // always_comb begin y = a; y = b; end
+            procedure(
+                "twice",
+                IrProcessKind::Comb,
+                sens(),
+                vec![assign(Y, A, false), assign(Y, B, false)],
+            ),
+            // always_comb begin z = a; end
+            procedure(
+                "block",
+                IrProcessKind::Comb,
+                sens(),
+                vec![IrStmt::Block(vec![assign(Z, A, false)])],
+            ),
+        ]);
+        let order = model.combinational();
+        let entries = model
+            .processes()
+            .iter()
+            .map(|process| order.table_entry(process))
+            .collect::<Vec<_>>();
+        let direct = CombinationalOrder::DIRECT;
+        assert_eq!(entries, [1 | direct, 2, 3 | direct]);
     }
 
     #[test]

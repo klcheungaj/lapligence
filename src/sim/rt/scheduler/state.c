@@ -67,6 +67,10 @@ typedef struct {
     uint32_t count;         // ranks the model gave
     uint32_t pending_count;
     uint32_t low;           // no pending bit lies below this index
+    // Set during the turn of a member that stores each target once: a
+    // deferred write then marks the members waiting on its row itself
+    // (dependencies.c, change_observed and comb_mark_readers).
+    uint32_t direct;
     // The model's table while its startup processes spawn: one rank per
     // process in spawn order.
     const uint32_t* startup_ranks;

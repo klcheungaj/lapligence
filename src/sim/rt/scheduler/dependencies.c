@@ -28,6 +28,8 @@ static void change_forget_history(llg_clocking_edge_t* edge);
 static llg_change_t* change_find_unrowed(const void* target);
 // Set while a check settles deferred changes (change_flush).
 static int32_t change_settling;
+static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
+                                          sv4_t* target);
 
 enum { LLG_DEPENDENCY_INITIAL_BUCKETS = 64u };
 
@@ -1019,6 +1021,37 @@ static int32_t change_bound(llg_change_t* change, const void* key) {
     return change->bound;
 }
 
+// Whether a deferred write of the row's storage needs a change record for
+// what observes the row. In the turn of a combinational member that stores
+// each target once (g.comb.direct), the value at the check is the value at
+// the write, so the members waiting on the row are marked at the write
+// (comb_mark_readers) and only the other observers count: the subscribers
+// in front of the members' subscriptions and the consumers that run at the
+// check.
+static inline int32_t change_observed(const llg_wait_source_t* source) {
+    if (LLG_CO_LIKELY(!g.comb.direct) || !source || !source->comb_first)
+        return wait_source_observed(source);
+    if (source->checks) return 1;
+    for (const llg_wait_subscription_t* node = source->head; node != source->comb_first;
+         node = node->next)
+        if (node->wait) return 1;
+    return 0;
+}
+
+// A deferred write that opened no record, in the turn of a member that
+// stores each target once: the members waiting on the row see the change
+// now, exactly as the check of a record would show it to them. Every
+// subscription takes the publication, so a selected dependency keeps its
+// snapshot current; only an armed member wakes (the writer is not armed).
+static void comb_mark_readers(llg_wait_source_t* source, sv4_t* target) {
+    for (llg_wait_subscription_t* node = source->comb_first; node; node = node->next) {
+        llg_wait_t* w = node->wait;
+        // A publication cursor, or a subscription that is no member's any more.
+        if (!w || !w->proc->comb_state) continue;
+        if (publish_deps_wake(&w->payload.expression, target)) comb_wake(w->proc, UINT64_MAX);
+    }
+}
+
 // The record of a packed storage something waits on now. A rowless record
 // opened by an earlier write of this turn moves to the row, keeping its
 // before value, so that the storage keeps one record.
@@ -1057,7 +1090,7 @@ static llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
 static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32_t eager) {
     llg_wait_source_t* source = wait_source_find(target);
     if (source && source->change) return source;
-    if (wait_source_observed(source) || g.deferred_triggers ||
+    if (change_observed(source) || g.deferred_triggers ||
         (eager && (dependency_bindings_waited(target, LLG_DEPENDENCY_BINDING_PACKED) ||
                    fixed_array_contents_waited(target))))
         return change_open_packed(source, target, before);
@@ -1648,6 +1681,8 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     } else {
         int32_t noted = source && source->change;
         if (LLG_CO_UNLIKELY(source && source->write_walkers)) wait_write_walk(source, target, NULL);
+        if (LLG_CO_UNLIKELY(g.comb.direct) && source && !noted && source->comb_first)
+            comb_mark_readers(source, target);
         if (noted) {
             source->change->contents = contents;
             source->change->contents_known = 1;

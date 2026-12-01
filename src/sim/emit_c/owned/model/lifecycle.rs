@@ -777,7 +777,7 @@ pub(in crate::sim::emit_c) fn main(
             .map(|name| {
                 executable_by_name
                     .get(name.as_str())
-                    .map_or(0, |item| combinational.rank(item))
+                    .map_or(0, |item| combinational.table_entry(item))
             })
             .collect::<Vec<_>>();
         tables.source.push_str(&format!(
@@ -785,7 +785,10 @@ pub(in crate::sim::emit_c) fn main(
             ranks.len()
         ));
         for row in ranks.chunks(RANKS_PER_LINE) {
-            let row = row.iter().map(u32::to_string).collect::<Vec<_>>();
+            let row = row
+                .iter()
+                .map(|entry| format!("{entry}u"))
+                .collect::<Vec<_>>();
             tables
                 .source
                 .push_str(&format!("    {},\n", row.join(", ")));

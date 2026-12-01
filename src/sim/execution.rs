@@ -231,9 +231,14 @@ impl ExecutionModel {
     ) -> Result<Self, IrValidationError> {
         ir.validate()?;
         let (processes, summaries) = build_processes(&mut ir);
-        let combinational = CombinationalOrder::of(&ir, &processes, |operations| {
+        let combinational = CombinationalOrder::of(&ir, &processes, |operations, calls| {
             let mut effects = EffectSet::default();
-            let mut visited_calls = CallVisits::summarized_stateless_calls(&summaries);
+            let mut visited_calls = match calls {
+                combinational::Calls::Services => CallVisits::summarized(&summaries),
+                combinational::Calls::Stateless => {
+                    CallVisits::summarized_stateless_calls(&summaries)
+                }
+            };
             collect_effects(&ir, operations, &mut effects, &mut visited_calls);
             effects.into_vec()
         });

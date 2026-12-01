@@ -133,10 +133,11 @@ static LLG_OUTLYING void wait_source_unkeep(llg_wait_source_t* source) {
 }
 
 static void wait_subscription_unlink(llg_wait_subscription_t* node) {
+    llg_wait_source_t* source = node->source;
+    if (LLG_CO_UNLIKELY(source->comb_first == node)) comb_subscription_unlinked(node);
     *node->prev_link = node->next;
     if (node->next) node->next->prev_link = node->prev_link;
     node->prev_link = NULL;
-    llg_wait_source_t* source = node->source;
     if (!source->head) {
         *source->prev_link = source->next;
         if (source->next) source->next->prev_link = source->prev_link;

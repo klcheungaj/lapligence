@@ -72,13 +72,15 @@ static LLG_COLD LLG_OUTLYING void comb_startup_spawned(llg_proc_t* p) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "more startup processes than combinational ranks");
         abort();
     }
-    uint32_t rank = comb->startup_ranks[comb->startup_next++];
+    uint32_t entry = comb->startup_ranks[comb->startup_next++];
+    uint32_t rank = entry & ~LLG_COMB_DIRECT;
     if (!rank || !p) return;
     if (rank > comb->count || comb->members[rank - 1]) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational rank %" PRIu32, rank);
         abort();
     }
     p->comb_rank = rank;
+    p->comb_direct = (entry & LLG_COMB_DIRECT) != 0;
     comb->members[rank - 1] = p;
 }
 
@@ -137,6 +139,43 @@ static llg_proc_t* comb_take(void) {
 // subscriptions keep their snapshots current at every publication, also while
 // it waits to run.
 
+// The subscriptions of the members sit together at the end of each source's
+// list, from the row's `comb_first`: every other subscriber registers at the
+// head, so a write finds the other observers of a row in front of that node
+// (change_observed) and its member readers from it on (comb_mark_readers).
+// Only a publication cursor passes through them.
+
+static int32_t comb_subscription(const llg_wait_subscription_t* node) {
+    return node->wait && node->wait->proc && node->wait->proc->comb_state;
+}
+
+// Move the subscriptions of a member that just registered behind the others.
+static void comb_subscriptions_gather(llg_wait_retained_t* retained) {
+    for (size_t i = 0; i < retained->n_subscriptions; i++) {
+        llg_wait_subscription_t* node = &retained->subscriptions[i];
+        llg_wait_source_t* source = node->source;
+        *node->prev_link = node->next;
+        if (node->next) node->next->prev_link = node->prev_link;
+        llg_wait_subscription_t** slot;
+        if (source->comb_first) {
+            slot = source->comb_first->prev_link;
+        } else {
+            slot = &source->head;
+            while (*slot) slot = &(*slot)->next;
+        }
+        wait_subscription_insert(node, slot);
+        source->comb_first = node;
+    }
+}
+
+// `node`, the first member subscription of its row, leaves the list or stops
+// being a member's: the next one takes its place.
+static void comb_subscription_unlinked(llg_wait_subscription_t* node) {
+    llg_wait_subscription_t* next = node->next;
+    while (next && !comb_subscription(next)) next = next->next;
+    node->source->comb_first = next;
+}
+
 // The first arm of a member registered an ordinary retained wait; keep it.
 static void comb_keep_registered(llg_proc_t* self) {
     if (self->wait_control != LLG_WAIT_EVENT ||
@@ -144,6 +183,7 @@ static void comb_keep_registered(llg_proc_t* self) {
         return;
     self->comb_state = LLG_COMB_ARMED;
     self->retained_wait->comb_armed_at = g.change_serial;
+    comb_subscriptions_gather(self->retained_wait);
 }
 
 // A member arms again. Returns 0 after ending the registration when the wait
@@ -184,6 +224,11 @@ static LLG_OUTLYING void comb_end_wait(llg_proc_t* p) {
     if (!p->comb_state) return;
     if (p->comb_state == LLG_COMB_ARMED) g.wait_count -= p->deadlock_counted;
     p->comb_state = 0;
+    llg_wait_retained_t* retained = p->retained_wait;
+    for (size_t i = 0; i < retained->n_subscriptions; i++) {
+        llg_wait_subscription_t* node = &retained->subscriptions[i];
+        if (node->source->comb_first == node) comb_subscription_unlinked(node);
+    }
     remove_waiters_entry(&p->wait);
     wait_payload_release(&p->wait);
 }
