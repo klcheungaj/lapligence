@@ -152,3 +152,15 @@ fn monitors_strobes_and_forces_see_member_stores() {
     );
     assert_eq!(members("observers"), (3, 3, 3));
 }
+
+#[test]
+fn members_wait_behind_the_processes_still_starting() {
+    sim_cli::run_case(
+        SUITE,
+        "start",
+        include_str!("fixtures/sim/combinational/start.out"),
+        "INFO: start.sv:20:14: [SIM-001] (tb @ 2 ns) $finish called\n",
+        &[],
+    );
+    assert_eq!(members("start"), (2, 2, 1));
+}

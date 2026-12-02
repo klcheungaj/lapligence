@@ -59,3 +59,13 @@ variable is executed."; L13397-13399: "A force procedural statement on a net
 shall override all drivers of the net [...] until a release procedural
 statement is executed on the net. When released, the net shall immediately be
 assigned the value determined by the drivers of the net."
+
+`start.sv`: time 0. An `initial` procedure writes the input of a continuous
+assignment and of an `always_comb`. The `initial` procedure declared after it
+starts before either is evaluated again and reads x: until every process has
+started, a member that a start woke waits behind the starts still queued
+(decisions T0-D2 and T1-D15), so a procedure that sets the run up, such as one
+that annotates delays, precedes every re-evaluation. A `#0` and a later time
+read 1. 4.8 L3475-3486, on `assign p = q;` against `#1 q = 0; $display(p);`:
+"The simulator is correct in displaying either a 1 or a 0."; 9.2.2.2
+L11176-11177 (quoted above for `chain.sv`).
