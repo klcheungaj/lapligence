@@ -22,7 +22,10 @@
 // Until the first Active queue of the run has emptied, a member is an
 // ordinary process: every process starts in spawn order (T0-D2), and what a
 // start wakes runs behind the starts still queued, so an initial procedure
-// that sets the run up (delay annotation) precedes every re-evaluation.
+// that sets the run up (delay annotation) precedes every re-evaluation. The
+// hold ends in a callback of the Inactive region of the first time step,
+// the first thing that runs once that Active queue is empty, so no later
+// turn or region pass tests for it.
 
 // Position of the lowest set bit of a nonzero word. A de Bruijn product
 // needs no compiler builtin, so the runtime keeps one source for every
@@ -43,18 +46,15 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_ranks_begin(const uint32_t* ran
         llg_msg(LLG_MSG_INTERNAL, NULL, "combinational ranks registered twice or empty");
         abort();
     }
-    size_t members = 0;
-    for (size_t i = 0; i < count; i++) members += (ranks[i] & ~LLG_COMB_DIRECT) != 0;
-    size_t words = ((size_t)highest + 63u) / 64u;
-    comb->ranks = (llg_proc_queue_t*)llg_checked_calloc(highest, sizeof(*comb->ranks),
+    // One queue and one bit more than the ranks: `low` may point behind the
+    // last rank.
+    size_t words = ((size_t)highest + 64u) / 64u;
+    comb->ranks = (llg_proc_queue_t*)llg_checked_calloc((size_t)highest + 1u, sizeof(*comb->ranks),
                                                         "combinational rank queues");
-    comb->pending = (uint64_t*)llg_checked_calloc(words, sizeof(*comb->pending),
+    comb->pending = (uint64_t*)llg_checked_calloc(words + (words + 63u) / 64u,
+                                                  sizeof(*comb->pending),
                                                   "combinational pending set");
-    comb->summary = (uint64_t*)llg_checked_calloc((words + 63u) / 64u, sizeof(*comb->summary),
-                                                  "combinational pending summary");
-    comb->starting = (llg_proc_t**)llg_checked_calloc(members ? members : 1u,
-                                                      sizeof(*comb->starting),
-                                                      "combinational members");
+    comb->summary = comb->pending + words;
     comb->count = highest;
     comb->low = highest;
     comb->hold = 1;
@@ -62,6 +62,8 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_ranks_begin(const uint32_t* ran
     comb->startup_count = count;
     comb->startup_next = 0;
 }
+
+static LLG_COLD LLG_OUTLYING void comb_start(void* unused);
 
 LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_ranks_end(void) {
     llg_comb_t* comb = &g.comb;
@@ -71,6 +73,11 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_ranks_end(void) {
         llg_msg(LLG_MSG_INTERNAL, NULL,
                 "combinational ranks describe %zu startup processes, %zu were spawned",
                 comb->startup_count, comb->startup_next);
+        abort();
+    }
+    if (comb->startup_ranks &&
+        !llg_schedule_region_callback(LLG_REGION_INACTIVE, comb_start, NULL)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "combinational members cannot schedule their start");
         abort();
     }
     comb->startup_ranks = NULL;
@@ -94,7 +101,6 @@ static LLG_COLD LLG_OUTLYING void comb_startup_spawned(llg_proc_t* p) {
     if (!p) return;
     p->comb_rank = rank;
     p->comb_direct = (entry & LLG_COMB_DIRECT) != 0;
-    comb->starting[comb->starting_count++] = p;
 }
 
 // A woken member joins the queue of its rank. The caller has seen that the
@@ -107,7 +113,7 @@ static void comb_enqueue(llg_proc_t* p) {
     p->next_region = NULL;
     p->queued = LLG_QUEUED_COMB;
     comb->pending_count++;
-    if (queue->tail) {
+    if (queue->head) {
         queue->tail->next_region = p;
         queue->tail = p;
         return;
@@ -122,34 +128,38 @@ static void comb_enqueue(llg_proc_t* p) {
 // The queue of rank `index + 1` has emptied.
 static void comb_clear(llg_comb_t* comb, uint32_t index) {
     uint32_t word = index >> 6;
-    comb->ranks[index].tail = NULL;
     comb->pending[word] &= ~(UINT64_C(1) << (index & 63u));
     if (!comb->pending[word]) comb->summary[word >> 6] &= ~(UINT64_C(1) << (word & 63u));
 }
 
 // The first woken member of the lowest pending rank; the caller has seen
-// pending_count. `low` bounds the search from below: it only moves down when
-// a rank below it becomes pending, so a sweep reads each word once.
-static llg_proc_t* comb_take(void) {
+// pending_count. `low` is that rank or a bound below it: it moves down when
+// a rank below it becomes pending and up when its queue empties, so a sweep
+// that finds the next rank pending touches no bitmap word to find it. Out of
+// line: inlined, its code changed the turn of every other process.
+static LLG_NOINLINE llg_proc_t* comb_take(void) {
     llg_comb_t* comb = &g.comb;
-    uint32_t word = comb->low >> 6;
-    // The first word may hold bits below `low` only if they are clear.
-    if (!comb->pending[word]) {
-        uint32_t group = word >> 6;
-        uint64_t rest = comb->summary[group] & (UINT64_MAX << (word & 63u));
-        while (!rest) rest = comb->summary[++group];
-        word = (group << 6) + comb_lowest_bit(rest);
+    uint32_t index = comb->low;
+    llg_proc_t* p = comb->ranks[index].head;
+    if (!p) {
+        uint32_t word = index >> 6;
+        // The word may hold bits below `low` only if they are clear.
+        if (!comb->pending[word]) {
+            uint32_t group = word >> 6;
+            uint64_t rest = comb->summary[group] & (UINT64_MAX << (word & 63u));
+            while (!rest) rest = comb->summary[++group];
+            word = (group << 6) + comb_lowest_bit(rest);
+        }
+        index = (word << 6) + comb_lowest_bit(comb->pending[word]);
+        comb->low = index;
+        p = comb->ranks[index].head;
     }
-    uint32_t index = (word << 6) + comb_lowest_bit(comb->pending[word]);
-    llg_proc_queue_t* queue = &comb->ranks[index];
-    llg_proc_t* p = queue->head;
-    queue->head = p->next_region;
+    llg_proc_t* next = p->next_region;
+    comb->ranks[index].head = next;
     comb->pending_count--;
-    comb->low = index;
-    if (!queue->head) {
+    if (!next) {
         comb_clear(comb, index);
-        // Nothing is pending: the next member woken sets the bound.
-        comb->low = comb->pending_count ? index + 1u : comb->count;
+        comb->low = index + 1u;
     }
     p->next_region = NULL;
     p->queued = 0;
@@ -225,13 +235,15 @@ static int32_t comb_registers(const llg_proc_t* p) {
 }
 
 // One subscription of a member that registers when the hold ends; `order` is
-// its place among them, in spawn order.
+// its place among them: the members in spawn order (the registry gives a
+// startup process the slots in that order), each one's subscriptions as it
+// holds them.
 typedef struct {
     llg_wait_subscription_t* node;
     size_t order;
 } llg_comb_start_t;
 
-// By source, then in spawn order: no two entries tie.
+// By source, then by place: no two entries tie.
 static int32_t comb_start_compare(const void* left, const void* right) {
     const llg_comb_start_t* a = (const llg_comb_start_t*)left;
     const llg_comb_start_t* b = (const llg_comb_start_t*)right;
@@ -241,29 +253,31 @@ static int32_t comb_start_compare(const void* left, const void* right) {
     return a->order < b->order ? -1 : a->order > b->order;
 }
 
-// The first Active queue of the run has emptied: every Active process has
-// started and waits. From here a woken member runs before that queue, and
-// the wait each member is armed on stays registered. Their subscriptions move
+// The region callback llg_comb_ranks_end scheduled: the first Active queue
+// of the run has emptied, every Active process has started and waits. From
+// here a woken member runs before that queue, and the wait each member is
+// armed on stays registered. Their subscriptions move
 // to the end of each source's list, in spawn order. One sort by source does
 // that with one walk per list: a member that registers alone walks past the
 // other subscribers of each of its sources (comb_subscriptions_gather), which
 // for a signal that many members and many other processes read would be
 // their product.
-static LLG_COLD LLG_OUTLYING void comb_start(void) {
+static LLG_COLD LLG_OUTLYING void comb_start(void* unused) {
+    (void)unused;
     llg_comb_t* comb = &g.comb;
     comb->hold = 0;
     size_t total = 0;
-    for (size_t i = 0; i < comb->starting_count; i++) {
-        llg_proc_t* p = comb->starting[i];
-        if (p && !comb_registers(p)) p = comb->starting[i] = NULL;
-        if (p) total += p->retained_wait->n_subscriptions;
+    for (int32_t slot = 0; slot < g.n_procs; slot++) {
+        const llg_proc_t* p = g.all_procs[slot];
+        if (p && p->comb_rank && comb_registers(p)) total += p->retained_wait->n_subscriptions;
     }
+    if (!total) return;
     llg_comb_start_t* entries = (llg_comb_start_t*)llg_checked_calloc(
-        total ? total : 1u, sizeof(*entries), "combinational registrations");
+        total, sizeof(*entries), "combinational registrations");
     size_t n = 0;
-    for (size_t i = 0; i < comb->starting_count; i++) {
-        llg_proc_t* p = comb->starting[i];
-        if (!p) continue;
+    for (int32_t slot = 0; slot < g.n_procs; slot++) {
+        llg_proc_t* p = g.all_procs[slot];
+        if (!p || !p->comb_rank || !comb_registers(p)) continue;
         llg_wait_retained_t* retained = p->retained_wait;
         p->comb_state = LLG_COMB_ARMED;
         retained->comb_armed_at = g.change_serial;
@@ -286,9 +300,6 @@ static LLG_COLD LLG_OUTLYING void comb_start(void) {
         }
     }
     free(entries);
-    free(comb->starting);
-    comb->starting = NULL;
-    comb->starting_count = 0;
 }
 
 // The subscriptions of a member's wait without a selected dependency sleep
@@ -364,25 +375,19 @@ static LLG_COLD LLG_OUTLYING void comb_remove(llg_proc_t* p) {
     if (queue->tail == p) queue->tail = before;
     if (!queue->head) comb_clear(comb, index);
     comb->pending_count--;
-    if (!comb->pending_count) comb->low = comb->count;
     p->next_region = NULL;
     p->queued = 0;
 }
 
 // The record of a member is going away.
 static LLG_COLD LLG_OUTLYING void comb_forget(llg_proc_t* p) {
-    llg_comb_t* comb = &g.comb;
     if (p->queued == LLG_QUEUED_COMB) comb_remove(p);
-    for (size_t i = 0; i < comb->starting_count; i++)
-        if (comb->starting[i] == p) comb->starting[i] = NULL;
     p->comb_rank = 0;
 }
 
 static LLG_COLD LLG_OUTLYING void comb_release(void) {
     llg_comb_t* comb = &g.comb;
     free(comb->ranks);
-    free(comb->starting);
     free(comb->pending);
-    free(comb->summary);
     *comb = (llg_comb_t){0};
 }

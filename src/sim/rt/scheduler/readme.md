@@ -167,16 +167,19 @@ each process that only computes stores from what it is sensitive to a rank
 (`llg_comb_ranks_begin`: one table entry per startup process in spawn order,
 0 for the others), its level in the logic: above every member that writes
 what it reads, and shared by members with no path between them. Until the
-first Active queue of the run has emptied (`g.comb.hold`, ended by
-`comb_start`) a member is an ordinary process: every process starts in spawn
-order (T0-D2) and what a start wakes runs behind the starts still queued, so
-an initial procedure that annotates delays precedes every re-evaluation. From
-then on a wake of a member (`wake_proc_at`) appends it to the queue of its
-rank instead of the Active queue (`g.comb.ranks`, a bitmap over the ranks with
-one summary level, `p->queued == LLG_QUEUED_COMB`), and
-`run_region_queue(Active)` takes the first member of the lowest pending rank
-(`comb_take`) before it takes a process from the Active queue, also from a
-rank below the one that just ran. So logic settles in rank order, each member
+first Active queue of the run has emptied (`g.comb.hold`) a member is an
+ordinary process: every process starts in spawn order (T0-D2) and what a
+start wakes runs behind the starts still queued, so an initial procedure that
+annotates delays precedes every re-evaluation. The hold ends in `comb_start`,
+a callback `llg_comb_ranks_end` schedules for the Inactive region of the first
+time step, the first thing to run once that queue is empty, so no later turn
+or region pass tests for it. From then on a wake of a member (`wake_proc_at`)
+appends it to the queue of its rank instead of the Active queue
+(`g.comb.ranks`, with a bitmap over the ranks and one summary level for the
+search, `p->queued == LLG_QUEUED_COMB`), and `run_region_queue(Active)` takes
+the first member of the lowest pending rank (`comb_take`, out of line so that
+the turn of another process keeps its code) before it takes a process from
+the Active queue, also from a rank below the one that just ran. So logic settles in rank order, each member
 at most once per set of settled inputs, before another process reads it, and
 members of one rank run in the order they were woken: the order of the writes
 for separate writes, the order of the row's subscriptions for one write;

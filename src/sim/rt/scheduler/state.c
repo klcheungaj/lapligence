@@ -61,22 +61,21 @@ typedef struct {
 
 // The combinational members and those waiting to run (combinational.c).
 typedef struct {
-    llg_proc_queue_t* ranks; // by rank - 1: its woken members, in wake order
+    // By rank - 1: its woken members, in wake order (`tail` is valid while
+    // `head` is set), and one queue that stays empty behind the last rank.
+    llg_proc_queue_t* ranks;
     uint64_t* pending;       // bit rank - 1: that queue is not empty
-    uint64_t* summary;       // bit w: pending[w] is not zero
+    uint64_t* summary;       // bit w: pending[w] is not zero (same block)
     uint32_t count;          // the highest rank the model gave
     uint32_t pending_count;  // members in the queues
-    uint32_t low;            // no pending bit lies below this index
+    uint32_t low;            // no queue below this index has a member
     // Set during the turn of a member that stores each target once: a
     // deferred write then marks the members waiting on its row itself
     // (dependencies.c, change_observed and comb_mark_readers).
     uint32_t direct;
     // Set until the first Active queue of the run has emptied (comb_start):
-    // a member is an ordinary process until then. `starting` holds the
-    // members in spawn order meanwhile, NULL for one that is gone.
+    // a member is an ordinary process until then.
     uint32_t hold;
-    llg_proc_t** starting;
-    size_t starting_count;
     // The model's table while its startup processes spawn: one rank per
     // process in spawn order.
     const uint32_t* startup_ranks;

@@ -892,7 +892,7 @@ static LLG_COLD LLG_OUTLYING void comb_end_wait(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_remove(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_forget(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_startup_spawned(llg_proc_t* p);
-static llg_proc_t* comb_take(void);
+static LLG_NOINLINE llg_proc_t* comb_take(void);
 static LLG_COLD LLG_OUTLYING void comb_release(void);
 static int32_t wait_held_by_suspension(llg_wait_t* w);
 static void wake_assertion_waiter(uint64_t identity);
