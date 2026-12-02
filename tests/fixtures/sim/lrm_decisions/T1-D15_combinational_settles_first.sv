@@ -28,10 +28,16 @@
 //   expression changes, it causes an active update event to be added to the
 //   event region, using current values to determine the target."
 //
+// Among pending processes of this kind, one that computes an operand of
+// another comes first; those with no such order between them are evaluated
+// in the order their inputs were written, and those that one write wakes in
+// the order they are declared.
+//
 // The text leaves the order of Active events open; llg chooses the order
 // above. This case observes continuous assignments against other processes,
-// and the number of changes a waiter sees on the output of continuous
-// assignments, always_comb and always @* logic. It does not observe a
+// the number of changes a waiter sees on the output of continuous
+// assignments, always_comb and always @* logic, and the order in which
+// waiters on the outputs of unrelated assignments run. It does not observe a
 // procedure that waits on the same signal as an always_comb or always @*
 // procedure and reads what that procedure writes: there llg evaluates the
 // combinational procedure first, while a simulator that keeps such procedures
@@ -131,6 +137,45 @@ module tb;
     clk = 1'b0;
     #1 clk = 1'b1;
     #1 show("c3");
-    $finish;
+  end
+
+  // Assignments with no path between them, seen by waiters on their outputs.
+  // One write wakes r1, r2 and r3: declaration order. Separate writes wake
+  // nd and nw, or md and me behind a common operand: the order of the writes.
+  logic s = 1'b0;
+  logic wd = 1'b0, we = 1'b0, k = 1'b1, vd = 1'b0, ve = 1'b0;
+  wire r1, r2, r3, nd, nw, g, md, me;
+  assign r1 = s;
+  assign r2 = s;
+  assign r3 = s;
+  assign nd = wd;
+  assign nw = we;
+  assign g = k;
+  assign md = vd & g;
+  assign me = ve & g;
+  always @(r1) if ($time > 0) $display("%0t r1", $time);
+  always @(r2) if ($time > 0) $display("%0t r2", $time);
+  always @(r3) if ($time > 0) $display("%0t r3", $time);
+  always @(nd) if ($time > 0) $display("%0t nd", $time);
+  always @(nw) if ($time > 0) $display("%0t nw", $time);
+  always @(md) if ($time > 0) $display("%0t md", $time);
+  always @(me) if ($time > 0) $display("%0t me", $time);
+  initial begin
+    #30 s = 1'b1;
+    #1 s = 1'b0;
+    #1 s = 1'b1;
+    #1 we = 1'b1;
+    wd = 1'b1;
+    #1 wd = 1'b0;
+    we = 1'b0;
+    #1 we = 1'b1;
+    wd = 1'b1;
+    #1 ve = 1'b1;
+    vd = 1'b1;
+    #1 vd = 1'b0;
+    ve = 1'b0;
+    #1 ve = 1'b1;
+    vd = 1'b1;
+    #1 $finish;
   end
 endmodule

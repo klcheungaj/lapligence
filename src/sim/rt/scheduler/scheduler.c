@@ -50,6 +50,8 @@ static int32_t run_region_queue(llg_region_t region) {
         if (!callback && !process) {
             // Deferred net updates may wake more work in this region.
             if (llg_net_flush_deferred()) continue;
+            // Every Active process has started: members go first from here.
+            if (LLG_CO_UNLIKELY(g.comb.hold) && region == LLG_REGION_ACTIVE) comb_start();
             break;
         }
         if (!consume_limit(&g.region_passes, g.zero_loop_limit)) {

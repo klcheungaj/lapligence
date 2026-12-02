@@ -29,4 +29,4 @@ vpi watch tb.pad size=1
 [80.000] notifier
 [80.200] q=x
 [90.200] q=0
-vpi changes=10: 1 0 1 0 1 0 1 0 1 0
+vpi changes=11: 1 0 1 0 1 0 1 0 0 1 0

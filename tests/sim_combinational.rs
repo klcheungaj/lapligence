@@ -45,11 +45,28 @@ fn rank_table(source: &str) -> Vec<u32> {
         .collect()
 }
 
-/// How many processes of `stem` are members, and how many of them store
-/// each target once. The table must be the same with and without
-/// optimization and hold every rank of `1..=members` once.
-fn members(stem: &str) -> (usize, usize) {
-    let optimized = rank_table(&render(stem, &OptConfig::default()));
+/// The highest rank the model passes to `llg_comb_ranks_begin`.
+fn highest_rank(source: &str) -> u32 {
+    let call = "llg_comb_ranks_begin(llg_comb_rank_table, ";
+    let start = source.find(call).expect("the model registers its ranks") + call.len();
+    let arguments = &source[start..];
+    let end = arguments.find(')').expect("end of the call");
+    let (_, highest) = arguments[..end]
+        .split_once(", ")
+        .expect("a count and the highest rank");
+    highest
+        .trim_end_matches('u')
+        .parse()
+        .expect("the highest rank")
+}
+
+/// How many processes of `stem` are members, how many of them store each
+/// target once, and the highest rank. The table must be the same with and
+/// without optimization, use every rank from 1 to the highest, and the model
+/// must pass that highest rank to the runtime.
+fn members(stem: &str) -> (usize, usize, u32) {
+    let source = render(stem, &OptConfig::default());
+    let optimized = rank_table(&source);
     let plain = rank_table(&render(stem, &OptConfig::none()));
     assert_eq!(
         optimized, plain,
@@ -64,13 +81,17 @@ fn members(stem: &str) -> (usize, usize) {
         .map(|entry| entry & !DIRECT)
         .filter(|rank| *rank != 0)
         .collect::<Vec<_>>();
+    let members = ranks.len();
     ranks.sort_unstable();
+    ranks.dedup();
     assert_eq!(
         ranks,
         (1..=ranks.len() as u32).collect::<Vec<_>>(),
-        "{stem}: every rank once"
+        "{stem}: every rank up to the highest is in use"
     );
-    (ranks.len(), direct)
+    let highest = highest_rank(&source);
+    assert_eq!(ranks.len() as u32, highest, "{stem}: highest rank");
+    (members, direct, highest)
 }
 
 #[test]
@@ -86,7 +107,8 @@ fn logic_across_shared_instances_settles_once_per_input_change() {
     // four input ports whose actual is a net (a variable input formal shares
     // storage only with a variable actual, A21-D1; the first stage's is `a`).
     // One assignment without a call: each stage's `o`, `r` and the links.
-    assert_eq!(members("chain"), (20, 10));
+    // Each member reads what the one before it writes: a rank each.
+    assert_eq!(members("chain"), (20, 10, 20));
     // The stages still share their bodies.
     assert!(render("chain", &OptConfig::default()).contains("llg_model_spawn_class("));
 }
@@ -101,7 +123,8 @@ fn processes_with_another_effect_or_a_delay_are_no_members() {
         &[],
     );
     // All but the latch, whose statement is an `if`, are one assignment.
-    assert_eq!(members("eligibility"), (5, 4));
+    // No member reads what another writes: one rank.
+    assert_eq!(members("eligibility"), (5, 4, 1));
 }
 
 #[test]
@@ -115,7 +138,7 @@ fn combinational_loops_settle_before_the_logic_behind_them() {
     );
     // q, qn, both, held and next; `held` repeats its store while its own
     // target changes.
-    assert_eq!(members("feedback"), (5, 4));
+    assert_eq!(members("feedback"), (5, 4, 3));
 }
 
 #[test]
@@ -127,5 +150,5 @@ fn monitors_strobes_and_forces_see_member_stores() {
         "INFO: observers.sv:25:8: [SIM-001] (tb @ 50 ns) $finish called\n",
         &[],
     );
-    assert_eq!(members("observers"), (3, 3));
+    assert_eq!(members("observers"), (3, 3, 3));
 }

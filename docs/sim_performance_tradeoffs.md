@@ -1410,13 +1410,20 @@ processes or clock edges, at the cost of a few bytes per object.
   where a woken member waits and what its wake and arm cost
   (`src/sim/execution/combinational.rs`, `src/sim/rt/scheduler/combinational.c`,
   decision T1-D15). (1) Lowering ranks the processes that only compute stores
-  from what they are sensitive to, in a topological order of the member
-  def-use graph that takes the lowest ready process first; the model passes
-  one rank per startup process (4 bytes each, no change to any body, so
-  sharing and model build time are as before). A woken member is marked in a
-  bitmap over the ranks and the Active region runs the lowest pending rank
-  before its queue, so logic settles in one sweep before another process reads
-  it. (2) A member's dependency wait stays registered: the wake clears a flag,
+  from what they are sensitive to by their level in the member def-use graph
+  (above every member that writes what they read); the model passes one rank
+  per startup process (4 bytes each, no change to any body, so sharing and
+  model build time are as before). A woken member joins the queue of its rank
+  and the Active region runs the lowest pending rank before its own queue, so
+  logic settles in one sweep before another process reads it. A unique rank
+  per member (a topological position, a bitmap instead of queues) cost the
+  same and was rejected: it reorders members that have no path between them,
+  so a sequential UDP or a value-change callback behind two unrelated
+  assignments saw their outputs change against the order of the writes (five
+  suite failures and a difference from a trusted commercial simulator). With
+  levels only a dependency reorders evaluations. The first Active queue of a
+  run is ordinary, so that an initial procedure that annotates delays
+  precedes every re-evaluation. (2) A member's dependency wait stays registered: the wake clears a flag,
   the arm compares the list and sets it, and a serial per change record keeps
   the rule that a process does not wake on its own writes. (3) A member that
   is one assignment to one target marks the members reading it at the write

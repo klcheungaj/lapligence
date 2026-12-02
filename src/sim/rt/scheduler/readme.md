@@ -165,23 +165,32 @@ started one retires through `proc_retire_completed`.
 Combinational members (decision T1-D15, `combinational.c`): the model gives
 each process that only computes stores from what it is sensitive to a rank
 (`llg_comb_ranks_begin`: one table entry per startup process in spawn order,
-0 for the others), a place in a topological order of the logic. A member's
-first turn is its startup turn, queued in spawn order (T0-D2). Every later
-wake of a member (`wake_proc_at`) marks its rank in a pending set instead of
-queueing it (a bitmap over the ranks with one summary level, `p->queued ==
-LLG_QUEUED_COMB`), and `run_region_queue(Active)` takes the pending member of
-lowest rank (`comb_take`) before it takes a process from the queue, also a
+0 for the others), its level in the logic: above every member that writes
+what it reads, and shared by members with no path between them. Until the
+first Active queue of the run has emptied (`g.comb.hold`, ended by
+`comb_start`) a member is an ordinary process: every process starts in spawn
+order (T0-D2) and what a start wakes runs behind the starts still queued, so
+an initial procedure that annotates delays precedes every re-evaluation. From
+then on a wake of a member (`wake_proc_at`) appends it to the queue of its
+rank instead of the Active queue (`g.comb.ranks`, a bitmap over the ranks with
+one summary level, `p->queued == LLG_QUEUED_COMB`), and
+`run_region_queue(Active)` takes the first member of the lowest pending rank
+(`comb_take`) before it takes a process from the Active queue, also from a
 rank below the one that just ran. So logic settles in rank order, each member
-at most once per set of settled inputs, before another process reads it;
-`region_pending(Active)` counts the set. A member's turn is an ordinary turn:
-the zero-delay limit, the check that ends it and deferred net updates apply,
-and a loop of members repeats until none is pending or the limit reports it.
-A member's dependency wait stays registered (`comb_state`,
-`comb_keep_registered` after its first arm): the wake clears the armed state
-and marks the rank (`comb_wake`), the next arm compares the list with the
-registered one and arms (`comb_rearm`); another list, or the end of the
-process, ends the registration (`comb_end_wait`) and the ordinary path
-registers afresh. The rule that a waiter armed after a change record's first
+at most once per set of settled inputs, before another process reads it, and
+members of one rank run in the order they were woken: the order of the writes
+for separate writes, the order of the row's subscriptions for one write;
+`region_pending(Active)` counts the queues. A member's turn is an ordinary
+turn: the zero-delay limit, the check that ends it and deferred net updates
+apply, and a loop of members repeats until none is pending or the limit
+reports it.
+A member's dependency wait stays registered (`comb_state`; `comb_start`
+registers the wait each member is armed on, `comb_keep_registered` a wait
+armed later): the wake clears the armed state and queues the member
+(`comb_wake`), the next arm compares the list with the registered one and
+arms (`comb_rearm`); another list, or the end of the process, ends the
+registration (`comb_end_wait`) and the ordinary path registers afresh. The
+rule that a waiter armed after a change record's first
 write is outside that record is kept without moving a subscription: a member
 notes `g.change_serial` when it arms, and the check of a record whose serial is
 not higher does not wake it (`wake_proc_at` gets the record's serial from
@@ -192,7 +201,11 @@ every publication; the subscriptions of any other wait sleep (`wait` NULL)
 from the wake to the arm, so a write of storage that only woken members read
 opens no change record. The subscriptions of members stand together at the
 end of each row's list (`comb_subscriptions_gather`; every other subscriber
-registers at the head). In the turn of a member that is one assignment to one
+registers at the head), in spawn order for the members `comb_start`
+registered (one sort of their subscriptions by row, so each list is walked
+once), so one write wakes its member readers in the order of their
+declarations whatever ran before; a member that registers later stands in
+front of them. In the turn of a member that is one assignment to one
 target and calls nothing (`LLG_COMB_DIRECT` in its table entry,
 `g.comb.direct` from `comb_take` to the end of the turn), the value a deferred
 write leaves is the value at the check, so `change_observed` asks for a change

@@ -797,7 +797,7 @@ pub(in crate::sim::emit_c) fn main(
         out.push_str(&format!(
             "    llg_comb_ranks_begin(llg_comb_rank_table, {}u, {}u);\n",
             ranks.len(),
-            combinational.members()
+            combinational.highest_rank()
         ));
     }
     tables.render(&spawns, &mut out);

@@ -57,9 +57,10 @@ static void wake_proc_at(llg_proc_t* p, uint64_t serial) {
         process_status_set(p, LLG_PROCESS_SUSPENDED);
     } else {
         process_status_set(p, LLG_PROCESS_RUNNING);
-        // A member waits for its turn in the pending set, also one whose
-        // wait is not kept registered.
-        if (LLG_CO_UNLIKELY(member) && w->resume_region == LLG_REGION_ACTIVE) comb_enqueue(p);
+        // A member waits for its turn in the queue of its rank once the hold
+        // is over, also one whose wait is not kept registered.
+        if (LLG_CO_UNLIKELY(member) && w->resume_region == LLG_REGION_ACTIVE && !g.comb.hold)
+            comb_enqueue(p);
         else enqueue_region(p, w->resume_region);
     }
 }

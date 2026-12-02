@@ -5,7 +5,8 @@ optimizer modes and checks the rank table of the generated model
 (`llg_comb_rank_table`, one entry per startup process, 0 for a process that is
 no member). Decision T1-D15: a process that only computes stores from what it
 is sensitive to is evaluated before any other pending Active process once an
-input changed, in dependency order.
+input changed, in dependency order; a rank is a level of the logic, shared by
+members with no path between them.
 `SystemVerilog-1800-2009.txt` 4.7 L3465-3466: "One source of nondeterminism is
 the fact that active events can be taken off the Active or Reactive event
 region and processed in any order."; 4.9.1 L3507-3509: "A continuous

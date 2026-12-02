@@ -4,19 +4,22 @@
 //! sensitive to: a zero-delay continuous assignment, port link or gate, or an
 //! `always_comb`, `always_latch` or `always @*` procedure without any other
 //! effect. The runtime takes a member whose sensitivity fired before any
-//! other pending Active process, lowest rank first (decision T1-D15), so
-//! logic that feeds other logic settles in one sweep.
+//! other pending Active process, the lowest rank first and the members of
+//! one rank in the order they were woken (decision T1-D15), so logic that
+//! feeds other logic settles in one sweep and logic with no path between it
+//! keeps the order of the writes that woke it.
 //!
-//! The rank is a position in a topological order of the member graph: member
-//! A precedes member B when A writes storage B is sensitive to. The graph has
-//! no data of its own. Its uses are each member's sensitivity list, which is
-//! what the runtime subscribes to; its definitions are the typed write set of
-//! a procedure and the targets of a continuous driver's body. Storage is
+//! The rank is the member's level in the member graph, where member A
+//! precedes member B when A writes storage B is sensitive to: 1 for a member
+//! that reads nothing a member writes, else one more than the highest rank
+//! among the members that write what it reads. The graph has no data of its
+//! own. Its uses are each member's sensitivity list, which is what the
+//! runtime subscribes to; its definitions are the typed write set of a
+//! procedure and the targets of a continuous driver's body. Storage is
 //! compared whole, so an edge may be false (two members touching different
 //! bits); the runtime marks members from their real subscriptions and always
 //! takes the lowest pending rank, so a false or missing edge only costs the
-//! re-evaluation an unordered scheduler would do anyway. Members connected
-//! through such storage form a cluster, whose ranks are contiguous.
+//! re-evaluation an unordered scheduler would do anyway.
 
 use std::collections::HashMap;
 
@@ -34,7 +37,8 @@ pub struct CombinationalOrder {
     /// [`Self::DIRECT`] for a member that stores each target once.
     ranks: Vec<u32>,
     members: u32,
-    clusters: u32,
+    /// The highest rank.
+    highest: u32,
 }
 
 impl CombinationalOrder {
@@ -63,12 +67,12 @@ impl CombinationalOrder {
         self.members as usize
     }
 
-    /// How many clusters the members form.
-    pub fn clusters(&self) -> usize {
-        self.clusters as usize
+    /// The highest rank of a member: every rank from 1 to it is in use.
+    pub fn highest_rank(&self) -> u32 {
+        self.highest
     }
 
-    /// Order the members of `processes`. `effects` gives the effects of
+    /// Rank the members of `processes`. `effects` gives the effects of
     /// statements, without those of a terminator; with [`Calls::Stateless`]
     /// a call of a function that keeps nothing between calls counts as its
     /// body alone.
@@ -91,7 +95,7 @@ impl CombinationalOrder {
             return Self {
                 ranks,
                 members: 0,
-                clusters: 0,
+                highest: 0,
             };
         }
         // The same holds for a graph past the node type.
@@ -99,30 +103,19 @@ impl CombinationalOrder {
             return Self {
                 ranks,
                 members: 0,
-                clusters: 0,
+                highest: 0,
             };
         };
-        let position = graph.topological_positions();
-        let cluster = graph.clusters();
-        // A cluster is named by its first member, so clusters follow each
-        // other in process order; a cluster's members in topological order.
-        let mut order = (0..members.len() as u32).collect::<Vec<_>>();
-        order.sort_unstable_by_key(|&member| (cluster[member as usize], position[member as usize]));
-        for (rank, &member) in order.iter().enumerate() {
-            let process = &processes[members[member as usize]];
+        let (levels, highest) = graph.levels();
+        for (&index, level) in members.iter().zip(levels) {
+            let process = &processes[index];
             let direct = stores_each_target_once(ir, process, &mut effects);
-            ranks[process.semantic_process] =
-                (rank as u32 + 1) | if direct { Self::DIRECT } else { 0 };
+            ranks[process.semantic_process] = (level + 1) | if direct { Self::DIRECT } else { 0 };
         }
-        let clusters = cluster
-            .iter()
-            .enumerate()
-            .filter(|(member, &first)| *member as u32 == first)
-            .count();
         Self {
             ranks,
             members: members.len() as u32,
-            clusters: clusters as u32,
+            highest,
         }
     }
 }
@@ -469,17 +462,15 @@ impl MemberGraph {
         &self.edges[self.starts[node as usize] as usize..self.starts[node as usize + 1] as usize]
     }
 
-    /// By member: its position in a topological order of the strongly
-    /// connected components. Among the components whose writers are all
-    /// placed, the one with the lowest member comes next, and the members of
-    /// one component follow each other in process order. So the order stays
-    /// as close to the processes' own order as the dependencies allow, and
-    /// members that run one after the other tend to sit in one instance.
-    fn topological_positions(&self) -> Vec<u32> {
+    /// By member: its level, from 0, and the number of levels. A member that
+    /// reads nothing a member writes has level 0; any other is one level
+    /// above the highest member that writes what it reads. The members of a
+    /// loop (a strongly connected component) take consecutive levels in
+    /// process order, and what reads the loop lies above all of them.
+    fn levels(&self) -> (Vec<u32>, u32) {
         let (component, components) = self.components();
         let nodes = self.nodes();
-        // The nodes of each component, ascending, and the number of edges
-        // that enter it from another component.
+        // The nodes of each component, ascending.
         let mut starts = vec![0u32; components as usize + 1];
         for &of in &component {
             starts[of as usize + 1] += 1;
@@ -494,46 +485,31 @@ impl MemberGraph {
             grouped[*slot as usize] = node;
             *slot += 1;
         }
-        let mut entering = vec![0u32; components as usize];
-        for node in 0..nodes as u32 {
-            for &successor in self.successors(node) {
-                if component[successor as usize] != component[node as usize] {
-                    entering[component[successor as usize] as usize] += 1;
-                }
-            }
-        }
-        // Ready components by their lowest node: a member's index, which is
-        // below that of every storage node, or a storage node's for storage
-        // no loop joins to a member.
-        let mut ready = (0..components)
-            .filter(|&at| entering[at as usize] == 0)
-            .map(|at| std::cmp::Reverse((grouped[starts[at as usize] as usize], at)))
-            .collect::<std::collections::BinaryHeap<_>>();
-        let mut position = vec![0u32; self.members];
-        let mut placed = 0u32;
-        while let Some(std::cmp::Reverse((_, at))) = ready.pop() {
-            let members = &grouped[starts[at as usize] as usize..starts[at as usize + 1] as usize];
-            for &node in members {
+        // `components` numbers a component after every component it
+        // reaches, so the numbers descend along a topological order.
+        let mut first = vec![0u32; components as usize];
+        let mut level = vec![0u32; self.members];
+        let mut levels = 0u32;
+        for at in (0..components as usize).rev() {
+            let inside = &grouped[starts[at] as usize..starts[at + 1] as usize];
+            let mut end = first[at];
+            for &node in inside {
                 if (node as usize) < self.members {
-                    position[node as usize] = placed;
-                    placed += 1;
+                    level[node as usize] = end;
+                    end += 1;
                 }
+            }
+            levels = levels.max(end);
+            for &node in inside {
                 for &successor in self.successors(node) {
-                    let to = component[successor as usize];
-                    if to == at {
-                        continue;
-                    }
-                    entering[to as usize] -= 1;
-                    if entering[to as usize] == 0 {
-                        ready.push(std::cmp::Reverse((
-                            grouped[starts[to as usize] as usize],
-                            to,
-                        )));
+                    let to = component[successor as usize] as usize;
+                    if to != at {
+                        first[to] = first[to].max(end);
                     }
                 }
             }
         }
-        position
+        (level, levels)
     }
 
     /// By node: its strongly connected component, and the number of
@@ -590,42 +566,6 @@ impl MemberGraph {
             }
         }
         (component, components)
-    }
-
-    /// By member: the first member of its cluster. Storage joins the members
-    /// that write it with those sensitive to it; storage no member writes
-    /// joins nothing (two members reading one register are not one cluster).
-    fn clusters(&self) -> Vec<u32> {
-        let nodes = self.nodes();
-        let mut parent = (0..nodes as u32).collect::<Vec<_>>();
-        fn find(parent: &mut [u32], mut node: u32) -> u32 {
-            while parent[node as usize] != node {
-                parent[node as usize] = parent[parent[node as usize] as usize];
-                node = parent[node as usize];
-            }
-            node
-        }
-        let mut written = vec![false; nodes];
-        for member in 0..self.members as u32 {
-            for &storage in self.successors(member) {
-                written[storage as usize] = true;
-                let (a, b) = (find(&mut parent, member), find(&mut parent, storage));
-                parent[a.max(b) as usize] = a.min(b);
-            }
-        }
-        for storage in self.members as u32..nodes as u32 {
-            if !written[storage as usize] {
-                continue;
-            }
-            for &reader in self.successors(storage) {
-                let (a, b) = (find(&mut parent, storage), find(&mut parent, reader));
-                parent[a.max(b) as usize] = a.min(b);
-            }
-        }
-        // The smaller node wins every union, so a root is the first member.
-        (0..self.members as u32)
-            .map(|member| find(&mut parent, member))
-            .collect()
     }
 }
 
@@ -717,8 +657,8 @@ mod tests {
         ExecutionModel::lower(ir).unwrap()
     }
 
-    /// The ranks of `processes`, in their order, and the number of clusters.
-    fn ranks(processes: Vec<IrProcess>) -> (Vec<u32>, usize) {
+    /// The ranks of `processes`, in their order, and the highest rank.
+    fn ranks(processes: Vec<IrProcess>) -> (Vec<u32>, u32) {
         let model = lowered(processes);
         let order = model.combinational();
         let ranks = model
@@ -730,44 +670,43 @@ mod tests {
             order.members(),
             ranks.iter().filter(|rank| **rank != 0).count()
         );
-        (ranks, order.clusters())
+        (ranks, order.highest_rank())
     }
 
     #[test]
     fn a_writer_precedes_its_readers_whatever_the_process_order() {
         // z = y, y = x, x = a, declared from the last level to the first.
-        let (ranks, clusters) = ranks(vec![
+        let (ranks, highest) = ranks(vec![
             driver("pz", Z, &[Y]),
             driver("py", Y, &[X, B]),
             driver("px", X, &[A]),
         ]);
         assert_eq!(ranks, [3, 2, 1]);
-        assert_eq!(clusters, 1);
+        assert_eq!(highest, 3);
     }
 
     #[test]
-    fn logic_that_shares_only_an_input_forms_clusters_in_process_order() {
+    fn logic_with_no_path_between_it_shares_a_rank() {
         // x and y both read a, which no member writes; z reads y.
-        let (ranks, clusters) = ranks(vec![
+        let (ranks, highest) = ranks(vec![
             driver("px", X, &[A]),
             driver("pz", Z, &[Y]),
             driver("py", Y, &[A]),
         ]);
-        // px alone; then the cluster of pz and py, py first.
-        assert_eq!(ranks, [1, 3, 2]);
-        assert_eq!(clusters, 2);
+        assert_eq!(ranks, [1, 2, 1]);
+        assert_eq!(highest, 2);
     }
 
     #[test]
     fn a_loop_keeps_its_members_in_process_order_before_the_logic_behind_it() {
         // x = y and y = x form a loop that z = y reads.
-        let (ranks, clusters) = ranks(vec![
+        let (ranks, highest) = ranks(vec![
             driver("pz", Z, &[Y]),
             driver("px", X, &[Y]),
             driver("py", Y, &[X]),
         ]);
         assert_eq!(ranks, [3, 1, 2]);
-        assert_eq!(clusters, 1);
+        assert_eq!(highest, 3);
     }
 
     #[test]
@@ -775,7 +714,7 @@ mod tests {
         let sens = || IrShape::SensLoop {
             reads: sensitive_to(&[A]),
         };
-        let (ranks, clusters) = ranks(vec![
+        let (ranks, highest) = ranks(vec![
             // always_comb x = a;
             procedure(
                 "member",
@@ -810,7 +749,7 @@ mod tests {
             .into_continuous_assignment(),
         ]);
         assert_eq!(ranks, [1, 0, 0, 0, 0]);
-        assert_eq!(clusters, 1);
+        assert_eq!(highest, 1);
     }
 
     #[test]
@@ -842,7 +781,7 @@ mod tests {
             .map(|process| order.table_entry(process))
             .collect::<Vec<_>>();
         let direct = CombinationalOrder::DIRECT;
-        assert_eq!(entries, [1 | direct, 2, 3 | direct]);
+        assert_eq!(entries, [1 | direct, 1, 1 | direct]);
     }
 
     #[test]
