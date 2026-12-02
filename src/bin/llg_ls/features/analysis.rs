@@ -921,6 +921,7 @@ pub(super) fn analyze_inner_slang(
             // `compile.timescale` is the server's only default time scale.
             let design_diags: Vec<_> = design_checks::mixed_time_scale(&db, Reporter::Server)
                 .into_iter()
+                .chain(design_checks::runtime_selected_continuous_targets(&db))
                 .collect();
             let model_stage = Stage::new("ls.model");
             let model = DesignModel::from_db(&db);

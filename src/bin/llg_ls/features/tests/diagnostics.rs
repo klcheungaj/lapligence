@@ -366,3 +366,38 @@ fn a_design_without_time_scales_warns_only() {
     assert_eq!(warnings.len(), 1, "{published:?}");
     assert_eq!(warnings[0].severity, Some(DiagnosticSeverity::WARNING));
 }
+
+/// Decision SB-D2: a continuous assignment to a variable through a run-time
+/// select publishes the error `llg` stops on (`CODEGEN-002`, source `llg`)
+/// at the selecting target, from the same design check; a select the
+/// frontend folds, `$clog2(W)` included, publishes none.
+#[test]
+fn runtime_selected_continuous_targets_publish_codegen_002() {
+    let _guards = analysis_guards();
+    let source = "`timescale 1ns/1ps\nmodule tb;\n  localparam int W = 16;\n  \
+                  logic [3:0] v;\n  logic [1:0] i = 0;\n  logic a = 1;\n  \
+                  assign v[$clog2(W) - 1] = a;\n  assign v[i] = a;\nendmodule\n";
+    let a = analyze_time_scale_units(&[("/x/tb.sv", source)], None);
+    assert!(a.is_valid(), "navigation stays servable: {:?}", a.outcome);
+    let map = lsp_diagnostics(&a);
+    let errors: Vec<_> = map
+        .values()
+        .flatten()
+        .filter(|d| d.code == Some(NumberOrString::String("CODEGEN-002".to_owned())))
+        .collect();
+    assert_eq!(errors.len(), 1, "{map:?}");
+    let error = errors[0];
+    assert!(map[hp("/x/tb.sv")].contains(error), "{map:?}");
+    assert_eq!(error.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(error.source.as_deref(), Some("llg"));
+    assert_eq!(error.range.start, Position::new(7, 9));
+    assert_eq!(
+        error.message,
+        design_checks::RUNTIME_SELECTED_CONTINUOUS_TARGET
+    );
+    assert_eq!(error.related_information, None);
+
+    let constant = source.replace("assign v[i] = a;", "assign v[$clog2(W) - 2] = a;");
+    let a = analyze_time_scale_units(&[("/x/tb.sv", constant.as_str())], None);
+    assert!(a.design.is_empty(), "{:?}", a.design);
+}

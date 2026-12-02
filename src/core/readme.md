@@ -12,7 +12,7 @@ retain native pointers nor reopen source paths.
 | `model.rs` | Editor and hierarchy projections. |
 | `tokens.rs`, `macros.rs` | Lexical tokens, their declarations (`TokenRule`, `Bindings`) and the frontend's macros. |
 | `lint/` | Shared rules over the owned DB/design model. |
-| `design_checks.rs` | Design-wide elaboration errors over the owned DB (`ELAB-006` mixed time scales) that `llg` stops on and `llg_ls` publishes, one message text per check. |
+| `design_checks.rs` | Design-wide errors over the owned DB that `llg` stops on and `llg_ls` publishes, one message text per check: `ELAB-006` mixed time scales, and the `CODEGEN-002` run-time selected continuous assignment targets of decision SB-D2, which `llg` reports in lowering. |
 
 Library-map selection, source-preserving native map configuration parsing and strict
 edition checks are shared by execution and navigation. `compile_checked` rejects

@@ -4,6 +4,7 @@ use super::super::containers::PatternAssignmentKind;
 use super::nets::AliasTarget;
 use super::writer_index::WriterIndex;
 use super::*;
+use crate::core::design_checks;
 use crate::sim::codegen::error::located;
 use crate::IdSet;
 
@@ -1328,19 +1329,16 @@ impl<'a> Codegen<'a> {
                 continue;
             };
             self.inst = inst;
-            // Table 10-1 lists only constant bit-selects and part-selects of
-            // a variable as continuous assignment targets; the local Slang
-            // patch binds runtime selects there (on variables only), so the
-            // rule is checked here. An output port connected to such a
-            // select stays an implied continuous assignment (23.3.3.2).
+            // Decision SB-D2, which `llg_ls` publishes through the same
+            // design check. An output port connected to such a select stays
+            // an implied continuous assignment (23.3.3.2).
             if let Some(target) = self.db.runtime_selected_continuous_target(id) {
                 return Err(located(
                     &self.source_location(target),
-                    "semantic error: a continuous assignment drives a variable only as a whole or \
-                     through constant bit-selects and part-selects (IEEE 1800-2009 10.2, \
-                     Table 10-1); this target selects through an index or bound that is not \
-                     constant (decision SB-D2)"
-                        .to_owned(),
+                    format!(
+                        "semantic error: {}",
+                        design_checks::RUNTIME_SELECTED_CONTINUOUS_TARGET
+                    ),
                 ));
             }
             writers.push(ProcessWriter {

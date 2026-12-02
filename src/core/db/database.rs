@@ -1201,6 +1201,17 @@ impl Db {
             .copied()
     }
 
+    /// The continuous assignments with a target member that
+    /// [`Db::runtime_selected_continuous_target`] names, with that member, in
+    /// node order.
+    pub fn runtime_selected_continuous_targets(&self) -> Vec<(NodeId, NodeId)> {
+        self.runtime_selected_continuous_targets
+            .sorted()
+            .into_iter()
+            .map(|(assign, target)| (*assign, *target))
+            .collect()
+    }
+
     /// The value of select selector `selector` (a bit-select index, a
     /// part-select bound, an indexed part-select base or width, or an
     /// element index) that is not a literal, as the frontend folded it: it

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use super::db::{Db, TimeScaleElement};
+use super::db::{Db, NodeId, TimeScaleElement};
 use super::report::{catalog, Message, MessageDef};
 
 /// A source position of a [`DesignDiag`], as the owned database records it:
@@ -98,6 +98,44 @@ pub fn mixed_time_scale(db: &Db, reporter: Reporter) -> Option<DesignDiag> {
     })
 }
 
+/// The text of the decision SB-D2 finding, which `llg` reports as a lowering
+/// error (`semantic error: ` and the position before it).
+pub const RUNTIME_SELECTED_CONTINUOUS_TARGET: &str =
+    "a continuous assignment drives a variable only as a whole or through constant bit-selects \
+     and part-selects (IEEE 1800-2009 10.2, Table 10-1); this target selects through an index \
+     or bound that is not constant (decision SB-D2)";
+
+/// `CODEGEN-002` (decision SB-D2): Table 10-1 lists only constant bit-selects
+/// and part-selects of a variable as continuous assignment targets, and the
+/// local Slang patch binds run-time selects there (on variables only), so the
+/// rule is checked over the owned database
+/// ([`Db::runtime_selected_continuous_target`]). One finding per continuous
+/// assignment, at its target member that selects at run time, in node order;
+/// a generate block elaboration did not instantiate has none. `llg` stops on
+/// the first in lowering, which checks the same assignments with the same
+/// text; `llg_ls` publishes them all.
+pub fn runtime_selected_continuous_targets(db: &Db) -> Vec<DesignDiag> {
+    db.runtime_selected_continuous_targets()
+        .into_iter()
+        .filter(|(assign, _)| !db.is_uninstantiated(*assign))
+        .map(|(_, target)| DesignDiag {
+            def: &catalog::CODEGEN_SEMANTIC,
+            location: node_location(db, target),
+            text: RUNTIME_SELECTED_CONTINUOUS_TARGET.to_owned(),
+            related: Vec::new(),
+        })
+        .collect()
+}
+
+fn node_location(db: &Db, id: NodeId) -> DesignLocation {
+    let node = db.node(id);
+    DesignLocation {
+        file: node.file.clone(),
+        line: node.line,
+        col: node.col,
+    }
+}
+
 fn element_location(element: &TimeScaleElement) -> DesignLocation {
     DesignLocation {
         file: element.file.clone(),
@@ -164,6 +202,34 @@ mod tests {
              scale (`compile.timescale` in llg.toml) (IEEE 1800-2009 3.14.2.3)"
         );
         assert_eq!(server.related, diag.related);
+    }
+
+    fn runtime_selected(text: &str) -> Vec<DesignDiag> {
+        let out = compile::compile_checked(&compile::CompileOpts {
+            sources: vec![compile::OwnedSource::compilation_unit("t.sv", text)],
+            top: Some("tb".to_owned()),
+            ..Default::default()
+        })
+        .expect("design should compile");
+        let db = Db::from_slang(&out.snapshot).expect("semantic capture");
+        runtime_selected_continuous_targets(&db)
+    }
+
+    #[test]
+    fn runtime_selected_continuous_targets_are_found_where_instantiated() {
+        let diags = runtime_selected(
+            "module tb;\n  localparam int W = 16;\n  logic [3:0] v, u, w;\n  \
+             logic [1:0] i = 0;\n  logic a = 1;\n  assign v[$clog2(W) - 1] = a;\n  \
+             assign {u[i +: 2], v[0]} = 3'b101;\n  if (W < 8) begin : g\n    \
+             assign w[i] = a;\n  end\nendmodule\n",
+        );
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        let diag = &diags[0];
+        assert_eq!(diag.def.id(), "CODEGEN-002");
+        assert_eq!(diag.location.file.as_deref(), Some("t.sv"));
+        assert_eq!((diag.location.line, diag.location.col), (7, 11));
+        assert_eq!(diag.text, RUNTIME_SELECTED_CONTINUOUS_TARGET);
+        assert!(diag.related.is_empty());
     }
 
     #[test]

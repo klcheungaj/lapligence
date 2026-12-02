@@ -106,3 +106,16 @@ count as constant (`Db::folded_selector`).
 | `disjoint_selects` | `v[K]`, `v[K + 3 -: 2]`, `v[K + 4 +: 2]`; `w[g]` per generate iteration and `w[$clog2(W) +: 4]`; net `n[2 * g +: 2]` and `n[7:$clog2(W)]`: no `LINT-005`, and `v=1011x0xx w=1001xx10 n=11001001` as the reference prints. |
 | `overlapping_net_selects` | Nearest variant: `n[K +: 2]` and `n[K + 1]` both drive bit 3 of a net, so `LINT-005` stays (`n` has 3 drivers, with `n[1:0]`) and the net resolves `1` and `0` to `x` there: `n=zzzzx001`. |
 
+## 5. SB-D2 in the language server
+
+The SB-D2 check (a continuous assignment to a variable through a run-time
+select) ran only in lowering, so `llg_ls` did not report it. The predicate is
+`Db::runtime_selected_continuous_target` and the text
+`design_checks::RUNTIME_SELECTED_CONTINUOUS_TARGET`;
+`design_checks::runtime_selected_continuous_targets` gives the findings
+`llg_ls` publishes (`CODEGEN-002`, source `llg`, at the selecting target),
+and lowering reports the same text. Tests:
+`runtime_selected_continuous_targets_publish_codegen_002` (llg_ls) and
+`runtime_selected_continuous_targets_are_found_where_instantiated`
+(`core::design_checks`, an untaken generate branch has no finding); the
+simulator cases stay in [ki_simb_defects](../ki_simb_defects/readme.md).
