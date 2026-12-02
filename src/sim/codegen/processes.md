@@ -9,7 +9,10 @@ the process step limit. Combinational sensitivity
 includes called-function reads and excludes written storage (a whole-array
 read keeps its one contents marker above `PRECISE_EXCLUSION_CELLS` cells, see
 its docs); plain
-`@*` retains call-site behavior. String variables and string record members
+`@*` retains call-site behavior. A select reads and writes its longest static
+prefix (SV 11.5.3): a constant select below a runtime selector (`v[i][7:0]`)
+is bounded by the prefix enclosing that selector, never placed inside it
+(`packed_storage_prefix_stop`). String variables and string record members
 contribute their change marker. Startup spawn order (T0-D2): comments at the
 spawn ordering in `lowering.rs`; SystemVerilog static initializers are no
 change (T0-D1). Carry exact always-kind and typed writes through validation;

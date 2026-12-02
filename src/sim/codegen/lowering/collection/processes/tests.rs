@@ -648,3 +648,42 @@ fn component_comb_exclusion_is_precise_only_for_small_arrays() {
         .collect::<Vec<_>>();
     assert_eq!(cells, (1..16).collect::<Vec<_>>(), "{small:?}");
 }
+
+#[test]
+fn component_constant_selects_below_runtime_selectors_read_the_enclosing_prefix() {
+    // SV 11.5.3: the longest static prefix of `m[i][1]` is `m`. A constant
+    // select below a runtime selector reads the prefix enclosing that
+    // selector (all of `v` or `ps`, the row `m[1]`); a constant select of a
+    // constant element keeps its own bits.
+    let (_database, processes) = lowered_continuous_model(
+        "module tb;\n\
+         typedef struct packed { logic [7:0] hi; logic [7:0] lo; } pair_t;\n\
+         logic [3:0][15:0] v; logic [2:0][3:0][7:0] m; pair_t [3:0] ps; logic [1:0] i;\n\
+         wire [7:0] lo; wire [3:0] up, row, mem; wire [7:0] fixed;\n\
+         assign lo = v[i][7:0];\n\
+         assign up = v[i][4 +: 4];\n\
+         assign row = m[1][i][3:0];\n\
+         assign mem = ps[i].lo[3:0];\n\
+         assign fixed = v[2][7:0];\n\
+         endmodule",
+    );
+    let mut ranges = Vec::new();
+    let mut continuous = 0;
+    for process in processes
+        .iter()
+        .filter(|process| process.label.ends_with(".assign"))
+    {
+        let IrShape::SensLoop { reads } = &process.shape else {
+            panic!("{} is not source-sensitive", process.label);
+        };
+        continuous += 1;
+        ranges.extend(reads.iter().filter_map(|read| match read {
+            IrDependency::PackedRange { lsb, width, .. } => Some((*lsb, *width)),
+            _ => None,
+        }));
+    }
+    assert_eq!(continuous, 5);
+    ranges.sort_unstable();
+    // `m[1]` is bits 32 +: 32 of `m`; `v[2][7:0]` is bits 32 +: 8 of `v`.
+    assert_eq!(ranges, [(32, 8), (32, 32)]);
+}
