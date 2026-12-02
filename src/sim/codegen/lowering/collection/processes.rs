@@ -1358,7 +1358,7 @@ impl<'a> Codegen<'a> {
             let label = self.process_kind_label(always_type);
             writers.push(ProcessWriter {
                 node: process,
-                label: format!("{}.{label}", self.source_path(&path)),
+                label: format!("`{}.{label}`", self.source_path(&path)),
                 writes,
             });
         }
@@ -1383,7 +1383,7 @@ impl<'a> Codegen<'a> {
             self.inst = inst;
             writers.push(ProcessWriter {
                 node: id,
-                label: format!("{}.continuous", self.source_path(&self.scope_path_of(inst))),
+                label: self.driver_site_label(id),
                 writes: self.collect_ownership_writes(id, &mut declared)?,
             });
         }
@@ -1406,7 +1406,7 @@ impl<'a> Codegen<'a> {
             if !writes.is_empty() {
                 writers.push(ProcessWriter {
                     node: id,
-                    label: format!("{}.gate", self.source_path(&self.scope_path_of(inst))),
+                    label: self.driver_site_label(id),
                     writes,
                 });
             }
@@ -1452,7 +1452,7 @@ impl<'a> Codegen<'a> {
             if !writes.is_empty() {
                 writers.push(ProcessWriter {
                     node: id,
-                    label: format!("{}.port", self.source_path(&self.scope_path_of(inst))),
+                    label: self.driver_site_label(id),
                     writes,
                 });
             }
@@ -1539,7 +1539,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(writer.node),
                         format!(
-                            "semantic error: multiple continuous assignments to variable storage `{}` (also written by `{}` at {})",
+                            "semantic error: multiple continuous assignments to variable storage `{}` (also written by {} at {})",
                             self.dependency_label(storage),
                             other.label,
                             self.source_location(other.node),
@@ -1601,10 +1601,7 @@ impl<'a> Codegen<'a> {
                 self.add_process_lhs_write(node, &mut writes);
                 procedural_writers.push(ProcessWriter {
                     node,
-                    label: format!(
-                        "{}.initializer",
-                        self.source_path(&self.scope_path_of(inst))
-                    ),
+                    label: format!("initializer of `{}`", self.display_name(node)),
                     writes,
                 });
             }
@@ -1618,7 +1615,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(driver.node),
                         format!(
-                            "semantic error: variable storage `{}` has both a continuous assignment and a procedural assignment by `{}` at {}",
+                            "semantic error: variable storage `{}` has both a continuous assignment and a procedural assignment by {} at {}",
                             self.dependency_label(storage),
                             writer.label,
                             self.source_location(writer.node),
@@ -1714,7 +1711,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(restricted.node),
                         format!(
-                            "semantic error: process `{}` has multiple writers for `{}` (also written by `{}` at {})",
+                            "semantic error: process {} has multiple writers for `{}` (also written by {} at {})",
                             restricted.label,
                             self.dependency_label(storage),
                             other.label,
@@ -1964,7 +1961,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(target),
                         format!(
-                            "semantic error: variable storage `{}` has both a continuous assignment by `{}` at {} and a procedural assignment in {}",
+                            "semantic error: variable storage `{}` has both a continuous driver ({} at {}) and a procedural assignment in {}",
                             self.dependency_label(storage),
                             driver.label,
                             self.source_location(driver.node),

@@ -111,3 +111,31 @@ fn port_actual_selectors_and_operands_are_read() {
         &["-Werror", "--vpi"],
     );
 }
+
+#[test]
+fn conflicts_name_unnamed_writers_by_kind_and_scope() {
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_site_name_continuous",
+        "CODEGEN-002",
+        Some("7:10"),
+        "multiple continuous assignments to variable storage `tb.u.v[0 +: 4]` (also written by \
+         continuous assignment in `tb.u` at ",
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_site_name_gate",
+        "CODEGEN-002",
+        Some("10:3"),
+        "process `tb.always_comb` has multiple writers for `tb.g` (also written by gate in `tb` \
+         at ",
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_site_name_port",
+        "CODEGEN-002",
+        Some("4:32"),
+        "multiple continuous assignments to variable storage `tb.v[0 +: 4]` (also written by \
+         port `tb.d2.y` at ",
+    );
+}

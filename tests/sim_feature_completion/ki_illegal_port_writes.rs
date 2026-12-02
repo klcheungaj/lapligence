@@ -142,16 +142,21 @@ fn called_subroutine_writes_to_continuously_driven_variables_are_errors() {
         "method_continuous",
         "CODEGEN-002",
         Some("10:11"),
-        "a continuous assignment by `tb.continuous` at ",
-    );
-    sim_cli::reject_case_with_id(SUITE, "method_task", "CODEGEN-002", Some("12:11"), "semantic error: variable storage `tb.s` has both a continuous assignment by `tb.d.port` at ",
+        "a continuous driver (continuous assignment in `tb` at ",
     );
     sim_cli::reject_case_with_id(
         SUITE,
         "method_task",
         "CODEGEN-002",
         Some("12:11"),
-        ":3:42 and a procedural assignment in class method `D::run`",
+        "semantic error: variable storage `tb.s` has both a continuous driver (port `tb.d.o` at ",
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "method_task",
+        "CODEGEN-002",
+        Some("12:11"),
+        ":3:42) and a procedural assignment in class method `D::run`",
     );
 }
 

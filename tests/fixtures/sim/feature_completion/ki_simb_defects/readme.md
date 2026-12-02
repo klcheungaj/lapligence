@@ -73,3 +73,23 @@ actual (`p & q`). The fixture runs with `-Werror`.
 | --- | --- |
 | `port_actual_selectors_used` | `u[1:0]` takes `e[2:1] = 11`, `g` takes `e[2] = 1`, `z` takes `p & q = 1`: `11 1 1` and no lint report. |
 
+## 4. Writer names in driver conflicts
+
+A conflict named a continuous assignment, a gate or a port by an invented
+hierarchical name (`tb.continuous`, `tb.gate`, `tb.d2.port`). Sites without
+a name of their own are now named by their kind and scope, as everywhere
+else: ``continuous assignment in `tb.u` ``, ``gate in `tb` ``, ``port
+`tb.d2.y` ``.
+
+- 6.5 L4657-4659 (quoted under 1); 10.3.2 L12824-12826: "Variables can only
+  be driven by one continuous assignment or by one primitive output or module
+  output. It shall be an error for a variable driven by a continuous
+  assignment or output to have an initializer in the declaration or any
+  procedural assignment."
+
+| Fixture | Location | Error |
+| --- | --- | --- |
+| `neg_site_name_continuous` | 7:10 | multiple continuous assignments to `tb.u.v[0 +: 4]`, also written by continuous assignment in `tb.u` at 8:10 |
+| `neg_site_name_gate` | 10:3 | process `tb.always_comb` has multiple writers for `tb.g`, also written by gate in `tb` at 9:7 |
+| `neg_site_name_port` | 4:32 | multiple continuous assignments to `tb.v[0 +: 4]`, also written by port `tb.d2.y` |
+
