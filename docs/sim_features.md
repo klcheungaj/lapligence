@@ -1662,7 +1662,13 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   while a variable output port connection keeps its runtime selects (Value
   ports). A constant select of a member of an unpacked-array cell drives and
   reads only its bits (SV §11.5.3), so disjoint member writers stay legal.
-  Net targets and gate terminals keep constant selects. V §6.1 **[1995]**.
+  Net targets and gate terminals keep constant selects. A constant selector
+  takes the value the frontend folded, constant system functions (`$clog2`,
+  `$bits`, `$size`), constant function calls and enumeration constants
+  included, in targets and operands alike
+  ([ki_simb_defects_2](../tests/fixtures/sim/feature_completion/ki_simb_defects_2/readme.md));
+  a net target whose constant selector has unknown bits, which writes nothing
+  (SV §11.5.1), is rejected as unsupported. V §6.1 **[1995]**.
 - 🟦 **Hierarchical continuous assignments** — Module-scope `assign` into a
   net of another instance through downward, multi-level, generate-if/for,
   instance-array, top-name, `$root` and upward paths, constant part-selects of a

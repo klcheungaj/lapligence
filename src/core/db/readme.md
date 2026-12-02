@@ -133,6 +133,13 @@ whole `low` signal and keeps its child-side expression
 (`Db::port_internal_expression`); a concatenated port is a `MultiPort` port
 whose component ports, MSB first, each carry one part and its slice of the
 actual (`Db::multi_port_components`, `Db::multi_port_of`).
+`Db::folded_selector` keeps the frontend's value of each select selector that
+is not a literal (bit-select index, part-select bound, indexed part-select
+base and width, element index): Slang folds every constant selector it binds,
+constant system and constant function calls included, so lint and lowering
+read that value instead of evaluating the expression again. A selector without
+a frontend constant is read at run time; `Db::runtime_selected_continuous_target`
+marks the continuous assignments whose target has one (decision SB-D2).
 `Db::is_const_cast` marks `const'(expr)` casts (6.24.1), which are otherwise
 ordinary `ExprKind::Cast` nodes. `Db::is_parenthesized_assertion` marks
 assertion expressions written in parentheses, which the frontend binds away;

@@ -1742,6 +1742,7 @@ impl Db {
         let fsm_tables = fsm::FsmTables::from_slang(snapshot, &nodes, &mut source_positions)?;
         let runtime_selected_continuous_targets =
             runtime_selected_continuous_targets(snapshot, &nodes);
+        let folded_selectors = folded_selectors(snapshot, &nodes);
         cancel.check()?;
         let db = Self {
             nodes,
@@ -1787,6 +1788,7 @@ impl Db {
             subroutine_arrays,
             array_select_paths,
             runtime_selected_continuous_targets,
+            folded_selectors,
             vars_init,
             param_inits,
             net_delays,
@@ -2322,6 +2324,51 @@ fn runtime_selected_target(
             .find_map(|stream| runtime_selected_target(snapshot, nodes, stream.value)),
         _ => selects_at_run_time(snapshot, nodes, target).then_some(target),
     }
+}
+
+/// The frontend's value of every select selector that is not a literal (see
+/// [`Db::folded_selector`]).
+fn folded_selectors(snapshot: &SlangSnapshot, nodes: &[Node]) -> IdMap<NodeId, i128> {
+    let mut folded = IdMap::new();
+    let mut fold = |selector: NodeId| {
+        if matches!(
+            nodes.get(selector.index()).map(|node| &node.kind),
+            Some(NodeKind::Expr(ExprKind::Constant { .. }))
+        ) {
+            return;
+        }
+        let value = snapshot
+            .semantic_nodes
+            .get(selector.index())
+            .and_then(|semantic| semantic.constant_id())
+            .and_then(|constant| snapshot.constants.get(usize::try_from(constant).ok()?))
+            .and_then(|constant| value_data_from_slang(&constant.value).to_i128());
+        if let Some(value) = value {
+            folded.insert(selector, value);
+        }
+    };
+    for node in nodes {
+        match &node.kind {
+            NodeKind::Expr(ExprKind::BitSelect { index, .. }) => fold(*index),
+            NodeKind::Expr(ExprKind::PartSelect { left, right, .. }) => {
+                fold(*left);
+                fold(*right);
+            }
+            NodeKind::Expr(ExprKind::IndexedPartSelect {
+                base_expr,
+                width_expr,
+                ..
+            }) => {
+                fold(*base_expr);
+                fold(*width_expr);
+            }
+            NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => {
+                indices.iter().copied().for_each(&mut fold)
+            }
+            _ => {}
+        }
+    }
+    folded
 }
 
 /// Whether the select chain `node` (selects, casts, and the element selects

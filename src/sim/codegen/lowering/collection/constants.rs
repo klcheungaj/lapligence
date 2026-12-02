@@ -7,7 +7,12 @@ impl<'a> Codegen<'a> {
     // ── Constant-ish bound evaluation ──────────────────────────────────────
 
     /// Evaluate a constant expression node (part-select bound) to an integer.
+    /// A select selector the frontend folded takes that value
+    /// (`Db::folded_selector`), constant system and function calls included.
     pub(in super::super) fn eval_bound_i128(&self, node: NodeId) -> Result<i128, String> {
+        if let Some(value) = self.db.folded_selector(node) {
+            return Ok(value);
+        }
         match self.eval_bits(node) {
             Ok(v) if !v.is_unknown() => if v.signed {
                 v.to_i128()

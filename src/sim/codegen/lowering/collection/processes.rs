@@ -448,11 +448,14 @@ impl<'a> Codegen<'a> {
         let alias_target = self.continuous_alias_target(ca, lhs)?;
         let plain_target = alias_target == AliasTarget::Plain;
         let has_structural_driver = self.has_structural_driver(ca);
+        // The frontend admits only constant selects of a net, and every one
+        // it folds has a value (`eval_bound_i128`). What is left is a
+        // constant with unknown bits (or beyond 128 bits), which drives no
+        // bit (IEEE 1800-2009 11.5.1); a net driver has no form for that.
         if has_structural_driver && !self.net_lvalue_selects_are_constant(lhs) {
             return Err(format!(
-                "continuous assignment to a resolved net in `{path}` requires constant select \
-                 indices and bounds; dynamic or unpacked-array-dependent selectors are not \
-                 supported"
+                "continuous assignment to a resolved net in `{path}` selects through a constant \
+                 index or bound with unknown bits or wider than 128 bits, which is not supported"
             ));
         }
         // Driver evaluation must keep watching its inputs while a captured
@@ -477,13 +480,6 @@ impl<'a> Codegen<'a> {
             PatternAssignmentKind::Continuous,
             Operation::Assignment,
         )? {
-            // Continuous targets are static (IEEE 1800-2009 Table 10-1): a
-            // runtime leaf selector would need retargeting, not a fixed driver.
-            if !self.net_lvalue_selects_are_constant(lhs) {
-                return Err(format!(
-                    "continuous assignment-pattern LHS in `{path}` requires constant select indices"
-                ));
-            }
             // Remap even without a registered site so a resolved target that
             // site discovery missed fails closed instead of bypassing its net.
             let leaves = self.positional_pattern_lvalue_targets(path, lhs)?;
@@ -1136,9 +1132,10 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    /// Net lvalues admit only constant selects. This runs after `self.inst`
-    /// is set to the owning instance so elaborated parameters and genvars are
-    /// accepted while runtime signal or array-dependent selectors fail.
+    /// Whether every selector of lvalue `lhs` has a value (`eval_bound_i128`:
+    /// the frontend's folded constant, or a literal or parameter of the owning
+    /// instance, so this runs after `self.inst` is set): false for a selector
+    /// read at run time or a constant with unknown bits.
     pub(super) fn net_lvalue_selects_are_constant(&self, lhs: NodeId) -> bool {
         match self.kind(lhs) {
             NodeKind::Expr(ExprKind::BitSelect { base, index }) => {

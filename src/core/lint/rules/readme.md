@@ -43,7 +43,9 @@ See [shared lint](../readme.md).
   against a 32-bit literal (`m[i] == 5`).
 - `multi-driver` (`multidriver.rs`): writes resolve through unpacked element
   selects (`collect_element_writes`); a bit range inside an element still counts
-  as disjoint. Each assignment of a checker procedure drives only its constant
+  as disjoint. A selector counts as constant when it is a literal or the
+  frontend folded it (`Db::folded_selector`: parameters, genvars, `$clog2(W)`),
+  so `assign v[K] = a;` and `assign v[K + 3 -: 2] = b;` drive disjoint bits. Each assignment of a checker procedure drives only its constant
   target bits (the 17.7.1 Single Assignment Rule keeps them disjoint), so two
   checker procedures assigning different bits are not two drivers. A member
   array counts per variable and member path, since its node belongs to the

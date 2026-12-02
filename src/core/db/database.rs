@@ -425,6 +425,9 @@ pub struct Db {
     /// whole target, or one member of a concatenation or pattern target).
     /// Empty in a design without such a target.
     runtime_selected_continuous_targets: IdMap<NodeId, NodeId>,
+    /// The frontend's value of each select selector that is not a literal
+    /// and folds to a known integer (see [`Db::folded_selector`]).
+    folded_selectors: IdMap<NodeId, i128>,
     vars_init: IdMap<NodeId, NodeId>,
     /// The default expression of each value parameter that has one.
     param_inits: HashMap<NodeId, NodeId>,
@@ -621,6 +624,7 @@ impl Db {
             subroutine_arrays: IdMap::new(),
             array_select_paths: IdMap::new(),
             runtime_selected_continuous_targets: IdMap::new(),
+            folded_selectors: IdMap::new(),
             vars_init: IdMap::new(),
             param_inits: HashMap::new(),
             net_delays: HashMap::new(),
@@ -738,6 +742,7 @@ impl Db {
             subroutine_arrays: IdMap::new(),
             array_select_paths: IdMap::new(),
             runtime_selected_continuous_targets: IdMap::new(),
+            folded_selectors: IdMap::new(),
             vars_init: IdMap::new(),
             param_inits: HashMap::new(),
             net_delays: HashMap::new(),
@@ -1194,6 +1199,18 @@ impl Db {
         self.runtime_selected_continuous_targets
             .get(&assign)
             .copied()
+    }
+
+    /// The value of select selector `selector` (a bit-select index, a
+    /// part-select bound, an indexed part-select base or width, or an
+    /// element index) that is not a literal, as the frontend folded it: it
+    /// folds every constant selector it binds (IEEE 1800-2009 11.2.1),
+    /// constant system function and constant function calls included, so
+    /// consumers read this value instead of evaluating the expression again.
+    /// `None` for a literal, a selector read at run time, and a constant
+    /// with unknown bits or outside `i128`.
+    pub fn folded_selector(&self, selector: NodeId) -> Option<i128> {
+        self.folded_selectors.get(&selector).copied()
     }
 
     /// Resolve an array-select expression, or a `foreach` statement over a

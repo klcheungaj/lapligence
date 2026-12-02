@@ -1413,9 +1413,16 @@ fn driven_elements(db: &Db, expr: NodeId, signal: NodeId) -> Option<Vec<i128>> {
     };
     let mut elements = driven_elements(db, *base, signal)?;
     for index in indices {
-        elements.push(const_i128(db, *index)?);
+        elements.push(selector_i128(db, *index)?);
     }
     Some(elements)
+}
+
+/// The value of a select selector: a literal's, or the one the frontend
+/// folded ([`Db::folded_selector`]: parameters, genvars and constant
+/// function calls such as `$clog2(W)`).
+fn selector_i128(db: &Db, id: NodeId) -> Option<i128> {
+    const_i128(db, id).or_else(|| db.folded_selector(id))
 }
 
 /// The part of `signal` that the target expression `expr` drives: constant
@@ -1435,11 +1442,11 @@ pub fn driven_bit_interval(db: &Db, expr: NodeId, signal: NodeId) -> DrivenBits 
             })
         }
         NodeKind::Expr(ExprKind::BitSelect { base, index }) => {
-            let index = const_i128(db, *index)?;
+            let index = selector_i128(db, *index)?;
             region(base, Some((index, index)))
         }
         NodeKind::Expr(ExprKind::PartSelect { base, left, right }) => {
-            let (left, right) = (const_i128(db, *left)?, const_i128(db, *right)?);
+            let (left, right) = (selector_i128(db, *left)?, selector_i128(db, *right)?);
             region(base, Some((left.min(right), left.max(right))))
         }
         NodeKind::Expr(ExprKind::IndexedPartSelect {
@@ -1448,7 +1455,10 @@ pub fn driven_bit_interval(db: &Db, expr: NodeId, signal: NodeId) -> DrivenBits 
             width_expr,
             neg,
         }) => {
-            let (start, width) = (const_i128(db, *base_expr)?, const_i128(db, *width_expr)?);
+            let (start, width) = (
+                selector_i128(db, *base_expr)?,
+                selector_i128(db, *width_expr)?,
+            );
             if width < 1 {
                 return None;
             }
