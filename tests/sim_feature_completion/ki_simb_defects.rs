@@ -164,3 +164,28 @@ fn disable_conditions_read_current_values_when_attempts_are_evaluated() {
         &["--vpi"],
     );
 }
+
+#[test]
+fn sequence_instances_with_arguments_are_implication_operands() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects/sequence_instance_operands.out"
+    );
+    let finish =
+        "INFO: sequence_instance_operands.sv:68:5: [SIM-001] (tb @ 110 ns) $finish called\n";
+    sim_cli::run_case_with_args(
+        SUITE,
+        "sequence_instance_operands",
+        expected,
+        finish,
+        &[],
+        &[],
+    );
+    sim_cli::run_case_with_args(
+        SUITE,
+        "sequence_instance_operands",
+        expected,
+        finish,
+        &[],
+        &["--vpi"],
+    );
+}

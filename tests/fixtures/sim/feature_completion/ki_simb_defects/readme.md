@@ -129,3 +129,27 @@ action prints the current `a`, one higher.
 | --- | --- |
 | `disable_condition_current_values` | The table above. |
 
+## 6. Named sequence instances with arguments as implication operands
+
+A named sequence instance whose body is one Boolean expression, used as an
+operand of `|->` or `|=>`, stopped compilation (CODEGEN-001). Its body is now
+lowered with the formals bound to the actuals; an instance with a local
+variable formal uses the sequence engine, which keeps attempt-local
+variables.
+
+- 16.8 L21972: "A named sequence may be instantiated anywhere that a
+  sequence_expr may be written".
+- 16.8.2 L22217-22219: "A formal argument of a named sequence may be
+  designated as a local variable argument by specifying the keyword local in
+  the port item, followed optionally by one of the directions input, inout,
+  or output."
+- 16.13.6 L24583-24584: "The implication construct specifies that the
+  checking of a property is performed conditionally on the match of a
+  sequential antecedent".
+
+`a` counts the posedges and `b` steps by 10; `b == 99` never holds.
+
+| Fixture | Checks |
+| --- | --- |
+| `sequence_instance_operands` | Antecedent `s_is(a, 3)` (fails at 35000), consequent `s_is(b, 99)` (45000), `\|=>` with instances on both sides (65000), a nested instance (65000), a `local input` formal (75000), a typed formal (25000), an expression actual `a + 1` (95000), an instance without arguments (15000), a two-cycle body (45000), an instance in a named property (85000), a passing implication and a cover whose consequent holds at 65000. |
+

@@ -1,0 +1,12 @@
+15000 p_none fail a=2
+25000 p_typed fail a=3
+35000 p_ant fail a=4
+45000 p_con fail b=50
+45000 p_two fail a=5
+65000 p_nxt fail a=7
+65000 p_nest fail a=7
+65000 c_ant hit a=7
+75000 p_loc fail a=8
+85000 p_prop fail a=9
+95000 p_expr fail a=10
+done
