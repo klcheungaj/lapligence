@@ -246,6 +246,17 @@ pub(super) struct Frame<'a, 'm> {
     /// outside every process.
     event_update: bool,
     sampled_reads: bool,
+    /// A concurrent assertion callback (predicates, atoms, local
+    /// initializers, sampled domains and clock gates) or a sampled value
+    /// function argument: function calls are inlined into a private
+    /// read-only frame, never called (`pure_callback_call`). Match-item
+    /// frames keep ordinary calls.
+    assertion_calls: bool,
+    /// An inlined call's body reads sampled values like its actuals: set in
+    /// the argument of a sampled value function and in history domain
+    /// samples. Elsewhere in an assertion the body reads current values
+    /// while the actuals are sampled (decision AC-D1).
+    sampled_call_bodies: bool,
     item_callback: bool,
     sequence_addresses: HashMap<String, Binding>,
     activations: Vec<Activation>,
@@ -607,6 +618,8 @@ impl<'a, 'm> Frame<'a, 'm> {
             deferred_action: false,
             event_update: false,
             sampled_reads: ctx.sampled,
+            assertion_calls: false,
+            sampled_call_bodies: false,
             item_callback: false,
             sequence_addresses: HashMap::new(),
             activations: Vec::new(),

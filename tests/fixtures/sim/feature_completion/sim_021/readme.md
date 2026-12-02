@@ -140,9 +140,9 @@ Line numbers refer to the `pdftotext -layout` extraction
   rejected as a `$monitor` argument, exactly as the same call would be
   (L3210-3212).
 - `neg_assertion_effect`: a side-effecting bound function in a concurrent
-  assertion (16.6 L21547-21549) is not admitted. llg rejects every function
-  call in a concurrent assertion expression today, so the message is that
-  general limit, not a side-effect diagnosis.
+  assertion (16.6 L21547-21549) is a located 16.6 error naming the write
+  (decision AC-D2); effect-free calls are evaluated
+  (`concurrent_assertions/function_calls.sv`).
 - `limit_native_value_argument`: the documented limit
   (`docs/known_issues.md`): an overloaded update on a native record yields its
   value only as the right-hand side of an assignment, not as a call argument.

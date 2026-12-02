@@ -2,26 +2,35 @@
 use super::*;
 
 impl Frame<'_, '_> {
+    /// Evaluate a sampled-value function argument: variables read their
+    /// sampled values and function calls run as in a concurrent assertion
+    /// (IEEE 1800-2009 16.9.3 admits "any expression allowed in assertions"),
+    /// their bodies over sampled values too (decision AC-D1).
+    fn sampled_expression(&mut self, argument: &IrExpr) -> Result<Value, String> {
+        let previous = (
+            self.sampled_reads,
+            self.assertion_calls,
+            self.sampled_call_bodies,
+        );
+        self.sampled_reads = true;
+        self.assertion_calls = true;
+        self.sampled_call_bodies = true;
+        let value = self.expression(argument);
+        (
+            self.sampled_reads,
+            self.assertion_calls,
+            self.sampled_call_bodies,
+        ) = previous;
+        value
+    }
+
     pub(super) fn system_expression(
         &mut self,
         function: &IrSysFunc,
         expr: &IrExpr,
     ) -> Result<Value, String> {
         let postponed_vpi = self.postponed_reader && matches!(function, IrSysFunc::VpiCall { .. });
-        if self.read_only_callback
-            && !postponed_vpi
-            && matches!(
-                function,
-                IrSysFunc::VpiCall { .. }
-                    | IrSysFunc::LegacyRandom { .. }
-                    | IrSysFunc::QFull { .. }
-                    | IrSysFunc::Urandom { .. }
-                    | IrSysFunc::UrandomRange { .. }
-                    | IrSysFunc::RandStep { .. }
-                    | IrSysFunc::CoverageCounts { .. }
-                    | IrSysFunc::CoverageApi(_)
-            )
-        {
+        if self.read_only_callback && !postponed_vpi && function.read_only_callback_effect() {
             return Err(pending(
                 "side-effecting system calls in read-only callbacks",
             ));
@@ -42,13 +51,7 @@ impl Frame<'_, '_> {
             IrSysFunc::System(command) => self.system_command(command.as_ref())?,
             IrSysFunc::CoverageApi(call) => self.coverage_api(call)?,
             IrSysFunc::Sampled(call) => match call.kind {
-                IrSampledFunc::Sampled => {
-                    let previous = self.sampled_reads;
-                    self.sampled_reads = true;
-                    let value = self.expression(&call.argument);
-                    self.sampled_reads = previous;
-                    value?
-                }
+                IrSampledFunc::Sampled => self.sampled_expression(&call.argument)?,
                 IrSampledFunc::Past => {
                     let domain = call
                         .domain
@@ -75,13 +78,7 @@ impl Frame<'_, '_> {
                     expr.width,
                     expr.signed,
                 ),
-                IrSampledFunc::Future => {
-                    let previous = self.sampled_reads;
-                    self.sampled_reads = true;
-                    let value = self.expression(&call.argument);
-                    self.sampled_reads = previous;
-                    value?
-                }
+                IrSampledFunc::Future => self.sampled_expression(&call.argument)?,
                 IrSampledFunc::Rising
                 | IrSampledFunc::Falling
                 | IrSampledFunc::Steady
@@ -92,11 +89,7 @@ impl Frame<'_, '_> {
                         IrSampledFunc::Steady => 2,
                         _ => 3,
                     };
-                    let previous = self.sampled_reads;
-                    self.sampled_reads = true;
-                    let future = self.expression(&call.argument);
-                    self.sampled_reads = previous;
-                    let future = future?;
+                    let future = self.sampled_expression(&call.argument)?;
                     let result = self.scalar(
                         "int",
                         format!(

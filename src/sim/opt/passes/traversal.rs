@@ -928,7 +928,7 @@ fn walk_stream_selector_mut(selector: &mut IrStreamSelector, f: &mut impl FnMut(
     }
 }
 
-pub(super) fn walk_stmts_mut(stmts: &mut [IrStmt], f: &mut impl FnMut(&mut IrExpr)) {
+pub(in crate::sim) fn walk_stmts_mut(stmts: &mut [IrStmt], f: &mut impl FnMut(&mut IrExpr)) {
     for s in stmts {
         walk_stmt_mut(s, f);
     }

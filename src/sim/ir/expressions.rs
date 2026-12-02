@@ -1040,6 +1040,26 @@ pub enum IrSysFunc {
     FileInput(IrFileInput),
 }
 
+impl IrSysFunc {
+    /// Whether evaluating the call changes state a read-only callback must
+    /// leave alone: it consumes runtime randomness, runs a user VPI
+    /// function, or reads or changes coverage or queue state that a
+    /// read-only evaluation cannot reach.
+    pub(in crate::sim) fn read_only_callback_effect(&self) -> bool {
+        matches!(
+            self,
+            Self::VpiCall { .. }
+                | Self::LegacyRandom { .. }
+                | Self::QFull { .. }
+                | Self::Urandom { .. }
+                | Self::UrandomRange { .. }
+                | Self::RandStep { .. }
+                | Self::CoverageCounts { .. }
+                | Self::CoverageApi(_)
+        )
+    }
+}
+
 /// A packed or native-string destination of `$fscanf`/`$sscanf`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum IrFileInputTarget {

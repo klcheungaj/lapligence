@@ -174,6 +174,9 @@ impl<'a> Codegen<'a> {
             let location = self.source_location(*argument);
             let argument = self.lower_expr(scope_path, *argument)?;
             if !self.sampled_compatible(&argument) {
+                if let Some(violation) = self.assertion_calls_violation(&argument) {
+                    return Err(crate::sim::codegen::error::located(&location, violation));
+                }
                 return Err(sampled_argument_error(
                     &self.model,
                     name,
@@ -188,11 +191,12 @@ impl<'a> Codegen<'a> {
                 &argument,
                 &mut self.sampled_cell_arrays,
             );
+            super::super::assertions::note_sampled_callees(&argument, &mut self.sampled_callees);
             // Outside an assertion `$sampled` still returns the Preponed
             // value (SV 16.9.3): register every signal it reads. A real keeps
             // its numeric snapshot; a packed value needs no history.
             let mut reads = std::collections::BTreeSet::new();
-            super::super::assertions::sampled_signal_reads(&argument, &mut reads);
+            super::super::assertions::sampled_signal_reads(&self.model, &argument, &mut reads);
             for signal in reads {
                 if matches!(self.model.signals[signal].ty, IrType::Real { .. }) {
                     self.sampled_real_signals.insert(signal);
@@ -248,6 +252,9 @@ impl<'a> Codegen<'a> {
         let argument = self.lower_expr(scope_path, args[0])?;
         if !self.sampled_compatible(&argument) {
             let location = self.source_location(args[0]);
+            if let Some(violation) = self.assertion_calls_violation(&argument) {
+                return Err(crate::sim::codegen::error::located(&location, violation));
+            }
             return Err(sampled_argument_error(
                 &self.model,
                 name,
@@ -262,7 +269,7 @@ impl<'a> Codegen<'a> {
         // contradict that, so llg rejects it rather than choose one.
         if !self.model.free_variables.is_empty() {
             let mut reads = std::collections::BTreeSet::new();
-            super::super::assertions::sampled_signal_reads(&argument, &mut reads);
+            super::super::assertions::sampled_signal_reads(&self.model, &argument, &mut reads);
             if let Some(signal) = reads
                 .into_iter()
                 .find(|signal| self.model.reads_current_value(*signal))
@@ -393,8 +400,9 @@ impl<'a> Codegen<'a> {
         };
         if let Some(gate) = &gate {
             if gate.is_real() || !self.sampled_compatible(gate) {
-                return Err(format!(
-                    "$past gate must be a static packed expression in `{scope_path}`"
+                return Err(self.sampled_operand_error(
+                    gate,
+                    format!("$past gate must be a static packed expression in `{scope_path}`"),
                 ));
             }
         }

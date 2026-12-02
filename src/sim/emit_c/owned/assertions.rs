@@ -23,6 +23,7 @@ fn assertion_capture_name(index: usize) -> String {
 
 fn callback_frame<'a, 'm>(ctx: &'a RCtx<'m>) -> Frame<'a, 'm> {
     let mut frame = Frame::new(ctx);
+    frame.assertion_calls = true;
     frame.line("(void)data;");
     frame.line("int depth = 0; (void)depth;");
     frame
@@ -87,6 +88,7 @@ fn sampled_value(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Result<Str
         ..*base
     };
     let mut frame = callback_frame(&ctx);
+    frame.sampled_call_bodies = true;
     let value = frame.expression(expression)?;
     if value.width == 0 {
         return Err("sampled domain must return a packed value".to_owned());
@@ -119,9 +121,14 @@ fn future_capture(
                     if call.kind.is_future() && call.kind != IrSampledFunc::Future
                         || call.kind == IrSampledFunc::Captured
                     {
-                        slots
-                            .entry(call.ticks)
-                            .or_insert_with(|| (*call.argument).clone());
+                        // A future status argument is a sampled value
+                        // function argument; a captured operand is not.
+                        slots.entry(call.ticks).or_insert_with(|| {
+                            (
+                                (*call.argument).clone(),
+                                call.kind != IrSampledFunc::Captured,
+                            )
+                        });
                     }
                 }
             }
@@ -133,7 +140,8 @@ fn future_capture(
         ..*base
     };
     let mut frame = callback_frame(&ctx);
-    for (slot, argument) in &slots {
+    for (slot, (argument, sampled_call_bodies)) in &slots {
+        frame.sampled_call_bodies = *sampled_call_bodies;
         let value = frame.expression(argument)?;
         if value.width == 0 {
             return Err("captured assertion operand must be packed".to_owned());

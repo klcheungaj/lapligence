@@ -7,143 +7,6 @@
 //! writes never notify the scheduler; only the cloned result escapes the frame.
 use super::*;
 
-/// Statement forms that can appear in a zero-time function whose only effects
-/// are private locals and structured control flow. Qualified branches are
-/// retained: their runtime diagnostic is part of the function's observable
-/// behavior even though the selected body remains private to the callback.
-fn callback_safe_statements(body: &[IrStmt], result: Option<usize>) -> Result<(), String> {
-    for statement in body {
-        match statement.unlocated() {
-            IrStmt::Nop | IrStmt::Label(_) | IrStmt::Goto(_) => {}
-            // A statement coverage hit only counts in model storage.
-            statement if statement.is_statement_hit() => {}
-            IrStmt::Block(body) => callback_safe_statements(body, result)?,
-            IrStmt::DeclLocal { init, .. } | IrStmt::SharedLocal { init, .. } => {
-                if let Some(init) = init {
-                    callback_safe_expression(init, result)?;
-                }
-            }
-            IrStmt::Assign { lhs, rhs, nba } => {
-                if *nba {
-                    return Err(pending(
-                        "side-effect-capable evaluator expressions: callback helper uses a nonblocking assignment",
-                    ));
-                }
-                if !private_callback_target(lhs, result) {
-                    return Err(pending(
-                        "side-effect-capable evaluator expressions: callback helper writes visible state",
-                    ));
-                }
-                let mut failure = None;
-                lhs.expressions(&mut |value| {
-                    if let Err(error) = callback_safe_expression(value, result) {
-                        failure = Some(error);
-                    }
-                });
-                if let Some(error) = failure {
-                    return Err(error);
-                }
-                callback_safe_expression(rhs, result)?;
-            }
-            IrStmt::If {
-                cond,
-                then_,
-                els,
-                check: _,
-            } => {
-                callback_safe_expression(cond, result)?;
-                callback_safe_statements(then_, result)?;
-                if let Some(els) = els {
-                    callback_safe_statements(els, result)?;
-                }
-            }
-            IrStmt::While { cond, body } => {
-                callback_safe_expression(cond, result)?;
-                callback_safe_statements(body, result)?;
-            }
-            IrStmt::Repeat { count, body } => {
-                callback_safe_expression(count, result)?;
-                callback_safe_statements(body, result)?;
-            }
-            IrStmt::For {
-                init,
-                cond,
-                incr,
-                body,
-            } => {
-                callback_safe_statements(init, result)?;
-                callback_safe_expression(cond, result)?;
-                callback_safe_statements(incr, result)?;
-                callback_safe_statements(body, result)?;
-            }
-            IrStmt::Forever { body } => callback_safe_statements(body, result)?,
-            IrStmt::Case { sel, items, .. } => {
-                callback_safe_expression(sel, result)?;
-                for item in items {
-                    callback_safe_statements(&item.body, result)?;
-                }
-            }
-            IrStmt::Return { value } => {
-                if let Some(value) = value {
-                    callback_safe_expression(value, result)?;
-                }
-            }
-            other => return Err(callback_effect(other)),
-        }
-    }
-    Ok(())
-}
-
-/// Whether a write goes to private storage: a local, or the function's
-/// result variable when it is signal `result`, which the callback replaces by
-/// its private result cell.
-pub(super) fn private_callback_target(lhs: &IrLhs, result: Option<usize>) -> bool {
-    match lhs {
-        IrLhs::WholeRef { .. } => true,
-        IrLhs::Whole(signal)
-        | IrLhs::Bit(signal, ..)
-        | IrLhs::Part(signal, ..)
-        | IrLhs::IdxPart(signal, ..) => result == Some(*signal),
-        IrLhs::PackedSelect { target, .. } => private_callback_target(target, result),
-        IrLhs::Stream { parts, .. } => {
-            !parts.is_empty()
-                && parts
-                    .iter()
-                    .all(|(part, _)| private_callback_target(part, result))
-        }
-        _ => false,
-    }
-}
-
-fn callback_safe_expression(expr: &IrExpr, result: Option<usize>) -> Result<(), String> {
-    match &expr.kind {
-        IrExprKind::Mutation(mutation) => {
-            if !private_callback_target(&mutation.lhs, result) {
-                return Err(pending(
-                    "side-effect-capable evaluator expressions: mutation writes visible state",
-                ));
-            }
-            let mut failure = None;
-            mutation.lhs.expressions(&mut |value| {
-                if let Err(error) = callback_safe_expression(value, result) {
-                    failure = Some(error);
-                }
-            });
-            if let Some(error) = failure {
-                return Err(error);
-            }
-            callback_safe_expression(&mutation.value, result)
-        }
-        IrExprKind::Pattern(_) => Err(pending(
-            "side-effect-capable evaluator expressions: conditional pattern binding",
-        )),
-        IrExprKind::Sequence(sequence) if !sequence.binds_views_only() => Err(pending(
-            "side-effect-capable evaluator expressions: statement sequence",
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// Whether `expr` binds views of interface members or element members
 /// before its value, as the first index of a use bound where it starts does
 /// (decisions VM-D1, EO-D4).
@@ -153,35 +16,6 @@ pub(super) fn binds_views(expr: &IrExpr) -> bool {
             || matches!(statement.unlocated(), IrStmt::Container(bind)
                 if matches!(bind.as_ref(), crate::sim::ir::IrContainerStmt::BindElement { .. }))
     }))
-}
-
-fn callback_effect(statement: &IrStmt) -> String {
-    let reason = match statement.unlocated() {
-        IrStmt::Delay { .. }
-        | IrStmt::ClockingCycleWait { .. }
-        | IrStmt::WaitEvents { .. }
-        | IrStmt::WaitAny { .. }
-        | IrStmt::WaitCond { .. }
-        | IrStmt::WaitFork
-        | IrStmt::WaitOrder { .. }
-        | IrStmt::WaitEventTriggered { .. } => "callback helper consumes simulation time",
-        _ => "callback helper has scheduler, allocation or foreign effects",
-    };
-    pending(&format!(
-        "side-effect-capable evaluator expressions: {reason}"
-    ))
-}
-
-fn is_callback_formal_copy(statement: &IrStmt, copies: &[(usize, usize)]) -> bool {
-    matches!(
-        statement,
-        IrStmt::Assign {
-            lhs: IrLhs::Whole(signal),
-            rhs,
-            nba: false,
-        } if matches!(rhs.kind(), IrExprKind::FormalRead(index)
-            if copies.contains(&(*signal, *index)))
-    )
 }
 
 /// Replace every `return` with a blocking write to the private result cell and
@@ -262,17 +96,6 @@ fn rewrite_returns(body: &[IrStmt], result: &IrLhs, label: &str) -> Vec<IrStmt> 
 }
 
 impl Frame<'_, '_> {
-    /// An input container formal with activation storage: its reads can name
-    /// the actual. Static functions keep formal storage in the model, and a
-    /// reader of that storage would not see the alias.
-    fn reads_input_container(&self, formal: &IrFormal) -> bool {
-        formal.mode == IrFormalMode::Input
-            && formal
-                .container
-                .and_then(|container| self.ctx.model.containers.get(container))
-                .is_some_and(|container| container.activation)
-    }
-
     pub(super) fn pure_callback_call(&mut self, call: &IrCallExpr) -> Result<Value, String> {
         // Recursive or mutually recursive functions fail with a diagnostic
         // instead of expanding without limit. `formal_overrides` gains one entry
@@ -281,53 +104,25 @@ impl Frame<'_, '_> {
             return Err(pending("recursive or excessively deep evaluator callbacks"));
         }
         let function = self.ctx.model.func(call.f);
-        if !function.automatic && function.ret.is_some() && !function.callback_return_independent {
-            return Err(pending(
-                "side-effect-capable evaluator expressions: static callback result depends on persistent return state",
-            ));
+        match crate::sim::ir::callback_call_blocker(self.ctx.model, call) {
+            Some(crate::sim::ir::CallbackBlocker::StaticResult) => {
+                return Err(pending(
+                    "side-effect-capable evaluator expressions: static callback result depends on persistent return state",
+                ))
+            }
+            // A void callee is reported after its body, as before.
+            Some(crate::sim::ir::CallbackBlocker::NoResult) | None => {}
+            Some(_) => return Err(pending("side-effect-capable evaluator expressions")),
         }
-        // Static functions normally retain return/formal storage, but a
-        // function with no static locals and a lowering-proven independent
-        // result can be materialized privately. Input copies and the return
-        // cell then stay inside the callback frame instead of publishing call
-        // state. Static locals remain excluded by `function.locals.is_empty()`
-        // and are therefore never hidden by the callback frame.
-        let stateless = function.automatic || function.locals.is_empty();
-        let eligible = stateless
-            && function.pre_fns.is_empty()
-            && function.dpi.is_none()
-            && function.receiver_class.is_none()
-            && function.virtual_slot.is_none()
-            && !function.ret_string
-            && !function.ret_chandle
-            && call.receiver.is_none()
-            && call.virtual_call.is_none()
-            && !call.virtual_dispatch
-            && function.formals.iter().all(|formal| {
-                (!formal.is_address() || (formal.is_ref() && formal.const_ref))
-                    && (formal.container.is_none()
-                        || formal.is_ref()
-                        || self.reads_input_container(formal))
-                    && !formal.string
-                    && !formal.chandle
-                    && !formal.event
-            });
-        if !eligible {
-            return Err(pending("side-effect-capable evaluator expressions"));
-        }
-        // Static functions lower by-value input formals as a leading copy
-        // into persistent model storage. The callback already creates a
-        // private copy for every input, so discard only the compiler-marked
-        // prologue assignments before checking and rewriting the body.
-        let body: Vec<_> = function
-            .body
-            .iter()
-            .filter(|statement| {
-                !is_callback_formal_copy(statement, &function.callback_private_formal_copies)
-            })
-            .cloned()
-            .collect();
-        callback_safe_statements(&body, function.return_signal)?;
+        let body = crate::sim::ir::callback_body(function);
+        crate::sim::ir::callback_safe_statements(&body, function.return_signal).map_err(
+            |effect| {
+                pending(&format!(
+                    "side-effect-capable evaluator expressions: {}",
+                    effect.reason()
+                ))
+            },
+        )?;
         let ty = function
             .ret
             .ok_or_else(|| pending("void evaluator calls"))?;
@@ -546,6 +341,11 @@ impl Frame<'_, '_> {
             .into_iter()
             .map(|(formal, actual)| (formal, self.containers.insert(formal, actual)))
             .collect();
+        // The actuals above were read in the caller's context. The body reads
+        // current values unless it runs in a sampled value function argument
+        // or a history sample (decision AC-D1).
+        let sampled_reads = self.sampled_reads;
+        self.sampled_reads = sampled_reads && self.sampled_call_bodies;
         let mut outcome = Ok(());
         for statement in &body {
             if let Err(error) = self.statement(statement) {
@@ -553,6 +353,7 @@ impl Frame<'_, '_> {
                 break;
             }
         }
+        self.sampled_reads = sampled_reads;
         for (formal, previous) in shadowed {
             match previous {
                 Some(previous) => self.containers.insert(formal, previous),

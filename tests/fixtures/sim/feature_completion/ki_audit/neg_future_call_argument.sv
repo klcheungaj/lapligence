@@ -1,6 +1,6 @@
-// A function call as the argument of a global clocking future sampled value
-// function: a located limit (docs/known_issues.md, global clocking future
-// sampled value function limits).
+// A function call with a side effect as the argument of a global clocking
+// future sampled value function: a located 16.6 error (an effect-free call is
+// supported, concurrent_assertions/function_call_future.sv).
 module tb;
   logic clk = 0, a = 0;
   int n;

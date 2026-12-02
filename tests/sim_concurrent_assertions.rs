@@ -436,3 +436,106 @@ fn concurrent_assertions_reject_unsupported_control_levels() {
         "bounded assertion control supports only level 0",
     );
 }
+
+#[test]
+fn concurrent_assertions_evaluate_function_calls_in_every_boolean_position() {
+    // Expected output: the reference run of the same file (readme.md).
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "function_calls",
+        "p_cons: 15 35 55 75\np_ante: 35\np_nest:\np_static:\np_class:\np_const:\n\
+         p_seq: 55\np_rep: 55\np_local: 55\np_dis:\nc_dd:\np_past:\nc_cov: 35\n\
+         p_sarg: 45\nm_assume:\nexpect: 35\n",
+        "INFO: function_calls.sv:111:5: [SIM-001] (tb @ 90 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
+fn concurrent_assertion_call_bodies_read_current_values_outside_sampled_functions() {
+    // Expected output: the reference run of the same file (readme.md).
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "function_call_bodies",
+        "samp:\npast:\nstable:\narr:\nplain: 5 15 25 35 45 55\n",
+        "INFO: function_call_bodies.sv:36:5: [SIM-001] (tb @ 60 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
+fn concurrent_assertions_evaluate_function_calls_in_global_clocking_future_functions() {
+    // The call forms fail exactly where the inline forms do; the reference
+    // needs an extra option for these functions, so no reference output.
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "function_call_future",
+        "fails call=2 inline=2\n",
+        "INFO: function_call_future.sv:14:87: [SIM-001] (tb @ 100 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
+fn concurrent_assertions_reject_function_calls_with_side_effects_or_state() {
+    const ILLEGAL: &str = "IEEE 1800-2009 16.6: a function in an assertion expression has only \
+                           input and const ref formals, is automatic or preserves no state, and \
+                           has no side effects";
+    for (fixture, at, text) in [
+        (
+            "function_call_writes",
+            "13:40",
+            "illegal call of `tb.note` in a concurrent assertion: it writes `tb.seen`, which is \
+             not one of its automatic variables",
+        ),
+        (
+            "function_call_display",
+            "12:53",
+            "illegal call of `tb.shout` in a concurrent assertion: it calls a display or \
+             severity task, a side effect",
+        ),
+        (
+            "function_call_static_local",
+            "14:40",
+            "illegal call of `tb.count` in a concurrent assertion: it writes `tb.count.c`",
+        ),
+        (
+            "function_call_random",
+            "12:3",
+            "illegal call of `tb.coin` in a concurrent assertion: it calls a system function \
+             that consumes random state",
+        ),
+    ] {
+        sim_cli::reject_case_with_id(
+            "concurrent_assertions",
+            fixture,
+            "CODEGEN-002",
+            Some(at),
+            text,
+        );
+        sim_cli::reject_case_with_id(
+            "concurrent_assertions",
+            fixture,
+            "CODEGEN-002",
+            Some(at),
+            ILLEGAL,
+        );
+    }
+}
+
+#[test]
+fn concurrent_assertions_reject_function_calls_without_sampled_values_or_with_outputs() {
+    sim_cli::reject_case_with_id(
+        "concurrent_assertions",
+        "function_call_queue_read",
+        "CODEGEN-001",
+        Some("14:53"),
+        "calling `tb.empty_now` in a concurrent assertion is not supported: its body reads a \
+         queue, dynamic array or associative array",
+    );
+    sim_cli::reject_case(
+        "concurrent_assertions",
+        "function_call_output",
+        "function_call_output.sv:13:40 cannot call a function with output, inout, or ref arguments from a concurrent assertion expression",
+    );
+}

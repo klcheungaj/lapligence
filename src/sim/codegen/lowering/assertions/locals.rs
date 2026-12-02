@@ -162,8 +162,11 @@ impl Codegen<'_> {
                     if actual.is_real() || !self.sampled_compatible(&actual) {
                         return Err(crate::sim::codegen::error::located(
                             &location,
-                            format!(
-                                "local formal `{name}` of the sequence instance needs one packed sampled actual (SV 16.8.2)"
+                            self.sampled_operand_error(
+                                &actual,
+                                format!(
+                                    "local formal `{name}` of the sequence instance needs one packed sampled actual (SV 16.8.2)"
+                                ),
                             ),
                         ));
                     }
@@ -234,13 +237,13 @@ impl Codegen<'_> {
                     .ok_or_else(|| "declared local lost its initializer".to_owned())?;
                 let value = this.lower_expr(path, source)?;
                 if value.is_real() || !this.sampled_compatible(&value) {
-                    return Err(this.locate_error(
-                        *local,
-                        format!(
-                            "local variable `{}` needs one packed sampled initial value",
-                            this.node(*local).name
-                        ),
-                    ));
+                    let message = format!(
+                        "local variable `{}` needs one packed sampled initial value",
+                        this.node(*local).name
+                    );
+                    return Err(
+                        this.locate_error(*local, this.sampled_operand_error(&value, message))
+                    );
                 }
                 initializers.push(local_assignment(binding, value));
             }

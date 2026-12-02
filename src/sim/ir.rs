@@ -166,6 +166,11 @@ pub use processes::{
 };
 mod functions;
 pub(in crate::sim) use functions::{dimension_size, CALLBACK_CALL_DEPTH, CALLBACK_INLINED_CALLS};
+mod callback_inline;
+pub(in crate::sim) use callback_inline::{
+    callback_argument_values, callback_body, callback_call_blocker, callback_safe_statements,
+    lhs_signal, private_callback_target, CallbackBlocker, CallbackEffect,
+};
 mod virtual_dispatch;
 pub use functions::{
     IrDpiExport, IrDpiImport, IrDpiType, IrFormal, IrFormalMode, IrFunc, IrLocal, IrVpiAutoStorage,

@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use super::assertion_context::PropertyLocalInit;
 use super::*;
 
+mod calls;
 mod clocks;
 mod endpoints;
 mod future;
@@ -1071,8 +1072,11 @@ impl Codegen<'_> {
         self.sampled_clock = previous_clock;
         let condition = result?;
         if condition.is_real() || !self.sampled_compatible(&condition) {
-            return Err(format!(
-                "accept_on/reject_on condition must be a packed sampled expression in `{path}`"
+            return Err(self.sampled_operand_error(
+                &condition,
+                format!(
+                    "accept_on/reject_on condition must be a packed sampled expression in `{path}`"
+                ),
             ));
         }
         Ok(condition)
@@ -1252,8 +1256,11 @@ impl Codegen<'_> {
                 if let Some(node) = clock.gate {
                     let iff = self.lower_boolean_expr(path, node)?;
                     if iff.is_real() || !self.sampled_compatible(&iff) {
-                        return Err(format!(
-                            "sampled clock `iff` condition must be a static packed expression in `{path}`"
+                        return Err(self.sampled_operand_error(
+                            &iff,
+                            format!(
+                                "sampled clock `iff` condition must be a static packed expression in `{path}`"
+                            ),
                         ));
                     }
                     self.reject_queued_read(&iff, "the clock's `iff` condition")?;
@@ -1452,8 +1459,11 @@ impl Codegen<'_> {
         }
         let condition = self.lower_boolean_expr(path, node)?;
         if condition.is_real() || !self.sampled_compatible(&condition) {
-            return Err(format!(
-                "disable iff condition must be a side-effect-free packed expression at {path}"
+            return Err(self.sampled_operand_error(
+                &condition,
+                format!(
+                    "disable iff condition must be a side-effect-free packed expression at {path}"
+                ),
             ));
         }
         self.reject_queued_read(&condition, "the `disable iff` condition")?;
@@ -2421,8 +2431,11 @@ impl Codegen<'_> {
                     || else_value.is_real()
                     || !self.sampled_compatible(&condition)
                 {
-                    return Err(format!(
-                        "conditional property requires packed sampled expressions in {role} at {path}"
+                    return Err(self.sampled_operand_error(
+                        &condition,
+                        format!(
+                            "conditional property requires packed sampled expressions in {role} at {path}"
+                        ),
                     ));
                 }
                 let width = if_value.width.max(else_value.width);
@@ -2701,16 +2714,29 @@ impl Codegen<'_> {
         role: &str,
         expression: &IrExpr,
     ) -> String {
+        let location = self.source_location(node);
+        if let Some(violation) = self.assertion_calls_violation(expression) {
+            return crate::sim::codegen::error::located(
+                &location,
+                format!("{violation} (assertion {role} in `{path}`)"),
+            );
+        }
         let detail = Self::unsampled_element_cause(expression)
             .map(|cause| format!(": {cause}"))
             .unwrap_or_default();
-        let location = self.source_location(node);
         crate::sim::codegen::error::located(
             &location,
             format!(
                 "unsupported sampled {role} expression in concurrent assertion ({path}){detail}"
             ),
         )
+    }
+
+    /// `message`, unless a function call in `expression` breaks a 16.6 rule:
+    /// then the rule it breaks.
+    pub(super) fn sampled_operand_error(&self, expression: &IrExpr, message: String) -> String {
+        self.assertion_calls_violation(expression)
+            .unwrap_or(message)
     }
 
     pub(super) fn sampled_compatible(&self, expression: &IrExpr) -> bool {
@@ -2810,6 +2836,18 @@ impl Codegen<'_> {
                 elem_sel.expressions(&mut |select| admitted &= self.sampled_compatible(select));
                 admitted
             }
+            // A call evaluates its actuals here and its body in a private
+            // read-only frame (16.6, `calls.rs`).
+            IrExprKind::CallFn(call) => {
+                self.assertion_call_violation(call).is_none()
+                    && crate::sim::ir::callback_argument_values(&self.model, call).is_some_and(
+                        |values| {
+                            values
+                                .into_iter()
+                                .all(|value| self.sampled_compatible(value))
+                        },
+                    )
+            }
             IrExprKind::SysFunc(function) => match &**function {
                 // A history call reads its domain, whose sample expression was
                 // admitted when the domain was created (including a real
@@ -2892,32 +2930,102 @@ pub(super) fn note_sampled_cell_reads(
     });
 }
 
+/// Add the functions `expression` calls to `callees`.
+pub(super) fn note_sampled_callees(
+    expression: &IrExpr,
+    callees: &mut std::collections::BTreeSet<usize>,
+) {
+    crate::sim::opt::walk_expr_mut(&mut expression.clone(), &mut |part| {
+        if let IrExprKind::CallFn(call) = part.kind() {
+            callees.insert(call.f);
+        }
+    });
+}
+
+/// The signals and arrays the bodies of `callees`, and of every function
+/// they call, read. A call in a sampled value function argument or a
+/// history sample reads sampled values in its body (decision AC-D1).
+pub(super) fn sampled_body_reads(
+    model: &IrModel,
+    callees: impl IntoIterator<Item = usize>,
+) -> (
+    std::collections::BTreeSet<usize>,
+    std::collections::BTreeSet<usize>,
+) {
+    let mut signals = std::collections::BTreeSet::new();
+    let mut arrays = std::collections::BTreeSet::new();
+    let mut pending: Vec<usize> = callees.into_iter().collect();
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(function) = pending.pop() {
+        if !visited.insert(function) {
+            continue;
+        }
+        let mut body = model.funcs[function].body.clone();
+        crate::sim::opt::walk_stmts_mut(&mut body, &mut |part| match part.kind() {
+            IrExprKind::SigRead(signal) => {
+                signals.insert(*signal);
+            }
+            IrExprKind::ArrayRead { arr, .. } => {
+                arrays.insert(*arr);
+            }
+            IrExprKind::CallFn(call) => pending.push(call.f),
+            _ => {}
+        });
+    }
+    (signals, arrays)
+}
+
 /// Give every static dense array whose cells a sampled expression selects a
 /// Preponed cell image: the cells history domains sample, those any
 /// concurrent assertion or end point reads (operands, locals, match items,
-/// abort conditions) and those `$sampled` arguments select (`procedural`).
-/// Generated C reads only images in sampled contexts, so an array another
-/// optimization pass later stops reading keeps a harmless image; no other
-/// array pays anything.
+/// abort conditions), those `$sampled` arguments select (`procedural`) and
+/// those read by the bodies of functions called where a body reads sampled
+/// values: history domain samples, sampled value function arguments in
+/// assertions and `$sampled` arguments (`procedural_callees`). A call
+/// elsewhere in an assertion reads current values in its body (decision
+/// AC-D1), so its arrays need no image. Generated C reads only images in
+/// sampled contexts, so an array another optimization pass later stops
+/// reading keeps a harmless image; no other array pays anything.
 pub(super) fn mark_sampled_cell_arrays(
     model: &mut IrModel,
     procedural: &std::collections::BTreeSet<usize>,
+    procedural_callees: &std::collections::BTreeSet<usize>,
 ) {
     let mut arrays = procedural.clone();
-    let mut note = |expression: &mut IrExpr| {
-        crate::sim::opt::walk_expr_mut(expression, &mut |part| {
-            if let IrExprKind::ArrayRead { arr, .. } = part.kind() {
+    let mut callees = procedural_callees.clone();
+    for domain in &mut model.sampled_domains {
+        crate::sim::opt::walk_expr_mut(&mut domain.sample, &mut |part| match part.kind() {
+            IrExprKind::ArrayRead { arr, .. } => {
                 arrays.insert(*arr);
             }
+            IrExprKind::CallFn(call) => {
+                callees.insert(call.f);
+            }
+            _ => {}
         });
-    };
-    for domain in &mut model.sampled_domains {
-        note(&mut domain.sample);
     }
     for assertion in &mut model.assertions {
         for expression in assertion.expressions_mut() {
-            note(expression);
+            crate::sim::opt::walk_expr_mut(expression, &mut |part| {
+                if let IrExprKind::ArrayRead { arr, .. } = part.kind() {
+                    arrays.insert(*arr);
+                }
+                if let IrExprKind::SysFunc(function) = &mut part.kind {
+                    if let crate::sim::ir::IrSysFunc::Sampled(call) = &mut **function {
+                        if !matches!(
+                            call.kind,
+                            crate::sim::ir::IrSampledFunc::Captured
+                                | crate::sim::ir::IrSampledFunc::Queued
+                        ) {
+                            note_sampled_callees(&call.argument, &mut callees);
+                        }
+                    }
+                }
+            });
         }
+    }
+    if !callees.is_empty() {
+        arrays.extend(sampled_body_reads(model, callees).1);
     }
     for index in arrays {
         let array = &mut model.arrays[index];
@@ -2928,6 +3036,7 @@ pub(super) fn mark_sampled_cell_arrays(
 /// Signals a sampled expression reads (the forms [`sampled_compatible`]
 /// admits). Each one needs a Preponed snapshot outside an assertion.
 pub(super) fn sampled_signal_reads(
+    model: &IrModel,
     expression: &IrExpr,
     reads: &mut std::collections::BTreeSet<usize>,
 ) {
@@ -2988,12 +3097,19 @@ pub(super) fn sampled_signal_reads(
                 indices, elem_sel, ..
             } => {
                 pending.extend(indices.iter());
-                elem_sel.expressions(&mut |select| sampled_signal_reads(select, reads));
+                elem_sel.expressions(&mut |select| sampled_signal_reads(model, select, reads));
             }
             IrExprKind::SysFunc(function) => {
                 if let crate::sim::ir::IrSysFunc::Sampled(call) = &**function {
                     pending.push(&call.argument);
                 }
+            }
+            // The actuals of a call; what its body reads where it reads
+            // sampled values comes from `sampled_body_reads`.
+            IrExprKind::CallFn(call) => {
+                pending.extend(
+                    crate::sim::ir::callback_argument_values(model, call).unwrap_or_default(),
+                );
             }
             _ => {}
         }

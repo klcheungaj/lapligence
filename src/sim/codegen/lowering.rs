@@ -942,7 +942,7 @@ fn lower_model_with(
         IrModel::new(String::new(), cg.default_timescale.precision_fs)
             .expect("the default timescale has non-zero precision"),
     );
-    assertions::mark_sampled_cell_arrays(&mut model, &cg.sampled_cell_arrays);
+    assertions::mark_sampled_cell_arrays(&mut model, &cg.sampled_cell_arrays, &cg.sampled_callees);
     let first_declaration_init = model.processes.len();
     cg.build_init_steps(&mut model)?;
     // Every driver site and delayed-driver start now exists.
@@ -2217,6 +2217,11 @@ struct Codegen<'a> {
     /// that history domains and assertions select, they keep a Preponed
     /// cell image (`assertions::mark_sampled_cell_arrays`).
     sampled_cell_arrays: std::collections::BTreeSet<usize>,
+    /// Functions a procedural `$sampled` argument calls. Their bodies, and
+    /// those of the functions they call, read sampled values too, so the
+    /// signals and arrays they read are registered once every body is
+    /// lowered (`assertions::sampled_body_reads`).
+    sampled_callees: std::collections::BTreeSet<usize>,
     /// Lexical bindings for fixed-array reduction maps, keyed by declaration
     /// identity so nested `with` expressions can retain outer iterators.
     fixed_method_iterators: IdMap<NodeId, FixedMethodIterator>,
@@ -2880,6 +2885,7 @@ impl<'a> Codegen<'a> {
             sampled_real_signals: std::collections::BTreeSet::new(),
             sampled_value_signals: std::collections::BTreeSet::new(),
             sampled_cell_arrays: std::collections::BTreeSet::new(),
+            sampled_callees: std::collections::BTreeSet::new(),
             fixed_method_iterators: IdMap::new(),
             pending_container_pre_fns: Vec::new(),
             array_initializers: Vec::new(),

@@ -88,10 +88,13 @@ fn neg_callback_contexts_keep_their_effect_restrictions() {
         "neg_monitor_effect",
         "`$monitor`/`$strobe` arguments are evaluated in the read-only Postponed region",
     );
-    sim_cli::reject_case(
+    sim_cli::reject_case_with_id(
         SUITE,
         "neg_assertion_effect",
-        "unsupported sampled consequent expression in concurrent assertion",
+        "CODEGEN-002",
+        Some("16:39"),
+        "illegal call of `tb.flt` in a concurrent assertion: it writes `tb.calls`, which is not \
+         one of its automatic variables",
     );
 }
 
