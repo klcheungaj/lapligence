@@ -488,14 +488,12 @@ static void switch_mark_dirty(uint32_t node) {
     g_sw.dirty_list[g_sw.n_dirty++] = node;
 }
 
-// Inside a process turn the network waits for the end of the region queue
-// drain, like a net with several drivers (decision S2-D11); otherwise it is
-// solved at once. In a batch of inertial commits (exact deferral) it is
-// solved at once too, after the net updates the batch committed before it.
+// Inside a process turn or a batch of inertial commits the network waits for
+// the end of the region queue drain or of the batch, like a net with several
+// drivers (decisions S2-D11, SB-D4); otherwise it is solved at once.
 static void switches_schedule(void) {
     if (g_sw.held) return;
     if (!net_defer_active) switches_flush();
-    else if (net_defer_exact) llg_net_flush_deferred();
 }
 
 // A driver slot of `net` changed, or a force or release changed its forced

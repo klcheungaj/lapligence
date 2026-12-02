@@ -1,0 +1,9 @@
+2000 start: pad=1 neg=0 pos=1 chg=1 | pad2=1 neg=0 pos=1 chg=1
+12000 on: pad=x neg=1 pos=1 chg=3 | pad2=x neg=1 pos=1 chg=3
+22000 off by one write: pad=1 neg=1 pos=2 chg=4 | pad2=1 neg=1 pos=2 chg=4
+32000 on: pad=x neg=2 pos=2 chg=6 | pad2=x neg=2 pos=2 chg=6
+42000 off by two writes, bit 1 first: pad=1 neg=2 pos=3 chg=7 | pad2=1 neg=2 pos=3 chg=7
+52000 on: pad=x neg=3 pos=3 chg=9 | pad2=x neg=3 pos=3 chg=9
+62000 off by two writes, bit 0 first: pad=1 neg=3 pos=4 chg=10 | pad2=1 neg=3 pos=4 chg=10
+72000 on: pad=x neg=4 pos=4 chg=12 | pad2=x neg=4 pos=4 chg=12
+83000 off 1 ns apart: pad=1 neg=5 pos=5 chg=14 | pad2=1 neg=5 pos=5 chg=14

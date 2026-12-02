@@ -7229,3 +7229,11 @@ fn sb_d3_zero_time_loop_completes() {
         include_str!("fixtures/sim/lrm_decisions/SB-D3_zero_time_loop_completes.out"),
     );
 }
+
+#[test]
+fn sb_d4_released_drivers_no_glitch() {
+    run_decision(
+        "SB-D4_released_drivers_no_glitch",
+        include_str!("fixtures/sim/lrm_decisions/SB-D4_released_drivers_no_glitch.out"),
+    );
+}

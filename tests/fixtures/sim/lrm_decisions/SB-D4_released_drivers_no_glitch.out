@@ -1,0 +1,2 @@
+on: pad=x neg=1 pad2=x neg2=1
+off: pad=1 neg=1 pad2=1 neg2=1

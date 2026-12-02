@@ -52,3 +52,13 @@ fn long_zero_time_computations_run_to_completion() {
         &["LLG_ZERO_LOOP_LIMIT", "LLG_NONCONVERGENCE_LIMIT"],
     );
 }
+
+#[test]
+fn drivers_released_together_leave_no_intermediate_value() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_2/released_drivers.out");
+    let finish = "INFO: released_drivers.sv:61:9: [SIM-001] (tb @ 83 ns) $finish called\n";
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(SUITE, "released_drivers", expected, finish, &[], args);
+    }
+}

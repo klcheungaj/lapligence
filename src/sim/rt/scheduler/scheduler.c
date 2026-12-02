@@ -118,13 +118,12 @@ static int32_t run_region_queue(llg_region_t region) {
 }
 
 // Commit every inertial update due now in `region` as one batch, each still
-// one pass of the zero-delay limit. Nets defer exactly (scheduler/nets.c,
-// "Deferred net updates") and publish when the batch ends, before any process
-// the updates woke runs; 0 when the limit stops the run.
+// one pass of the zero-delay limit. Nets defer (scheduler/nets.c, "Deferred
+// net updates") and publish once when the batch ends, before any process the
+// updates woke runs; 0 when the limit stops the run.
 static int32_t commit_inertial_batch(llg_region_t region) {
     int32_t ok = 1;
     net_defer_active = 1;
-    net_defer_exact = 1;
     do {
         g.current_region = region;
         if (!consume_limit(&g.region_passes, g.zero_loop_limit)) {
@@ -134,7 +133,6 @@ static int32_t commit_inertial_batch(llg_region_t region) {
         commit_inertial(region);
     } while (!g.finish && inertial_ready(region));
     net_defer_active = 0;
-    net_defer_exact = 0;
     llg_net_flush_deferred();
     if (!ok) report_zero_delay_loop();
     return ok;

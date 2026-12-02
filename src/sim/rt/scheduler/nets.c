@@ -865,98 +865,26 @@ void llg_net_resolve(llg_net_t* net) {
 // commit_inertial_batch.
 //
 // The delayed drivers whose updates mature together commit as one batch
-// (commit_inertial_batch) with exact deferral: a net still publishes once for
-// the batch, but only while its writes touch disjoint bits; a write over a bit
-// already written in the batch first publishes everything pending. Every bit
-// then takes the same values as with one publication per update, only the
-// order of the same-time update events changes (4.7). A vector shared by
-// many per-bit delayed drivers (merged selected ports) is then published and
-// its readers checked once per batch, as the vector driven through port
+// (commit_inertial_batch) and defer the same way: a net publishes once for the
+// batch, with every driver update due then, so two tri-state drivers released
+// together leave no intermediate value on a net they both drive (decision
+// SB-D4; the order of same-time update events is open, 4.7). A vector shared
+// by many per-bit delayed drivers (merged selected ports) is then published
+// and its readers checked once per batch, as the vector driven through port
 // copies was, instead of once per bit.
 typedef struct {
     llg_net_t* net;
     uint32_t low;
     uint32_t high;
     uint8_t whole;
-    /* Exact deferral: the first word of this entry's written-bit map in
-     * net_deferred_bits; SIZE_MAX for a whole or ordinary entry. */
-    size_t map;
 } llg_net_deferred_t;
 
 static llg_net_deferred_t* net_deferred;
 static size_t net_deferred_count;
 static size_t net_deferred_capacity;
 static int32_t net_defer_active;
-static int32_t net_defer_exact;
-static uint64_t* net_deferred_bits;
-static size_t net_deferred_bits_count;
-static size_t net_deferred_bits_capacity;
 
 static int32_t llg_net_flush_deferred(void);
-
-// Exact deferral: whether a pending entry already wrote one of bits
-// [low, high] in this batch (a whole entry wrote every bit).
-static int32_t llg_net_deferred_touches(const llg_net_deferred_t* entry, uint32_t low,
-                                    uint32_t high) {
-    if (entry->whole || entry->map == SIZE_MAX) return 1;
-    const uint64_t* map = net_deferred_bits + entry->map;
-    for (uint32_t word = low / 64u; word <= high / 64u; word++) {
-        uint32_t first = word == low / 64u ? low % 64u : 0u;
-        uint32_t last = word == high / 64u ? high % 64u : 63u;
-        if (map[word] & (UINT64_MAX >> (63u - last)) & (UINT64_MAX << first)) return 1;
-    }
-    return 0;
-}
-
-static void llg_net_deferred_mark(const llg_net_deferred_t* entry, uint32_t low,
-                                  uint32_t high) {
-    if (entry->map == SIZE_MAX) return;
-    uint64_t* map = net_deferred_bits + entry->map;
-    for (uint32_t word = low / 64u; word <= high / 64u; word++) {
-        uint32_t first = word == low / 64u ? low % 64u : 0u;
-        uint32_t last = word == high / 64u ? high % 64u : 63u;
-        map[word] |= (UINT64_MAX >> (63u - last)) & (UINT64_MAX << first);
-    }
-}
-
-// A zeroed written-bit map for a `width`-bit net; its first word's index.
-static size_t llg_net_deferred_map(uint32_t width) {
-    size_t words = ((size_t)width + 63u) / 64u;
-    if (words > net_deferred_bits_capacity - net_deferred_bits_count) {
-        size_t capacity = net_deferred_bits_capacity ? net_deferred_bits_capacity : 64u;
-        while (capacity - net_deferred_bits_count < words) {
-            if (capacity > SIZE_MAX / 2u / sizeof(uint64_t)) {
-                llg_msg(LLG_MSG_INTERNAL, NULL, "deferred net bit map overflow");
-                abort();
-            }
-            capacity *= 2u;
-        }
-        uint64_t* grown = (uint64_t*)llg_checked_calloc(capacity, sizeof(uint64_t),
-                                                        "deferred net bits");
-        if (net_deferred_bits_count)
-            memcpy(grown, net_deferred_bits, net_deferred_bits_count * sizeof(uint64_t));
-        free(net_deferred_bits);
-        net_deferred_bits = grown;
-        net_deferred_bits_capacity = capacity;
-    }
-    size_t first = net_deferred_bits_count;
-    memset(net_deferred_bits + first, 0, words * sizeof(uint64_t));
-    net_deferred_bits_count += words;
-    return first;
-}
-
-// Called before a driver write that may change bits [low, high] of `net`,
-// ahead of any state the write changes: in an exact batch, a write over a bit
-// that the batch already wrote first publishes every pending update, so no
-// bit skips a value.
-static void llg_net_defer_prepare(llg_net_t* net, uint32_t low, uint32_t high) {
-    if (!net_defer_exact || !net_defer_active || net->deferred_slot <= 0 || !net->width)
-        return;
-    if (high >= net->width) high = net->width - 1u;
-    if (low > high) low = high;
-    if (llg_net_deferred_touches(&net_deferred[net->deferred_slot - 1], low, high))
-        llg_net_flush_deferred();
-}
 
 // Queue the net's resolution of [low, high] (every bit when `whole`).
 static int32_t llg_net_defer(llg_net_t* net, int32_t whole, uint32_t low, uint32_t high) {
@@ -966,7 +894,6 @@ static int32_t llg_net_defer(llg_net_t* net, int32_t whole, uint32_t low, uint32
         if (whole) entry->whole = 1;
         if (low < entry->low) entry->low = low;
         if (high > entry->high) entry->high = high;
-        if (net_defer_exact && high < net->width) llg_net_deferred_mark(entry, low, high);
         return 1;
     }
     if (net_deferred_count >= (size_t)INT32_MAX) return 0;
@@ -980,11 +907,7 @@ static int32_t llg_net_defer(llg_net_t* net, int32_t whole, uint32_t low, uint32
         net_deferred = grown;
         net_deferred_capacity = capacity;
     }
-    llg_net_deferred_t entry = {net, low, high, (uint8_t)(whole != 0), SIZE_MAX};
-    if (net_defer_exact && !whole && high < net->width) {
-        entry.map = llg_net_deferred_map(net->width);
-        llg_net_deferred_mark(&entry, low, high);
-    }
+    llg_net_deferred_t entry = {net, low, high, (uint8_t)(whole != 0)};
     net_deferred[net_deferred_count] = entry;
     net->deferred_slot = (int32_t)++net_deferred_count;
     return 1;
@@ -1047,7 +970,6 @@ static int32_t llg_net_flush_deferred(void) {
             llg_net_publish_computed_range(entry.net, entry.low, entry.high);
     }
     net_deferred_count = 0;
-    net_deferred_bits_count = 0;
     net_defer_active = outer;
     switches_flush();
     return 1;
@@ -1062,7 +984,6 @@ void llg_net_write(llg_net_t* net, int32_t idx, sv4_t value) {
 
 void llg_net_write_driven(llg_net_t* net, int32_t idx, sv4_t value) {
     if (!net) return;
-    llg_net_defer_prepare(net, 0, net->width - 1u);
     if (net->start_pending) {
         uint32_t width = llg_sv4_width(value);
         if (width > net->width) width = net->width;
@@ -1097,7 +1018,6 @@ static void llg_net_write_covering(llg_net_t* net, int32_t idx, sv4_t value,
                                    uint32_t cover_low, uint32_t cover_count) {
     if (!net || !region_can_mutate("net write")) return;
     if (idx < 0 || idx >= net->n_drivers || !net->drivers[idx]) return;
-    llg_net_defer_prepare(net, 0, net->width - 1u);
     if (idx < net->silent_slots) net->silent_slots = 0;
     sv4_t* slot = net->drivers[idx];
     // The first write of a driver of a net that started X resolves it whole,
@@ -1184,21 +1104,6 @@ static void llg_net_write_slice(llg_net_t* net, int32_t idx, sv4_t selected,
         old_low = node->low;
         old_high = node->high;
         old_active = node->active;
-    }
-    if (net_defer_exact && net->deferred_slot > 0) {
-        // The bits this write can change: its old and new driven ranges, or
-        // every bit when the net resolves whole.
-        uint32_t count = llg_sv4_width(selected);
-        uint32_t touch_low = 0;
-        uint32_t touch_high = net->width - 1u;
-        if (llg_net_has_index(net) && !net->unsettled && !net->propagation_enabled &&
-            !llg_is_forced(&net->resolved) && (old_active || count)) {
-            touch_low = count ? new_low : old_low;
-            touch_high = count ? new_low + count - 1u : old_high;
-            if (old_active && old_low < touch_low) touch_low = old_low;
-            if (old_active && old_high > touch_high) touch_high = old_high;
-        }
-        llg_net_defer_prepare(net, touch_low, touch_high);
     }
     int32_t new_active = llg_sv4_width(selected) && !llg_net_all_z(&selected);
     // A driver turning off over exactly its indexed range keeps its node:
@@ -1871,8 +1776,8 @@ cleanup:
     sv4_destroy(&halves);
 }
 
-// Write both halves as one update of the net: the batch's exact deferral would
-// otherwise publish the first half before the second touches the same bits.
+// Store one half of the pair without resolving the net: enable_pair_alone
+// publishes both halves as one update.
 static void enable_pair_store(llg_net_t* net, int32_t idx, sv4_t value) {
     if (llg_net_has_index(net)) llg_net_index_remove(net, idx);
     sv4_copy(net->drivers[idx], &value);
@@ -1899,7 +1804,6 @@ static int32_t enable_pair_alone(llg_inertial_t* driver, sv4_t zero, sv4_t one) 
     // a 1 in the strength0 slot over a 0 in the strength1 slot is Z.
     if (zero_bit > 1 || one_bit > 1) return 0;
     int32_t high_z = zero_bit == 1 && one_bit == 0;
-    llg_net_defer_prepare(net, 0, 0);
     if (net->deferred_slot > 0) return 0;
     enable_pair_store(net, driver->slot, zero);
     enable_pair_store(net, (int32_t)driver->publication_bit, one);
@@ -1923,11 +1827,8 @@ static void enable_pair_commit(llg_inertial_t* driver, const sv4_t* halves) {
     int32_t whole = width == net->width;
     if (whole) llg_net_write(net, driver->slot, zero);
     else llg_net_write_slice(net, driver->slot, zero, driver->part_lsb);
-    int32_t exact = net_defer_exact;
-    net_defer_exact = 0;
     if (whole) llg_net_write(net, (int32_t)driver->publication_bit, one);
     else llg_net_write_slice(net, (int32_t)driver->publication_bit, one, driver->part_lsb);
-    net_defer_exact = exact;
     sv4_destroy(&one);
     sv4_destroy(&zero);
 }

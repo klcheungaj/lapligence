@@ -223,11 +223,11 @@ those scripts. Differences within the observed spread are reported as noise.
   (`mixed_perf`, 500 stages: 0.69 s with copies, 2.8–4.2 s merged; gprof:
   55 M reader part selects against 2.7 M).
 - **Decision:** the inertial updates due at one time commit as one batch
-  with exact deferral (`commit_inertial_batch`): a net publishes once per
-  batch while the batch writes disjoint bits of it, and a write over a bit
-  already written first publishes everything pending, so each bit keeps its
-  value sequence and only the order of same-time update events changes
-  (IEEE 1800-2009 4.7). A delayed driver of a constant part of a net slot
+  (`commit_inertial_batch`): a net publishes once per batch, with every
+  driver update due then, and only the order of same-time update events
+  changes (IEEE 1800-2009 4.7). Until decision SB-D4 a write over a bit the
+  batch had already written first published everything pending, so two
+  drivers released together showed an intermediate value. A delayed driver of a constant part of a net slot
   keeps only those bits (`llg_inertial_part_net`) and starts on them
   (`llg_net_write_driven_part`), and a gate with one contribution selects it
   from its value without a per-evaluation local. No cost model is needed:
