@@ -1,0 +1,5 @@
+positional: 12 -2 -5 lt=011 ext=-2 asr=-1 -3
+named: -5 lt=1 ext=-5
+nested: -2 129 lt=1 ext=-2
+case: -2 -5 sum=-7
+tagged: -100 lt=1 ext=-100

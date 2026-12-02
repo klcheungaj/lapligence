@@ -76,12 +76,13 @@ known, then with X or Z in an operand, a shift count, an index and a selector.
   a 2-state value, any unknown or high-impedance bits shall be converted to
   zeros." (`assign`.)
 
-`signed_storage_writers.sv` and `signed_pattern_targets.sv` are the cases of
-two defects the native lowering exposed: storage declared signed held a
-descriptor with the unsigned flag after some writes, and every later read
-took the flag from the descriptor. The first output equals the reference
-simulator's; the reference does not accept an assignment pattern on the
-left-hand side, so the second is derived from the clauses below.
+`signed_storage_writers.sv`, `signed_pattern_targets.sv` and
+`signed_pattern_bindings.sv` are the cases of three defects the native
+lowering exposed: storage declared signed held a descriptor with the unsigned
+flag after some writes, and every later read took the flag from the
+descriptor. The first output equals the reference simulator's; the reference
+does not accept an assignment pattern on the left-hand side, nor implement
+`matches` patterns, so the other two are derived from the clauses below.
 
 - 6.11.3 L5494-5495: "The data types byte, shortint, int, integer, and
   longint default to signed." (and `logic signed [6:0]` is declared signed):
@@ -97,3 +98,16 @@ left-hand side, so the second is derived from the clauses below.
   that is assignment compatible with and has the same number of bits as the
   data type of the corresponding element on the right-hand side." (`pattern`:
   `first` and `second` receive seven bits each and keep their type.)
+- 12.6 L17779-17780: "Each pattern identifier is implicitly declared as a new
+  variable within the pattern's scope, with the unique type that it shall have
+  based on its position in the pattern." and L17788-17789: "If the match
+  succeeds, the pattern identifiers are bound to the corresponding members
+  from V, using ordinary procedural assignment." (`bindings`: `cnt`, `dl`,
+  `named`, `deep` take the signed members' types and `st`, `tl` the unsigned
+  ones'.) L17806-17810: a tagged union pattern matches "the member value of
+  the tagged union" and "In structure patterns with named members, the
+  textual order of members does not matter, and members can be omitted."
+  12.6.1 L17836-17837: "the value V shall match the pattern (and the pattern
+  identifiers are assigned the corresponding member values in V)" (`case`).
+  6.11.3 L5506: "The data types byte, shortint, int, integer, and longint
+  default to signed." (`tagged`: the `byte` payload is -100.)

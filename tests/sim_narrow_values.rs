@@ -778,6 +778,19 @@ fn signed_pattern_targets_stay_signed() {
     );
 }
 
+/// A pattern identifier bound to a signed member is signed: the member it
+/// receives takes the sign the pattern check records.
+#[test]
+fn signed_pattern_bindings_stay_signed() {
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "signed_pattern_bindings",
+        include_str!("fixtures/sim/narrow_values/signed_pattern_bindings.out"),
+        &[],
+        &[],
+    );
+}
+
 /// A store into a temporary is inline (`llg_nv_put`). After a move out of
 /// the first temporary into a model global, GCC's optimizer threads the
 /// infeasible path on which the temporary array is that global and reported
