@@ -537,14 +537,10 @@ static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_
         if (!assertion_clock_live(hot) ||
             (hot->kind == LLG_ASSERTION_EXPECT && !hot->expect_active))
             continue;
-        if (hot->disable && sv4_to_bool(*hot->disable)) {
-            if (hot->clock == signal && ev_matches_changed(old, value, hot->edge) &&
-                (!hot->clock_gate || hot->clock_gate(NULL))) {
-                if (assertion_would_start(hot->record)) assertion_disabled_start(hot->record);
-                procedural_disabled_starts(hot->record);
-            }
-            continue;
-        }
+        // The edge is kept while disable iff holds: the condition is tested
+        // with its current value when the Observed region evaluates the
+        // attempt (16.13, 16.5), so a nonblocking assignment of this time
+        // step that releases it lets the attempt run (decision SB-D1).
         if (hot->clock == signal && ev_matches_changed(old, value, hot->edge)) {
             // A gated-off edge is no clock tick at all, for new attempts and
             // pending threads alike: transitions on this edge are the

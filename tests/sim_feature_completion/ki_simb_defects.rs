@@ -139,3 +139,28 @@ fn conflicts_name_unnamed_writers_by_kind_and_scope() {
          port `tb.d2.y` at ",
     );
 }
+
+#[test]
+fn disable_conditions_read_current_values_when_attempts_are_evaluated() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects/disable_condition_current_values.out"
+    );
+    let finish =
+        "INFO: disable_condition_current_values.sv:66:5: [SIM-001] (tb @ 110 ns) $finish called\n";
+    sim_cli::run_case_with_args(
+        SUITE,
+        "disable_condition_current_values",
+        expected,
+        finish,
+        &[],
+        &[],
+    );
+    sim_cli::run_case_with_args(
+        SUITE,
+        "disable_condition_current_values",
+        expected,
+        finish,
+        &[],
+        &["--vpi"],
+    );
+}

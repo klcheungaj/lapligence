@@ -7173,3 +7173,11 @@ fn ac_d2_static_state_call_rejected() {
          is not supported: the static function has static variables (`c`)",
     );
 }
+
+#[test]
+fn sb_d1_disable_condition_current_value() {
+    run_decision(
+        "SB-D1_disable_condition_current_value",
+        include_str!("fixtures/sim/lrm_decisions/SB-D1_disable_condition_current_value.out"),
+    );
+}

@@ -93,3 +93,39 @@ else: ``continuous assignment in `tb.u` ``, ``gate in `tb` ``, ``port
 | `neg_site_name_gate` | 10:3 | process `tb.always_comb` has multiple writers for `tb.g`, also written by gate in `tb` at 9:7 |
 | `neg_site_name_port` | 4:32 | multiple continuous assignments to `tb.v[0 +: 4]`, also written by port `tb.d2.y` |
 
+## 5. Disable conditions read current values in the Observed region
+
+The disable condition was tested when the clock edge started an attempt, in
+the Active region, so a reset released by a nonblocking assignment at that
+edge still disabled the attempt. It is now tested when the attempt is
+evaluated in the Observed region, with current values (decision SB-D1).
+
+- 16.13 L24470-24471: "The values of variables used in the disable condition
+  are those in the current simulation cycle, i.e., not sampled."
+- 16.6 L21561: "The expressions in a disable condition are evaluated using
+  the current values of variables (not sampled)".
+- 16.5 L21459: "The assertions are evaluated during the Observed region."
+- 16.13 L24455-24456: "If prior to the completion of that evaluation the
+  disable condition becomes true, then the overall evaluation of the property
+  results in disabled."
+- 16.6 L21563-21565: "If a sampled value function other than $sampled (see
+  16.9.3) is used in an expression in a disable condition, the sampling clock
+  shall be explicitly specified in the actual argument list."
+
+`a` counts the posedges (sampled value `n` at the edge at `10n + 5`); every
+action prints the current `a`, one higher.
+
+| Assertion | Reset | Result |
+| --- | --- | --- |
+| `p_a` | `r_a` set by NBA at `a == 3`, released by NBA at `a == 4` | the `a == 4` attempt sees `r_a == 0` and fails: `45000 p_a fail a=5` |
+| `p_b` | `r_b` set by NBA at `a == 5` | the `a == 5` attempt sees `r_b == 1`: disabled, no output |
+| `p_c`, `p_c2` | `r_c` pulses from 70 to 72 | the attempt of 65 is pending: disabled; the attempt of 55 ended at 65 first: `65000 p_c2 fail a=7` |
+| `p_d`, `p_d2` | `r_d` released by a blocking assignment at `a == 7` | `75000 p_d fail a=8`; at `a == 6` `r_d` holds |
+| `p_e` (`chk`), `p_e2` | `default disable iff (r)`, `r_e` set by NBA at `a == 7`, released at `a == 8` | `85000 p_e fail a=9`; `p_e2` at `a == 7` disabled |
+| `p_f`, `p_f2` | `$rose(r_f, @(posedge clk))`, `r_f` set by NBA at `a == 2` | true at the `a == 3` edge only: `p_f` disabled, `p_f2` (`a == 2`) fails at 25000 |
+| `p_g` | `r_g \|\| $rose(r_g, @(posedge clk))`, set at `a == 8` | the `a == 9` attempt is disabled |
+
+| Fixture | Checks |
+| --- | --- |
+| `disable_condition_current_values` | The table above. |
+
