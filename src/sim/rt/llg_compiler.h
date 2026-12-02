@@ -112,4 +112,18 @@
 #define LLG_MAYBE_UNINIT_END
 #endif
 
+// Silence GCC's -Wstringop-overflow over an inline store into an element of
+// a runtime-owned temporary array. After `sv4_move(&G, &t[0])`, whose
+// self-move test compares the two addresses, GCC threads the infeasible path
+// on which the array is the model global `G` and reports a store into `t[1]`
+// as a write past `G` (GCC 13 and 14 at -O3).
+#if defined(__GNUC__) && !defined(__clang__)
+#define LLG_STRINGOP_OVERFLOW_BEGIN \
+    _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wstringop-overflow\"")
+#define LLG_STRINGOP_OVERFLOW_END _Pragma("GCC diagnostic pop")
+#else
+#define LLG_STRINGOP_OVERFLOW_BEGIN
+#define LLG_STRINGOP_OVERFLOW_END
+#endif
+
 #endif

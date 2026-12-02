@@ -777,3 +777,63 @@ fn signed_pattern_targets_stay_signed() {
         &[],
     );
 }
+
+/// A store into a temporary is inline (`llg_nv_put`). After a move out of
+/// the first temporary into a model global, GCC's optimizer threads the
+/// infeasible path on which the temporary array is that global and reported
+/// the store into the second temporary as a write past the global
+/// (`-Wstringop-overflow`). The model of two initialized variables, built
+/// with the flags of a model build, must compile without a warning.
+#[test]
+fn inline_stores_compile_without_optimizer_warnings() {
+    let source = "module tb;\n  logic rst = 1'b1;\n  logic stall = 1'b0;\n  logic [7:0] din = '0;\n  logic [7:0] dout;\n  initial begin\n    #1 $display(\"%b %b %h %h\", rst, stall, din, dout);\n    $finish;\n  end\nendmodule\n";
+    let run = sim_harness::run_generated_sim(source, "tb", "narrow-warnings")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, "1 0 00 xx\n");
+    assert!(run.model_c.contains("llg_nv_put("));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let config = llg::sim::value_backend::ValueConfig::default();
+    let mut command = std::process::Command::new("gcc");
+    command
+        .args([
+            "-x",
+            "c",
+            "-std=c11",
+            "-O3",
+            "-Wall",
+            "-Wno-unused-function",
+        ])
+        .args([
+            "-Wno-misleading-indentation",
+            "-ffp-contract=off",
+            "-DNDEBUG",
+            "-c",
+        ])
+        .arg(format!("-DLLG_SV4_USE_GMP={}", config.backend.selector()))
+        .arg(format!(
+            "-DLLG_SV4_GMP_KERNELS={}",
+            config.kernel.selector()
+        ))
+        .arg(format!("-I{}", root.join("src/sim/rt").display()))
+        .args(["-o", "/dev/null", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let Ok(mut child) = command.spawn() else {
+        eprintln!("SKIP: gcc is not installed; the optimized build was not checked");
+        return;
+    };
+    use std::io::Write as _;
+    child
+        .stdin
+        .take()
+        .expect("gcc stdin")
+        .write_all(run.model_c.as_bytes())
+        .expect("write the model to gcc");
+    let output = child.wait_with_output().expect("wait for gcc");
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && !diagnostics.contains("warning"),
+        "gcc -O3 -Wall reported:\n{diagnostics}"
+    );
+}

@@ -105,6 +105,7 @@ static inline uint64_t llg_nv_any_b(const sv4_t* value, uint32_t width) {
 
 /* Store the known value `a` (canonical for `width`) with the given shape into
  * `dst`, an empty descriptor (SV4_EMPTY, destroyed or moved from). */
+LLG_STRINGOP_OVERFLOW_BEGIN
 static inline void llg_nv_put(sv4_t* dst, uint64_t a, uint32_t width, int8_t is_signed) {
 #if LLG_SV4_USE_GMP
     dst->data.small.a = a;
@@ -115,6 +116,7 @@ static inline void llg_nv_put(sv4_t* dst, uint64_t a, uint32_t width, int8_t is_
     sv4_from_u64_to(dst, a, width, is_signed);
 #endif
 }
+LLG_STRINGOP_OVERFLOW_END
 
 /* Even parity of a word (reduction XOR of a known value). */
 static inline uint64_t llg_nv_parity(uint64_t x) {
