@@ -328,6 +328,9 @@ struct ProcessContractScan {
 #[derive(Clone)]
 struct ProcessWriter {
     node: NodeId,
+    /// How a semantic error names the writer, quoting its names: a process
+    /// by its scoped kind (`` `tb.always_comb` ``), a driver site by
+    /// `Codegen::driver_site_label` (``continuous assignment in `tb` ``).
     label: String,
     writes: HashSet<IrDependency>,
 }

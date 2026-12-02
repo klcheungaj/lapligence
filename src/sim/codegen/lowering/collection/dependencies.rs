@@ -532,10 +532,19 @@ impl<'a> Codegen<'a> {
             let element = self
                 .query_descriptor(select)
                 .and_then(Self::fixed_descriptor_width);
-            let member = self.packed_member_layout(select, &parts[1..]);
+            let Some(member) = self.packed_member_layout(select, &parts[1..]) else {
+                // A member of an unpacked record element (`s.in[1].a` of a
+                // member array) has no packed layout: the record's storage
+                // places it inside the element's cell. Otherwise the
+                // element's prefix encloses it without locating it.
+                return Some(match self.unpacked_storage_dependencies(node).as_deref() {
+                    Some([dependency]) => (dependency.clone(), false),
+                    _ => (prefix, true),
+                });
+            };
             let (storage, lsb, width) = self.dependency_span(&prefix)?;
-            return Some(match (element, member) {
-                (Some(element), Some(member)) if element == width => (
+            return Some(match element {
+                Some(element) if element == width => (
                     self.slice_dependency(storage, lsb.checked_add(member.lsb)?, member.width),
                     false,
                 ),

@@ -1,0 +1,11 @@
+1 ra=0 rb=0 rbit=0 rip=00 rw=00 rt=0 rpk=0 rhi=00 rarr=0 ca=0 star=0
+2 ra=9 rb=0 rbit=0 rip=00 rw=09 rt=0 rpk=0 rhi=00 rarr=0 ca=0 star=0
+3 ra=9 rb=7 rbit=0 rip=00 rw=09 rt=0 rpk=0 rhi=00 rarr=0 ca=0 star=0
+4 ra=9 rb=7 rbit=0 rip=00 rw=59 rt=0 rpk=0 rhi=00 rarr=0 ca=5 star=0
+5 ra=9 rb=7 rbit=1 rip=00 rw=59 rt=0 rpk=0 rhi=00 rarr=0 ca=5 star=0
+6 ra=9 rb=7 rbit=1 rip=11 rw=59 rt=0 rpk=0 rhi=00 rarr=0 ca=5 star=0
+7 ra=9 rb=7 rbit=1 rip=11 rw=59 rt=a rpk=0 rhi=00 rarr=0 ca=5 star=0
+8 ra=9 rb=7 rbit=1 rip=11 rw=59 rt=a rpk=6 rhi=10 rarr=0 ca=5 star=0
+9 ra=9 rb=7 rbit=1 rip=11 rw=59 rt=a rpk=6 rhi=10 rarr=c ca=5 star=0
+10 ra=9 rb=7 rbit=1 rip=11 rw=59 rt=a rpk=6 rhi=10 rarr=c ca=5 star=e
+11 ra=9 rb=7 rbit=1 rip=11 rw=59 rt=a rpk=6 rhi=10 rarr=c ca=5 star=e

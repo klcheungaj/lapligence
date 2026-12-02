@@ -1740,6 +1740,8 @@ impl Db {
             .collect();
         cancel.check()?;
         let fsm_tables = fsm::FsmTables::from_slang(snapshot, &nodes, &mut source_positions)?;
+        let runtime_selected_continuous_targets =
+            runtime_selected_continuous_targets(snapshot, &nodes);
         cancel.check()?;
         let db = Self {
             nodes,
@@ -1784,6 +1786,7 @@ impl Db {
             event_arrays,
             subroutine_arrays,
             array_select_paths,
+            runtime_selected_continuous_targets,
             vars_init,
             param_inits,
             net_delays,
@@ -2261,6 +2264,108 @@ fn instance_array_ranges(snapshot: &SlangSnapshot) -> HashMap<NodeId, (i32, i32)
             (NodeId::from_index(index), (left, right))
         })
         .collect()
+}
+
+/// The continuous assignments whose target selects through an index or
+/// bound without a constant (see [`Db::runtime_selected_continuous_target`]),
+/// each with the target member that does. Slang folds a constant selector
+/// when it binds the select and the capture carries that value as the
+/// selector's constant; a selector without one depends on run-time values.
+fn runtime_selected_continuous_targets(
+    snapshot: &SlangSnapshot,
+    nodes: &[Node],
+) -> IdMap<NodeId, NodeId> {
+    nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| matches!(node.kind, NodeKind::ContAssign { .. }))
+        .filter_map(|(index, node)| {
+            let target = runtime_selected_target(snapshot, nodes, *node.children.first()?)?;
+            Some((NodeId::from_index(index), target))
+        })
+        .collect()
+}
+
+/// The member of the assignment target `target` (itself, or a member of a
+/// concatenation, pattern or streaming target) that selects through a
+/// selector without a constant, at any depth of its select chain.
+fn runtime_selected_target(
+    snapshot: &SlangSnapshot,
+    nodes: &[Node],
+    target: NodeId,
+) -> Option<NodeId> {
+    let kind = &nodes.get(target.index())?.kind;
+    match kind {
+        NodeKind::Expr(ExprKind::Operation {
+            op: Operation::Concat,
+            operands,
+            ..
+        }) => operands
+            .iter()
+            .find_map(|operand| runtime_selected_target(snapshot, nodes, *operand)),
+        NodeKind::Expr(ExprKind::Operation {
+            op: Operation::AssignmentPattern,
+            operands,
+            ..
+        }) => operands
+            .iter()
+            .find_map(|item| match &nodes.get(item.index())?.kind {
+                NodeKind::Expr(ExprKind::Operation {
+                    op: Operation::Assignment,
+                    operands,
+                    ..
+                }) => runtime_selected_target(snapshot, nodes, *operands.first()?),
+                _ => None,
+            }),
+        NodeKind::Expr(ExprKind::Streaming { streams, .. }) => streams
+            .iter()
+            .find_map(|stream| runtime_selected_target(snapshot, nodes, stream.value)),
+        _ => selects_at_run_time(snapshot, nodes, target).then_some(target),
+    }
+}
+
+/// Whether the select chain `node` (selects, casts, and the element selects
+/// a member path keeps among its references) has a selector without a
+/// constant.
+fn selects_at_run_time(snapshot: &SlangSnapshot, nodes: &[Node], node: NodeId) -> bool {
+    let runtime = |selector: &NodeId| {
+        snapshot
+            .semantic_nodes
+            .get(selector.index())
+            .is_some_and(|semantic| semantic.constant_id().is_none())
+    };
+    let Some(node) = nodes.get(node.index()) else {
+        return false;
+    };
+    match &node.kind {
+        NodeKind::Expr(ExprKind::BitSelect { base, index }) => {
+            runtime(index) || selects_at_run_time(snapshot, nodes, *base)
+        }
+        NodeKind::Expr(ExprKind::ArraySelect { base, indices }) => {
+            indices.iter().any(runtime) || selects_at_run_time(snapshot, nodes, *base)
+        }
+        NodeKind::Expr(ExprKind::PartSelect { base, left, right }) => {
+            runtime(left) || runtime(right) || selects_at_run_time(snapshot, nodes, *base)
+        }
+        NodeKind::Expr(ExprKind::IndexedPartSelect {
+            base,
+            base_expr,
+            width_expr,
+            ..
+        }) => {
+            runtime(base_expr) || runtime(width_expr) || selects_at_run_time(snapshot, nodes, *base)
+        }
+        NodeKind::Expr(ExprKind::Cast { operand, .. }) => {
+            selects_at_run_time(snapshot, nodes, *operand)
+        }
+        NodeKind::Expr(ExprKind::HierPath { refs, .. }) => refs.iter().flatten().any(|reference| {
+            matches!(
+                nodes.get(reference.index()).map(|node| &node.kind),
+                Some(NodeKind::Expr(_))
+            ) && selects_at_run_time(snapshot, nodes, *reference)
+        }),
+        _ => false,
+    }
 }
 
 /// The texts of the `$typename` calls, which the capture carries as their

@@ -1532,9 +1532,24 @@ impl Codegen<'_> {
                 "sequence repetition requires automaton lowering in concurrent assertion {role} at {path}"
             ));
         }
-        let expression = self.lower_boolean_expr(path, *expr)?;
+        let expr = *expr;
+        if matches!(
+            self.kind(expr),
+            NodeKind::Expr(ExprKind::AssertionInstance { .. })
+        ) {
+            // A named sequence instance whose body is one Boolean (16.8):
+            // that body, with the instance's formals bound to its actuals.
+            // It has no local variable formal to capture
+            // (`sequence_requires_engine`).
+            return self
+                .lower_assertion_instance(expr, false, |this, body| {
+                    this.lower_simple_assertion_expr(path, body, role)
+                })?
+                .ok_or_else(|| "assertion instance body is missing".to_owned());
+        }
+        let expression = self.lower_boolean_expr(path, expr)?;
         if expression.is_real() || !self.sampled_compatible(&expression) {
-            return Err(self.unsupported_sampled_expression(path, *expr, role, &expression));
+            return Err(self.unsupported_sampled_expression(path, expr, role, &expression));
         }
         Ok(expression)
     }
@@ -1549,8 +1564,13 @@ impl Codegen<'_> {
                 repetition.is_some()
                     || *repeated
                     || match self.kind(*expr) {
-                        NodeKind::Expr(ExprKind::AssertionInstance { body, .. }) => {
-                            self.sequence_requires_engine(*body)
+                        // A local variable formal (16.8.2) is a local
+                        // variable of each attempt, which only the sequence
+                        // engine keeps.
+                        NodeKind::Expr(ExprKind::AssertionInstance { body, bindings, .. }) => {
+                            bindings.iter().any(|binding| {
+                                self.db.assertion_formal_direction(binding.formal).is_some()
+                            }) || self.sequence_requires_engine(*body)
                         }
                         _ => false,
                     }

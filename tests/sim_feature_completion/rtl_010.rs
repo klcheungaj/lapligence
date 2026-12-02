@@ -157,7 +157,8 @@ fn neg_runtime_pattern_leaf() {
     sim_cli::reject_case(
         SUITE,
         "neg_runtime_pattern_leaf",
-        "continuous assignment-pattern LHS in `tb` requires constant select indices",
+        "a continuous assignment drives a variable only as a whole or through constant \
+         bit-selects and part-selects",
     );
 }
 

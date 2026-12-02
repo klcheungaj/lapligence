@@ -541,14 +541,10 @@ These are accepted project decisions for behavior the standards leave
 undefined. Tests pin each one; change them only by an explicit decision.
 
 * **Runtime-selected continuous assignment to a variable with a delay**
-  (`assign #d a[i] = x;`, accepted 2026-10-04). Any change of the RHS or the
-  selector re-evaluates the whole assignment. A pending delayed update is
-  replaced by the newest evaluation's target *and* value (the inertial rule of
-  SV §10.3.3 applied to the retargeted write), so the previously selected
-  element keeps its value. Example: `x` rises at 10 and `i` goes 0→1 at 12
-  with `#5`: `a[0]` is never written and `a[1]` becomes 1 at 17. Pinned by
-  `rtl_105::runtime_selected_delayed_update_follows_newest_evaluation`; see
-  the "Continuous drivers" row in [sim_features](sim_features.md).
+  (`assign #d a[i] = x;`, accepted 2026-10-04): superseded by decision SB-D2
+  in [lrm_decisions](lrm_decisions.md). A continuous assignment to a variable
+  through a runtime select is now a compile error (SV §10.2 Table 10-1), so
+  no pending update can be retargeted.
 
 * **Operator overloads declared in a package** (RTL-104; listed for user
   confirmation). IEEE 1800-2009 §11.11 says an overload declaration "follows

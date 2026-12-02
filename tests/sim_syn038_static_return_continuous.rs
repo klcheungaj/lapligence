@@ -338,7 +338,7 @@ fn static_function_result_rejects_duplicate_continuous_drivers() {
     let expected_stderr = format!(
         "WARNING: {name}:10:27: [SLANG-MissingReturn] non-void function 'f' does not return a value (-Wmissing-return)\n\
 WARNING: {name}:18:12: [SLANG-MultipleContAssigns] cannot have multiple continuous assignments to variable 'f' (-Wmultiple-cont-assigns)\n\
-ERROR: {name}:16:12: [CODEGEN-002] semantic error: multiple continuous assignments to variable storage `tb.f.f` (also written by `tb.continuous` at {source}:18:12)\n"
+ERROR: {name}:16:12: [CODEGEN-002] semantic error: multiple continuous assignments to variable storage `tb.f.f` (also written by continuous assignment in `tb` at {source}:18:12)\n"
     );
     assert_exact_cli(Some("SYN038_DUPLICATE_DRIVER"), 1, "", &expected_stderr);
 }

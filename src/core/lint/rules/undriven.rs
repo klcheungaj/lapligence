@@ -408,6 +408,33 @@ mod tests {
     }
 
     #[test]
+    fn member_writes_through_an_element_select_drive_the_owning_record() {
+        // A write to a member of an element of a member array (`s.in[1].a`),
+        // with or without a select of the member, by a continuous or a
+        // procedural assignment, drives the record that declares the array,
+        // through nested records too; so does a select of a member of a
+        // record array element (`rq[1].a[3:0]`). A record only read stays
+        // undriven.
+        assert_eq!(
+            undriven_names(
+                "module top;\n  typedef struct { logic [7:0] a; logic [7:0] b; } e_t;\n  \
+                 typedef struct { e_t in [4]; logic [7:0] c; } s_t;\n  \
+                 typedef struct { s_t o [2]; } t_t;\n  \
+                 s_t s1, s2, s3, s4, s5, never;\n  e_t rq [4];\n  t_t t1, t2;\n  \
+                 logic [7:0] x;\n  logic [1:0] i = 1;\n  \
+                 assign s1.in[1].a[3:0] = x[3:0];\n  assign s2.in[2].b = x;\n  \
+                 initial s3.in[1].a[2] = x[0];\n  initial s4.in[i].a[7:4] = x[3:0];\n  \
+                 initial s5.in[3].b[1 +: 2] = x[1:0];\n  initial rq[1].a[3:0] = x[3:0];\n  \
+                 initial t1.o[1].in[2].a[3:0] = x[3:0];\n  assign t2.o[0].in[1].b = x;\n  \
+                 initial begin x = 1; #1 $display(\"%p %p %p %p %p %p %p %p %p\", s1, s2, s3, \
+                 s4, s5, never, rq[1], t1, t2); end\nendmodule\n",
+                "top",
+            ),
+            vec!["never".to_string()]
+        );
+    }
+
+    #[test]
     fn identical_instance_findings_collapse_to_one() {
         let diags = run_rule(
             "module child;\n  logic floating;\n  logic sink;\n  assign sink = floating;\nendmodule\n\

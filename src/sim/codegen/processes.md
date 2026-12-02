@@ -151,11 +151,12 @@ Interface/modport bodies use the actual Slang-bound instance; a simple modport
 port resolves to its same-named interface member. Connection indices must be
 elaborated constants (including genvars), except a variable output target: it is
 an implied continuous assignment (SV 23.3.3.2) whose link re-evaluates its
-selectors. The local Slang patch admits runtime selects only there and on
-continuous assignments to variables (SV 10.3, A.8.5), whose process also waits
-on its target selectors (`continuous_assignment_reads`) and whose writer set is
-the longest static prefix (`add_continuous_lhs_write`). Ref, net, inout and gate
-terminal connections keep constant selects. A ref actual that selects one leaf of a
+selectors (decision A19-D95). The local Slang patch admits runtime selects
+there and on continuous assignments to variables; `validate_process_semantics`
+rejects the latter at the target (SV 10.2 Table 10-1, decision SB-D2) from the
+frontend's folded selectors (`Db::runtime_selected_continuous_target`), so a
+continuous assignment waits only on its RHS (`continuous_assignment_reads`). Ref,
+net, inout and gate terminal connections keep constant selects. A ref actual that selects one leaf of a
 record lowered as a concatenation binds to that leaf
 (`collapse_concat_reference`), never to an unnamed projection. Descriptor-backed fixed-array ports and
 nested member-array outputs reuse the procedural fixed-array assignment owner

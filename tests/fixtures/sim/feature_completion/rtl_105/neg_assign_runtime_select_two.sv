@@ -1,5 +1,5 @@
-// RTL-105: two continuous assignments whose longest static prefixes overlap
-// (IEEE 1800-2009 6.5, 11.5.3); `a[i]` covers every element of `a`.
+// RTL-105, decision SB-D2: `assign a[i] = x` selects through a variable
+// (IEEE 1800-2009 10.2, Table 10-1), beside a continuous assignment to `a[0]`.
 module tb;
     logic [7:0] a [0:3];
     logic [7:0] x, y;

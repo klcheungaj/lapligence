@@ -54,9 +54,9 @@ statically known callees is a procedural assignment of that process, so it
 is an error at the write, naming the driver and the subroutine:
 
 - `method_task.sv:12:11` (`#12 s = 1'b1` in class task `D::run`, forked):
-  "semantic error: variable storage `tb.s` has both a continuous assignment
-  by `tb.d.port` at <path>/method_task.sv:3:42 and a procedural assignment in
-  class method `D::run`" (3:42 is the output port declaration).
+  "semantic error: variable storage `tb.s` has both a continuous driver
+  (port `tb.d.o` at <path>/method_task.sv:3:42) and a procedural assignment
+  in class method `D::run`" (3:42 is the output port declaration).
 - `method_function.sv:12:7`: class function `D::f` called in an expression.
 - `method_nested.sv:12:7`: class task `D::inner`, reached only through
   `D::run`.
@@ -68,7 +68,7 @@ is an error at the write, naming the driver and the subroutine:
 - `method_output_actual.sv:16:15`: `set(s)`, `s` the output actual of class
   task `D::set`.
 - `method_continuous.sv:10:11`: `s` is driven by `assign s = x` (6.5); the
-  driver is `tb.continuous`.
+  driver is the continuous assignment in `tb`.
 
 Positive (the decision checks reached subroutines only, as the
 industry-standard behaviour does; the text forbids the assignment itself):

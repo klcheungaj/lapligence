@@ -348,7 +348,7 @@ impl<'a> Codegen<'a> {
             format!("continuous assignment in `{path}` has no string or native record target")
         })?;
         let fn_name = self.new_fn_name(path, "ca");
-        let sigs = self.continuous_assignment_reads(path, lhs, rhs)?;
+        let sigs = self.continuous_assignment_reads(path, rhs)?;
         let body = self.wrap_continuous_self_feedback(ca, lhs, &sigs, vec![statement])?;
         let shape = if sigs.is_empty() {
             IrShape::RunOnce
@@ -548,7 +548,7 @@ impl<'a> Codegen<'a> {
                 self.lower_p30_fixed_array_assignment(path, lhs, rhs, true, Operation::Assignment)?
             {
                 let fn_name = self.new_fn_name(path, "ca");
-                let sigs = self.continuous_assignment_reads(path, lhs, rhs)?;
+                let sigs = self.continuous_assignment_reads(path, rhs)?;
                 let body = self.wrap_continuous_self_feedback(ca, lhs, &sigs, vec![statement])?;
                 let shape = if sigs.is_empty() {
                     IrShape::RunOnce
@@ -644,7 +644,7 @@ impl<'a> Codegen<'a> {
             }]
         };
         let fn_name = self.new_fn_name(path, "ca");
-        let sigs = self.continuous_assignment_reads(path, lhs, rhs)?;
+        let sigs = self.continuous_assignment_reads(path, rhs)?;
         // A delayed driver publishes in a later event, after its wait is
         // armed, so only zero-delay drivers need the self-feedback loop.
         let body = if scaled_delay.is_none() {
@@ -862,52 +862,21 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// Reads that re-evaluate a continuous assignment: the RHS operands and
-    /// the runtime selectors of a variable target. A variable_lvalue select
-    /// may be non-constant (IEEE 1800-2009 10.3, A.8.5); like a
-    /// runtime-selected variable output link (23.3.3.2), a selector change
-    /// retargets the write and an unknown selector writes nothing. Net
-    /// targets keep constant selects, so they add no reads here.
+    /// Reads that re-evaluate a continuous assignment: its RHS operands. Its
+    /// target selects only through constants (IEEE 1800-2009 10.2, Table
+    /// 10-1; decision SB-D2, checked by `validate_process_semantics`), so
+    /// the target adds no reads.
     fn continuous_assignment_reads(
         &self,
         path: &str,
-        lhs: NodeId,
         rhs: NodeId,
     ) -> Result<Vec<IrDependency>, String> {
         self.reject_process_status_wait(path, rhs)?;
-        let mut reads = self.collect_read_signals(path, rhs)?;
-        let mut seen = reads.iter().cloned().collect::<HashSet<_>>();
-        let mut pending = vec![lhs];
-        while let Some(target) = pending.pop() {
-            match self.kind(target) {
-                NodeKind::Expr(ExprKind::Operation {
-                    op: Operation::Concat,
-                    operands,
-                    ..
-                }) => pending.extend(operands.iter().rev().copied()),
-                // A member target such as `s[i].lo` keeps its element select
-                // among the path references.
-                NodeKind::Expr(ExprKind::HierPath { refs, .. }) => pending.extend(
-                    refs.iter()
-                        .rev()
-                        .flatten()
-                        .copied()
-                        .filter(|reference| matches!(self.kind(*reference), NodeKind::Expr(_))),
-                ),
-                _ if !self.net_lvalue_selects_are_constant(target) => {
-                    self.walk_lhs_select_reads(path, target, &mut seen, &mut reads)?;
-                }
-                _ => {}
-            }
-        }
-        Ok(reads)
+        self.collect_read_signals(path, rhs)
     }
 
-    /// Storage a continuous assignment writes for the single-writer rule.
-    /// A variable target whose unpacked selects end in runtime indices
-    /// writes its longest static prefix (IEEE 1800-2009 6.5, 11.5.3): the
-    /// row named by the leading constant indices, so generated drivers of
-    /// disjoint rows stay legal. Other targets use the procedural write set.
+    /// Storage a continuous assignment writes for the single-writer rule:
+    /// the procedural write set of each target of a concatenation.
     fn add_continuous_lhs_write(&self, lhs: NodeId, writes: &mut HashSet<IrDependency>) {
         if let NodeKind::Expr(ExprKind::Operation {
             op: Operation::Concat,
@@ -920,26 +889,7 @@ impl<'a> Codegen<'a> {
             }
             return;
         }
-        let row = self
-            .array_net_target_parts(lhs)
-            .filter(|(array, _)| !array.is_net)
-            .and_then(|(array, indices)| {
-                let constant = indices
-                    .iter()
-                    .take_while(|index| self.eval_bound_i128(**index).is_ok())
-                    .count();
-                if constant == 0 || constant == indices.len() {
-                    return None;
-                }
-                let (first, count) = self.constant_row_cells(&array, &indices[..constant])?;
-                self.array_row_write(self.reference_array(array.ir), first, count)
-            });
-        match row {
-            Some(row) => {
-                writes.insert(row);
-            }
-            None => self.add_process_lhs_write(lhs, writes),
-        }
+        self.add_process_lhs_write(lhs, writes);
     }
 
     fn remap_pattern_continuous_targets(
@@ -1358,7 +1308,7 @@ impl<'a> Codegen<'a> {
             let label = self.process_kind_label(always_type);
             writers.push(ProcessWriter {
                 node: process,
-                label: format!("{}.{label}", self.source_path(&path)),
+                label: format!("`{}.{label}`", self.source_path(&path)),
                 writes,
             });
         }
@@ -1381,9 +1331,24 @@ impl<'a> Codegen<'a> {
                 continue;
             };
             self.inst = inst;
+            // Table 10-1 lists only constant bit-selects and part-selects of
+            // a variable as continuous assignment targets; the local Slang
+            // patch binds runtime selects there (on variables only), so the
+            // rule is checked here. An output port connected to such a
+            // select stays an implied continuous assignment (23.3.3.2).
+            if let Some(target) = self.db.runtime_selected_continuous_target(id) {
+                return Err(located(
+                    &self.source_location(target),
+                    "semantic error: a continuous assignment drives a variable only as a whole or \
+                     through constant bit-selects and part-selects (IEEE 1800-2009 10.2, \
+                     Table 10-1); this target selects through an index or bound that is not \
+                     constant (decision SB-D2)"
+                        .to_owned(),
+                ));
+            }
             writers.push(ProcessWriter {
                 node: id,
-                label: format!("{}.continuous", self.source_path(&self.scope_path_of(inst))),
+                label: self.driver_site_label(id),
                 writes: self.collect_ownership_writes(id, &mut declared)?,
             });
         }
@@ -1406,7 +1371,7 @@ impl<'a> Codegen<'a> {
             if !writes.is_empty() {
                 writers.push(ProcessWriter {
                     node: id,
-                    label: format!("{}.gate", self.source_path(&self.scope_path_of(inst))),
+                    label: self.driver_site_label(id),
                     writes,
                 });
             }
@@ -1452,7 +1417,7 @@ impl<'a> Codegen<'a> {
             if !writes.is_empty() {
                 writers.push(ProcessWriter {
                     node: id,
-                    label: format!("{}.port", self.source_path(&self.scope_path_of(inst))),
+                    label: self.driver_site_label(id),
                     writes,
                 });
             }
@@ -1539,7 +1504,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(writer.node),
                         format!(
-                            "semantic error: multiple continuous assignments to variable storage `{}` (also written by `{}` at {})",
+                            "semantic error: multiple continuous assignments to variable storage `{}` (also written by {} at {})",
                             self.dependency_label(storage),
                             other.label,
                             self.source_location(other.node),
@@ -1601,10 +1566,7 @@ impl<'a> Codegen<'a> {
                 self.add_process_lhs_write(node, &mut writes);
                 procedural_writers.push(ProcessWriter {
                     node,
-                    label: format!(
-                        "{}.initializer",
-                        self.source_path(&self.scope_path_of(inst))
-                    ),
+                    label: format!("initializer of `{}`", self.display_name(node)),
                     writes,
                 });
             }
@@ -1618,7 +1580,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(driver.node),
                         format!(
-                            "semantic error: variable storage `{}` has both a continuous assignment and a procedural assignment by `{}` at {}",
+                            "semantic error: variable storage `{}` has both a continuous assignment and a procedural assignment by {} at {}",
                             self.dependency_label(storage),
                             writer.label,
                             self.source_location(writer.node),
@@ -1714,7 +1676,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(restricted.node),
                         format!(
-                            "semantic error: process `{}` has multiple writers for `{}` (also written by `{}` at {})",
+                            "semantic error: process {} has multiple writers for `{}` (also written by {} at {})",
                             restricted.label,
                             self.dependency_label(storage),
                             other.label,
@@ -1964,7 +1926,7 @@ impl<'a> Codegen<'a> {
                     return Err(located(
                         &self.source_location(target),
                         format!(
-                            "semantic error: variable storage `{}` has both a continuous assignment by `{}` at {} and a procedural assignment in {}",
+                            "semantic error: variable storage `{}` has both a continuous driver ({} at {}) and a procedural assignment in {}",
                             self.dependency_label(storage),
                             driver.label,
                             self.source_location(driver.node),
