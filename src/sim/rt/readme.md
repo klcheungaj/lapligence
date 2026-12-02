@@ -12,6 +12,10 @@ also has a destination form `X_to(dst, ...)` (`value/destinations.h`, and blocks
 at the end of `llg_rt.h`, `llg_container.h`, `llg_string.h`, `llg_vpi.h`) taking
 packed operands by address, so generated frames hold no per-call-site
 returned-descriptor temporaries; the returning forms remain for runtime code.
+Operators on operands of at most 64 bits also have native forms on the value
+words (`value/narrow.h`), which a generated model evaluates when no operand
+has an X or Z bit; the exact routines remain the definition and the only code
+for unknown operands ([facade contract](value/facade.md)).
 Proven non-escaping locals register caller-owned scope nodes and cells in
 coroutine frames or frame-less functions' C scopes. Escaping and unproven cells
 keep heap owners. [Retainer and lifetime rules](scheduler/readme.md#frame-resident-cells)

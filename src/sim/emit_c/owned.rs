@@ -49,6 +49,7 @@ mod input;
 mod interface_views;
 mod mailboxes;
 pub(super) mod model;
+mod narrow;
 pub(super) mod native;
 mod native_access;
 mod native_tasks;
@@ -88,6 +89,9 @@ struct Value {
     /// `code` is a C truth value of width 0, not a real: it can only be
     /// tested, and it is never unknown.
     truth: bool,
+    /// The value was already converted for a two-state target (X and Z are
+    /// 0), together with its cast to the target: `convert` adds nothing.
+    two_state: bool,
 }
 
 impl Value {
@@ -357,6 +361,18 @@ pub(super) struct Frame<'a, 'm> {
     /// The subroutine whose `ref` formals a fork-join branch names through
     /// captured descriptors (`rN`); `None` outside such branches.
     branch_formals: Option<&'m IrFunc>,
+    /// The body belongs to one iteration of a generate construct or one
+    /// port link: instance sharing may merge it with its siblings and take
+    /// their literals from each instance's record (8 bytes a literal). A
+    /// one-limb constant then stays a literal at its use; as a model
+    /// constant every sibling would add a descriptor and a relocated pointer.
+    pub(super) instance_payloads: bool,
+    /// Rendering the exact branch of a narrow tree (`narrow.rs`): nothing
+    /// inside it is lowered again.
+    narrow_exact: u32,
+    /// The general leaves of the narrow tree whose exact branch is being
+    /// rendered: it reads their temporaries.
+    narrow_leaves: Vec<narrow::NarrowLeaf>,
 }
 
 /// The address-array entry of each body-scope automatic, flagged when it is
@@ -614,6 +630,11 @@ impl<'a, 'm> Frame<'a, 'm> {
             read_only_callback: false,
             updates: updates::UpdateMarks::default(),
             branch_formals: None,
+            instance_payloads: ctx.func.is_some_and(|function| {
+                super::model::sharing::generate_iteration(function.diagnostic_name())
+            }),
+            narrow_exact: 0,
+            narrow_leaves: Vec::new(),
             postponed_reader: false,
             deferred_action: false,
             event_update: false,
@@ -1145,6 +1166,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             slot: Some(slot),
             borrowed_address: None,
             truth: false,
+            two_state: false,
         }
     }
     fn value(&mut self, code: String, width: u32, signed: bool) -> Value {
@@ -1157,6 +1179,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 slot: None,
                 borrowed_address: None,
                 truth: false,
+                two_state: false,
             };
         }
         let value = self.reserve(width, signed);
@@ -1190,6 +1213,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             value.width = width;
             value.signed = signed;
             value.fill = None;
+            value.two_state = false;
             value
         } else {
             let result = self.value(code, width, signed);
@@ -1239,7 +1263,7 @@ impl<'a, 'm> Frame<'a, 'm> {
         } else {
             self.replace(value, code, width, signed)
         };
-        if width != 0 && two_state {
+        if width != 0 && two_state && !result.two_state {
             let code = format!("sv4_to_two_state({})", result.code);
             self.replace(result, code, width, signed)
         } else {
@@ -1442,7 +1466,10 @@ impl<'a, 'm> Frame<'a, 'm> {
         }
         self.bindings.insert(name, binding.clone());
         if let Some(init) = init {
-            let value = self.expression(init)?;
+            let value = match self.narrow_assigned(init, width, signed, two_state)? {
+                Some(value) => value,
+                None => self.expression(init)?,
+            };
             let value = self.convert(value, width, signed, two_state, false);
             if width == 0 {
                 self.line(format!("*({address}) = {};", value.code));
@@ -1494,7 +1521,10 @@ impl<'a, 'm> Frame<'a, 'm> {
             },
         );
         if let Some(init) = init {
-            let value = self.expression(init)?;
+            let value = match self.narrow_assigned(init, width, signed, two_state)? {
+                Some(value) => value,
+                None => self.expression(init)?,
+            };
             let value = self.convert(value, width, signed, two_state, false);
             if width == 0 {
                 self.line(format!("*({address}) = {};", value.code));

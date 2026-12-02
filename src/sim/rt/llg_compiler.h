@@ -54,6 +54,14 @@
 #define LLG_OUTLYING LLG_NOINLINE
 #endif
 
+// A condition that is rarely true: the compiler lays its branch out of the
+// straight path.
+#if defined(__GNUC__) || defined(__clang__)
+#define LLG_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define LLG_UNLIKELY(x) (x)
+#endif
+
 // A function that runs rarely: optimized for size and, on GCC, left out of
 // the unit size its inliner budgets from, so adding one to a unit that sits
 // at that budget does not change what is inlined elsewhere in the unit.
@@ -102,6 +110,20 @@
 #else
 #define LLG_MAYBE_UNINIT_BEGIN
 #define LLG_MAYBE_UNINIT_END
+#endif
+
+// Silence GCC's -Wstringop-overflow over an inline store into an element of
+// a runtime-owned temporary array. After `sv4_move(&G, &t[0])`, whose
+// self-move test compares the two addresses, GCC threads the infeasible path
+// on which the array is the model global `G` and reports a store into `t[1]`
+// as a write past `G` (GCC 13 and 14 at -O3).
+#if defined(__GNUC__) && !defined(__clang__)
+#define LLG_STRINGOP_OVERFLOW_BEGIN \
+    _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Wstringop-overflow\"")
+#define LLG_STRINGOP_OVERFLOW_END _Pragma("GCC diagnostic pop")
+#else
+#define LLG_STRINGOP_OVERFLOW_BEGIN
+#define LLG_STRINGOP_OVERFLOW_END
 #endif
 
 #endif

@@ -1,0 +1,64 @@
+known: add=01101001 sub=01001011 mul=01000110
+known: and=00001010 or=01011111 xor=01010101 xnor=10101010
+known: eq=0 ne=1 ceq=0 cne=1 weq=0 lt=0 ge=1 slt=0
+known: land=1 lor=1 impl=1 eqv=1 lnot=0
+known: neg=10100110 not=10100101 rand=0 ror=1 rxor=0 rnand=1 rnor=0 rxnor=1
+known: shl=01101000 shr=00010110 ashr=00010110 shlc=01101000 ashrc=00001011
+known: mux=01011010 cat=10101111 rep=1010 part=10110 bit=0 idx=110
+known: cast=1010 ext=000001011010 sext=000001011010 two=90
+x in b: add=xxxxxxxx sub=xxxxxxxx mul=xxxxxxxx
+x in b: and=0000x010 or=01011111 xor=0101x101 xnor=1010x010
+x in b: eq=0 ne=1 ceq=0 cne=1 weq=0 lt=x ge=x slt=x
+x in b: land=1 lor=1 impl=1 eqv=1 lnot=0
+x in b: neg=10100110 not=10100101 rand=0 ror=1 rxor=0 rnand=1 rnor=0 rxnor=1
+x in b: shl=01101000 shr=00010110 ashr=00010110 shlc=01101000 ashrc=00001011
+x in b: mux=01011010 cat=1010x111 rep=1010 part=10110 bit=0 idx=110
+x in b: cast=1010 ext=000001011010 sext=000001011010 two=90
+z in a: add=xxxxxxxx sub=xxxxxxxx mul=xxxxxxxx
+z in a: and=00001010 or=x1011111 xor=x1010101 xnor=x0101010
+z in a: eq=0 ne=1 ceq=0 cne=1 weq=0 lt=x ge=x slt=x
+z in a: land=1 lor=1 impl=1 eqv=1 lnot=0
+z in a: neg=xxxxxxxx not=x0100101 rand=0 ror=1 rxor=x rnand=1 rnor=0 rxnor=x
+z in a: shl=01101000 shr=00z10110 ashr=zzz10110 shlc=01101000 ashrc=zzzz1011
+z in a: mux=z1011010 cat=10101111 rep=1010 part=10110 bit=0 idx=110
+z in a: cast=1010 ext=0000z1011010 sext=zzzzz1011010 two=90
+x count: add=01101001 sub=01001011 mul=01000110
+x count: and=00001010 or=01011111 xor=01010101 xnor=10101010
+x count: eq=0 ne=1 ceq=0 cne=1 weq=0 lt=0 ge=1 slt=0
+x count: land=1 lor=1 impl=1 eqv=1 lnot=0
+x count: neg=10100110 not=10100101 rand=0 ror=1 rxor=0 rnand=1 rnor=0 rxnor=1
+x count: shl=xxxxxxxx shr=xxxxxxxx ashr=xxxxxxxx shlc=01101000 ashrc=00001011
+x count: mux=01011010 cat=10101111 rep=1010 part=10110 bit=x idx=xxx
+x count: cast=1010 ext=000001011010 sext=000001011010 two=90
+index past: add=01101001 sub=01001011 mul=01000110
+index past: and=00001010 or=01011111 xor=01010101 xnor=10101010
+index past: eq=0 ne=1 ceq=0 cne=1 weq=0 lt=0 ge=1 slt=0
+index past: land=1 lor=1 impl=1 eqv=1 lnot=0
+index past: neg=10100110 not=10100101 rand=0 ror=1 rxor=0 rnand=1 rnor=0 rxnor=1
+index past: shl=00000000 shr=00000000 ashr=00000000 shlc=01101000 ashrc=00001011
+index past: mux=01011010 cat=10101111 rep=1010 part=10110 bit=0 idx=xx0
+index past: cast=1010 ext=000001011010 sext=000001011010 two=90
+x select: add=01101001 sub=01001011 mul=01000110
+x select: and=00001010 or=01011111 xor=01010101 xnor=10101010
+x select: eq=0 ne=1 ceq=0 cne=1 weq=0 lt=0 ge=1 slt=0
+x select: land=1 lor=1 impl=1 eqv=1 lnot=0
+x select: neg=10100110 not=10100101 rand=0 ror=1 rxor=0 rnand=1 rnor=0 rxnor=1
+x select: shl=01101000 shr=00010110 ashr=00010110 shlc=01101000 ashrc=00001011
+x select: mux=0x0x1x1x cat=10101111 rep=1010 part=10110 bit=0 idx=110
+x select: cast=1010 ext=000001011010 sext=000001011010 two=90
+z select, equal arms: add=10110100 sub=00000000 mul=10100100
+z select, equal arms: and=01011010 or=01011010 xor=00000000 xnor=11111111
+z select, equal arms: eq=1 ne=0 ceq=1 cne=0 weq=1 lt=0 ge=1 slt=0
+z select, equal arms: land=1 lor=1 impl=1 eqv=1 lnot=0
+z select, equal arms: neg=10100110 not=10100101 rand=0 ror=1 rxor=0 rnand=1 rnor=0 rxnor=1
+z select, equal arms: shl=01101000 shr=00010110 ashr=00010110 shlc=01101000 ashrc=00001011
+z select, equal arms: mux=01011010 cat=10101010 rep=1010 part=10110 bit=0 idx=110
+z select, equal arms: cast=1010 ext=000001011010 sext=000001011010 two=90
+all x and zero: add=xxxxxxxx sub=xxxxxxxx mul=xxxxxxxx
+all x and zero: and=00000000 or=xxxxxxxx xor=xxxxxxxx xnor=xxxxxxxx
+all x and zero: eq=x ne=x ceq=0 cne=1 weq=x lt=x ge=x slt=x
+all x and zero: land=0 lor=x impl=x eqv=x lnot=x
+all x and zero: neg=xxxxxxxx not=xxxxxxxx rand=x ror=x rxor=x rnand=x rnor=x rxnor=x
+all x and zero: shl=xxxxxx00 shr=00xxxxxx ashr=xxxxxxxx shlc=xxxxxx00 ashrc=xxxxxxxx
+all x and zero: mux=00000000 cat=xxxx0000 rep=xxxx part=xxxxx bit=x idx=xxx
+all x and zero: cast=xxxx ext=0000xxxxxxxx sext=xxxxxxxxxxxx two=0

@@ -54,7 +54,7 @@ use processes::process_runtime_name;
 mod initialization;
 mod net_batches;
 mod recursion;
-mod sharing;
+pub(super) mod sharing;
 
 /// The recursion depth guard shared by emitted functions and DPI thunks.
 const LLG_MAX_FUNC_DEPTH: u32 = 256;
@@ -1293,7 +1293,7 @@ fn render_model(
     config: crate::sim::value_backend::ValueConfig,
 ) -> Result<BoundedIdentifiers, String> {
     let artifact_stage = crate::profile::Stage::new("render.artifacts");
-    let constants = super::constants::PackedConstants::default();
+    let constants = super::constants::PackedConstants::new(config.backend);
     let host_descs = callback_host_descs(execution.ir());
     let redrive_drivers = redrive_driver_targets(&execution);
     let (mut coroutine_functions, frame_upper_bounds) =

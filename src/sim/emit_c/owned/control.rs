@@ -165,7 +165,9 @@ impl Frame<'_, '_> {
                     .and_then(|end| end.checked_sub(1))
                     .ok_or_else(|| "conditional pattern member range overflows".to_owned())?;
                 self.line(format!("if ({}) {{", matched.truth()));
-                let mut member = self.value(
+                // The member has its own type: a pattern identifier bound to
+                // a signed member is signed (12.6).
+                let member = self.value(
                     format!(
                         "sv4_part_select({}, {}LL, {}LL)",
                         snapshot.code, high, check.offset
@@ -173,6 +175,7 @@ impl Frame<'_, '_> {
                     check.width,
                     check.signed,
                 );
+                let mut member = self.typed_select(member);
                 if check.two_state {
                     let code = format!("sv4_to_two_state({})", member.code);
                     member = self.replace(member, code, check.width, check.signed);

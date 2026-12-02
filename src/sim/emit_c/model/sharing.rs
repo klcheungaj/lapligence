@@ -332,7 +332,7 @@ fn registry(
 /// `tb.g[3].always` (see the lowering's generate-scope collection); only the
 /// C identifiers encode the brackets. A false positive only turns literals
 /// of one sharing class into record fields.
-pub(super) fn generate_iteration(label: &str) -> bool {
+pub(in crate::sim::emit_c) fn generate_iteration(label: &str) -> bool {
     label.contains('[')
 }
 
@@ -665,6 +665,9 @@ fn normalize(
                 && arguments.last().is_some_and(|(call, arg)| match *call {
                     "sv4_part_select" => (1..=2).contains(arg),
                     "sv4_part_select_to" => (2..=3).contains(arg),
+                    // The same bound in the native form of the select.
+                    "LLG_NV_PART" => *arg == 1,
+                    "LLG_NV_SLICE_A" | "LLG_NV_SLICE_B" => *arg == 2,
                     // The bits of a shared net group an instance's
                     // narrow contribution writes.
                     "sv4_select_plan_part" => (1..=2).contains(arg),
@@ -950,6 +953,12 @@ pub(super) fn share(
         sequence += 1;
         let mut varying = Vec::new();
         let mut replacements = vec![None; first.normalized.operands.len()];
+        // The record field an operand reads: its own, or that of an earlier
+        // operand of the same kind with the same value in every member (a
+        // payload a body spells more than once, such as a literal in both
+        // renderings of a narrow tree).
+        let mut fields = (0..first.normalized.operands.len()).collect::<Vec<_>>();
+        let mut columns: HashMap<(&str, Vec<&str>), usize> = HashMap::new();
         for (slot, operand) in first.normalized.operands.iter().enumerate() {
             if group
                 .iter()
@@ -966,9 +975,20 @@ pub(super) fn share(
                 };
                 replacements[slot] = Some(expression);
             } else {
-                varying.push(slot);
+                let column = group
+                    .iter()
+                    .map(|candidate| &*candidate.normalized.operands[slot].value)
+                    .collect::<Vec<_>>();
+                match columns.entry((operand.declaration(), column)) {
+                    std::collections::hash_map::Entry::Occupied(same) => fields[slot] = *same.get(),
+                    std::collections::hash_map::Entry::Vacant(new) => {
+                        new.insert(slot);
+                        varying.push(slot);
+                    }
+                }
             }
         }
+        drop(columns);
         // Invariant operands retain their direct references, avoiding record loads.
         let mut source = rewrite_identifiers(&first.normalized.source, |name| {
             let slot = name
@@ -978,7 +998,7 @@ pub(super) fn share(
             Some(replacements[slot].clone().unwrap_or_else(|| {
                 first.normalized.operands[slot]
                     .access()
-                    .replace('@', &format!("v{slot}"))
+                    .replace('@', &format!("v{}", fields[slot]))
             }))
         });
         result.declarations.push_str("typedef struct {\n");

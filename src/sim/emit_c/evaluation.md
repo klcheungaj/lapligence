@@ -139,6 +139,36 @@ statements re-check at their end while any point inside is uncovered, so a
 point in one branch is never checked only in another. Copy-out and later
 operands after a cancelled call stay skipped.
 
+Narrow trees (`owned/narrow.rs`, module docs): a maximal subtree of pure
+operators whose operands and results are 1 to 64 bits is rendered twice inside
+`if (LLG_NV_EXACT(...)) { exact calls } else { llg_nv_put(&slot, one C
+expression, width, sign); }`. The test reads the unknown plane and the shape of every leaf
+(and the range of every run-time select index), so the native expression runs
+only for known operands, where it is the exact routine's value; the exact
+branch is rendered with the lowering off and reads the temporaries of the
+tree's general leaves, so nothing is evaluated or rendered a third time. Both
+branches fill the same temporary: a tree adds no slot. A condition
+(`Frame::condition`) assigns its C `int` in both branches instead: the
+native one tests the value word and builds no value. An assignment to a
+whole packed target and a local's initializer pass the target's shape
+(`narrow_assigned`): the cast by the source's sign and the two-state
+conversion join the native expression (for known operands the latter is
+nothing), the exact branch converts as a store does, and the value is marked
+so that `convert` adds no second conversion. The expression is made
+of `LLG_NV_*` macros that use each operand once (no declaration, no helper
+call returning into a C temporary, so an unoptimized frame does not grow with
+the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and
+an operand past a bound is evaluated as a tree of its own. A node is native
+only when the shape derived with the runtime's rule equals the IR's. A leaf's
+descriptor may differ from the shape the emitter recorded for it, and the
+exact routines read the descriptor, so the test also compares each leaf's
+width and sign with the planned ones: the native expression runs only on
+leaves of exactly the planned shapes. Widths, signs and bounds are plain integers; constant
+values, low bits and shift counts are `ULL` literals, which instance sharing
+turns into record operands of generated bodies. Add an operator there
+together with its macro and a case in
+`tests/runtime_value_storage/narrow_differential_probe.c`.
+
 `Value` carries code, width/sign/fill metadata and an optional owning descriptor slot.
 `expression` returns an owner; `operand` may return a synchronous packed borrow
 with its original registered address for later ownership materialization.
@@ -180,8 +210,16 @@ Each model's `PackedConstants` registry deduplicates canonical packed constructo
 by width, signedness and all three planes, including expanded fills. Procedures
 borrow its immutable owners or clone when a retained result is required. Initialize
 constants before model defaults/initializers and destroy them after runtime queues
-and model storage at close. One-limb literals use the initializer directly,
-keeping them cheap with inline small values and avoiding extra startup owners.
+and model storage at close. A one-limb literal that is only borrowed (an operand of an exact call, a
+selector kept for a store) is a model constant too: on the compact backend a
+`static const sv4_t` with the `SV4_LITERAL` initializer, which nothing
+constructs or destroys (the legacy development backend builds it at model
+start). In the body of a generate iteration or a port link
+(`Frame::instance_payloads`) it stays a literal at its use instead: instance
+sharing takes it from the instance's record (8 bytes), where a model constant
+would cost every sibling a descriptor and a relocated pointer. A known
+one-limb constant that needs a temporary (such a payload, or an owned
+literal) is stored into it in place (`llg_nv_put`), never by a call.
 Periodic wide constants: `PERIODIC_CONSTANT_MIN_BITS` and `periodic_constant`
 docs in `constants.rs`. Registration follows deterministic typed emission, never generated
 C parsing or corpus-specific rules. Ending a local scope drops its lexical cell

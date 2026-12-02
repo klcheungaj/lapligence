@@ -54,6 +54,7 @@ impl Frame<'_, '_> {
             slot: value.slot,
             borrowed_address: None,
             truth: false,
+            two_state: false,
         }
     }
 
@@ -66,6 +67,7 @@ impl Frame<'_, '_> {
             fill: None,
             slot: None,
             truth: false,
+            two_state: false,
         }
     }
 
@@ -78,6 +80,7 @@ impl Frame<'_, '_> {
             slot: None,
             borrowed_address: Some(binding.address.clone()),
             truth: false,
+            two_state: false,
         }
     }
 
@@ -108,6 +111,19 @@ impl Frame<'_, '_> {
             let value = Self::borrow(code, constant.width, false);
             return if borrow { value } else { self.own(value) };
         }
+        // A known one-limb constant that is not a model constant is stored
+        // into its temporary in place: no call constructs it.
+        let pooled = self.ctx.constants.is_some() && borrow && !self.instance_payloads;
+        if let (false, Some(word)) = (pooled, narrow::known_constant(constant)) {
+            let value = self.reserve(constant.width, constant.signed);
+            self.line(format!(
+                "llg_nv_put(&{}, {word}ULL, {}, {});",
+                value.code,
+                constant.width,
+                u8::from(constant.signed)
+            ));
+            return value;
+        }
         self.constant_value(
             emit_const(constant),
             constant.width,
@@ -123,7 +139,11 @@ impl Frame<'_, '_> {
         signed: bool,
         borrow: bool,
     ) -> Value {
-        if width > u64::BITS {
+        // A borrowed constant of any width is a model constant: nothing
+        // constructs it where it is used. An owned one-limb constant is
+        // constructed in its owner directly, and so is a borrowed one in a
+        // body whose literals are its instance's payloads.
+        if width > u64::BITS || (borrow && width != 0 && !self.instance_payloads) {
             if let Some(pool) = self.ctx.constants {
                 let code = pool.intern(constructor, width, signed);
                 let value = Self::borrow(code, width, signed);
@@ -212,6 +232,9 @@ impl Frame<'_, '_> {
 
     /// The caller must consume the returned borrow before any later effect or yield.
     pub(super) fn operand(&mut self, expr: &IrExpr) -> Result<Value, String> {
+        if let Some(leaf) = self.narrow_leaf_value(expr) {
+            return Ok(leaf);
+        }
         match &expr.kind {
             IrExprKind::Const(constant) => {
                 let mut value = self.constant(constant, true);

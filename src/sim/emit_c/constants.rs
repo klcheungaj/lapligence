@@ -341,9 +341,30 @@ pub(crate) fn emit_all_known_init(width: u32, signed: bool, ones: bool) -> Strin
 #[derive(Default)]
 pub struct PackedConstants {
     entries: std::cell::RefCell<std::collections::BTreeMap<String, (usize, u32, bool)>>,
+    /// One-limb constants are static initializers (`SV4_LITERAL`), which the
+    /// compact descriptor allows: nothing constructs or destroys them.
+    static_literals: bool,
 }
 
 impl PackedConstants {
+    /// The pool of a model on `backend`. The legacy descriptor owns heap
+    /// planes, so its one-limb constants are constructed at model start like
+    /// the wide ones.
+    pub(super) fn new(backend: crate::sim::value_backend::ValueBackend) -> Self {
+        Self {
+            entries: Default::default(),
+            static_literals: backend == crate::sim::value_backend::ValueBackend::Compact,
+        }
+    }
+
+    /// The static initializer of a one-limb constant's constructor, when
+    /// this pool emits such constants as literals.
+    fn literal(&self, constructor: &str) -> Option<String> {
+        let arguments = constructor.strip_prefix("SV4_INIT(")?;
+        self.static_literals
+            .then(|| format!("SV4_LITERAL({arguments}"))
+    }
+
     pub(super) fn intern(&self, constructor: String, width: u32, signed: bool) -> String {
         let mut entries = self.entries.borrow_mut();
         let next = entries.len();
@@ -364,8 +385,16 @@ impl PackedConstants {
 
     pub(super) fn declarations(&self) -> String {
         let mut out = String::new();
-        for index in 0..self.entries.borrow().len() {
-            out.push_str(&format!("static sv4_t llg_constant_{index} = SV4_EMPTY;\n"));
+        let entries = self.entries.borrow();
+        let mut ordered = entries.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|(_, (index, _, _))| *index);
+        for (constructor, (index, _, _)) in ordered {
+            match self.literal(constructor) {
+                Some(literal) => out.push_str(&format!(
+                    "static const sv4_t llg_constant_{index} = {literal};\n"
+                )),
+                None => out.push_str(&format!("static sv4_t llg_constant_{index} = SV4_EMPTY;\n")),
+            }
         }
         out.push_str("static void llg_model_constants_init(void);\nstatic void llg_model_constants_destroy(void);\n");
         out
@@ -377,6 +406,7 @@ impl PackedConstants {
         ordered.sort_by_key(|(_, (index, _, _))| *index);
         let mut tables = String::new();
         let mut init = String::new();
+        ordered.retain(|(constructor, _)| self.literal(constructor).is_none());
         for (constructor, (index, _, _)) in &ordered {
             let constructor =
                 hoist_const_limbs(constructor, &format!("llg_constant_{index}"), &mut tables);

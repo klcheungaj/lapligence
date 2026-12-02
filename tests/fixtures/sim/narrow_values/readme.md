@@ -1,0 +1,113 @@
+# Narrow values
+
+`sim_narrow_values` runs these inputs through the CLI in both optimizer modes
+and on every value backend. A model computes an expression whose operands and
+result are at most 64 bits natively when no operand has an X or Z bit, and
+with the four-state routines otherwise (`src/sim/emit_c/owned/narrow.rs`); the
+expected output is the IEEE 1800-2009 value either way. Both outputs equal the
+reference simulator's. Clause lines are from `SystemVerilog-1800-2009.txt`.
+
+`unknown_operands.sv` prints every lowered operator on 8-bit operands, first
+known, then with X or Z in an operand, a shift count, an index and a selector.
+
+- 11.4.2 L14585-14586: "For the arithmetic operators, if any operand bit value
+  is the unknown value x or the high-impedance value z, then the entire result
+  value shall be x." (`add`, `sub`, `mul`, `neg` are all X.)
+- 11.4.8 L14902-14905: "The bitwise operators shall perform bitwise
+  manipulations on the operands; that is, the operator shall combine a bit in
+  one operand with its corresponding bit in the other operand to calculate 1
+  bit for the result. Table 11-11 through Table 11-15 show the results for
+  each possible calculation." (`and` of X with 0 is 0, `or` of X with 1 is 1.)
+- 11.4.4 L14720-14722: "An expression using these relational operators shall
+  yield the scalar value 0 if the specified relation is false or the value 1
+  if it is true. If either operand of a relational operator contains an
+  unknown (x) or high-impedance (z) value, then the result shall be a 1-bit
+  unknown value (x)."
+- 11.4.5 L14794-14795: "For the logical equality and logical inequality
+  operators (== and !=), if, due to unknown or high-impedance bits in the
+  operands, the relation is ambiguous, then the result shall be a 1-bit
+  unknown value (x)." (`eq` is 0 in "x in b": known bits already differ.)
+- 11.4.10 L15088-15093: "The logical right shift shall fill the vacated bit
+  positions with zeros. The arithmetic right shift shall fill the vacated bit
+  positions with zeros if the result type is unsigned. It shall fill the
+  vacated bit positions with the value of the most significant (i.e., sign)
+  bit of the left operand if the result type is signed. If the right operand
+  has an x or z value, then the result shall be unknown. The right operand is
+  always treated as an unsigned number and has no effect on the signedness of
+  the result." (`ashr` of `z101_1010` fills with Z.)
+- 11.5.1 L15738-15740: "If the bit-select is out of the address bounds or the
+  bit-select is x or z, then the value returned by the reference shall be x."
+  and L15786-15788: "Part-selects that are partially out of range shall, when
+  read, return x for the bits that are out of range" (`idx=xx0` at index 7).
+- 11.4.11 L15149-15151: "If cond_predicate evaluates to an ambiguous value (x
+  or z), then both the first expression and the second expression shall be
+  evaluated, and their results shall be combined bit by bit using Table 11-20
+  to calculate the final result" (`mux=0x0x1x1x`, and the arms' common value
+  when they are equal).
+- 6.11.2 L5489-5490: "When a 4-state value is automatically converted to a
+  2-state value, any unknown or high-impedance bits shall be converted to
+  zeros." (`two`.)
+
+`shapes_and_selects.sv` checks widths and signs at the edges of the lowering.
+
+- 11.6.1 L16015: "i op j, where op is: ... max(L(i),L(j))"; 11.8.1
+  L16207-16209: "If any operand is unsigned, the result is unsigned,
+  regardless of the operator. If all operands are signed, the result will be
+  signed, regardless of operator, except when specified otherwise." (`signs`:
+  the signed one-bit 1 is -1 only next to a signed operand; `order`.)
+- 11.8.1 L16191-16192 and L16201: "Bit-select results are unsigned, regardless
+  of the operands. Part-select results are unsigned, regardless of the
+  operands even if the part-select specifies the entire vector." and
+  "Concatenate results are unsigned, regardless of the operands."
+- 11.4.10 (lines above): a count at or past the width shifts every bit out;
+  `-8'sd1` as a count is 255.
+- 11.5.1 (lines above): `wide[idx]`, `wide[idx +: 8]` and `wide[idx -: 8]` at
+  60 (inside), 96 (partly outside: `xf`), 100 and -1 (outside), and after bit
+  70 became X.
+- 11.4.2 L14531-14532: "For the division or modulus operators, if the second
+  operand is a zero, then the entire result value shall be x."
+- `sum` adds forty 6-bit operands `(5 i + 3) mod 64` in a 12-bit context
+  (11.6.1): 1204. The expression is deeper than one native tree.
+- 6.11.2 L5487-5490: "Automatic type conversions from a smaller number of bits
+  to a larger number of bits involve zero extensions if unsigned or sign
+  extensions if signed. Automatic type conversions from a larger number of
+  bits to a smaller number of bits involve truncations of the most
+  significant bits (MSBs). When a 4-state value is automatically converted to
+  a 2-state value, any unknown or high-impedance bits shall be converted to
+  zeros." (`assign`.)
+
+`signed_storage_writers.sv`, `signed_pattern_targets.sv` and
+`signed_pattern_bindings.sv` are the cases of three defects the native
+lowering exposed: storage declared signed held a descriptor with the unsigned
+flag after some writes, and every later read took the flag from the
+descriptor. The first output equals the reference simulator's; the reference
+does not accept an assignment pattern on the left-hand side, nor implement
+`matches` patterns, so the other two are derived from the clauses below.
+
+- 6.11.3 L5494-5495: "The data types byte, shortint, int, integer, and
+  longint default to signed." (and `logic signed [6:0]` is declared signed):
+  an element of such an array is negative when its sign bit is set, extends
+  with it and shifts it in (`lt`, `ext`, `asr`).
+- 13.5.2 L19103-19104: "Arguments passed by reference are not copied into the
+  subroutine area, rather, a reference to the original argument is passed to
+  the subroutine." and 7.12.2 L9356: "reverse() reverses the order of the
+  elements in the array." (`reversed`: the elements of `b` are still `byte`.)
+- 10.9 L13567-13568 and L13573: "When an assignment pattern is used as the
+  left-hand side of an assignment-like context, the positional notation shall
+  be required; and each member expression shall have a bit-stream data type
+  that is assignment compatible with and has the same number of bits as the
+  data type of the corresponding element on the right-hand side." (`pattern`:
+  `first` and `second` receive seven bits each and keep their type.)
+- 12.6 L17779-17780: "Each pattern identifier is implicitly declared as a new
+  variable within the pattern's scope, with the unique type that it shall have
+  based on its position in the pattern." and L17788-17789: "If the match
+  succeeds, the pattern identifiers are bound to the corresponding members
+  from V, using ordinary procedural assignment." (`bindings`: `cnt`, `dl`,
+  `named`, `deep` take the signed members' types and `st`, `tl` the unsigned
+  ones'.) L17806-17810: a tagged union pattern matches "the member value of
+  the tagged union" and "In structure patterns with named members, the
+  textual order of members does not matter, and members can be omitted."
+  12.6.1 L17836-17837: "the value V shall match the pattern (and the pattern
+  identifiers are assigned the corresponding member values in V)" (`case`).
+  6.11.3 L5506: "The data types byte, shortint, int, integer, and longint
+  default to signed." (`tagged`: the `byte` payload is -100.)

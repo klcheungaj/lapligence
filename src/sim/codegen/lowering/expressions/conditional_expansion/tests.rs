@@ -212,6 +212,11 @@ fn an_alternative_beside_a_call_is_repeated_up_to_the_argument_limit() {
     assert!(code.contains("_llg_cond_cold_"));
 }
 
+/// The C names a narrow expression's leaf three times: in the test of its
+/// tree, in the native expression and in the exact form
+/// (`emit_c/owned/narrow.rs`). A predicate `s[i]` is such a tree.
+const NARROW_LEAF_SPELLINGS: usize = 3;
+
 /// Nor do conditionals in predicates.
 #[test]
 fn conditionals_in_predicates_do_not_double() {
@@ -222,7 +227,7 @@ fn conditionals_in_predicates_do_not_double() {
         .collect();
     let code = assignment(RECORD, levels + 1, &expression);
     let deep = expression.replace("p(s[0] ? d0 : d1)", &format!("p({})", chain(8)));
-    assert!(uses(&code, "&G_tb_s") <= 2 * levels);
+    assert!(uses(&code, "&G_tb_s") <= NARROW_LEAF_SPELLINGS * 2 * levels);
     let code = assignment(RECORD, levels + 1, &deep);
-    assert!(uses(&code, "&G_tb_s") <= 2 * (levels + 8));
+    assert!(uses(&code, "&G_tb_s") <= NARROW_LEAF_SPELLINGS * 2 * (levels + 8));
 }

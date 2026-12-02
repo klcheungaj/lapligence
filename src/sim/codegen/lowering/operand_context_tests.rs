@@ -94,3 +94,31 @@ fn component_operands_take_the_type_of_their_context() {
         assert!(operators >= 3, "`{value}` has {operators} operators");
     }
 }
+
+/// `~` and unary `-` have their operand's width (11.6.1), also where the
+/// lowering builds them itself: the mask of the element a `rand_mode` call
+/// on one element of a handle array clears was labelled one bit wide, and
+/// a consumer that reads the width from the node then disagreed with the
+/// value the operation yields.
+#[test]
+fn negations_have_their_operand_width() {
+    let mut model = lowered(
+        "module tb;\n  class item;\n    rand int x;\n  endclass\n  class owner;\n    \
+         rand item a[3];\n    function new();\n      foreach (a[i]) a[i] = new;\n    \
+         endfunction\n  endclass\n  owner c = new;\n  int idx = 1;\n  logic [5:0] v = 6'd9;\n  \
+         logic [5:0] y;\n  initial begin\n    c.a[idx].rand_mode(0);\n    y = ~v + -v;\n  end\n\
+         endmodule\n",
+    );
+    let mut wide = 0;
+    walk_model_exprs_mut(&mut model, &mut |expr| {
+        if let IrExprKind::Un {
+            op: IrUnOp::BitNeg | IrUnOp::Neg,
+            a,
+        } = &expr.kind
+        {
+            assert_eq!(expr.width, a.width, "{expr:?}");
+            wide += usize::from(a.width > 1);
+        }
+    });
+    assert!(wide >= 3, "{wide} negations of more than one bit");
+}

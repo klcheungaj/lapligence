@@ -1,0 +1,16 @@
+signs: 80000000 80000002 180000004 7fffffffffffffff
+order: 1 0 1 1 1
+edges: 8000000000000000 0000000000000000 7ffffffffffffffc ffffffffffffffff
+shift: 0000000000000000 8000000000000000 ffffffffffffffff ffffffff 00000000
+shift: 0000000000000001 ffffffff 00000002
+part: 76 6543210012345678 fedcba9876543210 1
+index: 0 76 2a
+index: 1 xf f6
+index: x xx Xf
+index: x X x
+part: 76 X7 x
+divide: 1999999999999999 0000000000000005 xxxxxxxx ffffffff
+sum: 1204
+chain: 2
+assign: 1 1 -2147483647 3 10001
+assign: -128 -127 2
