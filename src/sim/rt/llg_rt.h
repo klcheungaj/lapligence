@@ -12,13 +12,15 @@
 // Active/Inactive/NBA subset of this state machine.
 //
 // Zero-time progress is bounded by two runtime limits.  The scheduler guard
-// counts region passes and coroutine resumes; the process guard counts
-// generated loop back-edges, so a coroutine that never yields is still
-// interruptible.  Both default to LLG_ZERO_LOOP_LIMIT and can be configured
-// with the LLG_ZERO_LOOP_LIMIT environment variable.  The per-process limit
-// can be overridden with LLG_PROCESS_STEP_LIMIT (or the legacy-compatible
-// LLG_NONCONVERGENCE_LIMIT alias).  Limits must be positive decimal uint64
-// values; invalid or overflowing values are diagnosed before simulation.
+// counts region passes and coroutine resumes (default LLG_ZERO_LOOP_LIMIT,
+// set with the LLG_ZERO_LOOP_LIMIT environment variable).  The process guard
+// counts generated loop back-edges, so a coroutine that never yields can be
+// interrupted; it is off by default, because no step count tells a long
+// terminating computation from one that never ends (decision SB-D3), and is
+// set with LLG_PROCESS_STEP_LIMIT (or the legacy-compatible
+// LLG_NONCONVERGENCE_LIMIT alias), or by LLG_ZERO_LOOP_LIMIT when neither is
+// set.  Limits must be positive decimal uint64 values; invalid or
+// overflowing values are diagnosed before simulation.
 //
 // Time is measured in integer ticks; 1 tick == the design precision (the
 // finest `timescale` precision across the design).  The runtime itself is
@@ -79,8 +81,9 @@ typedef struct llg_fixed_array {
 #define LLG_ZERO_LOOP_LIMIT 10000000ULL
 #endif
 
+// No back-edge count ends a process unless a run sets a limit (SB-D3).
 #ifndef LLG_PROCESS_STEP_LIMIT
-#define LLG_PROCESS_STEP_LIMIT LLG_ZERO_LOOP_LIMIT
+#define LLG_PROCESS_STEP_LIMIT UINT64_MAX
 #endif
 
 // Live concurrent-assertion sequence threads (pending tokens plus attempts)

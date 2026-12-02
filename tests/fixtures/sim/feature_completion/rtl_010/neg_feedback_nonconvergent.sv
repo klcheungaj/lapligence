@@ -1,6 +1,6 @@
 // IEEE 1800-2009 10.3.2: this driver changes its own operand on every
 // evaluation, so time cannot advance; the per-process zero-time step limit
-// reports it.
+// the test sets reports it.
 module tb;
     bit [3:0] count;
     bit go = 0;

@@ -244,7 +244,7 @@ not convert is an error naming the override.
 | Subroutine recursion | At most 256 active calls; a further call emits a recursion-limit diagnostic and returns the result type's default. Recursive calls, including through class virtual and virtual-interface dispatch, use heap frames, so their depth does not consume native stack; recursion re-entering through DPI C code does. |
 | Read-only helper inlining | At most 32 nested callback calls; deeper emission receives an explicit diagnostic. |
 | Scheduler region passes | Default 10,000,000 per time slot; `LLG_ZERO_LOOP_LIMIT` accepts a positive decimal `uint64`. Exhaustion diagnoses a zero-delay loop. |
-| Process back-edges | Default 10,000,000 per process; `LLG_PROCESS_STEP_LIMIT` overrides the `LLG_NONCONVERGENCE_LIMIT` alias. An explicitly set region limit also supplies the process limit when neither process variable is set. Both require positive decimal `uint64` values. |
+| Process back-edges | No limit by default: a loop runs to completion however many steps one time step takes (decision SB-D3). `LLG_PROCESS_STEP_LIMIT` sets a limit per process and time step and overrides the `LLG_NONCONVERGENCE_LIMIT` alias. An explicitly set region limit also supplies the process limit when neither process variable is set. Both require positive decimal `uint64` values. |
 | Concurrent-assertion sequence threads | Default 1,000,000 live pending sequence threads plus attempts across the model; `LLG_SEQUENCE_THREAD_LIMIT` accepts a positive decimal `uint64`. Exhaustion stops the run with an error naming the assertion and time; no attempt is dropped ([SIM-037](../tests/sim_feature_completion/sim_037.rs)). Sequence automata are limited to 1,048,576 states per assertion graph (repetition bodies unroll once per literal bound). |
 | Constraint solving per `randomize()` component | Exact BDD up to `LLG_RAND_BDD_BITS` (512) variable bits and `LLG_RAND_BDD_NODES` (1,048,576) nodes, `LLG_RAND_REJECT_TRIES` (4,096) rejection draws, then `LLG_RAND_CONFLICTS` (100,000) CDCL conflicts; a `randc` variable of 17 to 32 bits tests at most `LLG_RAND_CYCLIC_WALK` (67,108,864) positions of its permutation per call. Exhaustion is a run-time error naming the budget, distinct from infeasible constraints (S29-D5). |
 | Constraint expansion per `randomize()` call (arrays, objects) | `LLG_RAND_ARRAY_ELEMENTS` (1,048,576) elements of random arrays and `LLG_RAND_EXPAND_NODES` (4,194,304) expanded solver nodes. Exhaustion is a run-time error naming the budget; nothing is truncated. |
@@ -880,7 +880,7 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
 - 🟦 **Basic scheduling** — `initial` runs once; ordinary `always` repeats,
   including wait-free bodies. Active/Inactive (`#0`)/NBA work iterates to
   quiescence. Wait-free nonconvergence reports the process location and a nonzero
-  status when its work budget expires. V §§5.3–5.4, 9.9 **[1995]**.
+  status when a process step limit is set and expires (SB-D3). V §§5.3–5.4, 9.9 **[1995]**.
 - 🟦 **Parallel blocks** — Named blocks/forks, `fork/join`, `join_any`,
   `join_none`, `wait fork` and `disable fork` have paths. Subroutine and capture
   limits are in §9. V §9.8; SV §§9.3.2, 9.6 **[1995/SV-2005]**.
@@ -1680,7 +1680,7 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   selects. Oversized sources, including typed patterns, scatter descriptor rows;
   zero-delay drivers of whole descriptor arrays or constant descriptor rows copy
   through the fixed-array owner without flattening. A zero-delay driver whose write changes one of its own operands re-evaluates
-  until it settles; nonconvergence stops at the process step limit. Variable
+  until it settles; nonconvergence stops at a process step limit when one is set. Variable
   storage permits one continuous writer per longest static prefix (member,
   packed-member range, cell, constant row of any width, hierarchical
   variable). Overlapping continuous, ordinary procedural or declaration-

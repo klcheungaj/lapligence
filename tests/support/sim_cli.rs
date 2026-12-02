@@ -903,6 +903,28 @@ pub(crate) fn reject_case_with_args(suite: &str, fixture: &str, diagnostic: &str
     }
 }
 
+/// [`reject_case`] with child environment `envs` set and `remove_env` unset
+/// ([`invoke_with_env`]).
+pub(crate) fn reject_case_with_env(
+    suite: &str,
+    fixture: &str,
+    diagnostic: &str,
+    envs: &[(&str, &str)],
+    remove_env: &[&str],
+) {
+    for &optimized in sim_harness::optimizer_modes() {
+        let output = invoke_with_env(suite, fixture, optimized, &[], envs, remove_env);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let seen = observed_output(&output);
+        assert_eq!(output.status.code(), Some(1), "{fixture}: {seen}");
+        assert!(output.stdout.is_empty(), "{fixture}: {seen}");
+        assert!(
+            sim_harness::mentions(&stderr, diagnostic),
+            "{fixture}: {seen}"
+        );
+    }
+}
+
 /// Reject a fixture in both optimizer modes with exit status 1, no output and
 /// exactly one error message: id `id` (its family), a text containing `text`,
 /// located at `<fixture>.sv:<at>` or, when `at` is `None`, unlocated.

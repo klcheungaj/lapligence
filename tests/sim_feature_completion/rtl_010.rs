@@ -59,10 +59,13 @@ fn zero_time_feedback_converges_or_reports_nonconvergence() {
     sim_cli::run_case(SUITE, "zero_time_feedback", expected, "", &[]);
     sim_cli::run_case_backend_parity(SUITE, "zero_time_feedback", expected, &[], &[]);
     sim_cli::run_case_after_db_drop(SUITE, "zero_time_feedback", expected);
-    sim_cli::reject_case(
+    // There is no process step limit by default (decision SB-D3).
+    sim_cli::reject_case_with_env(
         SUITE,
         "neg_feedback_nonconvergent",
         "nonconvergent zero-time execution",
+        &[("LLG_PROCESS_STEP_LIMIT", "100000")],
+        &["LLG_ZERO_LOOP_LIMIT", "LLG_NONCONVERGENCE_LIMIT"],
     );
 }
 

@@ -25,7 +25,8 @@ after snapshot/Db destruction.
 - `zero_time_feedback`: drivers that read their own targets (directly, through
   another alias view, or through array cells) re-evaluate until they settle;
   `neg_feedback_nonconvergent` never settles and stops at the per-process
-  zero-time step limit.
+  zero-time step limit, which its test sets (`LLG_PROCESS_STEP_LIMIT`; there is
+  none by default, decision SB-D3).
 - `descriptor_scatter`: 65,537-cell rows scatter from a two-dimensional array,
   from typed patterns with array and `default` items, and from a pattern that
   reads one of its own leaves; the test also bounds the generated model size.

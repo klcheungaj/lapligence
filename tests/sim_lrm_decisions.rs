@@ -7221,3 +7221,11 @@ fn sb_d2_runtime_select_continuous_rejected() {
          part-selects",
     );
 }
+
+#[test]
+fn sb_d3_zero_time_loop_completes() {
+    run_decision(
+        "SB-D3_zero_time_loop_completes",
+        include_str!("fixtures/sim/lrm_decisions/SB-D3_zero_time_loop_completes.out"),
+    );
+}
