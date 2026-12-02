@@ -147,7 +147,9 @@ expression, width, sign); }`. The test reads the unknown plane of every leaf
 only for known operands, where it is the exact routine's value; the exact
 branch is rendered with the lowering off and reads the temporaries of the
 tree's general leaves, so nothing is evaluated or rendered a third time. Both
-branches fill the same temporary: a tree adds no slot. The expression is made
+branches fill the same temporary: a tree adds no slot. A condition
+(`Frame::condition`) assigns its C `int` in both branches instead: the
+native one tests the value word and builds no value. The expression is made
 of `LLG_NV_*` macros that use each operand once (no declaration, no helper
 call returning into a C temporary, so an unoptimized frame does not grow with
 the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and

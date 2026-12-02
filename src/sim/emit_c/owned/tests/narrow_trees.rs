@@ -274,3 +274,37 @@ fn a_deep_chain_is_cut_into_trees_of_bounded_nesting() {
     assert_eq!(body.matches("LLG_NV_XOR(").count(), 200);
     assert_eq!(body.matches("sv4_xor_to(").count(), 200);
 }
+
+#[test]
+fn a_condition_tests_the_value_word_without_building_a_value() {
+    let model = model();
+    let ctx = RCtx {
+        value_backend: crate::sim::value_backend::ValueBackend::Compact,
+        model: &model,
+        effects: &crate::sim::execution::EffectSummaries::new(&model),
+        func: None,
+        sampled: false,
+        activation_label: None,
+        constants: None,
+    };
+    let mut frame = Frame::new(&ctx);
+    let condition = frame
+        .condition(&binary(IrBinOp::Lt, read(0), read(1), 1, false))
+        .unwrap();
+    let body = frame.body().into_owned();
+    assert!(frame.slots.iter().all(|live| !live));
+    assert!(!body.contains("llg_nv_put("), "{body}");
+    assert!(
+        body.contains(&format!(
+            "{condition} = (LLG_NV_LT(LLG_NV_A(&G_a, 8, 0), LLG_NV_A(&G_b, 8, 0))) != 0;"
+        )),
+        "{body}"
+    );
+    // The exact branch still builds the value and takes its truth.
+    assert_eq!(body.matches("sv4_lt_to(").count(), 1);
+    assert!(body.contains(&format!("{condition} = sv4_to_bool(_llg_t[0]);")));
+    // A plain read needs no tree.
+    let mut frame = Frame::new(&ctx);
+    frame.condition(&read(0)).unwrap();
+    assert!(!frame.body().contains("LLG_NV_"));
+}

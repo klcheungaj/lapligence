@@ -842,6 +842,41 @@ impl<'m> Frame<'_, 'm> {
         Ok(value)
     }
 
+    /// The truth of the narrow tree `expr` as a C `int` (known and nonzero),
+    /// or `None` when `expr` is not such a tree. A condition needs no
+    /// descriptor: the native branch tests the value word and only the exact
+    /// branch builds a value.
+    pub(super) fn narrow_condition(&mut self, expr: &IrExpr) -> Result<Option<String>, String> {
+        let Some(plan) = self.narrow_root(expr) else {
+            return Ok(None);
+        };
+        let mut tree = Tree::default();
+        let native = self.narrow_render(&plan, &mut tree)?;
+        let condition = tree.exact_condition();
+        let result = self.scalar("int", "0".to_owned());
+        match (&native, &condition) {
+            (Some(_), Some(condition)) => {
+                self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
+            }
+            (None, _) => {}
+            (Some(native), None) => self.line(format!("{result} = ({native}) != 0;")),
+        }
+        if native.is_none() || condition.is_some() {
+            let value = self.narrow_exact_value(expr, &mut tree, None)?;
+            self.line(format!("{result} = {};", value.truth()));
+            self.discard(value);
+        }
+        if let (Some(native), Some(_)) = (&native, &condition) {
+            self.line("} else {");
+            self.line(format!("{result} = ({native}) != 0;"));
+            self.line("}");
+        }
+        for leaf in tree.owned {
+            self.discard(leaf);
+        }
+        Ok(Some(result))
+    }
+
     /// Render `expr` with the exact routines into an owned temporary, reading
     /// the tree's general leaves from their temporaries. `converted`: the
     /// target shape and two-state conversion of a store.

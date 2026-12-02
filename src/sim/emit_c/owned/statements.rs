@@ -64,6 +64,9 @@ impl Frame<'_, '_> {
         }
     }
     pub(super) fn condition(&mut self, expr: &IrExpr) -> Result<String, String> {
+        if let Some(result) = self.narrow_condition(expr)? {
+            return Ok(result);
+        }
         let value = self.operand(expr)?;
         let result = self.scalar("int", value.truth());
         self.discard(value);
