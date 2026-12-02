@@ -139,6 +139,27 @@ statements re-check at their end while any point inside is uncovered, so a
 point in one branch is never checked only in another. Copy-out and later
 operands after a cancelled call stay skipped.
 
+Narrow trees (`owned/narrow.rs`, module docs): a maximal subtree of pure
+operators whose operands and results are 1 to 64 bits is rendered twice inside
+`if (LLG_NV_EXACT(...)) { exact calls } else { llg_nv_put(&slot, one C
+expression, width, sign); }`. The test reads the unknown plane of every leaf
+(and the range of every run-time select index), so the native expression runs
+only for known operands, where it is the exact routine's value; the exact
+branch is rendered with the lowering off and reads the temporaries of the
+tree's general leaves, so nothing is evaluated or rendered a third time. Both
+branches fill the same temporary: a tree adds no slot. The expression is made
+of `LLG_NV_*` macros that use each operand once (no declaration, no helper
+call returning into a C temporary, so an unoptimized frame does not grow with
+the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and
+an operand past a bound is evaluated as a tree of its own. A node is native
+only when the shape derived with the runtime's rule equals the IR's, and a
+leaf's static shape must be its descriptor's (`LLG_CO_DEBUG` builds check
+every leaf read). Widths, signs and bounds are plain integers; constant
+values, low bits and shift counts are `ULL` literals, which instance sharing
+turns into record operands of generated bodies. Add an operator there
+together with its macro and a case in
+`tests/runtime_value_storage/narrow_differential_probe.c`.
+
 `Value` carries code, width/sign/fill metadata and an optional owning descriptor slot.
 `expression` returns an owner; `operand` may return a synchronous packed borrow
 with its original registered address for later ownership materialization.

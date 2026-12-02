@@ -35,6 +35,12 @@ impl Frame<'_, '_> {
                 return value;
             }
         }
+        if let Some(leaf) = self.narrow_leaf_value(expr) {
+            return Ok(self.own(leaf));
+        }
+        if let Some(value) = self.narrow_expression(expr)? {
+            return Ok(value);
+        }
         let result = match &expr.kind {
             IrExprKind::FixedValueCompare {
                 left,
@@ -706,6 +712,7 @@ impl Frame<'_, '_> {
             slot: None,
             borrowed_address: None,
             truth: true,
+            two_state: false,
         })
     }
 

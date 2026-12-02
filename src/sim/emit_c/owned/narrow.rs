@@ -1,0 +1,1216 @@
+//! Native evaluation of narrow packed expression trees.
+//!
+//! Every packed operation is otherwise one out-of-line runtime call on value
+//! descriptors, so `(a & b) + c[3:0]` costs four calls, their descriptor
+//! loads and stores and a temporary per node. A *narrow tree* is a maximal
+//! subtree of pure operators whose operands and results are 1 to 64 bits
+//! wide. It is rendered twice, and each evaluation takes one branch:
+//!
+//! ```c
+//! if (LLG_NV_EXACT((LLG_NV_B(&a, 8, 0) | LLG_NV_B(&b, 8, 0)) != 0)) {
+//!     ...the exact four-state calls, as without this module...
+//! } else {
+//!     llg_nv_put(&_llg_t[0], LLG_NV_ADD(...), 8, 0);
+//! }
+//! ```
+//!
+//! With no X or Z in any leaf the value is one C expression on the leaves'
+//! value words (`rt/value/narrow.h`); otherwise the exact routines compute
+//! it. The exact routines define the operation: the native expression is the
+//! same function for known operands, and an operator that yields X for known
+//! operands (a run-time select out of range) adds its condition to the test.
+//! The exact branch is rendered with this module off, so a tree never costs
+//! more than its two renderings.
+//!
+//! Leaves are constants, storage read in place (*plain* leaves) and any other
+//! pure operand, which the ordinary path evaluates into a temporary first
+//! (*general* leaves: array cells, sampled reads, operators this module does
+//! not render, subtrees cut by [`NARROW_TREE_MAX_NODES`]). The exact branch
+//! reads the same temporaries. A node with an operand that can call, mutate
+//! or suspend is never part of a tree, so the evaluation order and snapshot
+//! rules of `operands.rs` are untouched; a general leaf that is not itself a
+//! tree is taken only where the exact path evaluates it unconditionally, so
+//! no diagnostic or failed access moves.
+//!
+//! Shapes: a native node's width and sign are derived with the exact
+//! routine's rule from its operands, and must equal the shape the IR records
+//! for the node; a leaf's static shape must be what its descriptor holds
+//! (`LLG_NV_A` checks it under `LLG_CO_DEBUG`).
+
+use super::*;
+
+/// Most operator nodes of one native expression. A tree is one C expression,
+/// so this bounds the expression a C compiler parses and optimizes at once;
+/// a larger tree has its largest operand subtrees evaluated separately, as
+/// trees of their own. Not derived from any design.
+pub(super) const NARROW_TREE_MAX_NODES: usize = 96;
+
+/// Deepest nesting of parentheses in one native expression, counted with the
+/// upper bounds below for what each macro of `rt/value/narrow.h` puts around
+/// an operand. C11 5.2.4.1 guarantees 63 levels in a full expression (Clang
+/// stops at 256); an operand that would nest deeper is evaluated separately.
+const NARROW_TREE_MAX_PARENS: u32 = 60;
+/// Parentheses around a leaf read, an operand of an ordinary operator macro,
+/// the left operand of an arithmetic right shift (a shift of a sign
+/// extension), a sign-extended operand and a truncated one.
+const LEAF_PARENS: u32 = 3;
+const OPERATOR_PARENS: u32 = 4;
+const ARITHMETIC_SHIFT_PARENS: u32 = 9;
+const EXTENSION_PARENS: u32 = 5;
+const TRUNCATION_PARENS: u32 = 2;
+
+/// Operator levels planned below a tree's root. The nesting bound cuts a
+/// tree long before; deeper operands are evaluated separately, so planning
+/// recurses a bounded number of native frames whatever the expression.
+const NARROW_PLAN_MAX_DEPTH: u32 = 24;
+/// Levels [`pure`] descends before it gives up.
+const PURE_MAX_DEPTH: u32 = 512;
+
+/// Where an operand stands in the tree being planned.
+#[derive(Clone, Copy)]
+struct Position {
+    /// The exact path evaluates the operand only on some paths (an
+    /// alternative of a conditional, the right side of `&&`, `||`, `->`).
+    lazy: bool,
+    /// Operator levels below the root.
+    depth: u32,
+}
+
+impl Position {
+    const ROOT: Self = Self {
+        lazy: false,
+        depth: 0,
+    };
+    fn below(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
+    fn lazily(self) -> Self {
+        Self { lazy: true, ..self }
+    }
+}
+
+/// Widest operand and result of a native operator: one word of the value
+/// planes.
+const NARROW_MAX_BITS: u32 = u64::BITS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    width: u32,
+    signed: bool,
+}
+
+impl Shape {
+    fn new(width: u32, signed: bool) -> Self {
+        Self { width, signed }
+    }
+    fn bit() -> Self {
+        Self::new(1, false)
+    }
+    fn of(expr: &IrExpr) -> Self {
+        Self::new(expr.width, expr.signed)
+    }
+    fn narrow(self) -> bool {
+        (1..=NARROW_MAX_BITS).contains(&self.width)
+    }
+}
+
+/// One operand of a native operator.
+enum Plan<'e> {
+    /// A constant without X or Z; `fill` marks an unsized fill literal, which
+    /// a conversion expands to its target width.
+    Const {
+        value: u64,
+        shape: Shape,
+        fill: Option<u8>,
+    },
+    /// Storage or a general leaf, read through its descriptor.
+    Leaf { expr: &'e IrExpr, shape: Shape },
+    /// A native operator.
+    Node {
+        op: Op<'e>,
+        shape: Shape,
+        nodes: usize,
+        /// Upper bound of the parentheses nested in its rendering.
+        parens: u32,
+        expr: &'e IrExpr,
+    },
+}
+
+/// The source of a select: a native operand, or a descriptor of any width.
+enum Base<'e> {
+    Narrow(Box<Plan<'e>>),
+    /// `known`: a constant without X or Z, which needs no test.
+    Wide {
+        expr: &'e IrExpr,
+        width: u32,
+        known: bool,
+    },
+}
+
+enum Op<'e> {
+    Unary(IrUnOp, Box<Plan<'e>>),
+    Binary(IrBinOp, Box<Plan<'e>>, Box<Plan<'e>>),
+    Mux(Box<Plan<'e>>, Box<Plan<'e>>, Box<Plan<'e>>),
+    Concat(Vec<Plan<'e>>),
+    Replicate(u64, Vec<Plan<'e>>),
+    /// Bits `low .. low + width - 1` of the base, `width` from the node.
+    Part {
+        base: Base<'e>,
+        low: u32,
+    },
+    /// The bit a run-time index selects.
+    Bit {
+        base: Base<'e>,
+        index: Box<Plan<'e>>,
+    },
+    /// `[index +: width]` or `[index -: width]` with a run-time index.
+    Indexed {
+        base: Base<'e>,
+        index: Box<Plan<'e>>,
+        negative: bool,
+    },
+    /// A width change to the node's shape, extending by `sign`.
+    Convert {
+        a: Box<Plan<'e>>,
+        sign: bool,
+    },
+}
+
+impl<'e> Base<'e> {
+    fn narrow_mut(&mut self) -> Option<&mut Plan<'e>> {
+        match self {
+            Base::Narrow(plan) => Some(plan.as_mut()),
+            Base::Wide { .. } => None,
+        }
+    }
+}
+
+impl<'e> Plan<'e> {
+    fn shape(&self) -> Shape {
+        match self {
+            Plan::Const { shape, .. } | Plan::Leaf { shape, .. } | Plan::Node { shape, .. } => {
+                *shape
+            }
+        }
+    }
+    fn nodes(&self) -> usize {
+        match self {
+            Plan::Node { nodes, .. } => *nodes,
+            _ => 0,
+        }
+    }
+    /// Evaluate this native operand separately and read its temporary.
+    fn cut(&mut self) {
+        if let Plan::Node { expr, shape, .. } = self {
+            *self = Plan::Leaf {
+                expr,
+                shape: *shape,
+            };
+        }
+    }
+    fn parens(&self) -> u32 {
+        match self {
+            Plan::Const { .. } => 0,
+            Plan::Leaf { .. } => LEAF_PARENS,
+            Plan::Node { parens, .. } => *parens,
+        }
+    }
+    fn node(op: Op<'e>, shape: Shape, expr: &'e IrExpr, operands: usize) -> Self {
+        Plan::Node {
+            op,
+            shape,
+            nodes: operands + 1,
+            parens: 0,
+            expr,
+        }
+    }
+}
+
+/// A general leaf evaluated before the tree's test; the exact branch reads
+/// the same temporary instead of evaluating the operand again.
+pub(super) struct NarrowLeaf {
+    /// Address of the leaf's IR node, its identity while the tree renders.
+    key: usize,
+    code: String,
+    width: u32,
+    signed: bool,
+}
+
+/// What rendering one tree collected.
+#[derive(Default)]
+struct Tree {
+    /// Unknown-plane reads of the leaves, each once.
+    unknown: Vec<String>,
+    /// Conditions under which every native operator is defined.
+    defined: Vec<String>,
+    /// Temporaries of general leaves, released after the tree.
+    owned: Vec<Value>,
+    leaves: Vec<NarrowLeaf>,
+    /// Whole-value unknown tests of wide leaves selected at run time.
+    whole: Vec<String>,
+}
+
+impl Tree {
+    fn unknown(&mut self, term: String) {
+        if !self.unknown.contains(&term) {
+            self.unknown.push(term);
+        }
+    }
+    /// The C condition under which the exact branch runs, if any leaf can
+    /// be unknown or any operator undefined.
+    fn exact_condition(&self) -> Option<String> {
+        let mut terms = Vec::new();
+        let unknown = self
+            .unknown
+            .iter()
+            .chain(&self.whole)
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        if !unknown.is_empty() {
+            terms.push(format!("({}) != 0", unknown.join(" | ")));
+        }
+        terms.extend(self.defined.iter().map(|term| format!("!{term}")));
+        (!terms.is_empty()).then(|| terms.join(" || "))
+    }
+}
+
+fn key(expr: &IrExpr) -> usize {
+    std::ptr::from_ref(expr) as usize
+}
+
+fn mask(width: u32) -> u64 {
+    u64::MAX >> (u64::BITS - width)
+}
+
+/// A constant's value word when it is packed, narrow and has no X or Z.
+fn known_constant(constant: &IrConst) -> Option<u64> {
+    if constant.real.is_some() || !(1..=NARROW_MAX_BITS).contains(&constant.width) {
+        return None;
+    }
+    let word = |plane: &[u64]| plane.first().copied().unwrap_or(0) & mask(constant.width);
+    (word(&constant.x) | word(&constant.z) == 0).then(|| word(&constant.bits))
+}
+
+/// Whether `expr` only reads storage and combines values: evaluating it has
+/// no effect, so it may be evaluated before the operands around it.
+fn pure(expr: &IrExpr, depth: u32) -> bool {
+    // Deeper than any expression worth a temporary of its own: the bound
+    // keeps this walk off the native stack's end.
+    if depth > PURE_MAX_DEPTH {
+        return false;
+    }
+    let pure = |expr: &IrExpr| pure(expr, depth + 1);
+    match &expr.kind {
+        IrExprKind::Const(_)
+        | IrExprKind::Fill(_)
+        | IrExprKind::SigRead(_)
+        | IrExprKind::LocalRead(_)
+        | IrExprKind::FormalRead(_) => true,
+        IrExprKind::Bin {
+            op: IrBinOp::IndexEq | IrBinOp::IndexLt,
+            ..
+        } => false,
+        IrExprKind::Bin { a, b, .. } => pure(a) && pure(b),
+        IrExprKind::Un { a, .. }
+        | IrExprKind::Convert { a }
+        | IrExprKind::Resize { a }
+        | IrExprKind::CastToPacked { a }
+        | IrExprKind::ToTwoState { a }
+        | IrExprKind::PartSel { base: a, .. } => pure(a),
+        IrExprKind::BitSel { base, idx } => pure(base) && pure(idx),
+        IrExprKind::IdxPartSel { base, base_idx, .. } => pure(base) && pure(base_idx),
+        IrExprKind::Mux { sel, a, b } => pure(sel) && pure(a) && pure(b),
+        IrExprKind::Concat { parts } | IrExprKind::Replicate { parts, .. } => {
+            parts.iter().all(pure)
+        }
+        IrExprKind::ArrayRead { indices, .. } => indices.iter().all(pure),
+        _ => false,
+    }
+}
+
+impl<'m> Frame<'_, 'm> {
+    /// Whether `expr` is storage this frame reads in place, with nothing to
+    /// evaluate, and the shape of that storage.
+    fn narrow_plain_leaf(&self, expr: &IrExpr) -> Option<Shape> {
+        if expr.width == 0 {
+            return None;
+        }
+        match &expr.kind {
+            IrExprKind::SigRead(index)
+                if !self.sampled_reads
+                    && self.callback_signal_overrides.is_empty()
+                    && self.ctx.model.signal(*index).net_alias.is_empty() =>
+            {
+                Some(Shape::of(expr))
+            }
+            IrExprKind::LocalRead(name)
+                if !self.item_callback && self.ctx.model.native_access(name).is_none() =>
+            {
+                let binding = self.lookup(name)?;
+                Some(Shape::new(binding.width, binding.signed))
+            }
+            IrExprKind::FormalRead(index) => {
+                let binding = match self.formal_overrides.last() {
+                    Some(bindings) => bindings.get(*index).cloned(),
+                    None => {
+                        let formal = self.formal_function()?.formals.get(*index)?;
+                        (!formal.is_address())
+                            .then(|| self.lookup(&format!("a{index}")))
+                            .flatten()
+                    }
+                }?;
+                Some(Shape::new(binding.width, binding.signed))
+            }
+            _ => None,
+        }
+    }
+
+    /// `expr` as a leaf: plain storage anywhere, or a general leaf where it
+    /// is evaluated unconditionally (not `at.lazy`). `wide` admits a
+    /// descriptor of any width, the base of a select.
+    fn narrow_leaf<'e>(&self, expr: &'e IrExpr, at: Position, wide: bool) -> Option<Plan<'e>> {
+        let shape = match self.narrow_plain_leaf(expr) {
+            Some(shape) => shape,
+            None if !at.lazy && pure(expr, 0) => Shape::of(expr),
+            None => return None,
+        };
+        // An unknown constant makes the tree's test constant: such a tree
+        // is not lowered.
+        let constant = matches!(expr.kind, IrExprKind::Const(_) | IrExprKind::Fill(_));
+        (!constant && shape.width != 0 && (wide || shape.narrow()))
+            .then_some(Plan::Leaf { expr, shape })
+    }
+
+    /// `expr` as an operand of a tree: a native operator when it and its
+    /// operands qualify, otherwise a leaf. `at.lazy` marks an operand the exact
+    /// path evaluates only on some paths.
+    fn narrow_plan<'e>(&self, expr: &'e IrExpr, at: Position) -> Option<Plan<'e>> {
+        if at.depth >= NARROW_PLAN_MAX_DEPTH {
+            return self.narrow_leaf(expr, at, false);
+        }
+        if let Some(plan) = self.narrow_native(expr, at) {
+            // The derived shape is what the exact routines produce; the
+            // exact path's static decisions use the IR's.
+            if !matches!(plan, Plan::Node { .. }) || plan.shape() == Shape::of(expr) {
+                return Some(plan);
+            }
+        }
+        self.narrow_leaf(expr, at, false)
+    }
+
+    /// The base of a select: narrow operands as usual, wider ones as a
+    /// descriptor leaf.
+    fn narrow_base<'e>(&self, base: &'e IrExpr, at: Position) -> Option<(Base<'e>, u32, usize)> {
+        if base.width > NARROW_MAX_BITS {
+            // A table read by a run-time index: a pooled constant.
+            if let IrExprKind::Const(constant) = &base.kind {
+                let known = constant.real.is_none()
+                    && constant.fill.is_none()
+                    && constant.x.iter().chain(&constant.z).all(|word| *word == 0);
+                return known.then_some((
+                    Base::Wide {
+                        expr: base,
+                        width: constant.width,
+                        known: true,
+                    },
+                    constant.width,
+                    0,
+                ));
+            }
+            let Plan::Leaf { expr, shape } = self.narrow_leaf(base, at, true)? else {
+                return None;
+            };
+            return Some((
+                Base::Wide {
+                    expr,
+                    width: shape.width,
+                    known: false,
+                },
+                shape.width,
+                0,
+            ));
+        }
+        let plan = self.narrow_plan(base, at)?;
+        let (width, nodes) = (plan.shape().width, plan.nodes());
+        Some((Base::Narrow(Box::new(plan)), width, nodes))
+    }
+
+    fn narrow_native<'e>(&self, expr: &'e IrExpr, at: Position) -> Option<Plan<'e>> {
+        let own = Shape::of(expr);
+        let at = at.below();
+        // Only a literal carries a fill the exact path expands.
+        if expr.fill.is_some() && !matches!(expr.kind, IrExprKind::Const(_) | IrExprKind::Fill(_)) {
+            return None;
+        }
+        let plan = match &expr.kind {
+            IrExprKind::Const(constant) => Plan::Const {
+                value: known_constant(constant)?,
+                shape: Shape::new(constant.width, constant.signed),
+                fill: constant.fill,
+            },
+            IrExprKind::Fill(fill @ (0 | 1)) if own.narrow() => Plan::Const {
+                value: if *fill == 1 { mask(own.width) } else { 0 },
+                shape: own,
+                fill: Some(*fill),
+            },
+            IrExprKind::Un { op, a } => {
+                let a = self.narrow_plan(a, at)?;
+                let shape = match op {
+                    IrUnOp::Neg | IrUnOp::BitNeg => a.shape(),
+                    _ => Shape::bit(),
+                };
+                let nodes = a.nodes();
+                Plan::node(Op::Unary(*op, Box::new(a)), shape, expr, nodes)
+            }
+            IrExprKind::Bin { op, a, b } => self.narrow_binary(*op, a, b, expr, at)?,
+            IrExprKind::Mux { sel, a, b } if own.narrow() => {
+                let sel = self.narrow_plan(sel, at)?;
+                let a = self.narrow_plan(a, at.lazily())?;
+                let b = self.narrow_plan(b, at.lazily())?;
+                let nodes = sel.nodes() + a.nodes() + b.nodes();
+                Plan::node(
+                    Op::Mux(Box::new(sel), Box::new(a), Box::new(b)),
+                    own,
+                    expr,
+                    nodes,
+                )
+            }
+            IrExprKind::Concat { parts } => {
+                let (parts, width, nodes) = self.narrow_parts(parts, at)?;
+                Plan::node(Op::Concat(parts), Shape::new(width, false), expr, nodes)
+            }
+            IrExprKind::Replicate { count, parts } => {
+                let (parts, width, nodes) = self.narrow_parts(parts, at)?;
+                let total = u64::from(width).checked_mul(*count)?;
+                if *count == 0 || total > u64::from(NARROW_MAX_BITS) {
+                    return None;
+                }
+                Plan::node(Op::Replicate(*count, parts), own, expr, nodes)
+            }
+            IrExprKind::PartSel { base, left, right } => {
+                let (base, width, nodes) = self.narrow_base(base, at)?;
+                // Ascending bounds reverse the bits and a bound outside the
+                // base selects X: both stay exact.
+                if *right < 0 || left < right || *left >= i64::from(width) {
+                    return None;
+                }
+                let shape = Shape::new(u32::try_from(left - right + 1).ok()?, false);
+                let low = u32::try_from(*right).ok()?;
+                Plan::node(Op::Part { base, low }, shape, expr, nodes)
+            }
+            IrExprKind::BitSel { base, idx } => {
+                let (base, width, nodes) = self.narrow_base(base, at)?;
+                let mut index = self.narrow_plan(idx, at)?;
+                if let Plan::Const { value, shape, .. } = index {
+                    let negative = shape.signed && value >> (shape.width - 1) != 0;
+                    if negative || value >= u64::from(width) {
+                        return None;
+                    }
+                    let low = u32::try_from(value).ok()?;
+                    Plan::node(Op::Part { base, low }, Shape::bit(), expr, nodes)
+                } else {
+                    index.cut();
+                    Plan::node(
+                        Op::Bit {
+                            base,
+                            index: Box::new(index),
+                        },
+                        Shape::bit(),
+                        expr,
+                        nodes,
+                    )
+                }
+            }
+            IrExprKind::IdxPartSel {
+                base,
+                base_idx,
+                neg,
+                ..
+            } if own.narrow() => {
+                let (base, width, nodes) = self.narrow_base(base, at)?;
+                if own.width > width {
+                    return None;
+                }
+                let mut index = self.narrow_plan(base_idx, at)?;
+                let shape = Shape::new(own.width, false);
+                if let Plan::Const {
+                    value,
+                    shape: index_shape,
+                    ..
+                } = index
+                {
+                    let negative = index_shape.signed && value >> (index_shape.width - 1) != 0;
+                    let offset = if *neg { u64::from(own.width) - 1 } else { 0 };
+                    let low = value.checked_sub(offset)?;
+                    if negative || low > u64::from(width - own.width) {
+                        return None;
+                    }
+                    let low = u32::try_from(low).ok()?;
+                    Plan::node(Op::Part { base, low }, shape, expr, nodes)
+                } else {
+                    index.cut();
+                    Plan::node(
+                        Op::Indexed {
+                            base,
+                            index: Box::new(index),
+                            negative: *neg,
+                        },
+                        shape,
+                        expr,
+                        nodes,
+                    )
+                }
+            }
+            // `convert` expands a fill literal to the target and otherwise
+            // casts, extending by the source's sign.
+            IrExprKind::Convert { a } | IrExprKind::BitStreamCast { a, .. } if own.narrow() => {
+                let a = self.narrow_plan(a, at)?;
+                if let Plan::Const {
+                    fill: Some(fill), ..
+                } = a
+                {
+                    Plan::Const {
+                        value: if fill == 1 { mask(own.width) } else { 0 },
+                        shape: own,
+                        fill: None,
+                    }
+                } else {
+                    let (sign, nodes) = (a.shape().signed, a.nodes());
+                    Plan::node(
+                        Op::Convert {
+                            a: Box::new(a),
+                            sign,
+                        },
+                        own,
+                        expr,
+                        nodes,
+                    )
+                }
+            }
+            // A resize extends by the target's sign.
+            IrExprKind::Resize { a } | IrExprKind::CastToPacked { a } if own.narrow() => {
+                let a = self.narrow_plan(a, at)?;
+                let nodes = a.nodes();
+                Plan::node(
+                    Op::Convert {
+                        a: Box::new(a),
+                        sign: own.signed,
+                    },
+                    own,
+                    expr,
+                    nodes,
+                )
+            }
+            // Known operands have nothing to convert.
+            IrExprKind::ToTwoState { a } => {
+                let a = self.narrow_plan(a, at)?;
+                let (shape, nodes) = (a.shape(), a.nodes());
+                Plan::node(
+                    Op::Convert {
+                        a: Box::new(a),
+                        sign: false,
+                    },
+                    shape,
+                    expr,
+                    nodes,
+                )
+            }
+            _ => return None,
+        };
+        if !plan.shape().narrow() {
+            return None;
+        }
+        Some(self.narrow_bounded(plan))
+    }
+
+    fn narrow_parts<'e>(
+        &self,
+        parts: &'e [IrExpr],
+        at: Position,
+    ) -> Option<(Vec<Plan<'e>>, u32, usize)> {
+        let mut plans = Vec::with_capacity(parts.len());
+        let (mut width, mut nodes) = (0u32, 0usize);
+        for part in parts {
+            let plan = self.narrow_plan(part, at)?;
+            width = width.checked_add(plan.shape().width)?;
+            nodes += plan.nodes();
+            plans.push(plan);
+        }
+        (!plans.is_empty() && width <= NARROW_MAX_BITS).then_some((plans, width, nodes))
+    }
+
+    fn narrow_binary<'e>(
+        &self,
+        op: IrBinOp,
+        left: &'e IrExpr,
+        right: &'e IrExpr,
+        expr: &'e IrExpr,
+        at: Position,
+    ) -> Option<Plan<'e>> {
+        let short_circuit = matches!(op, IrBinOp::LogAnd | IrBinOp::LogOr | IrBinOp::LogImpl);
+        if matches!(op, IrBinOp::Pow | IrBinOp::IndexEq | IrBinOp::IndexLt) {
+            return None;
+        }
+        let a = self.narrow_plan(left, at)?;
+        let mut b = self.narrow_plan(right, if short_circuit { at.lazily() } else { at })?;
+        let (sa, sb) = (a.shape(), b.shape());
+        let common = Shape::new(sa.width.max(sb.width), sa.signed && sb.signed);
+        let shape = match op {
+            IrBinOp::Add
+            | IrBinOp::Sub
+            | IrBinOp::Mul
+            | IrBinOp::BitAnd
+            | IrBinOp::BitOr
+            | IrBinOp::BitXor
+            | IrBinOp::BitXNor => common,
+            IrBinOp::Div | IrBinOp::Mod => {
+                // Only the total case: unsigned, by a nonzero constant.
+                let Plan::Const { value, .. } = b else {
+                    return None;
+                };
+                if common.signed || value == 0 {
+                    return None;
+                }
+                common
+            }
+            IrBinOp::Shl | IrBinOp::Shr | IrBinOp::Ashl | IrBinOp::Ashr => {
+                // A run-time count is named more than once.
+                b.cut();
+                sa
+            }
+            _ => Shape::bit(),
+        };
+        let nodes = a.nodes() + b.nodes();
+        Some(Plan::node(
+            Op::Binary(op, Box::new(a), Box::new(b)),
+            shape,
+            expr,
+            nodes,
+        ))
+    }
+
+    /// Cut native operands of `plan` until it has at most
+    /// [`NARROW_TREE_MAX_NODES`] operators (the largest operand first) and
+    /// nests at most [`NARROW_TREE_MAX_PARENS`] parentheses (the deepest).
+    fn narrow_bounded<'e>(&self, mut plan: Plan<'e>) -> Plan<'e> {
+        let Plan::Node {
+            op,
+            shape,
+            nodes,
+            parens,
+            ..
+        } = &mut plan
+        else {
+            return plan;
+        };
+        loop {
+            let mut operands = operands_mut(op, *shape);
+            let deepest = operands
+                .iter()
+                .map(|(operand, edge)| operand.parens() + edge)
+                .max()
+                .unwrap_or(0);
+            let cut = if *nodes > NARROW_TREE_MAX_NODES {
+                operands
+                    .iter_mut()
+                    .max_by_key(|(operand, _)| operand.nodes())
+            } else if deepest > NARROW_TREE_MAX_PARENS {
+                operands
+                    .iter_mut()
+                    .max_by_key(|(operand, edge)| operand.parens() + *edge)
+            } else {
+                *parens = deepest;
+                break;
+            };
+            match cut {
+                Some((operand, _)) if operand.nodes() != 0 => {
+                    *nodes -= operand.nodes();
+                    operand.cut();
+                }
+                // Only leaves are left: nothing more to cut.
+                _ => {
+                    *parens = deepest;
+                    break;
+                }
+            }
+        }
+        plan
+    }
+
+    /// The leaf read while the exact branch of its tree renders: a borrow of
+    /// the temporary the tree's test already read.
+    pub(super) fn narrow_leaf_value(&self, expr: &IrExpr) -> Option<Value> {
+        if self.narrow_leaves.is_empty() {
+            return None;
+        }
+        let key = key(expr);
+        let leaf = self.narrow_leaves.iter().find(|leaf| leaf.key == key)?;
+        Some(Value {
+            borrowed_address: Some(format!("&{}", leaf.code)),
+            code: leaf.code.clone(),
+            width: leaf.width,
+            signed: leaf.signed,
+            fill: None,
+            slot: None,
+            truth: false,
+            two_state: false,
+        })
+    }
+
+    /// The tree rooted at `expr`, when it is one worth both renderings: a
+    /// native operator at the root.
+    fn narrow_root<'e>(&self, expr: &'e IrExpr) -> Option<Plan<'e>> {
+        if self.narrow_exact != 0 || expr.width == 0 || expr.width > NARROW_MAX_BITS {
+            return None;
+        }
+        // Cheap refusals first: this runs for every expression node.
+        if matches!(
+            expr.kind,
+            IrExprKind::Const(_)
+                | IrExprKind::Fill(_)
+                | IrExprKind::SigRead(_)
+                | IrExprKind::LocalRead(_)
+                | IrExprKind::FormalRead(_)
+                | IrExprKind::CallFn(_)
+                | IrExprKind::SysFunc(_)
+                | IrExprKind::ArrayRead { .. }
+        ) {
+            return None;
+        }
+        match self.narrow_native(expr, Position::ROOT)? {
+            plan @ Plan::Node { .. } if plan.shape() == Shape::of(expr) => Some(plan),
+            _ => None,
+        }
+    }
+
+    /// Evaluate the narrow tree rooted at `expr` into an owned temporary, or
+    /// return `None` when `expr` is not such a tree.
+    pub(super) fn narrow_expression(&mut self, expr: &IrExpr) -> Result<Option<Value>, String> {
+        let Some(plan) = self.narrow_root(expr) else {
+            return Ok(None);
+        };
+        self.narrow_value(expr, &plan, None).map(Some)
+    }
+
+    /// Evaluate `plan`, the tree of `expr` (with a store's conversion when
+    /// `converted`), into an owned temporary.
+    fn narrow_value(
+        &mut self,
+        expr: &IrExpr,
+        plan: &Plan<'_>,
+        converted: Option<(Shape, bool)>,
+    ) -> Result<Value, String> {
+        let mut tree = Tree::default();
+        let native = self.narrow_render(plan, &mut tree)?;
+        let shape = plan.shape();
+        let condition = tree.exact_condition();
+        let value = match (&native, &condition) {
+            (Some(_), Some(condition)) => {
+                self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
+                let value = self.narrow_exact_value(expr, &mut tree, converted)?;
+                self.line("} else {");
+                value
+            }
+            // A leaf did not have the shape planned for it: only the exact
+            // routines read shapes from the descriptors.
+            (None, _) => self.narrow_exact_value(expr, &mut tree, converted)?,
+            (Some(_), None) => self.reserve(shape.width, shape.signed),
+        };
+        if let Some(native) = native {
+            if value.width != shape.width || value.signed != shape.signed {
+                return Err(format!(
+                    "native expression shape {}/{} differs from the exact result {}/{}",
+                    shape.width, shape.signed, value.width, value.signed
+                ));
+            }
+            self.line(format!(
+                "llg_nv_put(&{}, {native}, {}, {});",
+                value.code,
+                shape.width,
+                u8::from(shape.signed)
+            ));
+            if condition.is_some() {
+                self.line("}");
+            }
+        }
+        for leaf in tree.owned {
+            self.discard(leaf);
+        }
+        Ok(value)
+    }
+
+    /// Render `expr` with the exact routines into an owned temporary, reading
+    /// the tree's general leaves from their temporaries. `converted`: the
+    /// target shape and two-state conversion of a store.
+    fn narrow_exact_value(
+        &mut self,
+        expr: &IrExpr,
+        tree: &mut Tree,
+        converted: Option<(Shape, bool)>,
+    ) -> Result<Value, String> {
+        let outer = std::mem::replace(&mut self.narrow_leaves, std::mem::take(&mut tree.leaves));
+        self.narrow_exact += 1;
+        let value = match converted {
+            None => self.expression(expr),
+            Some((shape, two_state)) => self
+                .operand(expr)
+                .map(|value| self.convert(value, shape.width, shape.signed, two_state, false)),
+        };
+        self.narrow_exact -= 1;
+        tree.leaves = std::mem::replace(&mut self.narrow_leaves, outer);
+        let value = value?;
+        Ok(self.own(value))
+    }
+
+    /// Evaluate the leaf `expr` and return its descriptor address, or `None`
+    /// when its value does not have the planned shape.
+    fn narrow_leaf_address(
+        &mut self,
+        expr: &IrExpr,
+        shape: Shape,
+        tree: &mut Tree,
+    ) -> Result<Option<String>, String> {
+        // A leaf that is itself a tree is evaluated natively.
+        let value = self.operand(expr)?;
+        let planned =
+            value.width == shape.width && value.signed == shape.signed && value.fill.is_none();
+        let address = value.address();
+        if value.slot.is_some() {
+            tree.leaves.push(NarrowLeaf {
+                key: key(expr),
+                code: value.code.clone(),
+                width: value.width,
+                signed: value.signed,
+            });
+            tree.owned.push(value);
+        } else {
+            self.discard(value);
+        }
+        Ok(planned.then_some(address))
+    }
+
+    /// The value word of a select's base from bit `low` on, `count` bits:
+    /// the caller masks a narrow base's word.
+    fn narrow_base_word(
+        &mut self,
+        base: &Base<'_>,
+        low: &str,
+        count: u32,
+        constant_low: bool,
+        tree: &mut Tree,
+    ) -> Result<Option<String>, String> {
+        match base {
+            Base::Narrow(plan) => {
+                let Some(code) = self.narrow_render(plan, tree)? else {
+                    return Ok(None);
+                };
+                Ok(Some(format!("LLG_NV_PART({code}, {low}, {count})")))
+            }
+            Base::Wide { expr, width, known } => {
+                let shape = match &expr.kind {
+                    IrExprKind::Const(constant) => Shape::new(constant.width, constant.signed),
+                    _ => self.narrow_plain_leaf(expr).unwrap_or(Shape::of(expr)),
+                };
+                let Some(address) = self.narrow_leaf_address(expr, shape, tree)? else {
+                    return Ok(None);
+                };
+                if *known {
+                } else if constant_low {
+                    tree.unknown(format!(
+                        "LLG_NV_SLICE_B({address}, {width}, {low}, {count})"
+                    ));
+                } else {
+                    // The slice is known only once the index is: test the
+                    // whole value instead.
+                    let term = format!("llg_nv_any_b({address})");
+                    if !tree.whole.contains(&term) {
+                        tree.whole.push(term);
+                    }
+                }
+                Ok(Some(format!(
+                    "LLG_NV_SLICE_A({address}, {width}, {low}, {count})"
+                )))
+            }
+        }
+    }
+
+    /// Render `plan` as a C expression on value words, evaluating its
+    /// general leaves first. `None`: a leaf's shape is not the planned one.
+    fn narrow_render(
+        &mut self,
+        plan: &Plan<'_>,
+        tree: &mut Tree,
+    ) -> Result<Option<String>, String> {
+        self.check_stack()?;
+        let (op, shape) = match plan {
+            Plan::Const { value, .. } => return Ok(Some(format!("{value}ULL"))),
+            Plan::Leaf { expr, shape } => {
+                let Some(address) = self.narrow_leaf_address(expr, *shape, tree)? else {
+                    return Ok(None);
+                };
+                let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
+                tree.unknown(format!("LLG_NV_B({arguments})"));
+                return Ok(Some(format!("LLG_NV_A({arguments})")));
+            }
+            Plan::Node { op, shape, .. } => (op, *shape),
+        };
+        let w = shape.width;
+        macro_rules! operand {
+            ($plan:expr) => {
+                match self.narrow_render($plan, tree)? {
+                    Some(code) => code,
+                    None => return Ok(None),
+                }
+            };
+        }
+        let code = match op {
+            Op::Unary(op, a) => {
+                let aw = a.shape().width;
+                let a = operand!(a);
+                match op {
+                    IrUnOp::Neg => format!("LLG_NV_NEG({a}, {w})"),
+                    IrUnOp::BitNeg => format!("LLG_NV_NOT({a}, {w})"),
+                    IrUnOp::LogNot | IrUnOp::RedNor => format!("LLG_NV_LNOT({a})"),
+                    IrUnOp::RedOr => format!("LLG_NV_BOOL({a})"),
+                    IrUnOp::RedAnd => format!("LLG_NV_RAND({a}, {aw})"),
+                    IrUnOp::RedNand => format!("LLG_NV_RNAND({a}, {aw})"),
+                    IrUnOp::RedXor => format!("LLG_NV_RXOR({a})"),
+                    IrUnOp::RedXNor => format!("LLG_NV_RXNOR({a})"),
+                }
+            }
+            Op::Binary(op, a, b) => {
+                let (sa, sb) = (a.shape(), b.shape());
+                let common = Shape::new(sa.width.max(sb.width), sa.signed && sb.signed);
+                // A constant shift count folds; the left operand is still
+                // rendered, for its leaves.
+                let count = match (op, b.as_ref()) {
+                    (
+                        IrBinOp::Shl | IrBinOp::Shr | IrBinOp::Ashl | IrBinOp::Ashr,
+                        Plan::Const { value, .. },
+                    ) => Some(*value),
+                    _ => None,
+                };
+                let a = operand!(a);
+                let b = operand!(b);
+                let extended = |code: &str, from: Shape| {
+                    if common.signed && from.width < common.width {
+                        format!("LLG_NV_SXT({code}, {}, {})", from.width, common.width)
+                    } else {
+                        code.to_owned()
+                    }
+                };
+                let (xa, xb) = (extended(&a, sa), extended(&b, sb));
+                let cw = common.width;
+                let ordered = |unsigned: &str, signed: &str| {
+                    if common.signed {
+                        format!("LLG_NV_{signed}({xa}, {xb}, {cw})")
+                    } else {
+                        format!("LLG_NV_{unsigned}({xa}, {xb})")
+                    }
+                };
+                match op {
+                    IrBinOp::Add => format!("LLG_NV_ADD({xa}, {xb}, {cw})"),
+                    IrBinOp::Sub => format!("LLG_NV_SUB({xa}, {xb}, {cw})"),
+                    IrBinOp::Mul => format!("LLG_NV_MUL({xa}, {xb}, {cw})"),
+                    IrBinOp::Div => format!("LLG_NV_DIV({xa}, {xb})"),
+                    IrBinOp::Mod => format!("LLG_NV_MOD({xa}, {xb})"),
+                    IrBinOp::BitAnd => format!("LLG_NV_AND({xa}, {xb})"),
+                    IrBinOp::BitOr => format!("LLG_NV_OR({xa}, {xb})"),
+                    IrBinOp::BitXor => format!("LLG_NV_XOR({xa}, {xb})"),
+                    IrBinOp::BitXNor => format!("LLG_NV_XNOR({xa}, {xb}, {cw})"),
+                    IrBinOp::Eq | IrBinOp::CaseEq | IrBinOp::WildEq => {
+                        format!("LLG_NV_EQ({xa}, {xb})")
+                    }
+                    IrBinOp::Neq | IrBinOp::CaseNeq | IrBinOp::WildNeq => {
+                        format!("LLG_NV_NE({xa}, {xb})")
+                    }
+                    IrBinOp::Lt => ordered("LT", "SLT"),
+                    IrBinOp::Le => ordered("LE", "SLE"),
+                    IrBinOp::Gt => ordered("GT", "SGT"),
+                    IrBinOp::Ge => ordered("GE", "SGE"),
+                    IrBinOp::LogAnd => format!("LLG_NV_LAND({a}, {b})"),
+                    IrBinOp::LogOr => format!("LLG_NV_LOR({a}, {b})"),
+                    IrBinOp::LogImpl => format!("LLG_NV_LIMPL({a}, {b})"),
+                    IrBinOp::LogEquiv => format!("LLG_NV_LEQV({a}, {b})"),
+                    IrBinOp::Shl | IrBinOp::Ashl => match count {
+                        Some(count) if count >= u64::from(w) => "0ULL".to_owned(),
+                        Some(count) => format!("LLG_NV_SHL({a}, {count}ULL, {w})"),
+                        None => format!("LLG_NV_SHLV({a}, {b}, {w})"),
+                    },
+                    IrBinOp::Ashr if sa.signed => match count {
+                        Some(count) => format!("LLG_NV_ASHR({a}, {}ULL, {w})", count.min(63)),
+                        None => format!("LLG_NV_ASHRV({a}, {b}, {w})"),
+                    },
+                    IrBinOp::Shr | IrBinOp::Ashr => match count {
+                        Some(count) if count >= u64::from(w) => "0ULL".to_owned(),
+                        Some(count) => format!("LLG_NV_SHR({a}, {count}ULL)"),
+                        None => format!("LLG_NV_SHRV({a}, {b}, {w})"),
+                    },
+                    IrBinOp::Pow | IrBinOp::IndexEq | IrBinOp::IndexLt => {
+                        return Err("an operator outside the narrow set was planned".to_owned())
+                    }
+                }
+            }
+            Op::Mux(sel, a, b) => {
+                let sel = operand!(sel);
+                // An alternative takes the conditional's type by the type's
+                // sign; a fill literal fills it.
+                let mut arms = Vec::with_capacity(2);
+                for arm in [a, b] {
+                    arms.push(match arm.as_ref() {
+                        Plan::Const {
+                            fill: Some(fill), ..
+                        } => format!("{}ULL", if *fill == 1 { mask(w) } else { 0 }),
+                        arm => {
+                            let from = arm.shape();
+                            let code = operand!(arm);
+                            resized(&code, from, shape, shape.signed)
+                        }
+                    });
+                }
+                format!("LLG_NV_MUX({sel}, {}, {})", arms[0], arms[1])
+            }
+            Op::Concat(parts) | Op::Replicate(_, parts) => {
+                // Operands in order, then joined as a balanced tree: a long
+                // concatenation nests by the logarithm of its length.
+                let mut pieces = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let part_width = part.shape().width;
+                    pieces.push((operand!(part), part_width));
+                }
+                while pieces.len() > 1 {
+                    pieces = pieces
+                        .chunks(2)
+                        .map(|pair| match pair {
+                            [(high, high_width), (low, low_width)] => (
+                                format!("LLG_NV_CONCAT({high}, {low}, {low_width})"),
+                                high_width + low_width,
+                            ),
+                            _ => pair[0].clone(),
+                        })
+                        .collect();
+                }
+                let (mut code, width) = pieces.pop().unwrap_or_default();
+                if let Op::Replicate(count, _) = op {
+                    let multiplier =
+                        (0..*count).fold(0u64, |sum, copy| sum | 1u64 << (copy * u64::from(width)));
+                    code = format!("LLG_NV_REPEAT({code}, {multiplier}ULL)");
+                }
+                code
+            }
+            Op::Part { base, low } => {
+                // The low bit is an instance's payload, like a constant's
+                // value: `ULL` lets shared bodies take it from their record.
+                match self.narrow_base_word(base, &format!("{low}ULL"), w, true, tree)? {
+                    Some(code) => code,
+                    None => return Ok(None),
+                }
+            }
+            Op::Bit { base, index } | Op::Indexed { base, index, .. } => {
+                let index_shape = index.shape();
+                let index = operand!(index);
+                // A signed index is compared as its two's complement value,
+                // so a negative one is out of range.
+                let index = if index_shape.signed {
+                    format!("LLG_NV_SEXT({index}, {})", index_shape.width)
+                } else {
+                    index
+                };
+                let base_width = match base {
+                    Base::Narrow(plan) => plan.shape().width,
+                    Base::Wide { width, .. } => *width,
+                };
+                let low = match op {
+                    Op::Indexed { negative: true, .. } => format!("({index} - {}u)", w - 1),
+                    _ => index,
+                };
+                tree.defined
+                    .push(format!("LLG_NV_BELOW({low}, {})", base_width - w + 1));
+                match self.narrow_base_word(base, &low, w, false, tree)? {
+                    Some(code) => code,
+                    None => return Ok(None),
+                }
+            }
+            Op::Convert { a, sign } => {
+                let from = a.shape();
+                let a = operand!(a);
+                resized(&a, from, shape, *sign)
+            }
+        };
+        Ok(Some(code))
+    }
+}
+
+/// The native operands of `op`, each with an upper bound of the parentheses
+/// its rendering is nested in.
+fn operands_mut<'a, 'e>(op: &'a mut Op<'e>, shape: Shape) -> Vec<(&'a mut Plan<'e>, u32)> {
+    let resize = |from: Shape, to: Shape, sign: bool| match from.width.cmp(&to.width) {
+        std::cmp::Ordering::Greater => TRUNCATION_PARENS,
+        std::cmp::Ordering::Less if sign => EXTENSION_PARENS,
+        _ => 0,
+    };
+    match op {
+        Op::Unary(_, a) => vec![(a.as_mut(), OPERATOR_PARENS)],
+        Op::Convert { a, sign } => {
+            let edge = resize(a.shape(), shape, *sign);
+            vec![(a.as_mut(), edge)]
+        }
+        Op::Binary(op, a, b) => {
+            let (sa, sb) = (a.shape(), b.shape());
+            let common = Shape::new(sa.width.max(sb.width), sa.signed && sb.signed);
+            let shift = matches!(
+                op,
+                IrBinOp::Shl | IrBinOp::Shr | IrBinOp::Ashl | IrBinOp::Ashr
+            );
+            let edge = |from: Shape| {
+                if shift {
+                    ARITHMETIC_SHIFT_PARENS
+                } else {
+                    OPERATOR_PARENS + resize(from, common, common.signed)
+                }
+            };
+            vec![(a.as_mut(), edge(sa)), (b.as_mut(), edge(sb))]
+        }
+        Op::Mux(sel, a, b) => {
+            let (ea, eb) = (
+                OPERATOR_PARENS + resize(a.shape(), shape, shape.signed),
+                OPERATOR_PARENS + resize(b.shape(), shape, shape.signed),
+            );
+            vec![
+                (sel.as_mut(), OPERATOR_PARENS),
+                (a.as_mut(), ea),
+                (b.as_mut(), eb),
+            ]
+        }
+        Op::Concat(parts) | Op::Replicate(_, parts) => {
+            // Rendered as a balanced tree of two-operand concatenations.
+            let levels = usize::BITS - parts.len().saturating_sub(1).leading_zeros();
+            let edge = OPERATOR_PARENS * (levels + 1);
+            parts.iter_mut().map(|part| (part, edge)).collect()
+        }
+        Op::Part { base, .. } => base
+            .narrow_mut()
+            .map(|base| (base, OPERATOR_PARENS))
+            .into_iter()
+            .collect(),
+        Op::Bit { base, index } | Op::Indexed { base, index, .. } => {
+            let mut operands = vec![(index.as_mut(), ARITHMETIC_SHIFT_PARENS)];
+            operands.extend(base.narrow_mut().map(|base| (base, OPERATOR_PARENS)));
+            operands
+        }
+    }
+}
+
+/// `code` of shape `from` at the width of `to`, extended by `sign`.
+fn resized(code: &str, from: Shape, to: Shape, sign: bool) -> String {
+    match from.width.cmp(&to.width) {
+        std::cmp::Ordering::Greater => format!("LLG_NV_TRUNC({code}, {})", to.width),
+        std::cmp::Ordering::Less if sign => {
+            format!("LLG_NV_SXT({code}, {}, {})", from.width, to.width)
+        }
+        _ => code.to_owned(),
+    }
+}

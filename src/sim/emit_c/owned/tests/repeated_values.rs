@@ -136,12 +136,13 @@ fn repeated_concat_body_and_slots_are_independent_of_count() {
 #[test]
 fn repeated_concat_below_threshold_keeps_expanded_operations() {
     let count = REPEAT_VALUE_MIN_COUNT - 1;
-    let (body, slots) = render(vec![number(0xa5, 8); count + 1]);
+    // Wider than a word in all, so the concatenation is not a narrow tree.
+    let (body, slots) = render(vec![number(0xa5, 24); count + 1]);
     assert!(!body.contains("for ("));
     let mut expected =
-        String::from("    sv4_from_masks_to(&_llg_t[0], 165ULL, 0ULL, 0ULL, 8, 0);\n");
+        String::from("    sv4_from_masks_to(&_llg_t[0], 165ULL, 0ULL, 0ULL, 24, 0);\n");
     for _ in 0..count {
-        expected.push_str("    sv4_from_masks_to(&_llg_t[1], 165ULL, 0ULL, 0ULL, 8, 0);\n    sv4_concat_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    sv4_destroy(&_llg_t[1]);\n");
+        expected.push_str("    sv4_from_masks_to(&_llg_t[1], 165ULL, 0ULL, 0ULL, 24, 0);\n    sv4_concat_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    sv4_destroy(&_llg_t[1]);\n");
     }
     expected.push_str("    llg_sv4_set_signed(&_llg_t[0], 0);\n    sv4_destroy(&_llg_t[0]);\n");
     assert_eq!(body, expected);

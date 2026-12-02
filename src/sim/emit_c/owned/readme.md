@@ -12,6 +12,7 @@ and payloads; escaping or unproven cells retain stable heap owners. Feature guar
 | --- | --- |
 | `owned.rs` | Result records, reusable slots, binding/assignment casts. |
 | `expressions.rs`, `control.rs`, `system.rs` | Expressions, branches and system operations. |
+| `narrow.rs` | Narrow trees: pure operators on operands of at most 64 bits, rendered once as one native C expression on the value words and once with the exact calls, behind a test of the leaves' unknown planes (module docs; macros in `rt/value/narrow.h`). |
 | `repeated_values.rs` | Typed repeated concatenation appends with per-iteration evaluation and cleanup. |
 | `stores.rs`, `statements.rs` | Captured lvalues/masks, writes and lexical/loop cleanup. |
 | `updates.rs` | The brackets around the one call that queues a nonblocking update. |

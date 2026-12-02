@@ -360,7 +360,10 @@ fn string_and_handle_chains_render_each_alternative_once() {
         let handle = frame.chandle(&handles).unwrap();
         assert!(!handle.is_empty());
         let handles = frame.body().into_owned();
-        assert_eq!(handles.matches("sv4_eq_to(").count(), levels);
+        // Each predicate once: a comparison of two narrow literals is one
+        // native expression.
+        assert_eq!(handles.matches("LLG_NV_EQ(").count(), levels);
+        assert!(!handles.contains("sv4_eq_to("));
         body.len() + handles.len()
     });
     assert!(sizes[1] < sizes[0] * 2, "{sizes:?}");

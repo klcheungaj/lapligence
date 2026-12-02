@@ -54,6 +54,7 @@ impl Frame<'_, '_> {
             slot: value.slot,
             borrowed_address: None,
             truth: false,
+            two_state: false,
         }
     }
 
@@ -66,6 +67,7 @@ impl Frame<'_, '_> {
             fill: None,
             slot: None,
             truth: false,
+            two_state: false,
         }
     }
 
@@ -78,6 +80,7 @@ impl Frame<'_, '_> {
             slot: None,
             borrowed_address: Some(binding.address.clone()),
             truth: false,
+            two_state: false,
         }
     }
 
@@ -212,6 +215,9 @@ impl Frame<'_, '_> {
 
     /// The caller must consume the returned borrow before any later effect or yield.
     pub(super) fn operand(&mut self, expr: &IrExpr) -> Result<Value, String> {
+        if let Some(leaf) = self.narrow_leaf_value(expr) {
+            return Ok(leaf);
+        }
         match &expr.kind {
             IrExprKind::Const(constant) => {
                 let mut value = self.constant(constant, true);

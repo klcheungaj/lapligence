@@ -1,0 +1,276 @@
+//! Narrow trees: which expressions are lowered, and that each is rendered
+//! once natively and once exactly behind one test.
+use super::*;
+
+fn packed(width: u32, signed: bool) -> IrType {
+    IrType::Packed {
+        width,
+        signed,
+        two_state: false,
+    }
+}
+
+/// Signals 0 `G_a`, 1 `G_b` (8 bits), 2 `G_s`, 3 `G_t` (signed 8 bits),
+/// 4 `G_w` (100 bits) and the function `f_next` of one 8-bit argument.
+fn model() -> IrModel {
+    let mut model = IrModel::new("narrow".to_owned(), 1).unwrap();
+    for (name, ty) in [
+        ("G_a", packed(8, false)),
+        ("G_b", packed(8, false)),
+        ("G_s", packed(8, true)),
+        ("G_t", packed(8, true)),
+        ("G_w", packed(100, false)),
+    ] {
+        model
+            .signals
+            .push(IrSignal::new(name.to_owned(), None, ty, None).unwrap());
+    }
+    let formal = IrExpr::new(IrExprKind::FormalRead(0), 8, false, None);
+    model.funcs.push(IrFunc::new(
+        "f_next".to_owned(),
+        Some(packed(8, false)),
+        vec![IrFormal::new(false, 8, false).unwrap()],
+        Vec::new(),
+        Vec::new(),
+        vec![IrStmt::Return {
+            value: Some(Box::new(add(formal, number(1, 8), 8))),
+        }],
+    ));
+    model
+}
+
+fn read(signal: usize) -> IrExpr {
+    let (width, signed) = match signal {
+        0 | 1 => (8, false),
+        2 | 3 => (8, true),
+        _ => (100, false),
+    };
+    IrExpr::new(IrExprKind::SigRead(signal), width, signed, None)
+}
+
+fn binary(op: IrBinOp, a: IrExpr, b: IrExpr, width: u32, signed: bool) -> IrExpr {
+    IrExpr::new(
+        IrExprKind::Bin {
+            op,
+            a: Box::new(a),
+            b: Box::new(b),
+        },
+        width,
+        signed,
+        None,
+    )
+}
+
+fn rendered(expr: &IrExpr) -> String {
+    let model = model();
+    let ctx = RCtx {
+        value_backend: crate::sim::value_backend::ValueBackend::Compact,
+        model: &model,
+        effects: &crate::sim::execution::EffectSummaries::new(&model),
+        func: None,
+        sampled: false,
+        activation_label: None,
+        constants: None,
+    };
+    let mut frame = Frame::new(&ctx);
+    model.validate_expr(expr, None).unwrap();
+    let value = frame.expression(expr).unwrap();
+    frame.discard(value);
+    assert!(
+        frame.slots.iter().all(|live| !live),
+        "every temporary is released"
+    );
+    frame.body().into_owned()
+}
+
+#[test]
+fn a_tree_is_one_native_expression_and_one_exact_rendering() {
+    let expr = add(
+        binary(IrBinOp::BitAnd, read(0), read(1), 8, false),
+        number(3, 8),
+        8,
+    );
+    let body = rendered(&expr);
+    assert_eq!(
+        body,
+        "    if (LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | LLG_NV_B(&G_b, 8, 0)) != 0)) {\n    \
+         sv4_and_to(&_llg_t[0], &G_a, &G_b);\n    \
+         sv4_from_masks_to(&_llg_t[1], 3ULL, 0ULL, 0ULL, 8, 0);\n    \
+         sv4_add_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    \
+         sv4_destroy(&_llg_t[1]);\n    \
+         } else {\n    \
+         llg_nv_put(&_llg_t[0], LLG_NV_ADD(LLG_NV_AND(LLG_NV_A(&G_a, 8, 0), LLG_NV_A(&G_b, 8, 0)), 3ULL, 8), 8, 0);\n    \
+         }\n    \
+         sv4_destroy(&_llg_t[0]);\n"
+    );
+}
+
+#[test]
+fn unknown_constants_and_wide_operands_stay_exact() {
+    let mut unknown = number(0xf0, 8);
+    if let IrExprKind::Const(constant) = &mut unknown.kind {
+        constant.x[0] = 0x0f;
+    }
+    let body = rendered(&binary(IrBinOp::BitAnd, read(0), unknown, 8, false));
+    assert!(!body.contains("LLG_NV_"), "{body}");
+    assert_eq!(body.matches("sv4_and_to(").count(), 1);
+    let body = rendered(&add(read(4), number(1, 100), 100));
+    assert!(!body.contains("LLG_NV_"), "{body}");
+}
+
+#[test]
+fn an_operand_that_calls_is_no_part_of_a_tree() {
+    let call = IrExpr::new(
+        IrExprKind::CallFn(Box::new(IrCallExpr::new(
+            0,
+            vec![IrCallArg::Val(read(0))],
+            IrDepth::PROC,
+            false,
+        ))),
+        8,
+        false,
+        None,
+    );
+    let pure = binary(IrBinOp::BitXor, read(0), read(1), 8, false);
+    let body = rendered(&add(pure, call, 8));
+    // The pure operand is a tree of its own, evaluated before the call as
+    // the exact path orders them; the addition of the call's result is exact.
+    let tree = body
+        .find("LLG_NV_XOR(")
+        .expect("the pure operand is native");
+    let call = body.find("f_next(").expect("the call");
+    assert!(tree < call, "{body}");
+    assert_eq!(body.matches("LLG_NV_EXACT(").count(), 1);
+    assert!(!body.contains("LLG_NV_ADD("), "{body}");
+    let add = body.rfind("sv4_add_to(").expect("the exact addition");
+    assert!(add > call);
+}
+
+#[test]
+fn selects_of_a_wide_vector_read_it_in_place() {
+    let part = IrExpr::new(
+        IrExprKind::PartSel {
+            base: Box::new(read(4)),
+            left: 70,
+            right: 63,
+        },
+        8,
+        false,
+        None,
+    );
+    let body = rendered(&part);
+    assert!(
+        body.contains("LLG_NV_EXACT((LLG_NV_SLICE_B(&G_w, 100, 63ULL, 8)) != 0)"),
+        "{body}"
+    );
+    assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_SLICE_A(&G_w, 100, 63ULL, 8), 8, 0);"));
+    // A run-time index: the whole vector is tested, and the index's range.
+    let bit = IrExpr::new(
+        IrExprKind::BitSel {
+            base: Box::new(read(4)),
+            idx: Box::new(read(0)),
+        },
+        1,
+        false,
+        None,
+    );
+    let body = rendered(&bit);
+    assert!(
+        body.contains(
+            "LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | llg_nv_any_b(&G_w)) != 0 || !LLG_NV_BELOW(LLG_NV_A(&G_a, 8, 0), 100))"
+        ),
+        "{body}"
+    );
+    assert!(body.contains("LLG_NV_SLICE_A(&G_w, 100, LLG_NV_A(&G_a, 8, 0), 1)"));
+    // A part that reaches past the vector has X bits: exact.
+    let past = IrExpr::new(
+        IrExprKind::PartSel {
+            base: Box::new(read(4)),
+            left: 103,
+            right: 96,
+        },
+        8,
+        false,
+        None,
+    );
+    assert!(!rendered(&past).contains("LLG_NV_"));
+}
+
+#[test]
+fn signed_operands_compare_and_extend_by_the_common_sign() {
+    let body = rendered(&binary(IrBinOp::Lt, read(2), read(3), 1, false));
+    assert!(body.contains("LLG_NV_SLT(LLG_NV_A(&G_s, 8, 1), LLG_NV_A(&G_t, 8, 1), 8)"));
+    // One unsigned operand makes the comparison unsigned.
+    let body = rendered(&binary(IrBinOp::Lt, read(2), read(0), 1, false));
+    assert!(body.contains("LLG_NV_LT(LLG_NV_A(&G_s, 8, 1), LLG_NV_A(&G_a, 8, 0))"));
+    // A narrower signed operand of a signed operator is sign-extended.
+    let narrow = IrExpr::new(
+        IrExprKind::PartSel {
+            base: Box::new(read(0)),
+            left: 3,
+            right: 0,
+        },
+        4,
+        false,
+        None,
+    );
+    let signed = IrExpr::new(
+        IrExprKind::Convert {
+            a: Box::new(narrow),
+        },
+        4,
+        true,
+        None,
+    );
+    let body = rendered(&binary(IrBinOp::Add, read(2), signed, 8, true));
+    assert!(
+        body.contains(
+            "LLG_NV_ADD(LLG_NV_A(&G_s, 8, 1), LLG_NV_SXT(LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0ULL, 4), 4, 8), 8)"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_deep_chain_is_cut_into_trees_of_bounded_nesting() {
+    let chain = (0..200).fold(read(0), |sum, index| {
+        binary(
+            IrBinOp::BitXor,
+            sum,
+            add(read(1), number(index, 8), 8),
+            8,
+            false,
+        )
+    });
+    // A pipeline thread holds a tree this deep; a test thread does not.
+    let body = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || rendered(&chain))
+        .unwrap()
+        .join()
+        .unwrap();
+    let trees = body.matches("llg_nv_put(").count();
+    assert!(
+        trees > 200 / super::super::narrow::NARROW_TREE_MAX_NODES,
+        "{trees}"
+    );
+    for line in body.lines().filter(|line| line.contains("llg_nv_put(")) {
+        let (mut depth, mut deepest) = (0usize, 0usize);
+        for byte in line.bytes() {
+            match byte {
+                b'(' => {
+                    depth += 1;
+                    deepest = deepest.max(depth);
+                }
+                b')' => depth -= 1,
+                _ => {}
+            }
+        }
+        // Macro calls nest far less than the parentheses they expand to.
+        assert!(deepest <= 20, "{deepest}: {line}");
+        assert!(line.matches("LLG_NV_").count() <= 3 * super::super::narrow::NARROW_TREE_MAX_NODES);
+    }
+    // Every operand is still rendered exactly once in each form.
+    assert_eq!(body.matches("LLG_NV_XOR(").count(), 200);
+    assert_eq!(body.matches("sv4_xor_to(").count(), 200);
+}
