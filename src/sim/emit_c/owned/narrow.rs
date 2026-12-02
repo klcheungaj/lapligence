@@ -877,6 +877,50 @@ impl<'m> Frame<'_, 'm> {
         Ok(Some(result))
     }
 
+    /// The value of `expr` converted for a whole packed target of the given
+    /// shape, when the conversion and the value together are a narrow tree:
+    /// the cast by the source's sign and, for a two-state target, the
+    /// conversion of X and Z to 0 (nothing for known operands) join the
+    /// native expression; the exact branch converts as a store does. `None`
+    /// when there is nothing to join (a constant, a wide or impure value, or
+    /// a value that already has the target's shape).
+    pub(super) fn narrow_assigned(
+        &mut self,
+        expr: &IrExpr,
+        width: u32,
+        signed: bool,
+        two_state: bool,
+    ) -> Result<Option<Value>, String> {
+        let target = Shape::new(width, signed);
+        if self.narrow_exact != 0 || !target.narrow() || !Shape::of(expr).narrow() {
+            return Ok(None);
+        }
+        let Some(plan) = self.narrow_plan(expr, Position::ROOT) else {
+            return Ok(None);
+        };
+        let source = plan.shape();
+        if matches!(plan, Plan::Const { .. }) || (source == target && !two_state) {
+            return Ok(None);
+        }
+        let plan = if source == target {
+            plan
+        } else {
+            let nodes = plan.nodes();
+            self.narrow_bounded(Plan::node(
+                Op::Convert {
+                    a: Box::new(plan),
+                    sign: source.signed,
+                },
+                target,
+                expr,
+                nodes,
+            ))
+        };
+        let mut value = self.narrow_value(expr, &plan, Some((target, two_state)))?;
+        value.two_state = two_state;
+        Ok(Some(value))
+    }
+
     /// Render `expr` with the exact routines into an owned temporary, reading
     /// the tree's general leaves from their temporaries. `converted`: the
     /// target shape and two-state conversion of a store.

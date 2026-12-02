@@ -620,7 +620,25 @@ impl Frame<'_, '_> {
                     }
                     _ => rhs,
                 };
-                let value = if matches!(lhs, IrLhs::Whole(_) | IrLhs::WholeRef { .. }) {
+                // A whole packed target's shape is known before its value:
+                // the conversion to it joins the value's native expression.
+                let converted = match lhs {
+                    IrLhs::Whole(index) if self.callback_results.last() != Some(&Some(*index)) => {
+                        let ty = &self.ctx.model.signal(*index).ty;
+                        self.narrow_assigned(rhs, ty.width(), ty.signed(), ty.two_state())?
+                    }
+                    IrLhs::WholeRef {
+                        width,
+                        signed,
+                        two_state,
+                        shortreal: false,
+                        ..
+                    } => self.narrow_assigned(rhs, *width, *signed, *two_state)?,
+                    _ => None,
+                };
+                let value = if let Some(value) = converted {
+                    value
+                } else if matches!(lhs, IrLhs::Whole(_) | IrLhs::WholeRef { .. }) {
                     self.operand(rhs)?
                 } else {
                     self.expression(rhs)?

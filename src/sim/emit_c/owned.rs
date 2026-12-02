@@ -1457,7 +1457,10 @@ impl<'a, 'm> Frame<'a, 'm> {
         }
         self.bindings.insert(name, binding.clone());
         if let Some(init) = init {
-            let value = self.expression(init)?;
+            let value = match self.narrow_assigned(init, width, signed, two_state)? {
+                Some(value) => value,
+                None => self.expression(init)?,
+            };
             let value = self.convert(value, width, signed, two_state, false);
             if width == 0 {
                 self.line(format!("*({address}) = {};", value.code));
@@ -1509,7 +1512,10 @@ impl<'a, 'm> Frame<'a, 'm> {
             },
         );
         if let Some(init) = init {
-            let value = self.expression(init)?;
+            let value = match self.narrow_assigned(init, width, signed, two_state)? {
+                Some(value) => value,
+                None => self.expression(init)?,
+            };
             let value = self.convert(value, width, signed, two_state, false);
             if width == 0 {
                 self.line(format!("*({address}) = {};", value.code));

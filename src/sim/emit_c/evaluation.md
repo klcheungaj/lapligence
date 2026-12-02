@@ -149,7 +149,12 @@ branch is rendered with the lowering off and reads the temporaries of the
 tree's general leaves, so nothing is evaluated or rendered a third time. Both
 branches fill the same temporary: a tree adds no slot. A condition
 (`Frame::condition`) assigns its C `int` in both branches instead: the
-native one tests the value word and builds no value. The expression is made
+native one tests the value word and builds no value. An assignment to a
+whole packed target and a local's initializer pass the target's shape
+(`narrow_assigned`): the cast by the source's sign and the two-state
+conversion join the native expression (for known operands the latter is
+nothing), the exact branch converts as a store does, and the value is marked
+so that `convert` adds no second conversion. The expression is made
 of `LLG_NV_*` macros that use each operand once (no declaration, no helper
 call returning into a C temporary, so an unoptimized frame does not grow with
 the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and

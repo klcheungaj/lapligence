@@ -308,3 +308,83 @@ fn a_condition_tests_the_value_word_without_building_a_value() {
     frame.condition(&read(0)).unwrap();
     assert!(!frame.body().contains("LLG_NV_"));
 }
+
+#[test]
+fn a_whole_target_conversion_joins_the_tree() {
+    let model = model();
+    let ctx = RCtx {
+        value_backend: crate::sim::value_backend::ValueBackend::Compact,
+        model: &model,
+        effects: &crate::sim::execution::EffectSummaries::new(&model),
+        func: None,
+        sampled: false,
+        activation_label: None,
+        constants: None,
+    };
+    // An unsigned 8-bit sum stored in a signed two-state 16-bit target: the
+    // exact branch casts and converts, the native one only widens (a known
+    // unsigned value needs neither sign bits nor a two-state conversion).
+    let mut frame = Frame::new(&ctx);
+    let value = frame
+        .narrow_assigned(&add(read(0), read(1), 8), 16, true, true)
+        .unwrap()
+        .expect("a narrow tree");
+    assert_eq!(
+        (value.width, value.signed, value.two_state),
+        (16, true, true)
+    );
+    let lines = frame.body().lines().count();
+    let value = frame.convert(value, 16, true, true, false);
+    assert_eq!(
+        frame.body().lines().count(),
+        lines,
+        "nothing left to convert"
+    );
+    frame.discard(value);
+    let body = frame.body().into_owned();
+    assert!(frame.slots.iter().all(|live| !live));
+    let exact = body.find("sv4_add_to(").unwrap();
+    let cast = body
+        .find("sv4_cast_to(&_llg_t[0], &_llg_t[0], 16, 1);")
+        .unwrap();
+    let two_state = body
+        .find("sv4_to_two_state_to(&_llg_t[0], &_llg_t[0]);")
+        .unwrap();
+    let native = body
+        .find("llg_nv_put(&_llg_t[0], LLG_NV_ADD(LLG_NV_A(&G_a, 8, 0), LLG_NV_A(&G_b, 8, 0), 8), 16, 1);")
+        .unwrap_or_else(|| panic!("{body}"));
+    assert!(
+        exact < cast && cast < two_state && two_state < native,
+        "{body}"
+    );
+    // A signed source extends by its sign, as the cast does.
+    let mut frame = Frame::new(&ctx);
+    let value = frame
+        .narrow_assigned(&read(2), 16, true, false)
+        .unwrap()
+        .expect("a conversion of a leaf");
+    frame.discard(value);
+    assert!(
+        frame
+            .body()
+            .contains("llg_nv_put(&_llg_t[0], LLG_NV_SXT(LLG_NV_A(&G_s, 8, 1), 8, 16), 16, 1);"),
+        "{}",
+        frame.body()
+    );
+    // Nothing to join: the target's own shape and four states, a constant,
+    // a wide value.
+    let mut frame = Frame::new(&ctx);
+    assert!(frame
+        .narrow_assigned(&read(0), 8, false, false)
+        .unwrap()
+        .is_none());
+    assert!(frame
+        .narrow_assigned(&number(5, 8), 16, false, true)
+        .unwrap()
+        .is_none());
+    assert!(frame
+        .narrow_assigned(&read(4), 100, false, true)
+        .unwrap()
+        .is_none());
+    assert!(frame.body().is_empty());
+}
