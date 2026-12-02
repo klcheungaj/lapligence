@@ -124,6 +124,7 @@ action prints the current `a`, one higher.
 | `p_e` (`chk`), `p_e2` | `default disable iff (r)`, `r_e` set by NBA at `a == 7`, released at `a == 8` | `85000 p_e fail a=9`; `p_e2` at `a == 7` disabled |
 | `p_f`, `p_f2` | `$rose(r_f, @(posedge clk))`, `r_f` set by NBA at `a == 2` | true at the `a == 3` edge only: `p_f` disabled, `p_f2` (`a == 2`) fails at 25000 |
 | `p_g` | `r_g \|\| $rose(r_g, @(posedge clk))`, set at `a == 8` | the `a == 9` attempt is disabled |
+| `c_h` (`cchk`, through a port) | `r_h` released by a blocking write in an `initial` that the `a == 5` edge wakes | the cover attempt of that edge runs: `55000 c_h hit a=6` |
 
 | Fixture | Checks |
 | --- | --- |

@@ -94,8 +94,9 @@ static void check_fields(sv4_t* clocks, sv4_t* disable) {
 }
 
 /* A posedge of clock `clock` marks exactly the live assertions with that
- * leading or extra clock edge whose disable iff does not hold: a pending edge,
- * or a clock event of a sequence assertion. */
+ * leading or extra clock edge, whether or not their disable iff holds then:
+ * a pending edge, or a clock event of a sequence assertion. The Observed
+ * region tests the condition with its current value (decision SB-D1). */
 static void check_clock_walk(sv4_t* clocks, sv4_t* disable, unsigned off, unsigned clock) {
     sv4_t zero = sv4_zero(1, 0);
     sv4_t one = sv4_from_u64(1, 1, 0);
@@ -112,7 +113,7 @@ static void check_clock_walk(sv4_t* clocks, sv4_t* disable, unsigned off, unsign
         for (unsigned index = 0; index < ASSERTIONS; index++) {
             int leading = index % CLOCKS == clock && edge_of(index) == LLG_EV_POSEDGE;
             int extra = sequence_of(index) && clock == EXTRA_CLOCK;
-            int expected = (leading || extra) && index != off && !(disabled && disabled_by(index));
+            int expected = (leading || extra) && index != off;
             const llg_concurrent_assertion_t* record = g.assertion_hot[index].record;
             CHECK(record->edge_pending == (expected && !sequence_of(index)));
             CHECK((record->clock_events != NULL) == (expected && sequence_of(index)));

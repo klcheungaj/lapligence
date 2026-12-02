@@ -3,11 +3,16 @@
 // evaluated in the Observed region (IEEE 1800-2009 16.6, 16.13, 16.5;
 // decision SB-D1): a reset released or set by a nonblocking or blocking
 // assignment at the attempt's clock edge counts with its new value. Also a
-// pulse between edges, `default disable iff` (16.16) and sampled value
-// functions with an explicit clock (16.9.3). See readme.md.
+// pulse between edges, `default disable iff` (16.16), sampled value
+// functions with an explicit clock (16.9.3), and a cover behind a port whose
+// reset a blocking write releases at the cover's edge. See readme.md.
 module chk (input logic clk, input logic [7:0] a, input logic r);
   default disable iff (r);
   p_e : assert property (@(posedge clk) a != 8'd8) else $display("%0t p_e fail a=%0d", $time, a);
+endmodule
+module cchk (input logic clk, input logic r, input logic [7:0] a);
+  c_h : cover property (@(posedge clk) disable iff (r) a == 8'd5)
+    $display("%0t c_h hit a=%0d", $time, a);
 endmodule
 module tb;
   logic clk = 1'b0;
@@ -19,6 +24,7 @@ module tb;
   logic r_e = 1'b0;
   logic r_f = 1'b0;
   logic r_g = 1'b0;
+  logic r_h = 1'b1;
 
   always #5 clk = ~clk;
   always @(posedge clk) a <= a + 8'd1;
@@ -39,6 +45,11 @@ module tb;
   end
 
   chk u (clk, a, r_e);
+  cchk uh (clk, r_h, a);
+  initial begin
+    repeat (6) @(posedge clk);
+    r_h = 1'b0;
+  end
   p_a : assert property (@(posedge clk) disable iff (r_a) a != 8'd4)
     else $display("%0t p_a fail a=%0d", $time, a);
   p_b : assert property (@(posedge clk) disable iff (r_b) a != 8'd5)

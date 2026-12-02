@@ -1,5 +1,6 @@
 25000 p_f2 fail a=3
 45000 p_a fail a=5
+55000 c_h hit a=6
 65000 p_c2 fail a=7
 75000 p_d fail a=8
 85000 p_e fail a=9
