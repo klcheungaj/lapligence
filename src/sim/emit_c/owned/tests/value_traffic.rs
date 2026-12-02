@@ -492,7 +492,7 @@ fn owned_one_limb_literals_construct_directly_and_wide_literals_share_storage() 
     frame.discard(value);
     assert!(frame
         .body()
-        .contains("sv4_from_masks_to(&_llg_t[0], 3ULL, 0ULL, 0ULL, 64, 0);"));
+        .contains("llg_nv_put(&_llg_t[0], 3ULL, 64, 0);"));
     assert!(constants.operands().is_empty());
     // A borrowed one-limb literal is a model constant, like a wide one.
     let lines = frame.body().lines().count();

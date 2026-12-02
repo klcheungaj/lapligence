@@ -139,10 +139,9 @@ fn repeated_concat_below_threshold_keeps_expanded_operations() {
     // Wider than a word in all, so the concatenation is not a narrow tree.
     let (body, slots) = render(vec![number(0xa5, 24); count + 1]);
     assert!(!body.contains("for ("));
-    let mut expected =
-        String::from("    sv4_from_masks_to(&_llg_t[0], 165ULL, 0ULL, 0ULL, 24, 0);\n");
+    let mut expected = String::from("    llg_nv_put(&_llg_t[0], 165ULL, 24, 0);\n");
     for _ in 0..count {
-        expected.push_str("    sv4_from_masks_to(&_llg_t[1], 165ULL, 0ULL, 0ULL, 24, 0);\n    sv4_concat_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    sv4_destroy(&_llg_t[1]);\n");
+        expected.push_str("    llg_nv_put(&_llg_t[1], 165ULL, 24, 0);\n    sv4_concat_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    sv4_destroy(&_llg_t[1]);\n");
     }
     expected.push_str("    llg_sv4_set_signed(&_llg_t[0], 0);\n    sv4_destroy(&_llg_t[0]);\n");
     assert_eq!(body, expected);
@@ -159,14 +158,8 @@ fn repeated_concat_preserves_neighbor_order_and_typed_boundaries() {
     parts.push(number(0xcc, 8));
     let (body, _) = render(parts);
     assert_eq!(body.matches("for (").count(), 2);
-    let positions = [
-        "170ULL",
-        "18ULL, 0ULL, 0ULL, 8",
-        "187ULL",
-        "18ULL, 0ULL, 0ULL, 9",
-        "204ULL",
-    ]
-    .map(|text| body.find(text).unwrap());
+    let positions = ["170ULL", "18ULL, 8,", "187ULL", "18ULL, 9,", "204ULL"]
+        .map(|text| body.find(text).unwrap());
     assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 }
 

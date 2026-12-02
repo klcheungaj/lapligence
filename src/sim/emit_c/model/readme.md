@@ -137,7 +137,12 @@ parameter payloads remain structural; ULL payloads and selected wait-dependency
 whose selections are the instance's connection) may become record fields, and
 in generate-instance bodies so may the constant bounds of `sv4_part_select` and
 `sv4_part_select_to` (a genvar-dependent part-select actual folded per
-iteration), as `int64_t` operands. Module
+iteration) and the same bound in the select's native form (`LLG_NV_PART`,
+`LLG_NV_SLICE_A`, `LLG_NV_SLICE_B`), as `int64_t` operands. Operands of one
+kind whose values are equal in every member of a class read one record field:
+a payload a body spells more than once (a literal in both renderings of a
+narrow tree, a select bound in a test and in the value) costs each instance
+one field. Module
 path sets and sequential UDP state records are pointer operands, so path-stamp
 processes and UDP gates of one definition share a body. A body belongs to a
 generate iteration when its label or diagnostic name spells an indexed scope

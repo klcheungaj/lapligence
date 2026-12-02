@@ -212,7 +212,12 @@ and model storage at close. A one-limb literal that is only borrowed (an operand
 selector kept for a store) is a model constant too: on the compact backend a
 `static const sv4_t` with the `SV4_LITERAL` initializer, which nothing
 constructs or destroys (the legacy development backend builds it at model
-start); an owned one is still constructed directly in its owner.
+start). In the body of a generate iteration or a port link
+(`Frame::instance_payloads`) it stays a literal at its use instead: instance
+sharing takes it from the instance's record (8 bytes), where a model constant
+would cost every sibling a descriptor and a relocated pointer. A known
+one-limb constant that needs a temporary (such a payload, or an owned
+literal) is stored into it in place (`llg_nv_put`), never by a call.
 Periodic wide constants: `PERIODIC_CONSTANT_MIN_BITS` and `periodic_constant`
 docs in `constants.rs`. Registration follows deterministic typed emission, never generated
 C parsing or corpus-specific rules. Ending a local scope drops its lexical cell

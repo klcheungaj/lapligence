@@ -95,7 +95,7 @@ fn a_tree_is_one_native_expression_and_one_exact_rendering() {
         body,
         "    if (LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | LLG_NV_B(&G_b, 8, 0)) != 0)) {\n    \
          sv4_and_to(&_llg_t[0], &G_a, &G_b);\n    \
-         sv4_from_masks_to(&_llg_t[1], 3ULL, 0ULL, 0ULL, 8, 0);\n    \
+         llg_nv_put(&_llg_t[1], 3ULL, 8, 0);\n    \
          sv4_add_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    \
          sv4_destroy(&_llg_t[1]);\n    \
          } else {\n    \
@@ -160,10 +160,10 @@ fn selects_of_a_wide_vector_read_it_in_place() {
     );
     let body = rendered(&part);
     assert!(
-        body.contains("LLG_NV_EXACT((LLG_NV_SLICE_B(&G_w, 100, 63ULL, 8)) != 0)"),
+        body.contains("LLG_NV_EXACT((LLG_NV_SLICE_B(&G_w, 100, 63, 8)) != 0)"),
         "{body}"
     );
-    assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_SLICE_A(&G_w, 100, 63ULL, 8), 8, 0);"));
+    assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_SLICE_A(&G_w, 100, 63, 8), 8, 0);"));
     // A run-time index: the whole vector is tested, and the index's range.
     let bit = IrExpr::new(
         IrExprKind::BitSel {
@@ -225,7 +225,7 @@ fn signed_operands_compare_and_extend_by_the_common_sign() {
     let body = rendered(&binary(IrBinOp::Add, read(2), signed, 8, true));
     assert!(
         body.contains(
-            "LLG_NV_ADD(LLG_NV_A(&G_s, 8, 1), LLG_NV_SXT(LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0ULL, 4), 4, 8), 8)"
+            "LLG_NV_ADD(LLG_NV_A(&G_s, 8, 1), LLG_NV_SXT(LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0, 4), 4, 8), 8)"
         ),
         "{body}"
     );

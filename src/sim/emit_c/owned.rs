@@ -361,6 +361,12 @@ pub(super) struct Frame<'a, 'm> {
     /// The subroutine whose `ref` formals a fork-join branch names through
     /// captured descriptors (`rN`); `None` outside such branches.
     branch_formals: Option<&'m IrFunc>,
+    /// The body belongs to one iteration of a generate construct or one
+    /// port link: instance sharing may merge it with its siblings and take
+    /// their literals from each instance's record (8 bytes a literal). A
+    /// one-limb constant then stays a literal at its use; as a model
+    /// constant every sibling would add a descriptor and a relocated pointer.
+    pub(super) instance_payloads: bool,
     /// Rendering the exact branch of a narrow tree (`narrow.rs`): nothing
     /// inside it is lowered again.
     narrow_exact: u32,
@@ -624,6 +630,9 @@ impl<'a, 'm> Frame<'a, 'm> {
             read_only_callback: false,
             updates: updates::UpdateMarks::default(),
             branch_formals: None,
+            instance_payloads: ctx.func.is_some_and(|function| {
+                super::model::sharing::generate_iteration(function.diagnostic_name())
+            }),
             narrow_exact: 0,
             narrow_leaves: Vec::new(),
             postponed_reader: false,

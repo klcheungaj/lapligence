@@ -171,6 +171,53 @@ fn generated_pooled_constants_vary_per_site_without_splitting_shared_bodies() {
 }
 
 #[test]
+fn operands_equal_in_every_member_share_one_record_field() {
+    // Each generate iteration adds its own index to itself and stores the
+    // sum: three spellings of one payload per member (two in the native
+    // expression, and with a wide operand two model constants).
+    for width in [8, 65] {
+        let mut model = instance_model(8);
+        for (index, process) in model.processes.iter_mut().enumerate() {
+            model.signals[index].ty = IrType::packed(width, false).unwrap();
+            process.label = format!("tb.u[{index}]");
+            let payload = 3 * index as u64 + 1;
+            process.body[1] = IrStmt::Assign {
+                lhs: IrLhs::Whole(index),
+                rhs: add(number(payload, width), number(payload, width), width),
+                nba: false,
+            };
+        }
+        let source =
+            render_with_sharing_threshold(&ExecutionModel::lower(model).unwrap(), 4).unwrap();
+        assert_eq!(source.matches("LLG_CO_DISPATCH_BEGIN").count(), 1);
+        let record = source
+            .split("typedef struct {\n")
+            .find(|text| text.contains("} llg_body_record_0_t;"))
+            .and_then(|text| text.split("} llg_body_record_0_t;").next())
+            .expect("the class record");
+        let payloads = record
+            .lines()
+            .filter(|line| line.contains("uint64_t v") || line.contains("const sv4_t* v"))
+            .count();
+        assert_eq!(payloads, 1, "{record}");
+        if width == 8 {
+            // A one-limb literal of a generate iteration is a payload at
+            // its use, never a model constant of its own.
+            assert!(!source.contains("llg_constant_"), "{record}");
+            let field = record
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("uint64_t "))
+                .and_then(|field| field.strip_suffix(';'))
+                .expect("the payload field");
+            assert!(
+                source.contains(&format!("LLG_NV_ADD(I->{field}, I->{field}, 8)")),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn module_paths_are_loaded_from_each_instances_record() {
     let mut model = instance_model(4);
     for (index, process) in model.processes.iter_mut().enumerate() {

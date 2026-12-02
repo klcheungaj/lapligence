@@ -157,9 +157,12 @@ enum Op<'e> {
     Concat(Vec<Plan<'e>>),
     Replicate(u64, Vec<Plan<'e>>),
     /// Bits `low .. low + width - 1` of the base, `width` from the node.
+    /// `index`: the low bit is a constant index's value, which the exact
+    /// path spells as a literal, not a part select's bound.
     Part {
         base: Base<'e>,
         low: u32,
+        index: bool,
     },
     /// The bit a run-time index selects.
     Bit {
@@ -286,7 +289,7 @@ fn mask(width: u32) -> u64 {
 }
 
 /// A constant's value word when it is packed, narrow and has no X or Z.
-fn known_constant(constant: &IrConst) -> Option<u64> {
+pub(super) fn known_constant(constant: &IrConst) -> Option<u64> {
     if constant.real.is_some() || !(1..=NARROW_MAX_BITS).contains(&constant.width) {
         return None;
     }
@@ -488,7 +491,8 @@ impl<'m> Frame<'_, 'm> {
                 if *count == 0 || total > u64::from(NARROW_MAX_BITS) {
                     return None;
                 }
-                Plan::node(Op::Replicate(*count, parts), own, expr, nodes)
+                let shape = Shape::new(u32::try_from(total).ok()?, false);
+                Plan::node(Op::Replicate(*count, parts), shape, expr, nodes)
             }
             IrExprKind::PartSel { base, left, right } => {
                 let (base, width, nodes) = self.narrow_base(base, at)?;
@@ -499,7 +503,8 @@ impl<'m> Frame<'_, 'm> {
                 }
                 let shape = Shape::new(u32::try_from(left - right + 1).ok()?, false);
                 let low = u32::try_from(*right).ok()?;
-                Plan::node(Op::Part { base, low }, shape, expr, nodes)
+                let index = false;
+                Plan::node(Op::Part { base, low, index }, shape, expr, nodes)
             }
             IrExprKind::BitSel { base, idx } => {
                 let (base, width, nodes) = self.narrow_base(base, at)?;
@@ -510,7 +515,8 @@ impl<'m> Frame<'_, 'm> {
                         return None;
                     }
                     let low = u32::try_from(value).ok()?;
-                    Plan::node(Op::Part { base, low }, Shape::bit(), expr, nodes)
+                    let index = true;
+                    Plan::node(Op::Part { base, low, index }, Shape::bit(), expr, nodes)
                 } else {
                     index.cut();
                     Plan::node(
@@ -549,7 +555,8 @@ impl<'m> Frame<'_, 'm> {
                         return None;
                     }
                     let low = u32::try_from(low).ok()?;
-                    Plan::node(Op::Part { base, low }, shape, expr, nodes)
+                    let index = true;
+                    Plan::node(Op::Part { base, low, index }, shape, expr, nodes)
                 } else {
                     index.cut();
                     Plan::node(
@@ -1180,10 +1187,16 @@ impl<'m> Frame<'_, 'm> {
                 }
                 code
             }
-            Op::Part { base, low } => {
-                // The low bit is an instance's payload, like a constant's
-                // value: `ULL` lets shared bodies take it from their record.
-                match self.narrow_base_word(base, &format!("{low}ULL"), w, true, tree)? {
+            Op::Part { base, low, index } => {
+                // Spelled as the exact path spells it, a select's bound or
+                // a literal's value: shared bodies then take both from one
+                // field of their record.
+                let low = if *index {
+                    format!("{low}ULL")
+                } else {
+                    low.to_string()
+                };
+                match self.narrow_base_word(base, &low, w, true, tree)? {
                     Some(code) => code,
                     None => return Ok(None),
                 }

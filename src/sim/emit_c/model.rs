@@ -54,7 +54,7 @@ use processes::process_runtime_name;
 mod initialization;
 mod net_batches;
 mod recursion;
-mod sharing;
+pub(super) mod sharing;
 
 /// The recursion depth guard shared by emitted functions and DPI thunks.
 const LLG_MAX_FUNC_DEPTH: u32 = 256;

@@ -1286,6 +1286,8 @@ fn coroutine_process_unlocated<'a, 'm>(
         frame.enable_outlining(&process.c_name, false);
     }
     frame.batch_owner = Some(process.c_name.clone());
+    frame.instance_payloads =
+        super::super::model::sharing::generate_iteration(process.label()) || process.port_link();
     let (source, layout, net_batches) = render_process(ctx, process, execution, frame, true)?;
     Ok((
         source,
