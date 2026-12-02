@@ -11,7 +11,10 @@
 //!
 //! Input terminals of gate and UDP instances count as reads and output
 //! terminals as continuous drivers. Timing check terminals and conditions
-//! count as reads; a notifier counts as read and written.
+//! count as reads; a notifier counts as read and written. A port connection
+//! reads what its actual reads (operands of an input expression, selectors
+//! of any actual, as `e[k +: 2]` of an instance array reads `k`), through the
+//! `port_link_reads` that `undriven-signal` shares.
 //!
 //! Reads and writes inside any subroutine body count as well (a variable read
 //! only by a DPI-exported function is used); a write there alone leaves the
@@ -37,7 +40,8 @@ use crate::core::lint::rules::analysis::{
     black_box_connection_signals, collect_reads, collect_writes_with_members,
     declaration_initializers, extend_virtual_interface_members, gate_terminal_drivers,
     gate_terminal_reads, holding_scope_path, is_signal, iter_instances, port_connected_signals,
-    subroutine_body, subroutine_formal_defaults, timing_check_activity, virtual_interface_members,
+    port_link_reads, subroutine_body, subroutine_formal_defaults, timing_check_activity,
+    virtual_interface_members,
 };
 use crate::core::lint::{LintCtx, LintDiag, LintRule, LintSeverity};
 
@@ -103,6 +107,8 @@ impl LintRule for UnusedSignalRule {
         // Primitive instances (gates and UDPs) read their input terminals and
         // drive their output terminals, like a continuous assignment does.
         reads.extend(gate_terminal_reads(db, ctx.nodes()));
+        // A port connection reads its actual's operands and selectors.
+        reads.extend(port_link_reads(db));
         let gate_drivers = gate_terminal_drivers(db, ctx.nodes());
         writes.extend(gate_drivers.iter().copied());
         cont_writes.extend(gate_drivers);
@@ -284,6 +290,27 @@ mod tests {
         let got = rule_diags(&diags, "unused-signal");
         assert_eq!(got.len(), 1, "{:?}", diags);
         assert!(got[0].message.contains("`unused_k`"), "{}", got[0].message);
+    }
+
+    /// A port connection reads its actual's selectors and the operands of an
+    /// input expression, in an instance array (`e[k +: 2]`, IEEE 1800-2009
+    /// 23.3.3.5) as in a single instance, and in an output actual too.
+    #[test]
+    fn signals_read_only_by_port_actuals_are_used() {
+        let diags = lint_design(
+            "module buf1 (output y, input a);\n  assign y = a;\nendmodule\n\
+             module top;\n  logic [7:0] e = '0, v;\n  logic [7:0] arr [4];\n\
+             \x20 logic [2:0] k = 1, j = 2, m = 3, o = 4;\n  logic [1:0] n = 1;\n\
+             \x20 logic p = 0, q = 1, unused_r = 0;\n  wire [1:0] w, w2;\n  wire w1, w3, w4;\n\
+             \x20 buf1 u[1:0] (w, e[k +: 2]);\n  buf1 g (w1, e[j]);\n\
+             \x20 buf1 x[1:0] (.y(w2), .a(e[m +: 2]));\n  buf1 z (w3, p & q);\n\
+             \x20 buf1 z2 (w4, arr[n][0]);\n  buf1 out (.y(v[o]), .a(w1));\n\
+             \x20 initial #1 $display(\"%b %b %b %b %b %b\", w, w1, w2, w3, w4, v);\nendmodule\n",
+            "top",
+        );
+        let got = rule_diags(&diags, "unused-signal");
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].message.contains("`unused_r`"), "{}", got[0].message);
     }
 
     #[test]

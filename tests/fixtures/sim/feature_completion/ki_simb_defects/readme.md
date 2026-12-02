@@ -55,3 +55,21 @@ fixture runs with `-Werror`, so any lint warning fails it.
 | --- | --- |
 | `record_member_writes_drive_record` | Procedural writes of `sp.in[1]` members and `rq[2].a[7:4]`, continuous writes of `sc.in[0]` members and `tn.o[1].in[2].a[7:4]`: `x9 12 xc 3c 3x 7x` and no lint report. |
 
+## 3. Selectors and operands of port actuals are read
+
+Lint (LINT-001) reported a signal as never used when only a port actual read
+it: the selector of an instance-array terminal (`e[k +: 2]`), the selector of
+a single instance's terminal (`e[j]`) and the operands of an expression
+actual (`p & q`). The fixture runs with `-Werror`.
+
+- 23.3.3 L41452-41453: "Each port connection shall be a continuous assignment
+  of source to sink, where one connected item shall be a signal source and
+  the other shall be a signal sink."
+- 28.3.6 L46941-46942: "If bit lengths are different, each instance shall get
+  a part-select of the port expression, of a bit length equal to the instance
+  port bit length."
+
+| Fixture | Checks |
+| --- | --- |
+| `port_actual_selectors_used` | `u[1:0]` takes `e[2:1] = 11`, `g` takes `e[2] = 1`, `z` takes `p & q = 1`: `11 1 1` and no lint report. |
+

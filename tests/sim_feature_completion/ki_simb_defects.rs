@@ -87,3 +87,27 @@ fn member_writes_through_element_selects_drive_their_record() {
         &["-Werror", "--vpi"],
     );
 }
+
+#[test]
+fn port_actual_selectors_and_operands_are_read() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects/port_actual_selectors_used.out"
+    );
+    let finish = "INFO: port_actual_selectors_used.sv:26:5: [SIM-001] (tb @ 1 ns) $finish called\n";
+    sim_cli::run_case_with_args(
+        SUITE,
+        "port_actual_selectors_used",
+        expected,
+        finish,
+        &[],
+        &["-Werror"],
+    );
+    sim_cli::run_case_with_args(
+        SUITE,
+        "port_actual_selectors_used",
+        expected,
+        finish,
+        &[],
+        &["-Werror", "--vpi"],
+    );
+}

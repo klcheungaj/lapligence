@@ -1652,7 +1652,9 @@ pub fn connected_port_link_drivers(db: &Db) -> HashSet<NodeId> {
 /// Signals read through a connected port link, without counting top-level
 /// external ports or ports already classified as unconnected.  Input and
 /// inout high connections use the owned expression tree when available, with
-/// the resolved `high` target retained as a direct-connection fallback.
+/// the resolved `high` target retained as a direct-connection fallback. An
+/// output connection writes its actual but reads the actual's selectors
+/// (`.y(v[k])` reads `k`), as an assignment target does.
 pub fn port_link_reads(db: &Db) -> HashSet<NodeId> {
     let mut out = HashSet::new();
     for (id, _) in iter_instances(db) {
@@ -1685,6 +1687,12 @@ pub fn port_link_reads(db: &Db) -> HashSet<NodeId> {
                 }
                 Direction::Output => {
                     out.extend(port_internal_signals(db, *c, *low));
+                    if let Some(expr) = high_expr {
+                        let mut seen = IdSet::new();
+                        let mut selectors = Vec::new();
+                        walk_lhs_select_reads(db, *expr, &mut seen, &mut selectors);
+                        out.extend(selectors);
+                    }
                 }
                 Direction::Inout => {
                     out.extend(port_internal_signals(db, *c, *low));
