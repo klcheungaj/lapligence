@@ -1464,6 +1464,67 @@ processes or clock edges, at the cost of a few bytes per object.
   that edge (decision T1-D15), which changes its cover count from 2,706 to
   2,713, the count a trusted commercial simulator prints.
 
+### Narrow expressions evaluated natively
+
+- **Trade-off:** every packed operation was one out-of-line runtime call on
+  value descriptors, whatever the operand widths: the call, the descriptor
+  loads and stores, a width dispatch at run time, a temporary per operator
+  node and a constant built before each use. Value operations were 15% to
+  37% of the instructions of the design testbenches. Evaluating an
+  expression as C on machine words costs generated code (the exact calls must
+  stay for operands with X or Z) and C compile time.
+- **Decision:** a maximal subtree of pure operators whose operands and results
+  are at most 64 bits is rendered twice behind one test
+  (`src/sim/emit_c/owned/narrow.rs`, `src/sim/rt/value/narrow.h`). When a
+  leaf has an X or Z bit, when a leaf's descriptor is not of the width and
+  sign the tree was planned with, or when a run-time select index is out of
+  range, the exact four-state calls run, the same statements as before;
+  otherwise one C expression on the leaves' value words computes the result,
+  which is stored once. The test is made at every evaluation; there is no
+  model-wide mode. The exact routines stay the definition of each operator
+  and the only code for unknown operands, wide operands and the operators
+  outside the list (power, signed or variable division, ascending or
+  out-of-range part selects, `inside`, patterns, streams, aggregate
+  conditionals, system functions). A condition takes its truth from the
+  native expression without building a value, and the conversion of an
+  assignment to a whole target (cast, two-state) is part of its tree. A
+  constant of at most 64 bits is never built by a call: outside generate
+  iterations a borrowed one is a static literal of the model, and a known one
+  that needs a temporary is stored into it inline. The native expression is
+  made of macros that use each operand once, not of inline functions:
+  nothing is declared, so frames, overlays and the stack bound of an
+  unoptimized build are unchanged (128 statements of nested inline helpers
+  grew a Clang `-O0` frame from 72 to 4,136 bytes; macros keep it at 40). A
+  tree is bounded by named constants: `NARROW_TREE_MAX_NODES` (96 operators)
+  and `NARROW_TREE_MAX_PARENS` (60 nested parentheses; C11 5.2.4.1
+  guarantees 63, and a 96-operand sum exceeded Clang's 256); an operand past
+  a bound is evaluated as a tree of its own. No per-target tunable: the
+  planes are 64-bit words on every target. One test per tree rather than per
+  operator: one predictable branch per expression, no unknown-plane data
+  flow in the native path, and four-state results that cannot change because
+  the exact branch is the code that ran before. Instance records: a payload
+  a shared body spells in both renderings is one record field (fields equal
+  in every member of a class are merged), and in generate iterations a
+  one-limb constant stays such a payload instead of a model constant, which
+  would cost each instance a descriptor and a relocated pointer.
+- **Evidence:** wall time is the median of three alternating base and tip
+  runs of each design testbench, one physical core each, and of five batched
+  samples of each perf row on one CPU; every output is unchanged. Seven
+  design testbenches run 1.13 to 1.53 times as fast, median 1.35
+  (`sfu_exp2` 1.53, `fp_add`, `tmac_slice` 1.37, `seq_top` 1.35,
+  `tmac_tile` 1.24, `vpu` 1.17, `attn_block` 1.13). Perf rows:
+  `prio_mux.sv` 15.2% less wall time, `mul65.sv` 15.9%, `containers.sv`
+  14.5%, `scheduler.sv` 14.1%, `rtl_datapath.sv` 13.7% (narrow) and 4.9%
+  (wide), `assertions.sv` 7.2%, the 2,000-process corpus rows 9.0% and 4.0%;
+  the rows of 2.6 to 7.8 ms change by -3.9% to +0.4%, inside their spreads.
+  The model C of the seven testbenches grows by -0.2% to 6.0% in lines (1.0%
+  to 8.3% in bytes; 90 to 2,303 trees each), their executables' text shrinks
+  by up to 1.1%, and two runs each of the C build of `tmac_tile` and
+  `attn_block` took 4% and 5% longer. Peak RSS of every row stays within the
+  256 kB steps of its samples, and the images of the two many-process rows
+  are 1.9% and 1.1% smaller (record fields merged, no model constants in
+  generate bodies).
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
