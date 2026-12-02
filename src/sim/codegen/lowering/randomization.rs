@@ -106,13 +106,15 @@ fn local_read(name: &str, width: u32, signed: bool) -> IrExpr {
     IrExpr::new(IrExprKind::LocalRead(name.to_owned()), width, signed, None)
 }
 
+/// `~value`, unsigned, as wide as `value`.
 fn bit_not(value: IrExpr) -> IrExpr {
+    let width = value.width;
     IrExpr::new(
         IrExprKind::Un {
             op: IrUnOp::BitNeg,
             a: Box::new(value),
         },
-        1,
+        width,
         false,
         None,
     )
