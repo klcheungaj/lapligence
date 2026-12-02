@@ -1438,24 +1438,27 @@ processes or clock edges, at the cost of a few bytes per object.
   per turn; the wait-source row and the process record keep their sizes (a
   pointer added to the row moved it to the allocator's next size class and
   cost a model without any member 0.5% in unrelated allocations).
-- **Evidence:** callgrind instruction counts of whole runs (no cache
-  simulation, fixed `getrandom`, empty environment), base against tip.
-  With members: `perf/values/rtl_datapath.sv` 22.2% (narrow) and 21.6% (wide)
-  fewer, `perf/designs/gen64_proto.sv` 5.6%, `prio_mux.sv` 4.9%,
-  `gen16_proto.sv` 3.4% and `comb.sv` 1.1% fewer; a testbench of 10,099
-  processes, 9,606 of them members, 9.5% fewer (148.6 to 134.5 thousand
-  million). Shares of a steady-state window of that testbench, before and
-  after: arming 10.0% and 2.5%, wakes 3.5% and 0.3%, change records and
-  their checks 14.3% and 1.2%, waiter walks at checks 11.8% and 0.9%, and
-  9.4% for marking readers at the write. Rows whose processes are no members
-  pay the two tests: between 0.02% and 0.49% more over eleven rows
-  (`zero_delay_churn` 0.49%, `scheduler.sv` 0.39%, a third of it the in-place
-  comparison of selections that change at every publication,
-  `many_processes` registers 0.35% and masked 0.30%, the others 0.13% and
-  less). Peak RSS is within one 256 KiB step on all 18 rows. Generation
-  executes 0.19% more instructions on a testbench of 2,985 processes; model C
-  grows by 0.1% to 3.3% (the table) and compiles in the same time within
-  noise. Outputs are identical on ten testbenches and 17 rows.
+- **Evidence:** wall time is the median of alternating base and tip runs
+  pinned to one CPU; instruction counts are whole-run callgrind counts (no
+  cache simulation, fixed `getrandom`, empty environment). With members:
+  `perf/values/rtl_datapath.sv` takes 23.6% (narrow) and 23.2% (wide) less
+  wall time and `perf/designs/prio_mux.sv` 17.4% less (22.9%, 21.9% and 5.0%
+  fewer instructions; `gen64_proto.sv` 4.1% and `gen16_proto.sv` 2.7% fewer).
+  Ten testbenches of 37 to 18,355 startup processes run 1.01 to 1.23 times as
+  fast, median 1.07; the fastest has 9,606 members among 10,025 processes, in
+  14 ranks, and its instruction shares before and after are arming 7.9% and
+  2.9%, wake and queue 5.3% and 3.5%. The three that gain 2% or less spend
+  their time in nonblocking updates, allocation and value operations. Rows
+  whose processes are no members show no wall change outside their spread
+  (they run 3 to 13 ms). In instructions they pay the two tests: 0.07% to
+  0.49% more over eight rows (`zero_delay_churn` 0.49%, `scheduler.sv` 0.40%,
+  a third of it the in-place comparison of selections that change at every
+  publication, `many_processes` registers 0.36% and masked 0.30%, the others
+  0.13% and less), and four designs of under a million instructions pay the
+  startup (the rank queues and the one sort of the registrations): 0.06% to
+  0.33%. Peak RSS is within one 256 KiB step on all 18 rows. Generation
+  executes 0.17% to 0.19% more instructions; model C grows by 0.1% to 3.3%
+  (the table). Outputs are identical on ten testbenches and 17 rows.
   `perf/values/assertions.sv` releases its reset with a blocking write at the
   clock edge; the write now reaches the lanes through their port links in
   that edge (decision T1-D15), which changes its cover count from 2,706 to
