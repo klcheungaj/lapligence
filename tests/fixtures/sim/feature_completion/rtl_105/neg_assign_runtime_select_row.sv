@@ -1,6 +1,6 @@
-// RTL-105: the longest static prefix of `rows[1][i]` is `rows[1]` (IEEE
-// 1800-2009 11.5.3); a procedural write to `rows[1][2]` mixes procedural and
-// continuous assignments to it (6.5).
+// RTL-105, decision SB-D2: `assign rows[1][i] = x` selects through a
+// variable below a constant row (IEEE 1800-2009 10.2, Table 10-1), beside a
+// procedural write of `rows[1][2]`.
 module tb;
     logic [7:0] rows [0:1][0:2];
     logic [7:0] x;

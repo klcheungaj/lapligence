@@ -45,8 +45,9 @@ fn writers_of_a_runtime_select_cover_its_whole_prefix() {
         SUITE,
         "neg_continuous_select_writers",
         "CODEGEN-002",
-        Some("11:10"),
-        "multiple continuous assignments to variable storage `tb.cv`",
+        Some("16:10"),
+        "multiple continuous assignments to variable storage `tb.cv (packed bits 28 +: 4)` (also \
+         written by port `tb.d.y` at ",
     );
     sim_cli::reject_case_with_id(
         SUITE,

@@ -21,7 +21,7 @@ module tb;
   assign wn[1].hi = 4'h9;
   assign wn[1].lo = 4'h8;
   assign wn[0] = 8'h76;
-  assign cv[k].lo = y0;
+  inv u3(.a(~y0), .y(cv[k].lo));
   inv u0(.a(src[i+1].lo), .y(y0));
   inv u1(.a(4'h3), .y(out[1].hi));
   inv u2(.a(src[0].hi), .y(out[0].lo));

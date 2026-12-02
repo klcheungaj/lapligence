@@ -107,14 +107,15 @@ Each stops compilation with one located `CODEGEN-002` error:
 
 | Fixture | Location | Error |
 | --- | --- | --- |
-| `neg_continuous_select_writers` | 11:10 | multiple continuous assignments to variable storage `tb.cv`: `assign cv[i][3:0]` writes the prefix `cv`, so `assign cv[3][7:4]` writes a term of its expansion |
+| `neg_continuous_select_writers` | 16:10 | multiple continuous assignments to variable storage `tb.cv (packed bits 28 +: 4)`: the output port connected to `cv[i][3:0]` writes the prefix `cv`, so `assign cv[3][7:4]` writes a term of its expansion |
 | `neg_mixed_select_writers` | 12:10 | `cv` written by `always_comb cv[i][3:0] = a` and by `assign cv[3][7:4] = b` |
 
 Before this fix both ran, because the runtime-select write was keyed to bits
-0 to 15 of `cv` and did not overlap bits 28 to 31. A continuous assignment to
-a variable through a runtime select is an `llg` extension (see the
-**Continuous drivers** entry of `docs/sim_features.md`); the industry-standard
-simulator rejects `neg_continuous_select_writers` at that target already,
+0 to 15 of `cv` and did not overlap bits 28 to 31. `neg_continuous_select_writers`
+wrote `cv[i][3:0]` by a continuous assignment, which is rejected at the target
+since decision SB-D2 (Table 10-1), so it now writes it through an output port,
+an implied continuous assignment that `llg` keeps (A19-D95). The
+industry-standard simulator rejects that connection at the target already,
 and it runs `neg_mixed_select_writers` without the 6.5 error, which it does
 report for the constant-select form `always_comb cv[3][7:4] = a`. `llg`
 follows the text for both.

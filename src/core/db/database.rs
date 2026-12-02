@@ -420,6 +420,11 @@ pub struct Db {
     /// an unpacked aggregate).  Keeping this identity in the owned snapshot
     /// avoids resolving equal display names at lowering time.
     array_select_paths: IdMap<NodeId, (NodeId, Vec<String>)>,
+    /// Each continuous assignment whose target selects through an index or
+    /// bound the frontend did not fold to a constant, with that target (the
+    /// whole target, or one member of a concatenation or pattern target).
+    /// Empty in a design without such a target.
+    runtime_selected_continuous_targets: IdMap<NodeId, NodeId>,
     vars_init: IdMap<NodeId, NodeId>,
     /// The default expression of each value parameter that has one.
     param_inits: HashMap<NodeId, NodeId>,
@@ -615,6 +620,7 @@ impl Db {
             event_arrays: IdMap::new(),
             subroutine_arrays: IdMap::new(),
             array_select_paths: IdMap::new(),
+            runtime_selected_continuous_targets: IdMap::new(),
             vars_init: IdMap::new(),
             param_inits: HashMap::new(),
             net_delays: HashMap::new(),
@@ -731,6 +737,7 @@ impl Db {
             event_arrays: IdMap::new(),
             subroutine_arrays: IdMap::new(),
             array_select_paths: IdMap::new(),
+            runtime_selected_continuous_targets: IdMap::new(),
             vars_init: IdMap::new(),
             param_inits: HashMap::new(),
             net_delays: HashMap::new(),
@@ -1175,6 +1182,18 @@ impl Db {
     /// subroutine formal or function result.
     pub fn subroutine_array_meta(&self, id: NodeId) -> Option<&ArrayMeta> {
         self.subroutine_arrays.get(&id)
+    }
+
+    /// The member of continuous assignment `assign`'s target that selects
+    /// through an index or bound the frontend did not fold to a constant
+    /// (`v[i]`, `{a, v[i +: 2]}`, `s[i].lo`). The frontend folds every
+    /// constant selector it binds (IEEE 1800-2009 11.2.1 constant
+    /// expressions, constant function calls included), so such a selector
+    /// reads values at run time.
+    pub fn runtime_selected_continuous_target(&self, assign: NodeId) -> Option<NodeId> {
+        self.runtime_selected_continuous_targets
+            .get(&assign)
+            .copied()
     }
 
     /// Resolve an array-select expression, or a `foreach` statement over a

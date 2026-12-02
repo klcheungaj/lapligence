@@ -189,3 +189,54 @@ fn sequence_instances_with_arguments_are_implication_operands() {
         &["--vpi"],
     );
 }
+
+#[test]
+fn continuous_assignments_to_variables_take_constant_selects() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects/constant_select_continuous.out"
+    );
+    let finish = "INFO: constant_select_continuous.sv:35:5: [SIM-001] (tb @ 2 ns) $finish called\n";
+    sim_cli::run_case_with_args(
+        SUITE,
+        "constant_select_continuous",
+        expected,
+        finish,
+        &[],
+        &[],
+    );
+    sim_cli::run_case_with_args(
+        SUITE,
+        "constant_select_continuous",
+        expected,
+        finish,
+        &[],
+        &["--vpi"],
+    );
+}
+
+#[test]
+fn continuous_assignments_to_variables_reject_runtime_selects() {
+    const TEXT: &str = "a continuous assignment drives a variable only as a whole or through \
+                        constant bit-selects and part-selects (IEEE 1800-2009 10.2, Table 10-1)";
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_runtime_select_continuous_bit",
+        "CODEGEN-002",
+        Some("10:10"),
+        TEXT,
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_runtime_select_continuous_concat",
+        "CODEGEN-002",
+        Some("10:14"),
+        TEXT,
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_runtime_select_continuous_member",
+        "CODEGEN-002",
+        Some("12:10"),
+        TEXT,
+    );
+}

@@ -41,8 +41,8 @@ file is derived by hand below; none were captured from `llg`.
   - NBAs: `u[1].p.lo <= f` gives `1f34`; `w[1][0].hi <= 0` makes `6b` into
     `0b`: `a70b4321`.
 - `element_member_views`: `src = 89abcdef`, `h = 12345` (`arr = 1234`).
-  - t1 (`i = k = 0`): `y0 = ~src[1].lo = ~d = 2`; `assign cv[k].lo = y0`
-    writes `cv[0]`: `xxx2`. `out[1].hi = ~3 = c` and
+  - t1 (`i = k = 0`): `y0 = ~src[1].lo = ~d = 2`; the output `u3.y = ~~y0`
+    connected to `cv[k].lo` writes `cv[0]`: `xxx2`. `out[1].hi = ~3 = c` and
     `out[0].lo = ~src[0].hi = ~e = 1`: `cxx1`. `a = h.arr[0].hi = 3`,
     `c = src[1].hi = c`, `pw[0].hi = 5` (`xxxxxx5x`), and the net drivers of
     `wn[1].hi`, `wn[1].lo` and `wn[0]` give `9876`.

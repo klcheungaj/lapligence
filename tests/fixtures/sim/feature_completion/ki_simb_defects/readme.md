@@ -153,3 +153,23 @@ variables.
 | --- | --- |
 | `sequence_instance_operands` | Antecedent `s_is(a, 3)` (fails at 35000), consequent `s_is(b, 99)` (45000), `\|=>` with instances on both sides (65000), a nested instance (65000), a `local input` formal (75000), a typed formal (25000), an expression actual `a + 1` (95000), an instance without arguments (15000), a two-cycle body (45000), an instance in a named property (85000), a passing implication and a cover whose consequent holds at 65000. |
 
+## 7. Continuous assignments to variables through runtime selects
+
+A continuous assignment to a variable through a select whose index or bound
+is not a constant expression is now a located error at that target (decision
+SB-D2); constant selects, including constant function calls, enumeration
+constants, array queries and genvars, stay legal. An output port connected to
+such a select is an implied continuous assignment that llg keeps (A19-D95).
+
+- 10.2 Table 10-1 L12727-12730, continuous assignment left-hand sides: "Net
+  or variable (vector or scalar)", "Constant bit-select of a vector net or
+  packed variable", "Constant part-select of a vector net or packed
+  variable", "Concatenation or nested concatenation of any of the above
+  left-hand sides".
+
+| Fixture | Location | Checks |
+| --- | --- | --- |
+| `constant_select_continuous` | | Legal constant selects: `xxxxx0xx xx10xxxx xxxx1xxx xx10xxxx xxxx0xxx xxxxxx01 5a x5`, then the inverted values. |
+| `neg_runtime_select_continuous_bit` | 10:10 | `assign v[i] = x` |
+| `neg_runtime_select_continuous_concat` | 10:14 | `v[i +: 2]` inside a concatenation target |
+| `neg_runtime_select_continuous_member` | 12:10 | `s[i].lo`, a member of an element a variable selects (the bit of a constant element `arr[2][j]` after it is rejected too) |

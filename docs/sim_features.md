@@ -1655,17 +1655,14 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   a continuous assignment or an output port drives is a located error at the
   write (SV §23.3.3.2, decision A21-D8,
   [ki_illegal_port_writes](../tests/fixtures/sim/feature_completion/ki_illegal_port_writes/readme.md)).
-  A variable target
-  may use runtime element, bit, indexed-part and member-element selects (SV
-  §10.3, A.8.5, a local frontend patch): a selector change re-evaluates and
-  retargets the write, the previous element keeps its value, an unknown or
-  out-of-range selector writes nothing, a pending delayed update is replaced by
-  the newest evaluation's target and value (the LRM is silent), and the longest
-  static prefix (SV §11.5.3) is the written storage, also for a constant select
-  below a runtime one, as it is the read storage of such a select
-  ([ki_dynamic_select_prefix](../tests/fixtures/sim/feature_completion/ki_dynamic_select_prefix/readme.md)).
-  Net targets and gate
-  terminals keep constant selects. V §6.1 **[1995]**.
+  A target selects only through constants: a variable target with a runtime
+  element, bit, part or member-element select is a located error at that
+  target (SV §10.2 Table 10-1, decision SB-D2,
+  [ki_simb_defects](../tests/fixtures/sim/feature_completion/ki_simb_defects/readme.md)),
+  while a variable output port connection keeps its runtime selects (Value
+  ports). A constant select of a member of an unpacked-array cell drives and
+  reads only its bits (SV §11.5.3), so disjoint member writers stay legal.
+  Net targets and gate terminals keep constant selects. V §6.1 **[1995]**.
 - 🟦 **Hierarchical continuous assignments** — Module-scope `assign` into a
   net of another instance through downward, multi-level, generate-if/for,
   instance-array, top-name, `$root` and upward paths, constant part-selects of a

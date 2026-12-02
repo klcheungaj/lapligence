@@ -1,6 +1,7 @@
-//! RTL-105: frontend admission of `inout uwire` formals, concatenated uwire
-//! inout actuals, and continuous assignments to variables through runtime
-//! selects. Oracles are derived by hand from IEEE 1800-2009 (fixture readme).
+//! RTL-105: frontend admission of `inout uwire` formals and concatenated
+//! uwire inout actuals; continuous assignments to variables through runtime
+//! selects reject (decision SB-D2). Oracles are derived by hand from IEEE
+//! 1800-2009 (fixture readme).
 
 use super::sim_cli;
 
@@ -42,67 +43,34 @@ fn neg_uwire_formals_and_concatenations_keep_one_driver() {
 }
 
 #[test]
-fn continuous_assignment_to_variable_admits_runtime_selects() {
-    let expected =
-        include_str!("../fixtures/sim/feature_completion/rtl_105/assign_runtime_select.out");
-    sim_cli::run_case(SUITE, "assign_runtime_select", expected, "", &[]);
-    sim_cli::run_case_backend_parity(SUITE, "assign_runtime_select", expected, &[], &[]);
-    sim_cli::run_case_after_db_drop(SUITE, "assign_runtime_select", expected);
-}
-
-#[test]
-fn runtime_selected_continuous_assignments_compose() {
-    let expected = include_str!(
-        "../fixtures/sim/feature_completion/rtl_105/assign_runtime_select_composition.out"
-    );
-    sim_cli::run_case(
-        SUITE,
-        "assign_runtime_select_composition",
-        expected,
-        "",
-        &[],
-    );
-    sim_cli::run_case_backend_parity(
-        SUITE,
-        "assign_runtime_select_composition",
-        expected,
-        &[],
-        &[],
-    );
-    sim_cli::run_case_after_db_drop(SUITE, "assign_runtime_select_composition", expected);
-}
-
-/// The LRM leaves a pending delayed update whose selector changes first
-/// undefined; this pins the chosen behaviour (fixture readme).
-#[test]
-fn runtime_selected_delayed_update_follows_newest_evaluation() {
-    let expected = include_str!(
-        "../fixtures/sim/feature_completion/rtl_105/assign_runtime_select_retarget.out"
-    );
-    sim_cli::run_case(SUITE, "assign_runtime_select_retarget", expected, "", &[]);
-    sim_cli::run_case_backend_parity(SUITE, "assign_runtime_select_retarget", expected, &[], &[]);
-}
-
-#[test]
 fn neg_runtime_selected_continuous_assignments() {
     const CONSTANT: &str =
         "reference to non-constant variable 'i' is not allowed in a constant expression";
     sim_cli::reject_case(SUITE, "neg_assign_runtime_select_net", CONSTANT);
     sim_cli::reject_case(SUITE, "neg_assign_runtime_select_gate", CONSTANT);
-    // The longest static prefix of a runtime select is the written storage.
-    sim_cli::reject_case(
+    // A variable target takes constant selects only (Table 10-1, decision
+    // SB-D2), whatever other writers the variable has.
+    const TABLE_10_1: &str = "a continuous assignment drives a variable only as a whole or \
+                              through constant bit-selects and part-selects";
+    sim_cli::reject_case_with_id(
         SUITE,
         "neg_assign_runtime_select_procedural",
-        "variable storage `tb.a` has both a continuous assignment",
+        "CODEGEN-002",
+        Some("8:12"),
+        TABLE_10_1,
     );
-    sim_cli::reject_case(
+    sim_cli::reject_case_with_id(
         SUITE,
         "neg_assign_runtime_select_row",
-        "variable storage `tb.rows[1][0] through tb.rows[1][2]` has both a continuous assignment",
+        "CODEGEN-002",
+        Some("8:12"),
+        TABLE_10_1,
     );
-    sim_cli::reject_case(
+    sim_cli::reject_case_with_id(
         SUITE,
         "neg_assign_runtime_select_two",
-        "multiple continuous assignments to variable storage `tb.a`",
+        "CODEGEN-002",
+        Some("7:12"),
+        TABLE_10_1,
     );
 }

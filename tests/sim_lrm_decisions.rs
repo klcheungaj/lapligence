@@ -7181,3 +7181,19 @@ fn sb_d1_disable_condition_current_value() {
         include_str!("fixtures/sim/lrm_decisions/SB-D1_disable_condition_current_value.out"),
     );
 }
+
+#[test]
+fn sb_d2_runtime_select_continuous_rejected() {
+    // Negative case: the expected stdout is empty because compilation fails.
+    assert!(include_str!(
+        "fixtures/sim/lrm_decisions/SB-D2_runtime_select_continuous_rejected.out"
+    )
+    .is_empty());
+    sim_cli::reject_case(
+        SUITE,
+        "SB-D2_runtime_select_continuous_rejected",
+        "SB-D2_runtime_select_continuous_rejected.sv:19:10 semantic error: a continuous \
+         assignment drives a variable only as a whole or through constant bit-selects and \
+         part-selects",
+    );
+}

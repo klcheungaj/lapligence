@@ -42,7 +42,8 @@ fn neg_row_pattern_forms() {
     sim_cli::reject_case(
         SUITE,
         "neg_row_runtime_continuous",
-        "continuous assignment-pattern LHS in `tb` requires constant select indices",
+        "a continuous assignment drives a variable only as a whole or through constant \
+         bit-selects and part-selects",
     );
     sim_cli::reject_case(
         SUITE,
