@@ -1293,7 +1293,7 @@ fn render_model(
     config: crate::sim::value_backend::ValueConfig,
 ) -> Result<BoundedIdentifiers, String> {
     let artifact_stage = crate::profile::Stage::new("render.artifacts");
-    let constants = super::constants::PackedConstants::default();
+    let constants = super::constants::PackedConstants::new(config.backend);
     let host_descs = callback_host_descs(execution.ir());
     let redrive_drivers = redrive_driver_targets(&execution);
     let (mut coroutine_functions, frame_upper_bounds) =

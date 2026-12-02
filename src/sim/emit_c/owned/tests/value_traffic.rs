@@ -283,7 +283,9 @@ fn fills_pool_by_payload_and_preserve_context_conversion() {
     let value = frame.operand(&fill).unwrap();
     let value = frame.convert(value, 65, true, false, false);
     assert_eq!((value.width, value.signed, value.fill), (65, true, None));
-    assert!(value.slot.is_some());
+    // A borrowed fill converts to the borrowed model constant of its
+    // expansion; nothing is constructed where it is used.
+    assert!(value.slot.is_none() && value.borrowed_address.is_some());
     frame.discard(value);
     assert_eq!(constants.lifecycle().matches("sv4_from_limbs").count(), 2);
 }
@@ -492,10 +494,31 @@ fn owned_one_limb_literals_construct_directly_and_wide_literals_share_storage() 
         .body()
         .contains("sv4_from_masks_to(&_llg_t[0], 3ULL, 0ULL, 0ULL, 64, 0);"));
     assert!(constants.operands().is_empty());
+    // A borrowed one-limb literal is a model constant, like a wide one.
+    let lines = frame.body().lines().count();
     let value = frame.operand(&number(3, 64)).unwrap();
-    assert!(value.slot.is_some());
+    assert!(value.slot.is_none() && value.borrowed_address.is_some());
     frame.discard(value);
-    assert!(constants.operands().is_empty());
+    assert_eq!(frame.body().lines().count(), lines);
+    assert_eq!(constants.operands().len(), 1);
+    // The compact descriptor has a static initializer: such a constant is
+    // neither constructed nor destroyed. The legacy one is built at start.
+    let literals = super::super::super::constants::PackedConstants::new(
+        crate::sim::value_backend::ValueBackend::Compact,
+    );
+    for pool in [&constants, &literals] {
+        pool.intern("SV4_INIT(3ULL, 0ULL, 0ULL, 64, 0)".to_owned(), 64, false);
+    }
+    assert!(literals
+        .declarations()
+        .contains("static const sv4_t llg_constant_0 = SV4_LITERAL(3ULL, 0ULL, 0ULL, 64, 0);\n"));
+    assert!(!literals.lifecycle().contains("llg_constant_0"));
+    assert!(constants
+        .declarations()
+        .contains("static sv4_t llg_constant_0 = SV4_EMPTY;\n"));
+    assert!(constants
+        .lifecycle()
+        .contains("sv4_from_masks_to(&llg_constant_0, 3ULL, 0ULL, 0ULL, 64, 0);"));
     for _ in 0..2 {
         let value = frame.expression(&number(3, 65)).unwrap();
         frame.discard(value);

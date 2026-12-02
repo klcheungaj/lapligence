@@ -126,7 +126,10 @@ impl Frame<'_, '_> {
         signed: bool,
         borrow: bool,
     ) -> Value {
-        if width > u64::BITS {
+        // A borrowed constant of any width is a model constant: nothing
+        // constructs it where it is used. An owned one-limb constant is
+        // constructed in its owner directly.
+        if width > u64::BITS || (borrow && width != 0) {
             if let Some(pool) = self.ctx.constants {
                 let code = pool.intern(constructor, width, signed);
                 let value = Self::borrow(code, width, signed);

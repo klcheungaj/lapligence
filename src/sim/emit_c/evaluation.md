@@ -203,8 +203,11 @@ Each model's `PackedConstants` registry deduplicates canonical packed constructo
 by width, signedness and all three planes, including expanded fills. Procedures
 borrow its immutable owners or clone when a retained result is required. Initialize
 constants before model defaults/initializers and destroy them after runtime queues
-and model storage at close. One-limb literals use the initializer directly,
-keeping them cheap with inline small values and avoiding extra startup owners.
+and model storage at close. A one-limb literal that is only borrowed (an operand of an exact call, a
+selector kept for a store) is a model constant too: on the compact backend a
+`static const sv4_t` with the `SV4_LITERAL` initializer, which nothing
+constructs or destroys (the legacy development backend builds it at model
+start); an owned one is still constructed directly in its owner.
 Periodic wide constants: `PERIODIC_CONSTANT_MIN_BITS` and `periodic_constant`
 docs in `constants.rs`. Registration follows deterministic typed emission, never generated
 C parsing or corpus-specific rules. Ending a local scope drops its lexical cell

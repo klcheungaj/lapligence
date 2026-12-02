@@ -322,7 +322,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     format!("sv4_select_plan_init({storage_width})"),
                 );
                 for step in steps {
-                    let base = self.expression(&step.base)?;
+                    let base = self.selector(&step.base)?;
                     self.line(format!(
                         "sv4_select_plan_step(&{plan}, {}, {});",
                         base.code, step.width
@@ -338,12 +338,18 @@ impl<'a, 'm> Frame<'a, 'm> {
                 base,
                 width,
                 negative,
-            } => Some(Selection::Indexed(
-                self.expression(base)?,
-                *width,
-                *negative,
-            )),
+            } => Some(Selection::Indexed(self.selector(base)?, *width, *negative)),
         })
+    }
+
+    /// A select base kept until its store: an owner, or the borrowed model
+    /// constant of a literal, which nothing can change meanwhile.
+    fn selector(&mut self, base: &IrExpr) -> Result<Value, String> {
+        if Self::is_packed_constant(base) {
+            self.operand(base)
+        } else {
+            self.expression(base)
+        }
     }
 
     pub(super) fn target(&mut self, lhs: &IrLhs) -> Result<Target, String> {
@@ -420,11 +426,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     }
                     IrLhs::IdxPart(_, base, _, width, negative, two_state) => {
                         binding.two_state |= *two_state;
-                        Some(Selection::Indexed(
-                            self.expression(base)?,
-                            *width,
-                            *negative,
-                        ))
+                        Some(Selection::Indexed(self.selector(base)?, *width, *negative))
                     }
                     _ => None,
                 };
