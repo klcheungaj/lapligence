@@ -4,13 +4,22 @@
 //! `tests/fixtures/sim/combinational/readme.md`.
 use llg::core::compile::{compile_checked, CompileOpts};
 use llg::core::db::Db;
-use llg::sim::{codegen::generate_from_db_with_opts, opt::OptConfig};
+use llg::sim::{
+    codegen::{generate_from_db_with_codegen_options, CodegenOptions},
+    opt::OptConfig,
+};
 
 use crate::sim_cli;
 
 const SUITE: &str = "combinational";
 
 fn render(stem: &str, options: &OptConfig) -> String {
+    render_model(stem, options, false)
+}
+
+/// The model of `stem`; with `vpi` it keeps the VPI catalog, as `--vpi`
+/// does, and so counts the statements of its procedures.
+fn render_model(stem: &str, options: &OptConfig, vpi: bool) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim/combinational")
         .join(format!("{stem}.sv"));
@@ -21,9 +30,16 @@ fn render(stem: &str, options: &OptConfig) -> String {
     })
     .expect("combinational fixture compiles");
     let db = Db::from_slang(&compiled.snapshot).expect("owned combinational database");
-    generate_from_db_with_opts(&db, options)
-        .expect("combinational emit")
-        .model_c
+    generate_from_db_with_codegen_options(
+        &db,
+        &CodegenOptions {
+            optimization: *options,
+            vpi,
+            ..CodegenOptions::default()
+        },
+    )
+    .expect("combinational emit")
+    .model_c
 }
 
 /// The runtime's `LLG_COMB_DIRECT`: the member stores each target once.
@@ -65,9 +81,14 @@ fn highest_rank(source: &str) -> u32 {
 /// without optimization, use every rank from 1 to the highest, and the model
 /// must pass that highest rank to the runtime.
 fn members(stem: &str) -> (usize, usize, u32) {
-    let source = render(stem, &OptConfig::default());
+    members_of(stem, false)
+}
+
+/// [`members`] for the model with or without the VPI catalog.
+fn members_of(stem: &str, vpi: bool) -> (usize, usize, u32) {
+    let source = render_model(stem, &OptConfig::default(), vpi);
     let optimized = rank_table(&source);
-    let plain = rank_table(&render(stem, &OptConfig::none()));
+    let plain = rank_table(&render_model(stem, &OptConfig::none(), vpi));
     assert_eq!(
         optimized, plain,
         "{stem}: ranks differ between optimizer modes"
@@ -180,4 +201,25 @@ fn waiters_on_an_input_read_the_new_outputs_of_its_members() {
     // is an `if`, are one assignment. The second stage's output stands four
     // members behind the first stage's assignment: five ranks.
     assert_eq!(members("waiters"), (8, 7, 5));
+}
+
+#[test]
+fn procedures_that_count_their_statements_stay_members() {
+    // A model that keeps the VPI catalog counts statements: a counter stands
+    // in front of every statement of a procedure, also in front of the event
+    // control of `always @* zs = ~a`. The order must not depend on it.
+    sim_cli::run_case_with_args(
+        SUITE,
+        "waiters",
+        include_str!("fixtures/sim/combinational/waiters.out"),
+        "INFO: waiters.sv:37:8: [SIM-001] (tb @ 12 ns) $finish called\n",
+        &[],
+        &["--vpi"],
+    );
+    // The eight members of the model without the catalog, and three more
+    // links: with the catalog every port is a continuous assignment (A21-D1),
+    // so the first stage's input and both outputs have one. A procedure that
+    // counts is not one assignment: the two assignments and the four links
+    // are. Link, assignment, procedure and link per stage: eight ranks.
+    assert_eq!(members_of("waiters", true), (11, 6, 8));
 }

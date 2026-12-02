@@ -305,15 +305,25 @@ fn evaluation<'a>(
             region: ScheduleRegion::Active,
         } => Some((reads, &block.operations)),
         ExecutionTerminator::Jump { target: 0 } if semantic.kind() == IrProcessKind::Always => {
-            let (first, body) = block.operations.split_first()?;
-            match first.unlocated() {
-                IrStmt::WaitAny {
-                    sens,
-                    refresh: false,
-                } => Some((sens, body)),
-                _ => None,
-            }
+            waits_first(&block.operations)
         }
+        _ => None,
+    }
+}
+
+/// The sensitivity list and the statements of an `always @* statement` body:
+/// the event control stands first. A statement coverage hit in front of it
+/// only counts (a model with the VPI catalog or statement coverage has one),
+/// so it does not decide whether the procedure is a member.
+fn waits_first(operations: &[IrStmt]) -> Option<(&[IrDependency], &[IrStmt])> {
+    let wait = operations
+        .iter()
+        .position(|operation| !operation.is_statement_hit())?;
+    match operations[wait].unlocated() {
+        IrStmt::WaitAny {
+            sens,
+            refresh: false,
+        } => Some((sens, &operations[wait + 1..])),
         _ => None,
     }
 }
@@ -814,5 +824,24 @@ mod tests {
             ),
         ]);
         assert_eq!(ranks, [1, 0, 0]);
+    }
+
+    #[test]
+    fn statement_hits_do_not_hide_the_wait_of_always_at_star() {
+        use crate::sim::ir::IrCoverageStmt;
+        let hit = |entity| IrStmt::Coverage(Box::new(IrCoverageStmt::StatementHit { entity }));
+        let wait = IrStmt::WaitAny {
+            sens: sensitive_to(&[A]),
+            refresh: false,
+        };
+        // always @* x = a; with a counter on the event control and on the
+        // assignment: the evaluation is the assignment and its counter.
+        let counted = [hit(0), wait.clone(), hit(1), assign(X, A, false)];
+        let (sens, body) = waits_first(&counted).expect("the wait comes first");
+        assert_eq!(sens, sensitive_to(&[A]).as_slice());
+        assert_eq!(body.len(), 2);
+        // A statement in front of the wait is not a counter.
+        assert!(waits_first(&[assign(Y, A, false), hit(0), wait]).is_none());
+        assert!(waits_first(&[hit(0)]).is_none());
     }
 }

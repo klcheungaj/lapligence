@@ -86,3 +86,7 @@ L3465-3466 and 4.8 L3475-3486 (quoted above): the text leaves this race
 open. A simulator that keeps `always_comb` and `always_latch` procedures in
 one order with the other processes reads the old values of those two and of
 the far end here; the decision row says why llg evaluates them first.
+The suite runs the fixture a second time as a model with the VPI catalog
+(`--vpi`), whose procedures count their statements: a counter in front of the
+event control of `always @*` must not change the order, and the lines are the
+same.

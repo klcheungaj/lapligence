@@ -49,7 +49,8 @@ function without a receiver counts as its body, `CallVisits::stateless_calls`),
 no sequential UDP step, no store into a net with a delay stage or a module
 path, an Active-region process that is no program or checker process. The
 graph has no data of its own: a member's uses are its sensitivity list (the
-`TriggerPlan::Signals` of its block, or the leading `WaitAny` of `always @*`),
+`TriggerPlan::Signals` of its block, or the leading `WaitAny` of `always @*`,
+behind nothing but statement coverage hits, which only count),
 its definitions are `IrProcess::writes` and, for a continuous driver,
 `ir::continuous_writes` over its body; writers and readers meet in one node
 per storage, compared whole. A rank is a level of that graph: 1 for a member
