@@ -75,3 +75,25 @@ known, then with X or Z in an operand, a shift count, an index and a selector.
   significant bits (MSBs). When a 4-state value is automatically converted to
   a 2-state value, any unknown or high-impedance bits shall be converted to
   zeros." (`assign`.)
+
+`signed_storage_writers.sv` and `signed_pattern_targets.sv` are the cases of
+two defects the native lowering exposed: storage declared signed held a
+descriptor with the unsigned flag after some writes, and every later read
+took the flag from the descriptor. The first output equals the reference
+simulator's; the reference does not accept an assignment pattern on the
+left-hand side, so the second is derived from the clauses below.
+
+- 6.11.3 L5494-5495: "The data types byte, shortint, int, integer, and
+  longint default to signed." (and `logic signed [6:0]` is declared signed):
+  an element of such an array is negative when its sign bit is set, extends
+  with it and shifts it in (`lt`, `ext`, `asr`).
+- 13.5.2 L19103-19104: "Arguments passed by reference are not copied into the
+  subroutine area, rather, a reference to the original argument is passed to
+  the subroutine." and 7.12.2 L9356: "reverse() reverses the order of the
+  elements in the array." (`reversed`: the elements of `b` are still `byte`.)
+- 10.9 L13567-13568 and L13573: "When an assignment pattern is used as the
+  left-hand side of an assignment-like context, the positional notation shall
+  be required; and each member expression shall have a bit-stream data type
+  that is assignment compatible with and has the same number of bits as the
+  data type of the corresponding element on the right-hand side." (`pattern`:
+  `first` and `second` receive seven bits each and keep their type.)

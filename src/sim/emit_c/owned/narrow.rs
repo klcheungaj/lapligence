@@ -34,8 +34,12 @@
 //!
 //! Shapes: a native node's width and sign are derived with the exact
 //! routine's rule from its operands, and must equal the shape the IR records
-//! for the node; a leaf's static shape must be what its descriptor holds
-//! (`LLG_NV_A` checks it under `LLG_CO_DEBUG`).
+//! for the node. A leaf's descriptor need not have the shape the emitter
+//! recorded for it (a cell not yet written keeps its default's sign, a select
+//! yields an unsigned value under signed metadata), and the exact routines
+//! read the descriptor: the tree's test therefore also compares every leaf's
+//! width and sign with the planned ones (`LLG_NV_B`), and the native
+//! expression runs only on leaves of exactly the planned shapes.
 
 use super::*;
 
@@ -501,13 +505,16 @@ impl<'m> Frame<'_, 'm> {
                 if *right < 0 || left < right || *left >= i64::from(width) {
                     return None;
                 }
-                let shape = Shape::new(u32::try_from(left - right + 1).ok()?, false);
+                // A select is unsigned unless the lowering typed it signed,
+                // which the exact path applies to the descriptor.
+                let shape = Shape::new(u32::try_from(left - right + 1).ok()?, own.signed);
                 let low = u32::try_from(*right).ok()?;
                 let index = false;
                 Plan::node(Op::Part { base, low, index }, shape, expr, nodes)
             }
             IrExprKind::BitSel { base, idx } => {
                 let (base, width, nodes) = self.narrow_base(base, at)?;
+                let bit = Shape::new(1, own.signed);
                 let mut index = self.narrow_plan(idx, at)?;
                 if let Plan::Const { value, shape, .. } = index {
                     let negative = shape.signed && value >> (shape.width - 1) != 0;
@@ -516,7 +523,7 @@ impl<'m> Frame<'_, 'm> {
                     }
                     let low = u32::try_from(value).ok()?;
                     let index = true;
-                    Plan::node(Op::Part { base, low, index }, Shape::bit(), expr, nodes)
+                    Plan::node(Op::Part { base, low, index }, bit, expr, nodes)
                 } else {
                     index.cut();
                     Plan::node(
@@ -524,7 +531,7 @@ impl<'m> Frame<'_, 'm> {
                             base,
                             index: Box::new(index),
                         },
-                        Shape::bit(),
+                        bit,
                         expr,
                         nodes,
                     )
@@ -541,7 +548,7 @@ impl<'m> Frame<'_, 'm> {
                     return None;
                 }
                 let mut index = self.narrow_plan(base_idx, at)?;
-                let shape = Shape::new(own.width, false);
+                let shape = Shape::new(own.width, own.signed);
                 if let Plan::Const {
                     value,
                     shape: index_shape,
@@ -1011,7 +1018,7 @@ impl<'m> Frame<'_, 'm> {
                 } else {
                     // The slice is known only once the index is: test the
                     // whole value instead.
-                    let term = format!("llg_nv_any_b({address})");
+                    let term = format!("llg_nv_any_b({address}, {width})");
                     if !tree.whole.contains(&term) {
                         tree.whole.push(term);
                     }

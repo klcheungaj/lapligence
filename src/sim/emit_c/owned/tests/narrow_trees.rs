@@ -177,7 +177,7 @@ fn selects_of_a_wide_vector_read_it_in_place() {
     let body = rendered(&bit);
     assert!(
         body.contains(
-            "LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | llg_nv_any_b(&G_w)) != 0 || !LLG_NV_BELOW(LLG_NV_A(&G_a, 8, 0), 100))"
+            "LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | llg_nv_any_b(&G_w, 100)) != 0 || !LLG_NV_BELOW(LLG_NV_A(&G_a, 8, 0), 100))"
         ),
         "{body}"
     );
@@ -387,4 +387,32 @@ fn a_whole_target_conversion_joins_the_tree() {
         .unwrap()
         .is_none());
     assert!(frame.body().is_empty());
+}
+
+#[test]
+fn a_select_typed_signed_gives_its_descriptor_that_sign() {
+    // The lowering types the slice an assignment pattern target receives
+    // with the target's sign; the select routines return unsigned values.
+    let slice = |signed| {
+        IrExpr::new(
+            IrExprKind::PartSel {
+                base: Box::new(read(0)),
+                left: 6,
+                right: 0,
+            },
+            7,
+            signed,
+            None,
+        )
+    };
+    let body = rendered(&slice(true));
+    let exact = body
+        .find("sv4_part_select_to(&_llg_t[0], &G_a, 6, 0);")
+        .unwrap();
+    let sign = body.find("llg_sv4_set_signed(&_llg_t[0], 1);").unwrap();
+    assert!(exact < sign, "{body}");
+    assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0, 7), 7, 1);"));
+    let body = rendered(&slice(false));
+    assert!(!body.contains("llg_sv4_set_signed"), "{body}");
+    assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0, 7), 7, 0);"));
 }

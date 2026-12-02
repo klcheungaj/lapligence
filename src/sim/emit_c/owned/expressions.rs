@@ -283,12 +283,13 @@ impl Frame<'_, '_> {
                 );
                 let value = self.replace(base, code, expr.width, expr.signed);
                 self.discard(index);
-                value
+                self.typed_select(value)
             }
             IrExprKind::PartSel { base, left, right } => {
                 let base = self.operand(base)?;
                 let code = format!("sv4_part_select({}, {left}, {right})", base.code);
-                self.replace(base, code, expr.width, expr.signed)
+                let value = self.replace(base, code, expr.width, expr.signed);
+                self.typed_select(value)
             }
             IrExprKind::IdxPartSel {
                 base,
@@ -311,7 +312,7 @@ impl Frame<'_, '_> {
                 );
                 let value = self.replace(base, code, expr.width, expr.signed);
                 self.discard(index);
-                value
+                self.typed_select(value)
             }
             IrExprKind::ArrayRead {
                 arr,
@@ -565,6 +566,18 @@ impl Frame<'_, '_> {
             u8::from(expr.signed)
         ));
         Ok(result)
+    }
+
+    /// A select the lowering typed as signed (a slice that stands for a
+    /// signed member or target, such as one element of an assignment pattern
+    /// on the left-hand side). The select routines return unsigned values
+    /// (IEEE 1800-2009 11.8.1), and every later operation reads the sign from
+    /// the descriptor, so the descriptor takes the sign the node records.
+    fn typed_select(&mut self, value: Value) -> Value {
+        if value.signed && value.slot.is_some() {
+            self.line(format!("llg_sv4_set_signed(&{}, 1);", value.code));
+        }
+        value
     }
 
     fn binary(

@@ -404,6 +404,10 @@ impl Frame<'_, '_> {
             return Err("reference argument requires matching packed variable storage".to_owned());
         }
         let two_state = two_state || target.binding.two_state;
+        // A reference to whole storage has the storage's sign: a write
+        // through it casts the value to the reference's shape, and a part of
+        // a composite reference (an array's element) is passed without one.
+        let signed = signed || (target.selection.is_none() && target.signed);
         let selection = match &target.selection {
             None => ".kind = LLG_REF_WHOLE".to_owned(),
             Some(Selection::PackedChain(..)) => {

@@ -81,7 +81,8 @@ models use when no operand has an X or Z bit: the leaf accessors
 `LLG_NV_A`/`LLG_NV_B`, `llg_nv_slice_a`/`_b` and `llg_nv_put`, defined on the
 selected representation, and operator macros on plain `uint64_t` words. The
 exact routines stay the definition of every operation: a model takes the
-native expression only behind a test of every operand's unknown plane, and
+native expression only behind a test of every operand's unknown plane and
+descriptor shape, and
 `narrow_differential_probe.c` (`facade_compare_narrow_*`) compares each macro
 with its exact routine at widths 1 to 64 on the legacy backend and both
 compact kernels. They are value-layer code, not operations of the facade

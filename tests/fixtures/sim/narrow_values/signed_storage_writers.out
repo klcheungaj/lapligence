@@ -1,0 +1,4 @@
+sorted: -9 -2 5 7 lt=1 ext=-9 asr=-5
+reversed: -9 8 -7 lt=1 ext=-9 asr=-5
+default: -2 lt=1 ext=-2
+output: -5 6 lt=1 ext=-5 asr=-3

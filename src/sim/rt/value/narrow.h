@@ -11,12 +11,14 @@
  *         llg_nv_put(&t, LLG_NV_ADD(LLG_NV_A(&x, 8, 0), LLG_NV_A(&y, 8, 0), 8), 8, 0);
  *     }
  *
- * The exact routines define every operation. The macros below are the same
- * functions restricted to operands without X or Z: each takes and yields the
- * A-plane word of a value, canonical for its static width (zero above it), as
- * a `uint64_t` rvalue. Widths, signs and constant shift counts are literal
- * arguments, so a native tree is one C expression the compiler folds; the
- * exact routines read the same shapes from the descriptors at run time.
+ * The exact routines define every operation. The test is true when a leaf has
+ * an X or Z bit or its descriptor is not of the shape the tree was planned
+ * with. The macros below are the same functions restricted to operands
+ * without X or Z: each takes and yields the A-plane word of a value,
+ * canonical for its static width (zero above it), as a `uint64_t` rvalue.
+ * Widths, signs and constant shift counts are literal arguments, so a native
+ * tree is one C expression the compiler folds; the exact routines read the
+ * same shapes from the descriptors at run time.
  * `tests/runtime_value_storage/narrow_differential_probe.c` compares every
  * macro with its exact routine at widths 1 to 64.
  *
@@ -31,44 +33,32 @@
  * undefined for the leaves' values, which is rare in a running design. */
 #define LLG_NV_EXACT(condition) LLG_UNLIKELY(condition)
 
-/* Planes of the selected representation for a descriptor of static width
- * 1..64: A is the value word of a known value, B is nonzero exactly when the
- * value has an X or Z bit. Only meaningful through the checked forms below. */
+/* A leaf is a descriptor the emitter planned as `w` bits wide (1..64) with
+ * sign `s`. The exact routines read a value's shape from its descriptor, and
+ * a descriptor can differ from what the emitter recorded for it (a cell not
+ * yet written keeps its default's sign, a select yields an unsigned value),
+ * so the test of a tree compares both: `LLG_NV_B` is nonzero when the leaf
+ * has an X or Z bit or is not of the planned shape, and only when it is zero
+ * for every leaf does `LLG_NV_A` read the value word. */
 #if LLG_SV4_USE_GMP
-#define LLG_NV_PLANE_A(p) ((p)->data.small.a)
-#define LLG_NV_PLANE_B(p) ((p)->data.small.b)
+#define LLG_NV_A(p, w, s) ((p)->data.small.a)
+#define LLG_NV_B(p, w, s)                                                                          \
+    ((p)->data.small.b | (uint64_t)((p)->width ^ (uint32_t)(w)) |                                  \
+     (uint64_t)(uint8_t)((p)->is_signed ^ (s)))
 #else
-#define LLG_NV_PLANE_A(p) ((p)->bits[0])
-#define LLG_NV_PLANE_B(p) ((p)->x[0] | (p)->z[0])
-#endif
-
-#ifdef LLG_CO_DEBUG
-#include <stdio.h>
-#include <stdlib.h>
-/* The native path trusts the emitter's static shape of a leaf where the exact
- * routines read the descriptor; a debug build checks every read. */
-static inline const sv4_t* llg_nv_leaf(const sv4_t* value, uint32_t width, int32_t is_signed) {
-    if (llg_sv4_width(*value) != width || (llg_sv4_signed(*value) != 0) != (is_signed != 0)) {
-        fprintf(stderr,
-                "llg: narrow leaf shape mismatch: descriptor %u/%d, emitter %u/%d\n",
-                (uint32_t)llg_sv4_width(*value), (int32_t)(llg_sv4_signed(*value) != 0), width,
-                (int32_t)(is_signed != 0));
-        abort();
-    }
-    return value;
+#define LLG_NV_A(p, w, s) ((p)->bits[0])
+static inline uint64_t llg_nv_leaf_b(const sv4_t* value, uint32_t width, int32_t is_signed) {
+    if (value->width != width || (value->is_signed != 0) != (is_signed != 0))
+        return 1;
+    return value->x[0] | value->z[0];
 }
-#define LLG_NV_LEAF(p, w, s) llg_nv_leaf((p), (w), (s))
-#else
-#define LLG_NV_LEAF(p, w, s) (p)
+#define LLG_NV_B(p, w, s) llg_nv_leaf_b((p), (w), (s))
 #endif
-
-/* A and B of the leaf `p`, a `const sv4_t*` of static width `w` (1..64) and
- * sign `s`. */
-#define LLG_NV_A(p, w, s) LLG_NV_PLANE_A(LLG_NV_LEAF(p, w, s))
-#define LLG_NV_B(p, w, s) LLG_NV_PLANE_B(LLG_NV_LEAF(p, w, s))
 
 /* Bits `low .. low + count - 1` (count 1..64, inside the value) of the A plane
- * of a known value of any width, and of its unknown plane. */
+ * of a known value of any width, and of its unknown plane; the latter is
+ * nonzero as well when the value is not `width` bits wide. A select's result
+ * does not depend on its base's sign. */
 static inline uint64_t llg_nv_slice_a(const sv4_t* value, uint32_t low, uint32_t count) {
 #if LLG_SV4_USE_GMP
     uint64_t mask = UINT64_MAX >> (64u - count);
@@ -84,7 +74,10 @@ static inline uint64_t llg_nv_slice_a(const sv4_t* value, uint32_t low, uint32_t
     return llg_sv4_plane_slice(*value, low, count, LLG_SV4_BITS);
 #endif
 }
-static inline uint64_t llg_nv_slice_b(const sv4_t* value, uint32_t low, uint32_t count) {
+static inline uint64_t llg_nv_slice_b(const sv4_t* value, uint32_t width, uint32_t low,
+                                      uint32_t count) {
+    if (llg_sv4_width(*value) != width)
+        return 1;
 #if LLG_SV4_USE_GMP
     uint64_t mask = UINT64_MAX >> (64u - count);
     if (value->width <= 64)
@@ -102,17 +95,13 @@ static inline uint64_t llg_nv_slice_b(const sv4_t* value, uint32_t low, uint32_t
            llg_sv4_plane_slice(*value, low, count, LLG_SV4_Z);
 #endif
 }
-/* Nonzero when a value of any width has an X or Z bit anywhere. */
-static inline uint64_t llg_nv_any_b(const sv4_t* value) {
-    return (uint64_t)(sv4_is_unknown(*value) != 0);
+/* Nonzero when a value has an X or Z bit anywhere or is not `width` bits
+ * wide: the test of a select whose low bit is known only at run time. */
+static inline uint64_t llg_nv_any_b(const sv4_t* value, uint32_t width) {
+    return (uint64_t)(llg_sv4_width(*value) != width || sv4_is_unknown(*value) != 0);
 }
-#ifdef LLG_CO_DEBUG
-#define LLG_NV_SLICE_A(p, pw, low, count) llg_nv_slice_a(LLG_NV_LEAF(p, pw, llg_sv4_signed(*(p))), (uint32_t)(low), (count))
-#define LLG_NV_SLICE_B(p, pw, low, count) llg_nv_slice_b(LLG_NV_LEAF(p, pw, llg_sv4_signed(*(p))), (uint32_t)(low), (count))
-#else
 #define LLG_NV_SLICE_A(p, pw, low, count) llg_nv_slice_a((p), (uint32_t)(low), (count))
-#define LLG_NV_SLICE_B(p, pw, low, count) llg_nv_slice_b((p), (uint32_t)(low), (count))
-#endif
+#define LLG_NV_SLICE_B(p, pw, low, count) llg_nv_slice_b((p), (pw), (uint32_t)(low), (count))
 
 /* Store the known value `a` (canonical for `width`) with the given shape into
  * `dst`, an empty descriptor (SV4_EMPTY, destroyed or moved from). */

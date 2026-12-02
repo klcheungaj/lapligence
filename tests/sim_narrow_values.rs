@@ -750,3 +750,30 @@ fn shapes_selects_and_conversions() {
         &[],
     );
 }
+
+/// Signed elements stay signed after a write through a composite reference
+/// (an array passed by `ref` and reversed in the callee): the reference's
+/// parts carry their storage's sign.
+#[test]
+fn signed_elements_stay_signed_after_reference_writes() {
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "signed_storage_writers",
+        include_str!("fixtures/sim/narrow_values/signed_storage_writers.out"),
+        &[],
+        &[],
+    );
+}
+
+/// A signed target of an assignment pattern on the left-hand side stays
+/// signed: the slice it receives takes the sign the lowering typed it with.
+#[test]
+fn signed_pattern_targets_stay_signed() {
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "signed_pattern_targets",
+        include_str!("fixtures/sim/narrow_values/signed_pattern_targets.out"),
+        &[],
+        &[],
+    );
+}

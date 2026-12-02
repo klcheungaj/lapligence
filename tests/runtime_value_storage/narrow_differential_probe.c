@@ -6,10 +6,10 @@
  * emit_c/owned/narrow.rs composes it) must give the value and the shape of the
  * exact routine on operands without X or Z: edge values (0, 1, all ones, the
  * sign bit and its neighbours, alternating bits) and values from a fixed-seed
- * generator. Operands with X or Z never reach a native formula: the unknown
- * plane the guard reads must be nonzero exactly when the exact routines see an
- * unknown value, and a run-time select index passes the guard exactly when
- * the exact select is fully known. Only llg_value.h names are used, so the
+ * generator. Operands with X or Z, or of another width or sign than the tree
+ * was planned with, never reach a native formula: the word the test reads
+ * must be nonzero exactly then, and a run-time select index passes the test
+ * exactly when the exact select is fully known. Only llg_value.h names are used, so the
  * same source checks the legacy and the compact backend. */
 #include "llg_value.h"
 
@@ -278,14 +278,20 @@ static void unknown_operands(uint32_t w, int32_t s) {
             fail("guard", w, s, bits, w, s, x | z, "unknown plane of a leaf");
         if (!unknown && LLG_NV_A(&value, w, s) != (bits & m))
             fail("guard", w, s, bits, w, s, 0, "value plane of a known leaf");
-        if ((llg_nv_any_b(&value) != 0) != unknown)
+        if ((llg_nv_any_b(&value, w) != 0) != unknown || !llg_nv_any_b(&value, w + 1u))
             fail("guard", w, s, bits, w, s, x | z, "whole-value unknown test");
+        /* A descriptor of another width or sign than planned fails the test
+         * whatever it holds: only the exact routines read its own shape. */
+        ++checks;
+        if (!LLG_NV_B(&value, w, !s) || !LLG_NV_B(&value, w == 64 ? 63u : w + 1u, s) ||
+            !llg_nv_slice_b(&value, w + 1u, 0, 1))
+            fail("guard", w, s, bits, w, s, x | z, "shape other than planned");
         for (uint32_t low = 0; low < w; low += 1 + low / 3) {
             uint32_t count = 1 + (uint32_t)(next_random() % (w - low));
             sv4_t part = sv4_part_select(value, (int64_t)low + count - 1, low);
             llg_sv4_vpi_word_t word = llg_sv4_vpi_word(part, 0);
             ++checks;
-            if ((llg_nv_slice_b(&value, low, count) != 0) != (word.bval != 0))
+            if ((llg_nv_slice_b(&value, w, low, count) != 0) != (word.bval != 0))
                 fail("slice", w, s, bits, low, 0, count, "unknown plane of a slice");
             if (!word.bval && llg_nv_slice_a(&value, low, count) != word.aval)
                 fail("slice", w, s, bits, low, 0, count, "value plane of a slice");
@@ -311,7 +317,8 @@ static void wide_slices(void) {
             }
             sv4_t value = sv4_from_limbs(bits, x, z, width, 0);
             ++checks;
-            if ((llg_nv_any_b(&value) != 0) != (sv4_is_unknown(value) != 0))
+            if ((llg_nv_any_b(&value, width) != 0) != (sv4_is_unknown(value) != 0) ||
+                !llg_nv_any_b(&value, width - 1u) || !llg_nv_slice_b(&value, width + 64u, 0, 8))
                 fail("wide", width, 0, round, 0, 0, 0, "whole-value unknown test");
             for (uint32_t low = 0; low < width; low += 1 + (low % 7u) + low / 16u) {
                 for (uint32_t count = 1; count <= 64 && low + count <= width;
@@ -319,7 +326,7 @@ static void wide_slices(void) {
                     sv4_t part = sv4_part_select(value, (int64_t)low + count - 1, low);
                     llg_sv4_vpi_word_t word = llg_sv4_vpi_word(part, 0);
                     ++checks;
-                    if ((llg_nv_slice_b(&value, low, count) != 0) != (word.bval != 0))
+                    if ((llg_nv_slice_b(&value, width, low, count) != 0) != (word.bval != 0))
                         fail("wide slice", width, 0, low, count, 0, round, "unknown plane");
                     if (!word.bval && llg_nv_slice_a(&value, low, count) != word.aval)
                         fail("wide slice", width, 0, low, count, 0, round, "value plane");

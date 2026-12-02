@@ -1541,12 +1541,10 @@ cargo test --locked --test sim_a_m --test sim_syn --test runtime -- sim_loops:: 
 ```
 
 Native narrow values (`emit_c/owned/narrow.rs`): the generated differential
-models and fixtures, the macro probe on the three backends, and the same set
-with the leaf-shape checks compiled into the models:
+models and fixtures, and the macro probe on the three backends:
 
 ```sh
 cargo nextest run -E 'test(/^sim_narrow_values::/) | test(/facade_operations_agree/)' --locked
-LLG_CFLAGS=-DLLG_CO_DEBUG cargo nextest run -E 'test(/^sim_narrow_values::/)' --locked
 ```
 
 ### `llg.toml` configuration
