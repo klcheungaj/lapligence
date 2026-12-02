@@ -54,6 +54,14 @@
 #define LLG_OUTLYING LLG_NOINLINE
 #endif
 
+// A condition that is rarely true: the compiler lays its branch out of the
+// straight path.
+#if defined(__GNUC__) || defined(__clang__)
+#define LLG_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define LLG_UNLIKELY(x) (x)
+#endif
+
 // A function that runs rarely: optimized for size and, on GCC, left out of
 // the unit size its inliner budgets from, so adding one to a unit that sits
 // at that budget does not change what is inlined elsewhere in the unit.

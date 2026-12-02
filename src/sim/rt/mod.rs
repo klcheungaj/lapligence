@@ -223,10 +223,12 @@ pub fn value_backend_sources(
             ),
             ("value/bridge.h", include_str!("value/bridge.h")),
             ("value/destinations.h", include_str!("value/destinations.h")),
+            ("value/narrow.h", include_str!("value/narrow.h")),
         ],
         super::value_backend::ValueBackend::Compact => &[
             ("value/bridge.h", include_str!("value/bridge.h")),
             ("value/destinations.h", include_str!("value/destinations.h")),
+            ("value/narrow.h", include_str!("value/narrow.h")),
             ("value_gmp/backend.h", include_str!("value_gmp/backend.h")),
             (
                 "value_gmp/reference_types.h",

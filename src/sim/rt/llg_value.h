@@ -37,4 +37,5 @@
 #endif
 #include "value/bridge.h"
 #include "value/destinations.h"
+#include "value/narrow.h"
 #endif

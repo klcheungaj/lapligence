@@ -1,0 +1,366 @@
+/* Differential check of the native narrow-value macros (value/narrow.h)
+ * against the exact four-state routines of the selected backend.
+ *
+ * For every operator a generated model evaluates natively, every operand width
+ * 1 to 64 and both signs, the native formula (composed exactly as
+ * emit_c/owned/narrow.rs composes it) must give the value and the shape of the
+ * exact routine on operands without X or Z: edge values (0, 1, all ones, the
+ * sign bit and its neighbours, alternating bits) and values from a fixed-seed
+ * generator. Operands with X or Z never reach a native formula: the unknown
+ * plane the guard reads must be nonzero exactly when the exact routines see an
+ * unknown value, and a run-time select index passes the guard exactly when
+ * the exact select is fully known. Only llg_value.h names are used, so the
+ * same source checks the legacy and the compact backend. */
+#include "llg_value.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static uint64_t failures;
+static uint64_t checks;
+static uint64_t random_state = UINT64_C(0x9e3779b97f4a7c15);
+
+static uint64_t next_random(void) {
+    random_state ^= random_state >> 12;
+    random_state ^= random_state << 25;
+    random_state ^= random_state >> 27;
+    return random_state * UINT64_C(0x2545f4914f6cdd1d);
+}
+
+static uint64_t width_mask(uint32_t width) { return LLG_NV_MASK(width); }
+
+enum { EDGES = 8, VALUES = EDGES + 3 };
+
+/* Value `index` of a `width`-bit operand: edges first, then random words. */
+static uint64_t operand(uint32_t width, uint32_t index) {
+    uint64_t m = width_mask(width), sign = UINT64_C(1) << (width - 1u);
+    switch (index) {
+    case 0:
+        return 0;
+    case 1:
+        return 1u & m;
+    case 2:
+        return m;
+    case 3:
+        return sign;
+    case 4:
+        return (sign - 1u) & m;
+    case 5:
+        return (m - 1u) & m;
+    case 6:
+        return UINT64_C(0x5555555555555555) & m;
+    case 7:
+        return UINT64_C(0xaaaaaaaaaaaaaaaa) & m;
+    default:
+        return next_random() & m;
+    }
+}
+
+static sv4_t known(uint64_t bits, uint32_t width, int32_t sign) {
+    return sv4_from_masks(bits, 0, 0, width, (int8_t)sign);
+}
+
+static void fail(const char* op, uint32_t wa, int32_t sa, uint64_t a, uint32_t wb, int32_t sb,
+                 uint64_t b, const char* what) {
+    if (failures++ < 40)
+        fprintf(stderr,
+                "narrow_differential: %s %s: a=%" PRIx64 " (%u/%d) b=%" PRIx64 " (%u/%d)\n", op,
+                what, a, wa, sa, b, wb, sb);
+}
+
+/* The exact result must be known and equal `native` with the given shape.
+ * Consumes `exact`. */
+static void expect(const char* op, sv4_t exact, uint64_t native, uint32_t width, int32_t sign,
+                   uint32_t wa, int32_t sa, uint64_t a, uint32_t wb, int32_t sb, uint64_t b) {
+    ++checks;
+    llg_sv4_vpi_word_t word = llg_sv4_vpi_word(exact, 0);
+    if (llg_sv4_width(exact) != width || (llg_sv4_signed(exact) != 0) != (sign != 0))
+        fail(op, wa, sa, a, wb, sb, b, "shape differs from the exact routine");
+    else if (sv4_is_unknown(exact) || word.bval)
+        fail(op, wa, sa, a, wb, sb, b, "exact result is not known");
+    else if (word.aval != native)
+        fail(op, wa, sa, a, wb, sb, b, "value differs from the exact routine");
+    sv4_destroy(&exact);
+}
+
+/* Operand extension to a common width, as the emitter writes it. */
+static uint64_t extend(uint64_t a, uint32_t from, uint32_t to, int32_t sign) {
+    return sign && from < to ? LLG_NV_SXT(a, from, to) : a;
+}
+
+/* Width change to a target shape: `by_sign` is the target sign for a resize
+ * and the source sign for a cast. */
+static uint64_t convert(uint64_t a, uint32_t from, uint32_t to, int32_t by_sign) {
+    if (to < from)
+        return LLG_NV_TRUNC(a, to);
+    return extend(a, from, to, by_sign);
+}
+
+static void binary_operators(uint32_t wa, int32_t sa, uint64_t a, uint32_t wb, int32_t sb,
+                             uint64_t b) {
+    sv4_t x = known(a, wa, sa), y = known(b, wb, sb);
+    uint32_t w = wa > wb ? wa : wb;
+    int32_t s = sa && sb;
+    uint64_t xa = extend(a, wa, w, s), xb = extend(b, wb, w, s);
+#define CHECK(name, exact, native, width, sign)                                                    \
+    expect(name, exact, native, width, sign, wa, sa, a, wb, sb, b)
+    CHECK("add", sv4_add(x, y), LLG_NV_ADD(xa, xb, w), w, s);
+    CHECK("sub", sv4_sub(x, y), LLG_NV_SUB(xa, xb, w), w, s);
+    CHECK("mul", sv4_mul(x, y), LLG_NV_MUL(xa, xb, w), w, s);
+    CHECK("and", sv4_and(x, y), LLG_NV_AND(xa, xb), w, s);
+    CHECK("or", sv4_or(x, y), LLG_NV_OR(xa, xb), w, s);
+    CHECK("xor", sv4_xor(x, y), LLG_NV_XOR(xa, xb), w, s);
+    CHECK("xnor", sv4_xnor(x, y), LLG_NV_XNOR(xa, xb, w), w, s);
+    if (!s && xb) {
+        CHECK("div", sv4_div(x, y), LLG_NV_DIV(xa, xb), w, s);
+        CHECK("mod", sv4_mod(x, y), LLG_NV_MOD(xa, xb), w, s);
+    }
+    CHECK("eq", sv4_eq(x, y), LLG_NV_EQ(xa, xb), 1, 0);
+    CHECK("neq", sv4_neq(x, y), LLG_NV_NE(xa, xb), 1, 0);
+    CHECK("case_eq", sv4_case_eq(x, y), LLG_NV_EQ(xa, xb), 1, 0);
+    CHECK("case_neq", sv4_case_neq(x, y), LLG_NV_NE(xa, xb), 1, 0);
+    CHECK("wild_eq", sv4_wild_eq(x, y), LLG_NV_EQ(xa, xb), 1, 0);
+    CHECK("wild_neq", sv4_wild_neq(x, y), LLG_NV_NE(xa, xb), 1, 0);
+    CHECK("lt", sv4_lt(x, y), s ? LLG_NV_SLT(xa, xb, w) : LLG_NV_LT(xa, xb), 1, 0);
+    CHECK("le", sv4_le(x, y), s ? LLG_NV_SLE(xa, xb, w) : LLG_NV_LE(xa, xb), 1, 0);
+    CHECK("gt", sv4_gt(x, y), s ? LLG_NV_SGT(xa, xb, w) : LLG_NV_GT(xa, xb), 1, 0);
+    CHECK("ge", sv4_ge(x, y), s ? LLG_NV_SGE(xa, xb, w) : LLG_NV_GE(xa, xb), 1, 0);
+    CHECK("logand", sv4_logand(x, y), LLG_NV_LAND(a, b), 1, 0);
+    CHECK("logor", sv4_logor(x, y), LLG_NV_LOR(a, b), 1, 0);
+    CHECK("logimpl", sv4_logimpl(x, y), LLG_NV_LIMPL(a, b), 1, 0);
+    CHECK("logequiv", sv4_logequiv(x, y), LLG_NV_LEQV(a, b), 1, 0);
+    /* Run-time shift counts are unsigned bit patterns of the right operand. */
+    CHECK("shl", sv4_shl(x, y), LLG_NV_SHLV(a, b, wa), wa, sa);
+    CHECK("ashl", sv4_ashl(x, y), LLG_NV_SHLV(a, b, wa), wa, sa);
+    CHECK("shr", sv4_shr(x, y), LLG_NV_SHRV(a, b, wa), wa, sa);
+    CHECK("ashr", sv4_ashr(x, y), sa ? LLG_NV_ASHRV(a, b, wa) : LLG_NV_SHRV(a, b, wa), wa, sa);
+    if (wa + wb <= 64)
+        CHECK("concat", sv4_concat(x, y), LLG_NV_CONCAT(a, b, wb), wa + wb, 0);
+    /* A conditional resizes the selected alternative to the result type by
+     * the result's sign (`a` is the selector's value here as well). */
+    {
+        sv4_t chosen = sv4_resize(a ? x : y, w, (int8_t)s);
+        CHECK("mux", chosen,
+              LLG_NV_MUX(a, convert(a, wa, w, s), convert(b, wb, w, s)), w, s);
+    }
+    /* Run-time bit and indexed part selects of `x` by the index `y`. */
+    {
+        uint64_t index = sb ? LLG_NV_SEXT(b, wb) : b;
+        int32_t in_range = LLG_NV_BELOW(index, wa) != 0;
+        sv4_t bit = sv4_bit_select(x, sv4_to_index(y));
+        ++checks;
+        if (in_range != !sv4_is_unknown(bit))
+            fail("bit_select", wa, sa, a, wb, sb, b, "guard differs from the exact result");
+        if (in_range)
+            CHECK("bit_select", bit, LLG_NV_PART(a, index, 1), 1, 0);
+        else
+            sv4_destroy(&bit);
+        for (uint32_t width = 1; width <= wa; width += width < 3 ? 1 : 7) {
+            for (int32_t negative = 0; negative < 2; ++negative) {
+                uint64_t low = index - (negative ? (uint64_t)width - 1u : 0u);
+                int32_t inside = LLG_NV_BELOW(low, wa - width + 1u) != 0;
+                sv4_t part = sv4_idx_part_select_value(x, y, width, negative);
+                ++checks;
+                if (inside != !sv4_is_unknown(part))
+                    fail(negative ? "idx_part_select-" : "idx_part_select+", wa, sa, a, wb, sb, b,
+                         "guard differs from the exact result");
+                if (inside)
+                    CHECK(negative ? "idx_part_select-" : "idx_part_select+", part,
+                          LLG_NV_PART(a, low, width), width, 0);
+                else
+                    sv4_destroy(&part);
+            }
+        }
+    }
+#undef CHECK
+    sv4_destroy(&x);
+    sv4_destroy(&y);
+}
+
+static void unary_operators(uint32_t w, int32_t s, uint64_t a) {
+    sv4_t x = known(a, w, s);
+#define CHECK(name, exact, native, width, sign)                                                    \
+    expect(name, exact, native, width, sign, w, s, a, 0, 0, 0)
+    CHECK("neg", sv4_neg(x), LLG_NV_NEG(a, w), w, s);
+    CHECK("bitneg", sv4_bitneg(x), LLG_NV_NOT(a, w), w, s);
+    CHECK("lognot", sv4_lognot(x), LLG_NV_LNOT(a), 1, 0);
+    CHECK("reduce_and", sv4_reduce_and(x), LLG_NV_RAND(a, w), 1, 0);
+    CHECK("reduce_nand", sv4_reduce_nand(x), LLG_NV_RNAND(a, w), 1, 0);
+    CHECK("reduce_or", sv4_reduce_or(x), LLG_NV_BOOL(a), 1, 0);
+    CHECK("reduce_nor", sv4_reduce_nor(x), LLG_NV_LNOT(a), 1, 0);
+    CHECK("reduce_xor", sv4_reduce_xor(x), LLG_NV_RXOR(a), 1, 0);
+    CHECK("reduce_xnor", sv4_reduce_xnor(x), LLG_NV_RXNOR(a), 1, 0);
+    CHECK("to_two_state", sv4_to_two_state(x), a, w, s);
+    for (uint32_t to = 1; to <= 64; ++to) {
+        for (int32_t ts = 0; ts < 2; ++ts) {
+            CHECK("resize", sv4_resize(x, to, (int8_t)ts), convert(a, w, to, ts), to, ts);
+            CHECK("cast", sv4_cast(x, to, (int8_t)ts), convert(a, w, to, s), to, ts);
+        }
+    }
+    /* Constant shift counts: the emitter folds a count at or above the width
+     * to zero, or to the sign fill of a signed arithmetic right shift. */
+    static const uint32_t counts[] = {0, 1, 2, 31, 32, 33, 62, 63, 64, 65, 200};
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i) {
+        for (uint32_t pass = 0; pass < 3; ++pass) {
+            uint32_t c = pass == 0 ? counts[i] : pass == 1 ? w - 1u : w;
+            sv4_t count = known(c, 32, 0);
+            uint32_t arithmetic = c < 63u ? c : 63u;
+            CHECK("shl const", sv4_shl(x, count), c < w ? LLG_NV_SHL(a, c, w) : 0, w, s);
+            CHECK("shr const", sv4_shr(x, count), c < w ? LLG_NV_SHR(a, c) : 0, w, s);
+            CHECK("ashr const", sv4_ashr(x, count),
+                  s ? LLG_NV_ASHR(a, arithmetic, w) : c < w ? LLG_NV_SHR(a, c) : 0, w, s);
+            sv4_destroy(&count);
+        }
+    }
+    /* Constant part and bit selects inside the value. */
+    for (uint32_t right = 0; right < w; right += right < 2 ? 1 : 5) {
+        for (uint32_t left = right; left < w; left += left - right < 2 ? 1 : 9)
+            CHECK("part_select", sv4_part_select(x, left, right),
+                  LLG_NV_PART(a, right, left - right + 1u), left - right + 1u, 0);
+        CHECK("bit_select const", sv4_bit_select(x, right), LLG_NV_PART(a, right, 1), 1, 0);
+    }
+    /* Replication by the constant multiplier 1 + 2^w + 2^2w + ... */
+    for (uint32_t n = 1; n * w <= 64; ++n) {
+        uint64_t multiplier = 0;
+        for (uint32_t i = 0; i < n; ++i)
+            multiplier |= UINT64_C(1) << (i * w);
+        CHECK("repeat", sv4_repeat(x, n), LLG_NV_REPEAT(a, multiplier), n * w, 0);
+    }
+    /* The leaf accessors and the store. */
+    ++checks;
+    if (LLG_NV_A(&x, w, s) != a || LLG_NV_B(&x, w, s) != 0)
+        fail("leaf", w, s, a, 0, 0, 0, "planes of a known value");
+    {
+        sv4_t stored = SV4_EMPTY, reference = sv4_from_u64(a, w, (int8_t)s);
+        llg_nv_put(&stored, a, w, (int8_t)s);
+        ++checks;
+        if (!sv4_same(stored, reference) || llg_sv4_width(stored) != w ||
+            (llg_sv4_signed(stored) != 0) != (s != 0))
+            fail("put", w, s, a, 0, 0, 0, "stored descriptor");
+        sv4_destroy(&stored);
+        sv4_destroy(&reference);
+    }
+#undef CHECK
+    sv4_destroy(&x);
+}
+
+/* A value with X or Z never passes the guard, whatever its other bits. */
+static void unknown_operands(uint32_t w, int32_t s) {
+    for (uint32_t round = 0; round < 6; ++round) {
+        uint64_t m = width_mask(w);
+        uint64_t bits = next_random() & m, x = 0, z = 0;
+        uint64_t one = UINT64_C(1) << (next_random() % w);
+        switch (round) {
+        case 0:
+            x = m;
+            break;
+        case 1:
+            z = m;
+            break;
+        case 2:
+            x = one;
+            break;
+        case 3:
+            z = one;
+            break;
+        case 4:
+            x = next_random() & m;
+            z = next_random() & m & ~x;
+            break;
+        default:
+            break;
+        }
+        sv4_t value = sv4_from_masks(bits, x, z, w, (int8_t)s);
+        int32_t unknown = sv4_is_unknown(value) != 0;
+        ++checks;
+        if ((LLG_NV_B(&value, w, s) != 0) != unknown || unknown != ((x | z) != 0))
+            fail("guard", w, s, bits, w, s, x | z, "unknown plane of a leaf");
+        if (!unknown && LLG_NV_A(&value, w, s) != (bits & m))
+            fail("guard", w, s, bits, w, s, 0, "value plane of a known leaf");
+        if ((llg_nv_any_b(&value) != 0) != unknown)
+            fail("guard", w, s, bits, w, s, x | z, "whole-value unknown test");
+        for (uint32_t low = 0; low < w; low += 1 + low / 3) {
+            uint32_t count = 1 + (uint32_t)(next_random() % (w - low));
+            sv4_t part = sv4_part_select(value, (int64_t)low + count - 1, low);
+            llg_sv4_vpi_word_t word = llg_sv4_vpi_word(part, 0);
+            ++checks;
+            if ((llg_nv_slice_b(&value, low, count) != 0) != (word.bval != 0))
+                fail("slice", w, s, bits, low, 0, count, "unknown plane of a slice");
+            if (!word.bval && llg_nv_slice_a(&value, low, count) != word.aval)
+                fail("slice", w, s, bits, low, 0, count, "value plane of a slice");
+            sv4_destroy(&part);
+        }
+        sv4_destroy(&value);
+    }
+}
+
+/* Slices of 1 to 64 bits of values wider than a word, across word seams. */
+static void wide_slices(void) {
+    static const uint32_t widths[] = {65, 66, 127, 128, 129, 200, 320, 512};
+    for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); ++i) {
+        uint32_t width = widths[i];
+        for (uint32_t round = 0; round < 4; ++round) {
+            uint64_t bits[8], x[8], z[8];
+            for (size_t word = 0; word < 8; ++word) {
+                bits[word] = next_random();
+                /* Round 0 is known; later rounds place X and Z in single
+                 * words so most slices of an unknown value are still known. */
+                x[word] = round && word == round % 3u ? next_random() & next_random() : 0;
+                z[word] = round > 1 && word == (round + 1u) % 5u ? UINT64_C(1) << 63 : 0;
+            }
+            sv4_t value = sv4_from_limbs(bits, x, z, width, 0);
+            ++checks;
+            if ((llg_nv_any_b(&value) != 0) != (sv4_is_unknown(value) != 0))
+                fail("wide", width, 0, round, 0, 0, 0, "whole-value unknown test");
+            for (uint32_t low = 0; low < width; low += 1 + (low % 7u) + low / 16u) {
+                for (uint32_t count = 1; count <= 64 && low + count <= width;
+                     count += count < 3 ? 1 : 30) {
+                    sv4_t part = sv4_part_select(value, (int64_t)low + count - 1, low);
+                    llg_sv4_vpi_word_t word = llg_sv4_vpi_word(part, 0);
+                    ++checks;
+                    if ((llg_nv_slice_b(&value, low, count) != 0) != (word.bval != 0))
+                        fail("wide slice", width, 0, low, count, 0, round, "unknown plane");
+                    if (!word.bval && llg_nv_slice_a(&value, low, count) != word.aval)
+                        fail("wide slice", width, 0, low, count, 0, round, "value plane");
+                    sv4_destroy(&part);
+                }
+            }
+            sv4_destroy(&value);
+        }
+    }
+}
+
+int main(void) {
+    for (uint32_t w = 1; w <= 64; ++w) {
+        for (int32_t s = 0; s < 2; ++s) {
+            for (uint32_t i = 0; i < VALUES; ++i)
+                unary_operators(w, s, operand(w, i));
+            unknown_operands(w, s);
+        }
+    }
+    /* Every pair of operand widths and signs: edge values against edge
+     * values, and one pair of random values. */
+    for (uint32_t wa = 1; wa <= 64; ++wa) {
+        for (uint32_t wb = 1; wb <= 64; ++wb) {
+            for (int32_t signs = 0; signs < 4; ++signs) {
+                int32_t sa = signs & 1, sb = signs >> 1;
+                for (uint32_t i = 0; i < EDGES; ++i)
+                    for (uint32_t j = 0; j < EDGES; j += wa == wb ? 1 : 3)
+                        binary_operators(wa, sa, operand(wa, i), wb, sb, operand(wb, j));
+                binary_operators(wa, sa, operand(wa, EDGES), wb, sb, operand(wb, EDGES));
+                /* Small right operands: shift counts and indices in range. */
+                binary_operators(wa, sa, operand(wa, EDGES), wb, sb,
+                                 (next_random() % (wa + 2u)) & width_mask(wb));
+            }
+        }
+    }
+    wide_slices();
+    if (failures) {
+        fprintf(stderr, "narrow_differential: %" PRIu64 " of %" PRIu64 " checks failed\n", failures,
+                checks);
+        return 1;
+    }
+    printf("narrow_differential: %" PRIu64 " checks passed\n", checks);
+    return 0;
+}

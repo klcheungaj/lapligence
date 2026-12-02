@@ -75,6 +75,19 @@ operation without a row. A new operation therefore needs a line in
 only where this contract says so: value ABI number, `sv4_bytes` accounting, descriptor
 size (`ValueBackend::descriptor_bytes()`) and the link guard symbol.
 
+`value/narrow.h` (included by `llg_value.h` for both backends) holds the
+native forms of the operators on operands of at most 64 bits that generated
+models use when no operand has an X or Z bit: the leaf accessors
+`LLG_NV_A`/`LLG_NV_B`, `llg_nv_slice_a`/`_b` and `llg_nv_put`, defined on the
+selected representation, and operator macros on plain `uint64_t` words. The
+exact routines stay the definition of every operation: a model takes the
+native expression only behind a test of every operand's unknown plane, and
+`narrow_differential_probe.c` (`facade_compare_narrow_*`) compares each macro
+with its exact routine at widths 1 to 64 on the legacy backend and both
+compact kernels. They are value-layer code, not operations of the facade
+list: `facade_comparisons.tsv` compares the exact routines between the
+backends, and the probe ties each macro to them.
+
 ## Width, sign and language behavior
 
 The frontend and IR determine context widths and signedness. A value records
