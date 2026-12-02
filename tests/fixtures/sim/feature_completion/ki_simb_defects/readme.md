@@ -1,0 +1,43 @@
+# simb-defects-1: defects found while fixing a user design
+
+Reduced cases of defects found on the way, one group per defect. Every
+`.out` file is the output of an industry-standard simulator on the same
+source; the negative sources are rejected there too. Positive sources run
+through the public CLI in both optimizer modes and with `--vpi`
+([suite](../../../../sim_feature_completion/ki_simb_defects.rs)). Line
+numbers refer to `docs/specification/SystemVerilog-1800-2009.txt`.
+
+## 1. Constant selects of members of unpacked-array cells
+
+A member of an unpacked record that is an element of a member array
+(`s.in[1].a`) lives inside that element's cell of the record's storage. A
+constant select of it (`s.in[1].a[3:0]`) waited on the bits of the select
+scaled into the whole cell, not the member's bits, so a write of
+`s.in[1].a[3:0]` did not wake `ra`, and disjoint member writers were reported
+as overlapping. Now each select reads and writes exactly its bits inside the
+cell.
+
+- 11.5.3 L15926-15928: "A field select is a static prefix if the field select
+  prefix is a static prefix." and "An indexing select is a static prefix if
+  the indexing select prefix is a static prefix and the select expression is
+  a constant expression."
+- 9.2.2.2.1 L11184-11185: "The implicit sensitivity list of an always_comb
+  includes the expansions of the longest static prefix of each variable or
+  select expression that is read within the block".
+- 10.3.2 L12819-12820: "whenever an operand in the right-hand expression
+  changes value, the whole right-hand side shall be evaluated."
+- 6.5 L4653-4655: "a structure or array can have one element assigned
+  procedurally and another element assigned continuously. And, elements of a
+  structure or array can be assigned with multiple continuous assignments,
+  provided that each element is covered by no more than a single continuous
+  assignment."; L4657-4659: "it shall be an error to have multiple continuous
+  assignments or a mixture of procedural and continuous assignments writing
+  to any term in the expansion of a written longest static prefix of a
+  variable".
+
+| Fixture | Checks |
+| --- | --- |
+| `member_select_in_cell_reads` | Part, bit, indexed and whole-member reads of `s.in[k]` members, a nested `t.o[1].in[2].b[5:2]`, a packed member `u.fin[1].pk.lo` and its part `u.fin[2].pk.hi[3:2]`, the record array `arr[1].a[3:0]`, `always_comb` and `always @*`. Each step writes one select and only its readers change: step 2 gives `ra=9` (`rw=09`), step 3 `rb=7`, step 4 `rw=59 ca=5`, step 5 `rbit=1`, step 6 `rip=11`, step 7 `rt=a`, step 8 `rpk=6 rhi=10`, step 9 `rarr=c`, step 10 `star=e`; step 11 writes bits nobody reads. |
+| `member_select_in_cell_writers` | Continuous assignments to `s.in[1].a[3:0]`, `s.in[1].b[3:0]`, `s.in[1].b[7:4]`, `s.in[2].a[6]` and two bits of `t.o[0].in[3].b`, and a procedural write of `s.in[1].a[7:4]`: all legal. `54 1f Xx 01`, then `56 e2 Xx 10`. |
+| `neg_member_select_in_cell_writers` | `s.in[1].a[3:0]` and `s.in[1].a[5:2]` share bits 3:2: CODEGEN-002 at 12:10 naming `tb.s.in__i1[8 +: 4]`. |
+

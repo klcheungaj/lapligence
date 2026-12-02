@@ -419,6 +419,9 @@ mod ki_illegal_port_writes;
 #[path = "sim_feature_completion/ki_continuous_dynamic_reads.rs"]
 mod ki_continuous_dynamic_reads;
 
+#[path = "sim_feature_completion/ki_simb_defects.rs"]
+mod ki_simb_defects;
+
 #[test]
 fn component_fixture_integrity() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

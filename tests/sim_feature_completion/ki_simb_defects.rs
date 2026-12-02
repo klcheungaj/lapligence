@@ -1,0 +1,64 @@
+//! simb-defects-1: reduced cases of defects found while fixing a user
+//! design, one group per defect. The fixture readme derives each expected
+//! output and quotes the clauses; every `.out` is the output of an
+//! industry-standard simulator.
+use super::sim_cli;
+
+const SUITE: &str = "feature_completion/ki_simb_defects";
+
+#[test]
+fn constant_member_selects_in_unpacked_cells_wake_only_their_readers() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects/member_select_in_cell_reads.out"
+    );
+    let finish =
+        "INFO: member_select_in_cell_reads.sv:67:5: [SIM-001] (tb @ 11 ns) $finish called\n";
+    sim_cli::run_case_with_args(
+        SUITE,
+        "member_select_in_cell_reads",
+        expected,
+        finish,
+        &[],
+        &[],
+    );
+    sim_cli::run_case_with_args(
+        SUITE,
+        "member_select_in_cell_reads",
+        expected,
+        finish,
+        &[],
+        &["--vpi"],
+    );
+}
+
+#[test]
+fn disjoint_member_selects_in_one_cell_have_separate_writers() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects/member_select_in_cell_writers.out"
+    );
+    let finish =
+        "INFO: member_select_in_cell_writers.sv:28:5: [SIM-001] (tb @ 2 ns) $finish called\n";
+    sim_cli::run_case_with_args(
+        SUITE,
+        "member_select_in_cell_writers",
+        expected,
+        finish,
+        &[],
+        &[],
+    );
+    sim_cli::run_case_with_args(
+        SUITE,
+        "member_select_in_cell_writers",
+        expected,
+        finish,
+        &[],
+        &["--vpi"],
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_member_select_in_cell_writers",
+        "CODEGEN-002",
+        Some("12:10"),
+        "multiple continuous assignments to variable storage `tb.s.in__i1[8 +: 4]`",
+    );
+}
