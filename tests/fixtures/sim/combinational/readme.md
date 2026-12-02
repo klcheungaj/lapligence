@@ -69,3 +69,20 @@ that annotates delays, precedes every re-evaluation. A `#0` and a later time
 read 1. 4.8 L3475-3486, on `assign p = q;` against `#1 q = 0; $display(p);`:
 "The simulator is correct in displaying either a 1 or a 0."; 9.2.2.2
 L11176-11177 (quoted above for `chain.sv`).
+
+`waiters.sv`: processes that wait on the input of members and read their
+outputs. `a` is written at 2, 4 and 6 ns with blocking assignments and at 8
+and 10 ns with nonblocking ones. Three procedures wait on `a` and store what
+they read: the outputs of an `always_comb`, an `always @*` and an
+`always_latch` procedure (one waiter is declared before the three, one after
+them), and the far end of two instances that each hold a continuous
+assignment and an `always_comb`. A member that the write woke is evaluated
+before the waiters the same write woke, so both waiters read `~a` three times
+(`000` while `a` is 1) and the third reads `a`, at every wake and whatever
+the declaration order; before, a waiter read the old and the new values in
+turn. The waiters only store, and a fourth procedure prints 1 ns later, so
+the lines do not depend on the order among the three waiters. 4.7
+L3465-3466 and 4.8 L3475-3486 (quoted above): the text leaves this race
+open. A simulator that keeps `always_comb` and `always_latch` procedures in
+one order with the other processes reads the old values of those two and of
+the far end here; the decision row says why llg evaluates them first.

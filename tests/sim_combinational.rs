@@ -164,3 +164,20 @@ fn members_wait_behind_the_processes_still_starting() {
     );
     assert_eq!(members("start"), (2, 2, 1));
 }
+
+#[test]
+fn waiters_on_an_input_read_the_new_outputs_of_its_members() {
+    sim_cli::run_case(
+        SUITE,
+        "waiters",
+        include_str!("fixtures/sim/combinational/waiters.out"),
+        "INFO: waiters.sv:37:8: [SIM-001] (tb @ 12 ns) $finish called\n",
+        &[],
+    );
+    // The three procedures of `tb`, each stage's assignment and procedure,
+    // and the link of the second stage's input, whose actual is a net (the
+    // first stage's shares `a`, A21-D1). All but the latch, whose statement
+    // is an `if`, are one assignment. The second stage's output stands four
+    // members behind the first stage's assignment: five ranks.
+    assert_eq!(members("waiters"), (8, 7, 5));
+}
