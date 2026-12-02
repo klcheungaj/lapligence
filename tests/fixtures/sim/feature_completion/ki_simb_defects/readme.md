@@ -41,3 +41,17 @@ cell.
 | `member_select_in_cell_writers` | Continuous assignments to `s.in[1].a[3:0]`, `s.in[1].b[3:0]`, `s.in[1].b[7:4]`, `s.in[2].a[6]` and two bits of `t.o[0].in[3].b`, and a procedural write of `s.in[1].a[7:4]`: all legal. `54 1f Xx 01`, then `56 e2 Xx 10`. |
 | `neg_member_select_in_cell_writers` | `s.in[1].a[3:0]` and `s.in[1].a[5:2]` share bits 3:2: CODEGEN-002 at 12:10 naming `tb.s.in__i1[8 +: 4]`. |
 
+## 2. Unpacked records written member by member are driven
+
+Lint (LINT-017) reported a record as read without a driver when every write
+went through an element select of a member array or of a record array
+(`sp.in[1].a[3:0]`, `rq[2].a[7:4]`). Such a write now drives its record. The
+fixture runs with `-Werror`, so any lint warning fails it.
+
+- 6.5 L4653-4654: "a structure or array can have one element assigned
+  procedurally and another element assigned continuously."
+
+| Fixture | Checks |
+| --- | --- |
+| `record_member_writes_drive_record` | Procedural writes of `sp.in[1]` members and `rq[2].a[7:4]`, continuous writes of `sc.in[0]` members and `tn.o[1].in[2].a[7:4]`: `x9 12 xc 3c 3x 7x` and no lint report. |
+

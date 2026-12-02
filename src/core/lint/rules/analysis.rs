@@ -1092,27 +1092,45 @@ fn add_driver_lhs_write(db: &Db, lhs: NodeId, seen: &mut IdSet<NodeId>, out: &mu
 /// of a hierarchical path (or as the base of a member-array select, which the
 /// database maps to its owner); a class property or a signal in another scope
 /// has a parent and stays the only driven object. A member path rooted at an
-/// element select (`rq[i].f`, whose references keep the select) drives the
-/// array. Writes ([`collect_writes`]) and drivers ([`collect_driver_writes`])
-/// resolve targets alike.
+/// element select (`rq[i].f`, `s.in[1].a`, whose references keep the select),
+/// and any select of such a path (`rq[i].f[3:0]`), drives what the select
+/// belongs to ([`element_select_owner`]). Writes ([`collect_writes`]) and
+/// drivers ([`collect_driver_writes`]) resolve targets alike.
 fn written_objects_of_lhs(db: &Db, id: NodeId) -> [Option<NodeId>; 2] {
     let mut driven = [driver_signal_of_lhs(db, id), member_owner_of_lhs(db, id)];
     if driven[1].is_some() {
         return driven;
     }
-    if let NodeKind::Expr(ExprKind::HierPath { refs, .. }) = db.node_kind(id) {
+    let mut path = id;
+    while let NodeKind::Expr(
+        ExprKind::BitSelect { base, .. }
+        | ExprKind::PartSelect { base, .. }
+        | ExprKind::IndexedPartSelect { base, .. }
+        | ExprKind::ArraySelect { base, .. },
+    ) = db.node_kind(path)
+    {
+        path = *base;
+    }
+    if let NodeKind::Expr(ExprKind::HierPath { refs, .. }) = db.node_kind(path) {
         driven[1] = refs
             .iter()
             .flatten()
             .find(|root| matches!(db.node_kind(**root), NodeKind::Expr(_)))
-            .and_then(|root| driver_signal_of_lhs(db, *root));
+            .and_then(|root| element_select_owner(db, *root));
     }
     driven
 }
 
+/// The declared object an element select writes into: the record that owns
+/// a selected member array (`s.in[1]`; through every level of nested records,
+/// `t.o[1].in[2]`), otherwise the selected array.
+fn element_select_owner(db: &Db, select: NodeId) -> Option<NodeId> {
+    member_owner_of_lhs(db, select).or_else(|| driver_signal_of_lhs(db, select))
+}
+
 fn member_owner_of_lhs(db: &Db, id: NodeId) -> Option<NodeId> {
     if let Some((owner, _)) = db.array_select_path(id) {
-        return driver_signal_of_lhs(db, owner);
+        return element_select_owner(db, owner);
     }
     match db.node_kind(id) {
         NodeKind::Expr(

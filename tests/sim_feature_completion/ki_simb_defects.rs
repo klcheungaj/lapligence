@@ -62,3 +62,28 @@ fn disjoint_member_selects_in_one_cell_have_separate_writers() {
         "multiple continuous assignments to variable storage `tb.s.in__i1[8 +: 4]`",
     );
 }
+
+#[test]
+fn member_writes_through_element_selects_drive_their_record() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects/record_member_writes_drive_record.out"
+    );
+    let finish =
+        "INFO: record_member_writes_drive_record.sv:26:5: [SIM-001] (tb @ 1 ns) $finish called\n";
+    sim_cli::run_case_with_args(
+        SUITE,
+        "record_member_writes_drive_record",
+        expected,
+        finish,
+        &[],
+        &["-Werror"],
+    );
+    sim_cli::run_case_with_args(
+        SUITE,
+        "record_member_writes_drive_record",
+        expected,
+        finish,
+        &[],
+        &["-Werror", "--vpi"],
+    );
+}
