@@ -6,6 +6,8 @@
 # allow_*.toml file disabling the listed rules and checks the test's own
 # expectations. Keep entries sorted.
 array_conditional_assignments/nba.sv	mixed-assignments	7:5
+combinational/feedback.sv	combinational-loop	8:8
+combinational/feedback.sv	combinational-loop	16:15
 continuation_12_15/nested_row_patterns.sv	mixed-assignments	20:5
 continuation_12_15/struct_conditional_matrix.sv	mixed-assignments	48:5
 continuation_12_15/type_key_context_matrix.sv	mixed-assignments	46:5

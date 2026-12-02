@@ -1,0 +1,33 @@
+t1 n=1 1 1 1 1 y=00000 seen=1 e_at_d=14 ne=1
+same time: y1=0 y2=0 y5=0 inv=0
+t3 n=1 1 1 1 1 y=00000 seen=0 e_at_d=14 ne=1
+t5 n=1 1 1 1 1 y=00000 seen=1 e_at_d=14 ne=1
+same time: y1=0 y2=0 y5=0 inv=1
+t7 n=2 2 2 2 2 y=11111 seen=0 e_at_d=14 ne=1
+t9 n=3 3 3 3 3 y=00000 seen=0 e_at_d=14 ne=1
+tb n=3 3 3 3 3 y=00000 seen=1 e_at_d=14 ne=1
+td n=3 3 3 3 3 y=00000 seen=0 e_at_d=14 ne=1
+c1 n=3 3 3 3 3 y=00000 seen=0 e_at_d=2 ne=2
+c2 n=3 3 3 3 3 y=00000 seen=0 e_at_d=12 ne=3
+c3 n=3 3 3 3 3 y=00000 seen=0 e_at_d=4 ne=4
+30 r1
+30 r2
+30 r3
+31 r1
+31 r2
+31 r3
+32 r1
+32 r2
+32 r3
+33 nw
+33 nd
+34 nd
+34 nw
+35 nw
+35 nd
+36 me
+36 md
+37 md
+37 me
+38 me
+38 md

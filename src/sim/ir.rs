@@ -159,7 +159,6 @@ pub use assertions::{
     IrSequenceLocal, IrSequenceRange, IrSequenceTransition, IrSeverityLevel, IrSeverityOrigin,
 };
 mod processes;
-#[cfg(test)]
 pub(in crate::sim) use processes::continuous_writes;
 pub use processes::{
     IrContinuousDriver, IrPreFn, IrProcess, IrProcessKind, IrRedrive, IrRedriveAction,

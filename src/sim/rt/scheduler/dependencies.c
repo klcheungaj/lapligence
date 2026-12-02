@@ -28,6 +28,8 @@ static void change_forget_history(llg_clocking_edge_t* edge);
 static llg_change_t* change_find_unrowed(const void* target);
 // Set while a check settles deferred changes (change_flush).
 static int32_t change_settling;
+static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
+                                          sv4_t* target);
 
 enum { LLG_DEPENDENCY_INITIAL_BUCKETS = 64u };
 
@@ -936,6 +938,12 @@ static void change_attach(llg_change_t* change, llg_wait_source_t* source) {
     source->change = change;
 }
 
+// The serial of the record whose check walks from `cursor`: a check passes
+// the cursor of its record, the first member of llg_change_t.
+static inline uint64_t change_cursor_serial(const llg_wait_subscription_t* cursor) {
+    return ((const llg_change_t*)(const void*)cursor)->serial;
+}
+
 static llg_change_t* change_open(llg_wait_source_t* source, llg_change_kind_t kind) {
     llg_change_t* change = change_take(kind);
     change_attach(change, source);
@@ -1013,6 +1021,37 @@ static int32_t change_bound(llg_change_t* change, const void* key) {
     return change->bound;
 }
 
+// Whether a deferred write of the row's storage needs a change record for
+// what observes the row. In the turn of a combinational member that stores
+// each target once (g.comb.direct), the value at the check is the value at
+// the write, so the members waiting on the row are marked at the write
+// (comb_mark_readers) and only the other observers count: a consumer that
+// runs at the check, or another subscriber. The members' subscriptions stand
+// behind every other subscriber (comb_subscriptions_gather), so the first
+// armed subscription tells which kind the row has.
+static inline int32_t change_observed(const llg_wait_source_t* source) {
+    if (LLG_CO_LIKELY(!g.comb.direct) || !source) return wait_source_observed(source);
+    if (source->checks) return 1;
+    for (const llg_wait_subscription_t* node = source->head; node; node = node->next)
+        if (node->wait) return !node->wait->proc || !node->wait->proc->comb_state;
+    return 0;
+}
+
+// A deferred write that opened no record, in the turn of a member that
+// stores each target once: the members waiting on the row see the change
+// now, exactly as the check of a record would show it to them. Every
+// member's subscription takes the publication, so a selected dependency
+// keeps its snapshot current; only an armed member wakes (the writer is not
+// armed).
+static void comb_mark_readers(llg_wait_source_t* source, sv4_t* target) {
+    for (llg_wait_subscription_t* node = source->head; node; node = node->next) {
+        llg_wait_t* w = node->wait;
+        // A publication cursor, or a subscription that is no member's.
+        if (!w || !w->proc || !w->proc->comb_state) continue;
+        if (publish_deps_wake(&w->payload.expression, target)) comb_wake(w->proc, UINT64_MAX);
+    }
+}
+
 // The record of a packed storage something waits on now. A rowless record
 // opened by an earlier write of this turn moves to the row, keeping its
 // before value, so that the storage keeps one record.
@@ -1051,7 +1090,7 @@ static llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
 static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32_t eager) {
     llg_wait_source_t* source = wait_source_find(target);
     if (source && source->change) return source;
-    if (wait_source_observed(source) || g.deferred_triggers ||
+    if (change_observed(source) || g.deferred_triggers ||
         (eager && (dependency_bindings_waited(target, LLG_DEPENDENCY_BINDING_PACKED) ||
                    fixed_array_contents_waited(target))))
         return change_open_packed(source, target, before);
@@ -1301,10 +1340,24 @@ static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* pay
         const llg_wait_dependency_t* dependency = &payload->dependencies[i];
         if (dependency->sig == target) {
             if (dependency->width) {
-                sv4_t selected = sv4_part_select(dependency->value ? *dependency->value : *target,
-                    (int64_t)dependency->lsb + dependency->width - 1, dependency->lsb);
+                const sv4_t* value = dependency->value ? dependency->value : target;
+#if LLG_SV4_USE_GMP
+                // The snapshot has the width of the selection (the arm takes
+                // it) and compact values are canonical, so the bits are
+                // compared where they are and extracted only when they
+                // changed: most publications of a vector leave most of its
+                // selections as they were.
+                if (llg_sv4_range_same(*value, dependency->lsb, payload->last[i])) continue;
+                wake = 1;
+                sv4_replace(&payload->last[i], sv4_part_select(
+                    *value, (int64_t)dependency->lsb + dependency->width - 1,
+                    dependency->lsb));
+#else
+                sv4_t selected = sv4_part_select(
+                    *value, (int64_t)dependency->lsb + dependency->width - 1, dependency->lsb);
                 if (!sv4_same(payload->last[i], selected)) wake = 1;
                 sv4_move(&payload->last[i], &selected);
+#endif
             } else wake = 1;
         }
     }
@@ -1315,8 +1368,12 @@ static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* pay
 // copy put its own lines in the cache although a step runs few of them. The
 // walk keeps the one-signal waits inline and calls out for the lists, so a
 // design that uses one kind runs a few dense lines.
+// `serial` is the serial of the change record being checked, or UINT64_MAX
+// for a publication outside a record: a combinational member whose wait
+// stays registered is in the range of a record only if it armed before the
+// record opened (comb_wake).
 static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
-                                                sv4_t* target) {
+                                                sv4_t* target, uint64_t serial) {
     llg_wait_t* w;
     while ((w = wait_source_next(cursor)) != NULL) {
         int32_t wake = 0;
@@ -1344,7 +1401,7 @@ static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
         } else if (w->kind != W_MIXED || w->payload.rare) {
             wake = publish_waiter_rare(w, target);
         }
-        if (wake && !wait_held_by_suspension(w)) wake_proc(w->proc);
+        if (wake && !wait_held_by_suspension(w)) wake_proc_at(w->proc, serial);
     }
 }
 
@@ -1449,12 +1506,12 @@ LLG_CO_INLINE void sig_settle(sv4_t* target, llg_wait_source_t* source,
     if (LLG_CO_UNLIKELY(g.clocking_count != 0)) clocking_record_edge(target, old, value);
     clock_consumers_changed(target, old, value, cursor != NULL);
     if (cursor) {
-        publish_waiters_packed(cursor, target);
+        publish_waiters_packed(cursor, target, change_cursor_serial(cursor));
     } else if (source) {
         llg_wait_subscription_t own = {0};
         own.source = source;
         wait_subscription_insert(&own, &source->head);
-        publish_waiters_packed(&own, target);
+        publish_waiters_packed(&own, target, UINT64_MAX);
         wait_subscription_unlink(&own);
     }
     if (LLG_CO_UNLIKELY(g.deferred_triggers)) deferred_trigger_source_change(target, NULL);
@@ -1621,6 +1678,8 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     } else {
         int32_t noted = source && source->change;
         if (LLG_CO_UNLIKELY(source && source->write_walkers)) wait_write_walk(source, target, NULL);
+        if (LLG_CO_UNLIKELY(g.comb.direct) && source && !noted)
+            comb_mark_readers(source, target);
         if (noted) {
             source->change->contents = contents;
             source->change->contents_known = 1;
@@ -1810,7 +1869,8 @@ static int32_t sig_write_range(sv4_t* target, uint32_t offset, sv4_t value) {
     return sig_write_ranges(target, offset, value, 0, (sv4_t)SV4_EMPTY, 0);
 }
 
-static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target) {
+static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target,
+                                 uint64_t serial) {
     llg_wait_t* w;
     while ((w = wait_source_next(cursor)) != NULL) {
         int32_t wake = 0;
@@ -1834,7 +1894,7 @@ static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target
             if (LLG_CO_UNLIKELY(w->proc->wait_ordered))
                 wait_change_note(w->proc->retained_wait->changes, target,
                                  LLG_WAIT_CHANGE_WHOLE);
-            wake_proc(w->proc);
+            wake_proc_at(w->proc, serial);
         }
     }
 }
@@ -1844,12 +1904,12 @@ static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target
 static LLG_NOINLINE void real_settle(double* target, llg_wait_source_t* source,
                                      llg_wait_subscription_t* cursor) {
     if (cursor) {
-        publish_waiters_real(cursor, target);
+        publish_waiters_real(cursor, target, change_cursor_serial(cursor));
     } else if (source) {
         llg_wait_subscription_t own = {0};
         own.source = source;
         wait_subscription_insert(&own, &source->head);
-        publish_waiters_real(&own, target);
+        publish_waiters_real(&own, target, UINT64_MAX);
         wait_subscription_unlink(&own);
     }
     if (LLG_CO_UNLIKELY(g.deferred_triggers)) deferred_trigger_source_change(NULL, target);

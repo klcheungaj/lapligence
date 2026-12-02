@@ -1,0 +1,5 @@
+5 q=x qn=x both=x changes=0 held=5 next=6
+15 q=1 qn=0 both=0 changes=1 held=5 next=6
+25 q=1 qn=0 both=0 changes=1 held=5 next=6
+35 q=0 qn=1 both=0 changes=1 held=5 next=6
+45 q=0 qn=1 both=0 changes=1 held=9 next=10

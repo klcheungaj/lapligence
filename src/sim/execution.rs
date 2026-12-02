@@ -5,6 +5,7 @@
 //! not infer scheduling from source process kinds.
 
 mod analysis;
+mod combinational;
 mod effects;
 mod recursion;
 
@@ -14,6 +15,7 @@ pub use analysis::{
     SuspensionSite, DEFAULT_EMBED_LIMIT, DEFAULT_POLL_DEPTH_MAX,
 };
 
+pub use combinational::CombinationalOrder;
 pub(in crate::sim) use effects::{EffectSummaries, NestedEffects};
 
 use std::collections::{BTreeSet, HashSet};
@@ -209,6 +211,10 @@ pub struct ExecutionModel {
     ir: IrModel,
     processes: Vec<ExecutionProcess>,
     analysis: ExecutionAnalysis,
+    /// Taken from the lowered processes: optimization changes neither the
+    /// processes' wake behaviour nor their indices, so both optimizer modes
+    /// run the members in one order.
+    combinational: CombinationalOrder,
 }
 
 impl ExecutionModel {
@@ -225,6 +231,17 @@ impl ExecutionModel {
     ) -> Result<Self, IrValidationError> {
         ir.validate()?;
         let (processes, summaries) = build_processes(&mut ir);
+        let combinational = CombinationalOrder::of(&ir, &processes, |operations, calls| {
+            let mut effects = EffectSet::default();
+            let mut visited_calls = match calls {
+                combinational::Calls::Services => CallVisits::summarized(&summaries),
+                combinational::Calls::Stateless => {
+                    CallVisits::summarized_stateless_calls(&summaries)
+                }
+            };
+            collect_effects(&ir, operations, &mut effects, &mut visited_calls);
+            effects.into_vec()
+        });
         let analysis = ExecutionAnalysis::analyze_summarized(
             &ir,
             &processes,
@@ -237,6 +254,7 @@ impl ExecutionModel {
             ir,
             processes,
             analysis,
+            combinational,
         };
         model.validate_operations()?;
         Ok(model)
@@ -252,6 +270,11 @@ impl ExecutionModel {
 
     pub fn analysis(&self) -> &ExecutionAnalysis {
         &self.analysis
+    }
+
+    /// The combinational members and their evaluation order.
+    pub fn combinational(&self) -> &CombinationalOrder {
+        &self.combinational
     }
 
     /// Recompute coroutine mechanisms after frame sizing selects arena callees.
@@ -850,6 +873,10 @@ struct CallVisits<'a> {
     /// Statements whose effects are known, of those recorded since a mark
     /// ([`NestedEffects`]).
     nested: Option<(&'a effects::KnownStatements, usize)>,
+    /// A call of a function that keeps no state between calls adds only the
+    /// effects of its body ([`stateless_function`]); every other call stays
+    /// a runtime service.
+    stateless_calls: bool,
 }
 
 impl<'a> CallVisits<'a> {
@@ -859,6 +886,17 @@ impl<'a> CallVisits<'a> {
             accesses: HashSet::new(),
             callees,
             nested: None,
+            stateless_calls: false,
+        }
+    }
+
+    /// [`Self::summarized`] for a walk that asks whether evaluating the
+    /// statements again, or in another order among the processes, could be
+    /// told from their stores alone.
+    fn summarized_stateless_calls(summaries: &'a EffectSummaries) -> Self {
+        Self {
+            stateless_calls: true,
+            ..Self::summarized(summaries)
         }
     }
 
@@ -897,6 +935,21 @@ impl<'a> CallVisits<'a> {
             targets.insert(target);
         }
     }
+}
+
+/// Whether a call of `function` enters one known function that has a body and
+/// keeps nothing between calls: an automatic function (fresh formals, locals
+/// and result per call) reached without a receiver or dispatch (`dispatched`).
+/// A task, a static function (its storage persists), an import and a method,
+/// virtual or interface call are not.
+fn stateless_function(ir: &IrModel, function: usize, dispatched: bool) -> bool {
+    !dispatched
+        && ir.funcs.get(function).is_some_and(|function| {
+            function.automatic
+                && !function.is_task
+                && function.locals.is_empty()
+                && function.dpi_import().is_none()
+        })
 }
 
 /// Whether a statement may run a callback of a VPI application before its
@@ -1212,7 +1265,13 @@ fn collect_effects(
                 // was checked during lowering; retaining the effect keeps an
                 // observable native implementation from being removed or
                 // reordered by a later pass.
-                effects.push(ExecutionEffect::RuntimeService);
+                let dispatched =
+                    call.virtual_dispatch || call.virtual_call.is_some() || call.receiver.is_some();
+                if !(visited_calls.stateless_calls
+                    && stateless_function(ir, call.function_index(), dispatched))
+                {
+                    effects.push(ExecutionEffect::RuntimeService);
+                }
                 if call
                     .args()
                     .iter()
@@ -2070,7 +2129,13 @@ fn collect_expression_effects(
             // Keep DPI imports on the conservative foreign-call effect path;
             // `pure` is metadata for validation and diagnostics, not a license
             // to speculate across an opaque native implementation.
-            effects.push(ExecutionEffect::RuntimeService);
+            let dispatched =
+                call.virtual_dispatch || call.virtual_call.is_some() || call.receiver.is_some();
+            if !(visited_calls.stateless_calls
+                && stateless_function(ir, call.function_index(), dispatched))
+            {
+                effects.push(ExecutionEffect::RuntimeService);
+            }
             if call.args().iter().any(|arg| {
                 matches!(
                     arg,

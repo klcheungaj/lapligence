@@ -2753,6 +2753,19 @@ llg_proc_t* llg_spawn_instance_in_region(const llg_co_desc_t* desc,
 llg_proc_t* llg_spawn_program_instance_in_region(const llg_co_desc_t* desc,
     const char* name, llg_region_t region, uint64_t instance, int32_t is_initial,
     const void* record, size_t record_offset);
+// Combinational members (scheduler/combinational.c, decision T1-D15). `ranks`
+// holds one entry per process the model spawns at startup, in spawn order: a
+// member's rank, from 1 to `highest`, or 0 for any other process. Once the
+// first Active queue of the run has emptied, a woken member runs before the
+// Active queue: the lowest rank first, one rank in the order of the wakes.
+// LLG_COMB_DIRECT added to a rank says that an evaluation of the member
+// stores each of its targets once and calls nothing that stores, so a store
+// marks the members waiting on it at the write.
+// Call llg_comb_ranks_begin before the first startup spawn and
+// llg_comb_ranks_end after the last; the table is read only between them.
+#define LLG_COMB_DIRECT UINT32_C(0x80000000)
+LLG_INTERNAL void llg_comb_ranks_begin(const uint32_t* ranks, size_t count, uint32_t highest);
+LLG_INTERNAL void llg_comb_ranks_end(void);
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
 // callbacks without a process. The scheduler sets and clears this around

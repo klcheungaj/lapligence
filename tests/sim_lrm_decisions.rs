@@ -154,6 +154,30 @@ fn t1_d14_vector_assignment_strength() {
 }
 
 #[test]
+fn t1_d15_combinational_settles_first() {
+    run_decision(
+        "T1-D15_combinational_settles_first",
+        include_str!("fixtures/sim/lrm_decisions/T1-D15_combinational_settles_first.out"),
+    );
+}
+
+#[test]
+fn t1_d15_write_at_clock_edge() {
+    run_decision(
+        "T1-D15_write_at_clock_edge",
+        include_str!("fixtures/sim/lrm_decisions/T1-D15_write_at_clock_edge.out"),
+    );
+}
+
+#[test]
+fn t1_d15_gates_woken_by_one_write() {
+    run_decision(
+        "T1-D15_gates_woken_by_one_write",
+        include_str!("fixtures/sim/lrm_decisions/T1-D15_gates_woken_by_one_write.out"),
+    );
+}
+
+#[test]
 fn t1_d9_output_port_delay_merges() {
     run_decision(
         "T1-D9_output_port_delay_merges",

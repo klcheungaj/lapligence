@@ -519,6 +519,7 @@ compares the changes of `pad`, `y` and `q` in both files with the transcript.
 | `[42.600] pad=StX` | The pads drive opposite values; to x after the smallest delay. |
 | `[46.000] forced: pad=St1 vpi=1`, `[57.000] released: pad=StX` | The force overrides both drivers; the release restores the conflict at once. |
 | `[80.000] notifier`, `[80.200] q=x` | The receiver changes 0.300 before the edge, setup limit 0.500. |
+| `vpi changes=11: 1 0 1 0 1 0 1 0 0 1 0` | One callback per value change of `pad` (x reads as 0): the ten `pad=` lines, and at 64.300 two changes for the one line `pad=Pu1`. `oe = 2'b00` turns both drivers off after the same delay; the write wakes the two `OE` port connections in the order of their declarations (decision T1-D15), so the driver of `p0` (1) is released first and the net passes from StX through the 0 of `p1` to Pu1. The waiter on `pad` runs after both. |
 
 ## Unsupported gate-level features (`neg_gl_*.sv`)
 

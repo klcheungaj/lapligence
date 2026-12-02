@@ -9,7 +9,7 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
     if (p->queued) return;
     p->region = region;
     p->next_region = NULL;
-    p->queued = 1;
+    p->queued = LLG_QUEUED_REGION;
     llg_proc_queue_t* queue = &g.process_queues[region];
     if (queue->tail) {
         queue->tail->next_region = p;
@@ -344,8 +344,9 @@ static void wait_retained_drop(llg_proc_t* proc) {
     if (!retained) return;
     proc->retained_wait = NULL;
     for (size_t i = 0; i < retained->n_subscriptions; i++) {
-        if (retained->changes) retained->subscriptions[i].source->write_walkers--;
-        wait_subscription_unlink(&retained->subscriptions[i]);
+        llg_wait_subscription_t* node = &retained->subscriptions[i];
+        if (retained->changes) node->source->write_walkers--;
+        wait_subscription_unlink(node);
     }
     free(retained->subscriptions);
     if (retained->changes) free(retained->changes->changes);
@@ -558,6 +559,10 @@ static llg_proc_t* dequeue_region(llg_region_t region) {
 }
 
 static void remove_region_entry(llg_proc_t* p) {
+    if (p->queued == LLG_QUEUED_COMB) {
+        comb_remove(p);
+        return;
+    }
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
         llg_proc_queue_t* queue = &g.process_queues[i];
         llg_proc_t** pp = &queue->head;

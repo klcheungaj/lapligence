@@ -20,8 +20,16 @@ static int32_t expression_qualifies(const llg_expr_event_spec_t* spec) {
     return qualifies;
 }
 
-// Wake a suspended process: clear its wait node and schedule it.
-static void wake_proc(llg_proc_t* p) {
+// Wake a suspended process: clear its wait node and schedule it. `serial` is
+// that of the change record whose check wakes it, UINT64_MAX for any other
+// wake: only a combinational member reads it (comb_wake).
+static void wake_proc_at(llg_proc_t* p, uint64_t serial) {
+    uint32_t member = p->comb_rank;
+    // A member's wait stays registered.
+    if (LLG_CO_UNLIKELY(member) && p->comb_state) {
+        comb_wake(p, serial);
+        return;
+    }
     llg_wait_t* w = &p->wait;
     if (w->kind == W_NONE) return;
     if (p->deferred_last && wait_is_deferred_flush_point(w->kind))
@@ -49,9 +57,15 @@ static void wake_proc(llg_proc_t* p) {
         process_status_set(p, LLG_PROCESS_SUSPENDED);
     } else {
         process_status_set(p, LLG_PROCESS_RUNNING);
-        enqueue_region(p, w->resume_region);
+        // A member waits for its turn in the queue of its rank once the hold
+        // is over, also one whose wait is not kept registered.
+        if (LLG_CO_UNLIKELY(member) && w->resume_region == LLG_REGION_ACTIVE && !g.comb.hold)
+            comb_enqueue(p);
+        else enqueue_region(p, w->resume_region);
     }
 }
+
+static void wake_proc(llg_proc_t* p) { wake_proc_at(p, UINT64_MAX); }
 
 static int32_t wait_is_event_control(llg_wait_kind_t kind) {
     return kind == W_EVENTS || kind == W_EVENTS_INLINE || kind == W_EVENT ||

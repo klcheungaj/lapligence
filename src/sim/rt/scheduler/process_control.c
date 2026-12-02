@@ -112,6 +112,7 @@ static void llg_kill_proc(llg_proc_t* p, int32_t notify_parent) {
     p->suspended = 0;
     p->wake_pending = 0;
     mailbox_drop_delivery(p);
+    if (LLG_CO_UNLIKELY(p->comb_state)) comb_end_wait(p);
 
     llg_wait_t* w = &p->wait;
     if (w->kind != W_NONE) {

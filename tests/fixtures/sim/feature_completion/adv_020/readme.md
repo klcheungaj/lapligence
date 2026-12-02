@@ -466,7 +466,10 @@ Pu1 StL StH HiZ Su1 Pu1 We0 53X) gives the same levels.
   At 5 ns `d = 0`: every record runs once (St0), the value record too. At
   6 ns `en1 = 0` makes `w` and `v[1]` z (`01 01`). The record removed right
   after its registration never runs. Records on the same storage run newest
-  first (decision S43-D6).
+  first (decision S43-D6). The records of `w` run before those of `v` at
+  every step: the gates one write wakes are evaluated in the order of their
+  declarations (decision T1-D15), and nets with several drivers are resolved
+  in the order of their first driver write.
 
 ## string_puts (38.34)
 

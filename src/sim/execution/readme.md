@@ -37,6 +37,34 @@ dispatch exactly, does. Lowering, refresh and arena reanalysis derive the proces
 effects and the analysis and then check the operations; `ExecutionModel::validate`
 also recomputes both and compares them.
 
+`execution/combinational.rs` ranks the combinational members
+(`ExecutionModel::combinational`, decision T1-D15): the processes whose every
+turn is one evaluation that only stores (a zero-delay continuous assignment,
+port link or gate; `always_comb`, `always_latch` and `always @* statement`).
+It is computed once, from the lowered processes, before optimization, which
+changes neither wake behaviour nor process indices, so both optimizer modes
+use the same members and ranks. The member rule is the comment of `is_member`:
+store effects only (`collect_effects` in the mode where a call of an automatic
+function without a receiver counts as its body, `CallVisits::stateless_calls`),
+no sequential UDP step, no store into a net with a delay stage or a module
+path, an Active-region process that is no program or checker process. The
+graph has no data of its own: a member's uses are its sensitivity list (the
+`TriggerPlan::Signals` of its block, or the leading `WaitAny` of `always @*`,
+behind nothing but statement coverage hits, which only count),
+its definitions are `IrProcess::writes` and, for a continuous driver,
+`ir::continuous_writes` over its body; writers and readers meet in one node
+per storage, compared whole. A rank is a level of that graph: 1 for a member
+that reads nothing a member writes, else one more than the highest rank among
+the members that write what it reads; the members of a loop (a strongly
+connected component) take consecutive ranks in process order, below what
+reads the loop. Members with no path between them can share a rank, and the
+runtime runs those in the order they were woken, so only a dependency
+reorders evaluations. A member that is one assignment to one target and calls
+nothing carries `DIRECT` in its table entry. The ranks only order evaluation:
+the runtime wakes members from their real subscriptions and always takes the
+lowest pending rank, so a false or missing edge costs a repeated evaluation,
+never a result.
+
 `execution/analysis.rs` derives the stackless coroutine set and suspendable call
 graph after each effect refresh. Processes and fork branches are depth-zero
 anchors. Static call-site depth uses the maximum incoming path; sites deeper

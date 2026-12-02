@@ -1389,6 +1389,81 @@ processes or clock edges, at the cost of a few bytes per object.
   (2,100 instructions: the release of the new tables at cleanup and changed
   inlining in the write path).
 
+### Combinational members
+
+- **Trade-off:** every continuous assignment, port link and combinational
+  procedure is a process of its own, woken into the Active queue behind the
+  processes already waiting there. Logic whose inputs change in several turns
+  was evaluated once per turn, in an order that alternated between wakes
+  (a re-armed wait moves to the head of its source's list), and a waiter could
+  read a half-settled output. Each evaluation also paid for its wake (unlink
+  the wait, queue the process), the re-arm (copy the list, relink every
+  subscription, take the snapshot of every selected dependency again: 10% of
+  the instructions of a combinational testbench) and, for each stored target
+  with a waiter, a change record and its check (14%). One generated function
+  per cluster would remove the process as well, but a cluster crosses
+  instances through port links, so it would undo the sharing of instance
+  bodies (one study measured 60.9 MB of generated code against llg's 5.4 MB
+  for one testbench), and with operators that are calls on value descriptors
+  the C compiler could keep nothing in registers across the members anyway.
+- **Decision:** the process and its generated body stay; what changes is
+  where a woken member waits and what its wake and arm cost
+  (`src/sim/execution/combinational.rs`, `src/sim/rt/scheduler/combinational.c`,
+  decision T1-D15). (1) Lowering ranks the processes that only compute stores
+  from what they are sensitive to by their level in the member def-use graph
+  (above every member that writes what they read); the model passes one rank
+  per startup process (4 bytes each, no change to any body, so sharing and
+  model build time are as before). A woken member joins the queue of its rank
+  and the Active region runs the lowest pending rank before its own queue, so
+  logic settles in one sweep before another process reads it. A unique rank
+  per member (a topological position, a bitmap instead of queues) cost the
+  same and was rejected: it reorders members that have no path between them,
+  so a sequential UDP or a value-change callback behind two unrelated
+  assignments saw their outputs change against the order of the writes (five
+  suite failures and a difference from a trusted commercial simulator). With
+  levels only a dependency reorders evaluations. The first Active queue of a
+  run is ordinary, so that an initial procedure that annotates delays
+  precedes every re-evaluation. (2) A member's dependency wait stays registered: the wake clears a flag,
+  the arm compares the list and sets it, and a serial per change record keeps
+  the rule that a process does not wake on its own writes. (3) A member that
+  is one assignment to one target marks the members reading it at the write
+  and opens a change record only for the other observers of the row; the
+  members' subscriptions sit at the end of each row's list so that those
+  observers are found in front of them. (4) A selected dependency is compared
+  with its snapshot in place (compact backend) and extracted only when it
+  changed. Every eligibility rule is a compile-time fact per process; nothing
+  falls back at run time. No threshold: a member without a member neighbour
+  is ranked too, because membership defines the order. What other processes
+  pay is one test of the member rank per wake and one test of the pending set
+  per turn; the wait-source row and the process record keep their sizes (a
+  pointer added to the row moved it to the allocator's next size class and
+  cost a model without any member 0.5% in unrelated allocations).
+- **Evidence:** wall time is the median of alternating base and tip runs
+  pinned to one CPU; instruction counts are whole-run callgrind counts (no
+  cache simulation, fixed `getrandom`, empty environment). With members:
+  `perf/values/rtl_datapath.sv` takes 23.6% (narrow) and 23.2% (wide) less
+  wall time and `perf/designs/prio_mux.sv` 17.4% less (22.9%, 21.9% and 5.0%
+  fewer instructions; `gen64_proto.sv` 4.1% and `gen16_proto.sv` 2.7% fewer).
+  Ten testbenches of 37 to 18,355 startup processes run 1.01 to 1.23 times as
+  fast, median 1.07; the fastest has 9,606 members among 10,025 processes, in
+  14 ranks, and its instruction shares before and after are arming 7.9% and
+  2.9%, wake and queue 5.3% and 3.5%. The three that gain 2% or less spend
+  their time in nonblocking updates, allocation and value operations. Rows
+  whose processes are no members show no wall change outside their spread
+  (they run 3 to 13 ms). In instructions they pay the two tests: 0.07% to
+  0.49% more over eight rows (`zero_delay_churn` 0.49%, `scheduler.sv` 0.40%,
+  a third of it the in-place comparison of selections that change at every
+  publication, `many_processes` registers 0.36% and masked 0.30%, the others
+  0.13% and less), and four designs of under a million instructions pay the
+  startup (the rank queues and the one sort of the registrations): 0.06% to
+  0.33%. Peak RSS is within one 256 KiB step on all 18 rows. Generation
+  executes 0.17% to 0.19% more instructions; model C grows by 0.1% to 3.3%
+  (the table). Outputs are identical on ten testbenches and 17 rows.
+  `perf/values/assertions.sv` releases its reset with a blocking write at the
+  clock edge; the write now reaches the lanes through their port links in
+  that edge (decision T1-D15), which changes its cover count from 2,706 to
+  2,713, the count a trusted commercial simulator prints.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |

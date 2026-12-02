@@ -1,0 +1,92 @@
+# Combinational members
+
+`sim_combinational` runs these tracked inputs through the CLI in both
+optimizer modes and checks the rank table of the generated model
+(`llg_comb_rank_table`, one entry per startup process, 0 for a process that is
+no member). Decision T1-D15: a process that only computes stores from what it
+is sensitive to is evaluated before any other pending Active process once an
+input changed, in dependency order; a rank is a level of the logic, shared by
+members with no path between them.
+`SystemVerilog-1800-2009.txt` 4.7 L3465-3466: "One source of nondeterminism is
+the fact that active events can be taken off the Active or Reactive event
+region and processed in any order."; 4.9.1 L3507-3509: "A continuous
+assignment statement (see 10.3) corresponds to a process, sensitive to the
+source elements in the expression. When the value of the expression changes,
+it causes an active update event to be added to the event region, using
+current values to determine the target."
+
+`chain.sv`: five instances of one module (shared bodies), connected against
+their declaration order. A stage computes `((2 * i + 3) mod 256) ^ 1` through a
+net declaration assignment calling an automatic function, an `always_comb`
+with a default assignment and a continuous assignment; `r` meets the first and
+the last stage again. From 0: 2, 6, 14, 30, 62; from 1: 4, 10, 22, 46, 94;
+from 7: 16, 34, 70, 142, 30 (2 * 142 + 3 = 287 = 31 mod 256); 128 gives
+2 * 128 mod 256 = 0, the values of 0. `r` is 62 ^ 2 = 60, 94 ^ 4 = 90,
+30 ^ 16 = 14. Each input change changes the last stage and `r` once; the last
+write (128 to 0) changes nothing. 9.2.2.2 L11176-11177: "The procedure is
+automatically triggered once at time zero, after all initial and always
+procedures have been started so that the outputs of the procedure are
+consistent with the inputs."; 10.3.2 L12819-12821: "Assignments on nets or
+variables shall be continuous and automatic. In other words, whenever an
+operand in the right-hand expression changes value, the whole right-hand side
+shall be evaluated. If the new value is different from the previous value,
+then the new value shall be assigned to the left-hand side."
+
+`eligibility.sv`: the nearest processes that are no members keep their
+behaviour. Members: a net declaration assignment, `always_comb`, `always @*`,
+`always_latch` and a gate (5 ranks). No members: a delayed continuous
+assignment, a driver of a net with a net delay, a nonblocking assignment, a
+system task call, a call of a static function (its formals and result
+persist), and a continuous assignment of a program (Reactive region,
+24.3.1 L43248-43249: "Statements and constructs within a program block that
+are sensitive to changes (e.g., update events) on design signals are scheduled
+in the Reactive region."), whose value the program prints itself. The latch
+output stays x until `a` is 1 and then keeps 1.
+
+`feedback.sv`: a cross-coupled latch of two continuous assignments
+(`q = ~(r | qn)`, `qn = ~(s | q)`) and a continuous assignment whose target
+is one of its operands. With `s` and `r` 0 both outputs keep x; `s` gives
+`qn` 0 and then `q` 1; `r` gives `q` 0 and then `qn` 1. `both = q & qn` leaves
+x once (to 0) and never changes again. `held` follows `d` while `en` is 1.
+
+`observers.sv`: members under `$monitor`, `$strobe`, and force/release of a
+variable an `always_comb` writes and of a net a continuous assignment drives.
+10.6.2 L13390-13393: "When released, then if the variable is not driven by a
+continuous assignment and does not currently have an active assign procedural
+continuous assignment, the variable shall not immediately change value and
+shall maintain its current value until the next procedural assignment to the
+variable is executed."; L13397-13399: "A force procedural statement on a net
+shall override all drivers of the net [...] until a release procedural
+statement is executed on the net. When released, the net shall immediately be
+assigned the value determined by the drivers of the net."
+
+`start.sv`: time 0. An `initial` procedure writes the input of a continuous
+assignment and of an `always_comb`. The `initial` procedure declared after it
+starts before either is evaluated again and reads x: until every process has
+started, a member that a start woke waits behind the starts still queued
+(decisions T0-D2 and T1-D15), so a procedure that sets the run up, such as one
+that annotates delays, precedes every re-evaluation. A `#0` and a later time
+read 1. 4.8 L3475-3486, on `assign p = q;` against `#1 q = 0; $display(p);`:
+"The simulator is correct in displaying either a 1 or a 0."; 9.2.2.2
+L11176-11177 (quoted above for `chain.sv`).
+
+`waiters.sv`: processes that wait on the input of members and read their
+outputs. `a` is written at 2, 4 and 6 ns with blocking assignments and at 8
+and 10 ns with nonblocking ones. Three procedures wait on `a` and store what
+they read: the outputs of an `always_comb`, an `always @*` and an
+`always_latch` procedure (one waiter is declared before the three, one after
+them), and the far end of two instances that each hold a continuous
+assignment and an `always_comb`. A member that the write woke is evaluated
+before the waiters the same write woke, so both waiters read `~a` three times
+(`000` while `a` is 1) and the third reads `a`, at every wake and whatever
+the declaration order; before, a waiter read the old and the new values in
+turn. The waiters only store, and a fourth procedure prints 1 ns later, so
+the lines do not depend on the order among the three waiters. 4.7
+L3465-3466 and 4.8 L3475-3486 (quoted above): the text leaves this race
+open. A simulator that keeps `always_comb` and `always_latch` procedures in
+one order with the other processes reads the old values of those two and of
+the far end here; the decision row says why llg evaluates them first.
+The suite runs the fixture a second time as a model with the VPI catalog
+(`--vpi`), whose procedures count their statements: a counter in front of the
+event control of `always @*` must not change the order, and the lines are the
+same.
