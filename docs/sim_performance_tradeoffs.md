@@ -698,6 +698,67 @@ processes or clock edges, at the cost of a few bytes per object.
   14.50 → 10.82 s (CPU seconds under a load of 30–40 from other agents,
   which inflates both; on the base the row ran 9.25 s on a quiet machine).
 
+### Static nonblocking shadows of single-writer variables
+
+- **Trade-off:** every executed nonblocking assignment allocated a queue
+  record (256 bytes, a 272-byte heap chunk), pinned its target's value
+  scope, copied its value, and the NBA region cloned the value again, wrote
+  it and freed both and the record: 16-28% of the instructions of three
+  clocked design testbenches, for registers written every cycle. A static
+  shadow per variable costs 48 bytes (and the limbs of a wide value) whether
+  or not the variable is written, and is exact only where nothing but its
+  untimed nonblocking assignments writes the variable and no consumer sees
+  each write.
+- **Decision:** lowering gives a shadow to each packed variable whose every
+  write is an untimed nonblocking assignment of one module `always` or
+  `always_ff` procedure outside the update brackets, under the exclusions of
+  the merge above (except value-only sampled registrations, which act only
+  at the start of a time step) and in no model with the VPI catalog
+  ([`nba_shadows.rs`](../src/sim/codegen/lowering/statements/nba_shadows.rs),
+  which finds every write with the storage reference walk of
+  `opt/passes/storage.rs`). An update applies to the shadow
+  (`llg_nba_shadow`, `llg_nba_shadow_selected`); the first of a batch takes
+  the sequence number its record would have taken, and `commit_nbas` writes
+  the shadow once at that position among the remaining records, so
+  storages are first written, and their changes settled, in the same order
+  (T1-D11). A commit step per clock domain was rejected: it would move a
+  shadow's write past a record issued between two of its updates and so
+  reorder wake-ups. The updates that keep a record (array elements, nets,
+  reals, native values, delayed, event-controlled, bound, held or located
+  updates, excluded storage) take a smaller one: a header and the payload of
+  their kind in a union, 120 bytes (a 128-byte chunk) with the compact value
+  backend. No per-target tunable.
+- **Evidence:** every output is unchanged: the fixture tree in the default,
+  `--no-opt` and `--vpi` modes (base and tip models built and run whenever
+  their C differs), the design testbenches and the perf rows. One final pass
+  against the base, under the load of unrelated jobs on the host (1-minute
+  load 20 falling to 7): medians of three alternating runs of each design
+  testbench, six at a time on separate physical cores, and of five batched
+  samples of each perf row on one CPU. Design testbenches: `vpu` 2.21 times
+  as fast, `fp_add` 1.27, `sfu_exp2` 1.22, `head_post` 1.20, `seq_top` 1.12,
+  `attn_block` 1.04 and `tmac_tile` 0.88, with spreads of up to 49% (one
+  `tmac_tile` run of 31.9 s against 20.7 and 22.7 s). The `attn_block`
+  executable of this pass ran 6.8 s instead of 8.5 s in an earlier pass of
+  two testbenches, where the shadows alone made `attn_block` and `fp_add`
+  1.21 times as fast. A profile of `tmac_tile` puts its 3.0 M shadow updates
+  at 0.2% of the time, with 0.19 M records left: its nonblocking traffic is
+  too small to move it either way. Perf rows: `rtl_datapath.sv` 15.0%
+  (narrow) and 14.5% (wide) less wall time, `prio_mux.sv` 14.4%, the
+  2,000-register corpus row 13.0% and the masked one 6.0%, `scheduler.sv`
+  7.0%, `assertions.sv` 6.6%; the other rows change by -1.9% to +2.3%,
+  inside the ±2% of a pass of identical executables. Of the rows that rise,
+  `comb.sv` (+1.1%), the zero-delay (+2.3%) and wide-value (+1.4%) corpus
+  rows and `containers.sv` (+0.3%) have no nonblocking assignment and
+  generate identical C, so only the runtime's code moved; `uart.sv` (+1.4%)
+  and `gen16_proto.sv` (+0.9%) are runs of 2.5 ms. Memory: a shadow is 48
+  bytes per variable (`tb_head_post`: 14,262 shadows, 1.1 MB more `.data`;
+  the 2,000-register row 160 kB) and saves a 272-byte allocation per pending
+  update; the peak RSS of every row stays within the 256 kB steps of its
+  samples. The 120-byte record was timed in a pass of `attn_block` (whose
+  14.7 M remaining records are array elements) and `fp_add` (none) against
+  the shadows alone, under a load of 20 to 26: 6.80 against 7.53 s and 21.91
+  against 20.22 s, which that spread does not resolve.
+
 ### Waveform records: end-of-step values compared with the last record
 
 - **Trade-off:** a variable changed and restored within a time step (one
@@ -1540,6 +1601,6 @@ processes or clock edges, at the cost of a few bytes per object.
 | Computed-goto resume dispatch (GNU C) | Dispatch lines take 0–0.05% of samples; adds a compiler-specific path | Rejected |
 | Split process identity from frames | Frees large finished frames early, but finished frames are 16 B each in the corpus (0.2% of peak RSS); costs an extra allocation per live process | Deferred |
 | Coroutine chain record 48 → 40 B | Saves 8 B per process, no speed gain; changes every runtime service signature and the coroutine ABI | Deferred until another ABI change |
-| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected until the record is smaller or updates of single-writer clocked targets need no record |
+| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables now need no record and the record is 120 B (static nonblocking shadows, above); a pool for the remaining records was not measured again |
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
