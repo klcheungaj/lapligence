@@ -458,12 +458,12 @@ pub fn collect_writes_with_members(db: &Db, root: NodeId) -> Vec<NodeId> {
 /// [`collect_writes`] that also resolves a write to an unpacked-array element
 /// (`assign w[1] = ...`, `v[i][3] = ...`) to its array, for rules that count
 /// drivers per array (`multi-driver`). Kept apart so that per-variable data
-/// flow (`combinational-loop`) keeps its established behavior.
+/// flow (`combinational-loop`) keeps its established behavior. Every target
+/// is listed, so one object can appear once per target that writes it.
 pub fn collect_element_writes(db: &Db, root: NodeId) -> Vec<ElementWrite> {
     let mut targets = Vec::new();
     let mut seen = IdSet::new();
     walk_writes(db, root, LhsTargets::Nodes, &mut seen, &mut targets);
-    let mut seen = HashSet::new();
     let mut out = Vec::new();
     for lhs in targets {
         let Some(signal) = element_signal_of_lhs(db, lhs) else {
@@ -480,13 +480,12 @@ pub fn collect_element_writes(db: &Db, root: NodeId) -> Vec<ElementWrite> {
         } else {
             (signal, Vec::new())
         };
-        if seen.insert(driven.clone()) {
-            out.push(ElementWrite {
-                signal,
-                root: driven.0,
-                members: driven.1,
-            });
-        }
+        out.push(ElementWrite {
+            target: lhs,
+            signal,
+            root: driven.0,
+            members: driven.1,
+        });
     }
     out
 }
@@ -494,6 +493,8 @@ pub fn collect_element_writes(db: &Db, root: NodeId) -> Vec<ElementWrite> {
 /// One object an assignment target drives: a signal or array, or a member
 /// array of one record variable.
 pub struct ElementWrite {
+    /// The assignment target expression.
+    pub target: NodeId,
     /// The array the target selects, which gives its dimensions.
     pub signal: NodeId,
     /// The driven variable.
@@ -1419,10 +1420,10 @@ fn driven_elements(db: &Db, expr: NodeId, signal: NodeId) -> Option<Vec<i128>> {
 }
 
 /// The value of a select selector: a literal's, or the one the frontend
-/// folded ([`Db::folded_selector`]: parameters, genvars and constant
+/// folded ([`Db::folded_integer`]: parameters, genvars and constant
 /// function calls such as `$clog2(W)`).
 fn selector_i128(db: &Db, id: NodeId) -> Option<i128> {
-    const_i128(db, id).or_else(|| db.folded_selector(id))
+    const_i128(db, id).or_else(|| db.folded_integer(id))
 }
 
 /// The part of `signal` that the target expression `expr` drives: constant

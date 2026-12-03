@@ -450,13 +450,14 @@ impl<'a> Codegen<'a> {
         let plain_target = alias_target == AliasTarget::Plain;
         let has_structural_driver = self.has_structural_driver(ca);
         // The frontend admits only constant selects of a net, and every one
-        // it folds has a value (`eval_bound_i128`). What is left is a
-        // constant with unknown bits (or beyond 128 bits), which drives no
-        // bit (IEEE 1800-2009 11.5.1); a net driver has no form for that.
+        // it folds has a value (`eval_bound_i128`) or has unknown bits; one
+        // with unknown bits drives no bit (IEEE 1800-2009 11.5.1), which the
+        // net's layout reads from the lowered selector. What is left is a
+        // constant beyond 128 bits, which has no driver form.
         if has_structural_driver && !self.net_lvalue_selects_are_constant(lhs) {
             return Err(format!(
                 "continuous assignment to a resolved net in `{path}` selects through a constant \
-                 index or bound with unknown bits or wider than 128 bits, which is not supported"
+                 index or bound wider than 128 bits, which is not supported"
             ));
         }
         // Driver evaluation must keep watching its inputs while a captured
@@ -1133,19 +1134,21 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    /// Whether every selector of lvalue `lhs` has a value (`eval_bound_i128`:
-    /// the frontend's folded constant, or a literal or parameter of the owning
-    /// instance, so this runs after `self.inst` is set): false for a selector
-    /// read at run time or a constant with unknown bits.
+    /// Whether every selector of lvalue `lhs` is a constant: it has a value
+    /// (`eval_bound_i128`: the frontend's folded constant, or a literal or
+    /// parameter of the owning instance, so this runs after `self.inst` is
+    /// set) or has unknown bits. False for a selector read at run time or a
+    /// constant beyond 128 bits.
     pub(super) fn net_lvalue_selects_are_constant(&self, lhs: NodeId) -> bool {
+        let constant = |selector: NodeId| {
+            self.eval_bound_i128(selector).is_ok() || self.unknown_selector(selector)
+        };
         match self.kind(lhs) {
             NodeKind::Expr(ExprKind::BitSelect { base, index }) => {
-                self.net_lvalue_selects_are_constant(*base) && self.eval_bound_i128(*index).is_ok()
+                self.net_lvalue_selects_are_constant(*base) && constant(*index)
             }
             NodeKind::Expr(ExprKind::PartSelect { base, left, right }) => {
-                self.net_lvalue_selects_are_constant(*base)
-                    && self.eval_bound_i128(*left).is_ok()
-                    && self.eval_bound_i128(*right).is_ok()
+                self.net_lvalue_selects_are_constant(*base) && constant(*left) && constant(*right)
             }
             NodeKind::Expr(ExprKind::IndexedPartSelect {
                 base,
@@ -1154,14 +1157,12 @@ impl<'a> Codegen<'a> {
                 ..
             }) => {
                 self.net_lvalue_selects_are_constant(*base)
-                    && self.eval_bound_i128(*base_expr).is_ok()
-                    && self.eval_bound_i128(*width_expr).is_ok()
+                    && constant(*base_expr)
+                    && constant(*width_expr)
             }
             NodeKind::Expr(ExprKind::ArraySelect { base, indices }) => {
                 self.net_lvalue_selects_are_constant(*base)
-                    && indices
-                        .iter()
-                        .all(|index| self.eval_bound_i128(*index).is_ok())
+                    && indices.iter().all(|index| constant(*index))
             }
             NodeKind::Expr(ExprKind::Cast { operand, .. }) => {
                 self.net_lvalue_selects_are_constant(*operand)
@@ -1184,6 +1185,23 @@ impl<'a> Codegen<'a> {
                     .is_some_and(|target| self.net_lvalue_selects_are_constant(*target))
             }),
             _ => true,
+        }
+    }
+
+    /// Whether select selector `selector` is a constant with unknown bits: a
+    /// frontend-folded one (`Db::folded_constant`) or a literal.
+    pub(super) fn unknown_selector(&self, selector: NodeId) -> bool {
+        match self.db.folded_constant(selector) {
+            Some(FoldedConstant::Unknown) => true,
+            Some(_) => false,
+            None => {
+                matches!(
+                    self.kind(selector),
+                    NodeKind::Expr(ExprKind::Constant { .. })
+                ) && self
+                    .eval_bits(selector)
+                    .is_ok_and(|value| value.is_unknown())
+            }
         }
     }
 

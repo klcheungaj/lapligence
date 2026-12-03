@@ -29,6 +29,15 @@ impl Codegen<'_> {
         if !array.is_net {
             return Ok(None);
         }
+        // An element index with unknown bits selects no cell (IEEE 1800-2009
+        // 7.4.6: such a write is ignored).
+        if selected
+            .iter()
+            .take(array.dims.len())
+            .any(|index| self.unknown_selector(*index))
+        {
+            return Ok(Some(Vec::new()));
+        }
         let prefix = selected
             .iter()
             .take(array.dims.len())

@@ -1635,7 +1635,9 @@ static uint32_t cr_ex_loop(cr_ex_t* ex, uint32_t n) {
     if (result == LLG_CR_NONE) {
         size_t count_items = ex->items.len - base;
         if (!reduce) {
-            result = cr_fb_all(ex, ex->items.data + base, count_items);
+            /* A loop over no elements may find `items` never allocated (data
+             * NULL): pass no pointer then, as offsetting NULL is undefined. */
+            result = cr_fb_all(ex, count_items ? ex->items.data + base : NULL, count_items);
         } else if (count_items == 0u && (op == LLG_CR_AND || op == LLG_CR_OR || op == LLG_CR_XOR)) {
             /* and(), or() and xor() of no elements are evaluation errors
              * that a guard can eliminate, like a null leaf (S30-D6). */

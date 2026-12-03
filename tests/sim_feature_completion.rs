@@ -423,6 +423,8 @@ mod ki_continuous_dynamic_reads;
 mod ki_simb_defects;
 #[path = "sim_feature_completion/ki_simb_defects_2.rs"]
 mod ki_simb_defects_2;
+#[path = "sim_feature_completion/ki_simb_defects_3.rs"]
+mod ki_simb_defects_3;
 
 #[test]
 fn component_fixture_integrity() {

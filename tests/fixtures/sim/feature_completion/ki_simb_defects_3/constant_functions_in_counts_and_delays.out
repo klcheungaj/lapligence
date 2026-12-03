@@ -1,0 +1,12 @@
+1 rep=1111 bits=1010101010101010 size=00001010 dims=00001010 fn=10101010 ones=00000111 bounds=00101010
+5 clog2 delay
+13 bits delay
+17 size delay
+27 function delay
+30 countones delay
+39 expression delay
+42 variable delay
+43 dly_cl=1 dly_fn=1 dly_rt=1
+45 dly_cl=1 dly_fn=1 dly_rt=0
+47 dly_cl=0 dly_fn=1 dly_rt=0
+49 dly_cl=0 dly_fn=0 dly_rt=0

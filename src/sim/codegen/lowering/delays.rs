@@ -86,7 +86,7 @@ impl<'a> Codegen<'a> {
         delay_node: NodeId,
         expression: NodeId,
     ) -> Result<IrDelay, String> {
-        let resolved = self.eval_decl_value(expression);
+        let resolved = self.delay_value(expression, true);
         let constant_nonnegative = match &resolved {
             Ok(Val::Bits(value)) => {
                 value.to_u128().is_some()
@@ -133,15 +133,13 @@ impl<'a> Codegen<'a> {
             }) => Some((source.clone(), *scale)),
             _ => None,
         };
-        let value = self
-            .eval_decl_value_without_time_rounding(expression)
-            .map_err(|error| {
-                format!(
-                    "procedural delay in `{}` is runtime-valued or uses an unsupported \
+        let value = self.delay_value(expression, false).map_err(|error| {
+            format!(
+                "procedural delay in `{}` is runtime-valued or uses an unsupported \
                  constant expression: {error}",
-                    self.scope_path_of(self.inst)
-                )
-            })?;
+                self.scope_path_of(self.inst)
+            )
+        })?;
         self.delay_value_ticks(value, exact_literal, timescale)
     }
 
@@ -214,7 +212,7 @@ impl<'a> Codegen<'a> {
         path_node: NodeId,
         expression: NodeId,
     ) -> Result<u64, String> {
-        match self.eval_decl_value_without_time_rounding(expression) {
+        match self.delay_value(expression, false) {
             Ok(Val::Bits(value))
                 if value.signed && value.to_i128().is_some_and(|value| value < 0) =>
             {
@@ -234,7 +232,7 @@ impl<'a> Codegen<'a> {
         check_node: NodeId,
         expression: NodeId,
     ) -> Result<(u64, bool), String> {
-        let negative = match self.eval_decl_value_without_time_rounding(expression) {
+        let negative = match self.delay_value(expression, false) {
             Ok(Val::Bits(value)) => value.signed && value.to_i128().is_some_and(|value| value < 0),
             Ok(Val::Real(value)) => value < 0.0,
             _ => false,
@@ -255,7 +253,7 @@ impl<'a> Codegen<'a> {
     ) -> Result<i64, String> {
         let (ticks, negative) = self.timing_limit_ticks(check_node, expression)?;
         let ticks = if negative {
-            let magnitude = match self.eval_decl_value_without_time_rounding(expression)? {
+            let magnitude = match self.delay_value(expression, false)? {
                 Val::Bits(value) => Val::Real(
                     -(value
                         .to_i128()
@@ -282,6 +280,28 @@ impl<'a> Codegen<'a> {
         let result = self.lower_expr(path, expression);
         self.round_time_literals = previous;
         result
+    }
+
+    /// The value of delay expression `expression`: the constant the frontend
+    /// folded for the value of a delay control (also a clocking skew's), a
+    /// path delay or a timing-check limit (`Db::folded_constant`, constant
+    /// system and function calls included), else the value of a literal,
+    /// with time literals rounded to the time precision where
+    /// `round_time_literals`. An error for a runtime-valued expression.
+    fn delay_value(
+        &mut self,
+        expression: NodeId,
+        round_time_literals: bool,
+    ) -> Result<Val, String> {
+        match self.db.folded_constant(expression) {
+            Some(FoldedConstant::Integer(value)) => Ok(Val::Bits(elab::Value::from_i128(value))),
+            Some(FoldedConstant::Real(value)) => Ok(Val::Real(value)),
+            Some(FoldedConstant::Unknown) => {
+                Ok(Val::Bits(elab::Value::from_bits(vec![Bit::X; 32], false)))
+            }
+            None if round_time_literals => self.eval_decl_value(expression),
+            None => self.eval_decl_value_without_time_rounding(expression),
+        }
     }
 
     fn eval_decl_value_without_time_rounding(&mut self, expression: NodeId) -> Result<Val, String> {
@@ -327,7 +347,7 @@ impl<'a> Codegen<'a> {
         };
         values
             .into_iter()
-            .any(|value| self.eval_decl_value(value).is_err())
+            .any(|value| self.delay_value(value, true).is_err())
     }
 
     pub(super) fn driver_delay(
@@ -343,7 +363,7 @@ impl<'a> Codegen<'a> {
         };
         let runtime = values
             .iter()
-            .map(|value| self.eval_decl_value(*value).is_err())
+            .map(|value| self.delay_value(*value, true).is_err())
             .collect::<Vec<_>>();
         if !runtime.contains(&true) {
             return self

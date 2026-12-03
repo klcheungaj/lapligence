@@ -7237,3 +7237,11 @@ fn sb_d4_released_drivers_no_glitch() {
         include_str!("fixtures/sim/lrm_decisions/SB-D4_released_drivers_no_glitch.out"),
     );
 }
+
+#[test]
+fn sb_d5_unknown_constant_select_drives_nothing() {
+    run_decision(
+        "SB-D5_unknown_constant_select_drives_nothing",
+        include_str!("fixtures/sim/lrm_decisions/SB-D5_unknown_constant_select_drives_nothing.out"),
+    );
+}

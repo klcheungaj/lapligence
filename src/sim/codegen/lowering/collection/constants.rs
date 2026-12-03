@@ -8,9 +8,9 @@ impl<'a> Codegen<'a> {
 
     /// Evaluate a constant expression node (part-select bound) to an integer.
     /// A select selector the frontend folded takes that value
-    /// (`Db::folded_selector`), constant system and function calls included.
+    /// (`Db::folded_integer`), constant system and function calls included.
     pub(in super::super) fn eval_bound_i128(&self, node: NodeId) -> Result<i128, String> {
-        if let Some(value) = self.db.folded_selector(node) {
+        if let Some(value) = self.db.folded_integer(node) {
             return Ok(value);
         }
         match self.eval_bits(node) {
@@ -35,9 +35,31 @@ impl<'a> Codegen<'a> {
                 ..
             }) if operands
                 .first()
-                .is_some_and(|count| self.eval_bits(*count).ok().and_then(|value| value.to_u128())
-                    == Some(0))
+                .is_some_and(|count| self.replication_count(*count) == Ok(0))
         )
+    }
+
+    /// The count of a replication, a non-negative constant (IEEE 1800-2009
+    /// 11.4.12.1): the value the frontend folded (`Db::folded_constant`,
+    /// constant system and function calls included), or a literal's.
+    pub(in super::super) fn replication_count(&self, count: NodeId) -> Result<u64, String> {
+        let value = match self.db.folded_constant(count) {
+            Some(FoldedConstant::Integer(value)) => value,
+            Some(FoldedConstant::Unknown) => return Err("unknown replication count".to_owned()),
+            Some(FoldedConstant::Real(_)) => return Err("real replication count".to_owned()),
+            None => {
+                let value = self.eval_bits(count)?;
+                if value.is_unknown() {
+                    return Err("unknown replication count".to_owned());
+                }
+                value
+                    .to_i128()
+                    .filter(|_| value.signed)
+                    .or_else(|| value.to_u128().and_then(|value| i128::try_from(value).ok()))
+                    .ok_or_else(|| "replication count does not fit in u64".to_owned())?
+            }
+        };
+        u64::try_from(value).map_err(|_| "replication count does not fit in u64".to_owned())
     }
 
     /// Evaluate a constant-ish expression node to a 4-state value, mirroring
@@ -628,14 +650,8 @@ impl<'a> Codegen<'a> {
                 Ok(elab::concat(&parts))
             }
             Operation::MultiConcat => {
-                let count = b!(0);
-                if count.is_unknown() {
-                    return Err("unknown replication count".to_string());
-                }
-                let n: usize = count
-                    .to_u128()
-                    .and_then(|value| value.try_into().ok())
-                    .ok_or_else(|| "replication count does not fit in usize".to_string())?;
+                let n: usize = usize::try_from(self.replication_count(operands[0])?)
+                    .map_err(|_| "replication count does not fit in usize".to_string())?;
                 let mut parts = Vec::with_capacity(operands.len().saturating_sub(1));
                 for i in 1..operands.len() {
                     parts.push(b!(i));

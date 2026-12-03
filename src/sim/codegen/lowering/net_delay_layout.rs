@@ -271,6 +271,9 @@ fn lhs_bits(model: &IrModel, lhs: &IrLhs, site: &mut SiteBits) {
         }
         IrLhs::Bit(signal, index, _) => match constant_u32(index) {
             Some(bit) => signal_bits(model, *signal, bit, bit, site),
+            // A constant index with unknown bits writes no bit (IEEE
+            // 1800-2009 11.5.1).
+            None if constant_has_unknown_bits(index) => {}
             None => unknown_bits(model, *signal, site),
         },
         IrLhs::IdxPart(signal, base, _, width, negative, _) => {
@@ -286,6 +289,7 @@ fn lhs_bits(model: &IrModel, lhs: &IrLhs, site: &mut SiteBits) {
                     .map(|high| (low, high))
             }) {
                 Some((low, high)) if *width > 0 => signal_bits(model, *signal, low, high, site),
+                _ if constant_has_unknown_bits(base) => {}
                 _ => unknown_bits(model, *signal, site),
             }
         }
@@ -294,6 +298,11 @@ fn lhs_bits(model: &IrModel, lhs: &IrLhs, site: &mut SiteBits) {
                 lhs_bits(model, part, site);
             }
         }
+        // A step whose constant index has unknown bits selects no bit.
+        IrLhs::PackedSelect { steps, .. }
+            if steps
+                .iter()
+                .any(|step| constant_has_unknown_bits(&step.base)) => {}
         IrLhs::PackedSelect { target, .. } | IrLhs::TaggedSelect { target, .. } => {
             if let Some(signal) = root_signal(target) {
                 unknown_bits(model, signal, site);
@@ -444,6 +453,28 @@ fn constant_u32(expression: &IrExpr) -> Option<u32> {
         return Some(u32::MAX);
     }
     Some(u32::try_from(bits).unwrap_or(u32::MAX))
+}
+
+/// Whether `expression` is a constant with unknown (`x` or `z`) bits, also
+/// through resizes and conversions, or an addition, subtraction or
+/// multiplication with such an operand, whose every bit is then `x` (IEEE
+/// 1800-2009 11.4.3): the position lowering computes for a packed select.
+fn constant_has_unknown_bits(expression: &IrExpr) -> bool {
+    match expression.kind() {
+        IrExprKind::Const(value) => {
+            value.real_value().is_none()
+                && (value.fill().is_some_and(|fill| fill >= 2)
+                    || value.x_mask().iter().any(|mask| *mask != 0)
+                    || value.z_mask().iter().any(|mask| *mask != 0))
+        }
+        IrExprKind::Resize { a } | IrExprKind::Convert { a } => constant_has_unknown_bits(a),
+        IrExprKind::Bin {
+            op: IrBinOp::Add | IrBinOp::Sub | IrBinOp::Mul,
+            a,
+            b,
+        } => constant_has_unknown_bits(a) || constant_has_unknown_bits(b),
+        _ => false,
+    }
 }
 
 /// The two's-complement bits of a known integral constant expression of at

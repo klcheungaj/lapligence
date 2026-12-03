@@ -5,21 +5,25 @@
 //! continuous assignment whose LHS base is the signal, and each port link
 //! that drives it (input ports drive the child-side signal, output ports
 //! drive the parent-side signal).  More than one driver for a net or variable
-//! is a Warning, unless every driver is a constant select of disjoint bits
-//! or unpacked elements (continuous assignments such as `assign w[0] = ...`
-//! and port links such as `.p(v[3])` or `.p(w[1])` on an unpacked `w`). A
-//! process drives the whole signal it writes, element or not, except a
-//! checker procedure: each of its assignments drives only the constant bits
-//! of its target, which the Single Assignment Rule keeps disjoint (IEEE
-//! 1800-2009 17.7.1). A member array counts per variable, because its node
-//! belongs to the record type: `a.m[i]` and `b.m[i]` drive different objects.
-//! A port link to a member is not counted.
+//! is a Warning, unless the drivers drive disjoint constant bits or unpacked
+//! elements (continuous assignments such as `assign w[0] = ...`, port links
+//! such as `.p(v[3])` or `.p(w[1])` on an unpacked `w`, and processes that
+//! write `q[g]` for a different genvar `g` each).  A process drives the
+//! longest static prefixes of its targets (IEEE 1800-2009 11.5.3: the
+//! constant selects of each target, the whole signal from the first select
+//! read at run time), all of them as one driver, so two processes overlap
+//! only where those prefixes share a bit.  A checker procedure is a driver
+//! per assignment: the Single Assignment Rule keeps its targets disjoint
+//! (17.7.1).  A member array counts per variable, because its node belongs
+//! to the record type: `a.m[i]` and `b.m[i]` drive different objects.  A
+//! port link to a member is not counted.
 
 use std::collections::HashMap;
 
 use crate::core::db::{Db, NodeId, NodeKind, StmtKind};
 use crate::core::lint::rules::analysis::{
-    collect_element_writes, driven_bit_interval, holding_scope_path, port_link_drivers, DrivenBits,
+    collect_element_writes, driven_bit_interval, holding_scope_path, port_link_drivers,
+    DrivenRegion, ElementWrite,
 };
 use crate::core::lint::{LintCtx, LintDiag, LintRule, LintSeverity};
 
@@ -37,42 +41,27 @@ impl LintRule for MultiDriverRule {
 
     fn check(&self, ctx: &LintCtx<'_>) -> Vec<LintDiag> {
         let db = ctx.db;
-        let mut drivers: HashMap<(NodeId, Vec<String>), Vec<DrivenBits>> = HashMap::new();
+        let mut drivers: HashMap<(NodeId, Vec<String>), Vec<Driven>> = HashMap::new();
         for (signal, bits) in port_link_drivers(db) {
             // A link to a member names the declaration every variable of the
             // record type shares.
             if db.is_record_member(signal) {
                 continue;
             }
-            drivers.entry((signal, Vec::new())).or_default().push(bits);
+            drivers
+                .entry((signal, Vec::new()))
+                .or_default()
+                .push(bits.map(|region| vec![region]));
         }
         for &id in ctx.nodes() {
             match db.node_kind(id) {
                 NodeKind::Process { .. } if in_checker(db, id) => {
                     for assignment in assignments(db, id) {
-                        let target = db.node(assignment).children.first().copied();
-                        for w in collect_element_writes(db, assignment) {
-                            let bits =
-                                target.and_then(|target| driven_bit_interval(db, target, w.signal));
-                            drivers.entry((w.root, w.members)).or_default().push(bits);
-                        }
+                        add_driver(db, collect_element_writes(db, assignment), &mut drivers);
                     }
                 }
-                NodeKind::Process { .. } => {
-                    // collect_element_writes dedupes per root, so a process
-                    // counts as one driver even when it assigns the signal
-                    // several times.
-                    for w in collect_element_writes(db, id) {
-                        drivers.entry((w.root, w.members)).or_default().push(None);
-                    }
-                }
-                NodeKind::ContAssign { .. } => {
-                    let target = db.node(id).children.first().copied();
-                    for w in collect_element_writes(db, id) {
-                        let bits =
-                            target.and_then(|target| driven_bit_interval(db, target, w.signal));
-                        drivers.entry((w.root, w.members)).or_default().push(bits);
-                    }
+                NodeKind::Process { .. } | NodeKind::ContAssign { .. } => {
+                    add_driver(db, collect_element_writes(db, id), &mut drivers);
                 }
                 _ => {}
             }
@@ -136,20 +125,80 @@ fn assignments(db: &Db, process: NodeId) -> Vec<NodeId> {
     found
 }
 
-/// True when two of the drivers can drive a common bit; a driver without a
-/// constant region covers the whole signal. Sorted by elements, a region is
-/// followed by the regions inside it, and regions of the same elements by
-/// their bit intervals' low ends, so checking neighbours finds any overlap.
-fn drivers_overlap(bits: &[DrivenBits]) -> bool {
-    let mut regions = Vec::with_capacity(bits.len());
-    for region in bits {
-        let Some(region) = region else {
+/// The parts of one object that one driver drives: its constant regions,
+/// sorted and pairwise disjoint, or `None` for the whole object.
+type Driven = Option<Vec<DrivenRegion>>;
+
+/// Add one driver writing `writes`: one entry per object it writes, with the
+/// regions of all its targets of that object.
+fn add_driver(
+    db: &Db,
+    writes: Vec<ElementWrite>,
+    drivers: &mut HashMap<(NodeId, Vec<String>), Vec<Driven>>,
+) {
+    let mut objects: HashMap<(NodeId, Vec<String>), Driven> = HashMap::new();
+    for write in writes {
+        let region = driven_bit_interval(db, write.target, write.signal);
+        let driven = objects
+            .entry((write.root, write.members))
+            .or_insert_with(|| Some(Vec::new()));
+        match (driven.as_mut(), region) {
+            (Some(regions), Some(region)) => regions.push(region),
+            _ => *driven = None,
+        }
+    }
+    for (key, driven) in objects {
+        drivers
+            .entry(key)
+            .or_default()
+            .push(driven.and_then(disjoint_regions));
+    }
+}
+
+/// `regions` of one driver, sorted, with each region another one contains
+/// dropped and overlapping bit intervals of the same elements merged, so
+/// that no two overlap. `None` (the whole object) when a sub-array region
+/// with a bit interval meets a region of its elements, which neither
+/// contains.
+fn disjoint_regions(mut regions: Vec<DrivenRegion>) -> Option<Vec<DrivenRegion>> {
+    regions.sort_unstable();
+    let mut disjoint: Vec<DrivenRegion> = Vec::with_capacity(regions.len());
+    for region in regions {
+        if let Some(last) = disjoint.last_mut().filter(|last| last.overlaps(&region)) {
+            // Sorted, `last` has the shorter element path.
+            if last.elements == region.elements {
+                last.bits = match (last.bits, region.bits) {
+                    (Some(left), Some(right)) => Some((left.0, left.1.max(right.1))),
+                    _ => None,
+                };
+            } else if last.bits.is_some() {
+                return None;
+            }
+            continue;
+        }
+        disjoint.push(region);
+    }
+    Some(disjoint)
+}
+
+/// True when two of the drivers can drive a common bit; a driver without
+/// constant regions covers the whole signal. Each driver's regions are
+/// disjoint, so sorted together (by elements, a region followed by the
+/// regions inside it, and regions of the same elements by their bit
+/// intervals' low ends) two drivers overlap exactly when two neighbouring
+/// regions of different drivers do.
+fn drivers_overlap(drivers: &[Driven]) -> bool {
+    let mut regions = Vec::new();
+    for (driver, driven) in drivers.iter().enumerate() {
+        let Some(driven) = driven else {
             return true;
         };
-        regions.push(region);
+        regions.extend(driven.iter().map(|region| (region, driver)));
     }
     regions.sort_unstable();
-    regions.windows(2).any(|pair| pair[0].overlaps(pair[1]))
+    regions
+        .windows(2)
+        .any(|pair| pair[0].1 != pair[1].1 && pair[0].0.overlaps(pair[1].0))
 }
 
 #[cfg(test)]
@@ -394,12 +443,74 @@ mod tests {
             .map(|d| d.message.clone())
             .collect();
         names.sort();
-        // A process write counts as a driver of the whole array.
-        assert_eq!(names.len(), 4, "{:?}", diags);
+        // The processes write different constant elements of `procs`.
+        assert_eq!(names.len(), 3, "{:?}", diags);
         assert!(names[0].contains("`inner`"), "{names:?}");
         assert!(names[1].contains("`linked`"), "{names:?}");
-        assert!(names[2].contains("`procs`"), "{names:?}");
-        assert!(names[3].contains("`twice`"), "{names:?}");
+        assert!(names[2].contains("`twice`"), "{names:?}");
+    }
+
+    #[test]
+    fn processes_writing_different_constant_elements_are_one_driver_each() {
+        let diags = lint_design(
+            "module top #(parameter int N = 4) (input logic clk, input logic [7:0] d [N]);\n\
+             \x20 logic [7:0] q [N];\n  logic [7:0] r [N];\n  logic [7:0] p;\n\
+             \x20 logic [7:0] m [2][2];\n\
+             \x20 always_comb q[0] = d[0];\n\
+             \x20 for (genvar g = 1; g < N; g++) begin : stage\n\
+             \x20   always_ff @(posedge clk) q[g] <= d[g];\n\
+             \x20   always @(posedge clk) begin r[g] <= d[g]; r[g] <= ~d[g]; end\n\
+             \x20 end\n\
+             \x20 always_ff @(posedge clk) begin p[3:0] <= d[0][3:0]; p[2] <= 1'b0; end\n\
+             \x20 always_ff @(posedge clk) p[7:4] <= d[1][7:4];\n\
+             \x20 always_ff @(posedge clk) begin m[0][0] <= d[0]; m[1] <= '{d[1], d[2]}; end\n\
+             \x20 always_ff @(posedge clk) m[0][1] <= d[3];\n\
+             endmodule\n",
+            "top",
+        );
+        let got = rule_diags(&diags, "multi-driver");
+        assert!(got.is_empty(), "disjoint static prefixes: {diags:?}");
+    }
+
+    #[test]
+    fn processes_whose_static_prefixes_share_a_bit_warn() {
+        let diags = lint_design(
+            "module top (input logic clk, input logic [7:0] d, input logic [1:0] i);\n\
+             \x20 logic [7:0] same [4];\n  logic [7:0] runtime [4];\n  logic [7:0] bits;\n\
+             \x20 logic [7:0] sub [2][2];\n  logic [7:0] spread [4];\n\
+             \x20 for (genvar g = 0; g < 2; g++) begin : stage\n\
+             \x20   always_ff @(posedge clk) same[1] <= d;\n\
+             \x20 end\n\
+             \x20 always_ff @(posedge clk) runtime[i] <= d;\n\
+             \x20 always_ff @(posedge clk) runtime[3] <= d;\n\
+             \x20 always_ff @(posedge clk) begin bits[1:0] <= d[1:0]; bits[6:4] <= d[6:4]; end\n\
+             \x20 always_ff @(posedge clk) bits[3:2] <= d[3:2];\n\
+             \x20 always_ff @(posedge clk) bits[7:5] <= d[7:5];\n\
+             \x20 always_ff @(posedge clk) sub[1] <= '{d, d};\n\
+             \x20 always_ff @(posedge clk) sub[1][0] <= d;\n\
+             \x20 always_ff @(posedge clk) begin spread[0] <= d; spread[1] <= d; spread[3] <= d; end\n\
+             \x20 always_ff @(posedge clk) spread[2] <= d;\n\
+             \x20 always_ff @(posedge clk) spread[3] <= d;\n\
+             endmodule\n",
+            "top",
+        );
+        let mut names: Vec<_> = rule_diags(&diags, "multi-driver")
+            .iter()
+            .map(|d| d.message.clone())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 5, "{diags:?}");
+        assert!(
+            names[0].contains("`bits`") && names[0].contains("3 drivers"),
+            "{names:?}"
+        );
+        assert!(names[1].contains("`runtime`"), "{names:?}");
+        assert!(names[2].contains("`same`"), "{names:?}");
+        assert!(
+            names[3].contains("`spread`") && names[3].contains("3 drivers"),
+            "{names:?}"
+        );
+        assert!(names[4].contains("`sub`"), "{names:?}");
     }
 
     #[test]

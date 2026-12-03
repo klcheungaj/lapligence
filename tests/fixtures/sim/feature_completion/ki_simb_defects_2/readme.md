@@ -60,10 +60,10 @@ net is resolved again (decision SB-D4).
 evaluated select bounds again with its own evaluator, which has no `$clog2`
 or most other constant system functions, no constant function calls and no
 array queries. The frontend already folds every constant selector it binds,
-so lowering now reads that value (`Db::folded_selector`) in every select,
+so lowering now reads that value (`Db::folded_integer`) in every select,
 target or operand. The two guards that then remained for such selectors
-("requires constant select indices") are gone; a net target whose constant
-selector has unknown bits keeps an error that names that cause.
+("requires constant select indices") are gone. A net target whose constant
+selector has unknown bits drives no bit (simb-defects-3).
 
 - 11.2.1 L14150-14152: "The operands of a constant expression consist of
   constant numbers, strings, parameters, constant bit-selects and
@@ -87,7 +87,7 @@ selector has unknown bits keeps an error that names that cause.
 | `constant_selects` | Variable `v` and net `n` targets selected through `$clog2`, `$bits`, `$size`, `$high`, a constant function call, an enumeration constant and a genvar, an element select `arr[$clog2(W) - 2]`, a concatenation target and operand selects `x[$clog2(W) - 1:0]`, `x[$clog2(W) + 1 -: $clog2(W)]`: `v=0101101001011010` is `x[7:4]`, `x[3]`, `x[2]`, `x[1:0]`, `x[7:4]`, `x[3:0]` from bit 15 down. No `LINT-005`: the selects of one target are disjoint. With `--vpi` too. |
 | `constant_select_pattern` | The same design with the assignment pattern target `'{p[$clog2(W) - 1], q} = pair` (10.9) instead of the concatenation; same output (the reference has no pattern target in a continuous assignment, so this output is the reference's for `constant_selects`). |
 | `neg_overlapping_variable_selects` | Nearest variant: `v[$clog2(W) - 1 +: 2]` (4:3) overlaps `v[$clog2(W) - 1:0]` (3:0), two continuous assignments to bit 3 of a variable: CODEGEN-002 at 10:12, as the reference also rejects it. |
-| `neg_unknown_constant_net_select` | Nearest variant: `n[UNKNOWN]` with `UNKNOWN = 2'bx1` writes nothing (11.5.1); the reference prints `v=xxxx n=0zzz`. llg has no net driver form for it and rejects it as unsupported, naming the cause (CODEGEN-001 at 13:12); the same select of the variable `v` runs and writes nothing. |
+| `unknown_constant_net_select` | Nearest variant: `n[UNKNOWN]` with `UNKNOWN = 2'bx1` writes nothing (11.5.1), so the driver drives no bit of `n` and `n` is `0zzz` from its other driver; the same select of the variable `v` writes nothing and `v` stays `xxxx`. The output is the reference's. Until simb-defects-3 llg rejected the net form as unsupported; `ki_simb_defects_3/unknown_constant_net_select` covers the other select forms. |
 
 ## 4. Disjoint constant selects are one driver each (LINT-005)
 
@@ -95,7 +95,7 @@ selector has unknown bits keeps an error that names that cause.
 but read only literal selectors: `assign v[K] = a; assign v[K + 3 -: 2] = b;`
 with a parameter `K`, or `assign w[g]` in a generate loop, counted as whole
 drivers of `v` and `w` and were reported. Selectors the frontend folds now
-count as constant (`Db::folded_selector`).
+count as constant (`Db::folded_integer`).
 
 - 6.5 L4653-4655: "elements of a structure or array can be assigned with
   multiple continuous assignments, provided that each element is covered by

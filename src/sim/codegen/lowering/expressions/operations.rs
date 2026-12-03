@@ -689,16 +689,9 @@ impl<'a> Codegen<'a> {
         scope_path: &str,
         operands: &[NodeId],
     ) -> Result<IrExpr, String> {
-        let count = {
-            let value = self.eval_bits(operands[0])?;
-            if value.is_unknown() {
-                return Err(format!("unknown replication count in `{scope_path}`"));
-            }
-            value
-                .to_u128()
-                .and_then(|count| u64::try_from(count).ok())
-                .ok_or_else(|| format!("replication count does not fit in u64 in `{scope_path}`"))?
-        };
+        let count = self
+            .replication_count(operands[0])
+            .map_err(|error| format!("{error} in `{scope_path}`"))?;
         let mut pat_parts = Vec::new();
         for operand in operands.iter().skip(1) {
             pat_parts.push(self.lower_expr(scope_path, *operand)?);

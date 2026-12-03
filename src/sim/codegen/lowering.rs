@@ -250,10 +250,10 @@ use crate::core::db::{
     AggregateKind, AggregateLayout, AggregateMember, AlwaysKind, ArrayKind,
     AssignmentPatternKeyType, AssociativeIndex, CaseKind as DbCaseKind, ClockingEdge, ClockingSkew,
     ConstantSource, ConstantType, Db, Direction as DbDirection, DriverDelay, EventSpec,
-    EventTriggerTiming, ExprKind, ImmediateAssertionKind, IntraControl, JoinKind as DbJoinKind,
-    NetType, NodeId, NodeKind, Operation, PackedMember, PrimClass, PrimitiveType, ProcessKind,
-    StmtKind, StreamingDirection as DbStreamingDirection, Strength, TypeDescriptor, TypeId,
-    TypeShape, UnconnectedDrive, VariableLifetime,
+    EventTriggerTiming, ExprKind, FoldedConstant, ImmediateAssertionKind, IntraControl,
+    JoinKind as DbJoinKind, NetType, NodeId, NodeKind, Operation, PackedMember, PrimClass,
+    PrimitiveType, ProcessKind, StmtKind, StreamingDirection as DbStreamingDirection, Strength,
+    TypeDescriptor, TypeId, TypeShape, UnconnectedDrive, VariableLifetime,
 };
 use crate::core::elab::{self, Bit, Val};
 use crate::core::model::TypeInfo;

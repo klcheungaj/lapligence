@@ -3292,7 +3292,9 @@ uint32_t lexicalKindForSemantic(const LlgSlangSemanticNode& node);
 class SemanticCapture final
     : public ASTVisitor<SemanticCapture, VisitFlags::AllGood | VisitFlags::Bad> {
 public:
-  explicit SemanticCapture(Capture& capture) : capture(capture) {}
+  // `root` is the compilation's root scope, in which constant delay values
+  // are folded (see foldDelayValue).
+  SemanticCapture(Capture& capture, const Scope& root) : capture(capture), root(root) {}
 
   // Bind the definition and connection names of the instances that Slang
   // does not elaborate because their scope is not instantiated (a generate
@@ -5164,6 +5166,16 @@ public:
     result.detail = storeString(capture.output, toString(node.kind));
     if constexpr (requires { node.sourceRange; })
       result.range = capture.span(node.sourceRange);
+    if constexpr (std::same_as<T, DelayControl>) {
+      foldDelayValue(node.expr);
+    }
+    else if constexpr (std::same_as<T, Delay3Control>) {
+      foldDelayValue(node.expr1);
+      if (node.expr2)
+        foldDelayValue(*node.expr2);
+      if (node.expr3)
+        foldDelayValue(*node.expr3);
+    }
     parents.push_back(id);
     // Loop variables are declarations of the foreach item; capturing them
     // can grow the node vector, so `result` is not used after this point.
@@ -7428,6 +7440,7 @@ private:
   }
 
   Capture& capture;
+  const Scope& root;
   std::vector<uint64_t> parents;
   // Instance bodies and generate blocks being captured, innermost last.
   std::vector<const Scope*> disableScopes;
@@ -9370,6 +9383,27 @@ private:
         capture.output.semantic_nodes[static_cast<size_t>(id)].target_id =
             capture.ensureSemantic(target);
     }
+  }
+
+  // A delay value is no constant context, so Slang binds it without folding
+  // it, unlike a select or a replication count. Fold a constant one here, as
+  // the frontend folds those, and give its node that constant: consumers read
+  // it instead of evaluating the expression again (`Db::folded_constant`).
+  // Specparams are admitted, as in a specify block. Nothing is cached on the
+  // expression, and a value whose evaluation reported anything (a system
+  // task the evaluation skipped in a function) is not used: the call then
+  // runs when the delay is evaluated.
+  void foldDelayValue(const Expression& expression) {
+    if (expression.bad() || expression.getConstant())
+      return;
+    ASTContext context(root, LookupLocation::max);
+    EvalContext evaluation(context, EvalFlags::SpecparamsAllowed);
+    ConstantValue value = expression.eval(evaluation);
+    if (!value || !evaluation.getAllDiagnostics().empty())
+      return;
+    const uint64_t id = capture.ensureSemantic(&expression);
+    capture.output.semantic_nodes[static_cast<size_t>(id)].constant_id =
+        capture.constant(value);
   }
 
   template<typename T>
@@ -12282,7 +12316,7 @@ ParameterOverridePlan planParameterOverrides(
 }
 
 void captureNavigation(Compilation& compilation, Capture& capture) {
-  SemanticCapture visitor(capture);
+  SemanticCapture visitor(capture, compilation.getRoot());
   compilation.getRoot().visit(visitor);
   for (const Symbol* definition : compilation.getDefinitions()) {
     definition->visit(visitor);
@@ -12959,7 +12993,7 @@ std::unique_ptr<CaptureOutput> compileImpl(const LlgSlangCompileRequest& request
 
   ProfileStage semanticStage("wrapper.semantic");
   if (!capture.declarationOnly) {
-    SemanticCapture semanticCapture(capture);
+    SemanticCapture semanticCapture(capture, root);
     capture.semanticRoot = &root;
     root.visit(semanticCapture);
     for (const Symbol* definition : compilation.getDefinitions())

@@ -1742,7 +1742,7 @@ impl Db {
         let fsm_tables = fsm::FsmTables::from_slang(snapshot, &nodes, &mut source_positions)?;
         let runtime_selected_continuous_targets =
             runtime_selected_continuous_targets(snapshot, &nodes);
-        let folded_selectors = folded_selectors(snapshot, &nodes);
+        let folded_constants = folded_constants(snapshot, &nodes);
         cancel.check()?;
         let db = Self {
             nodes,
@@ -1788,7 +1788,7 @@ impl Db {
             subroutine_arrays,
             array_select_paths,
             runtime_selected_continuous_targets,
-            folded_selectors,
+            folded_constants,
             vars_init,
             param_inits,
             net_delays,
@@ -2326,28 +2326,47 @@ fn runtime_selected_target(
     }
 }
 
-/// The frontend's value of every select selector that is not a literal (see
-/// [`Db::folded_selector`]).
-fn folded_selectors(snapshot: &SlangSnapshot, nodes: &[Node]) -> IdMap<NodeId, i128> {
-    let mut folded = IdMap::new();
-    let mut fold = |selector: NodeId| {
+/// The frontend's value of every select selector, replication count and
+/// delay value that is not a literal (see [`Db::folded_constant`]).
+fn folded_constants(snapshot: &SlangSnapshot, nodes: &[Node]) -> FoldedConstants {
+    let mut folded = FoldedConstants::default();
+    let mut fold = |expression: NodeId| {
         if matches!(
-            nodes.get(selector.index()).map(|node| &node.kind),
+            nodes.get(expression.index()).map(|node| &node.kind),
             Some(NodeKind::Expr(ExprKind::Constant { .. }))
         ) {
             return;
         }
-        let value = snapshot
+        let Some(value) = snapshot
             .semantic_nodes
-            .get(selector.index())
+            .get(expression.index())
             .and_then(|semantic| semantic.constant_id())
             .and_then(|constant| snapshot.constants.get(usize::try_from(constant).ok()?))
-            .and_then(|constant| value_data_from_slang(&constant.value).to_i128());
-        if let Some(value) = value {
-            folded.insert(selector, value);
+            .map(|constant| &constant.value)
+        else {
+            return;
+        };
+        match value {
+            SlangConstantValue::Integer { unknown_words, .. }
+                if unknown_words.iter().any(|word| *word != 0) =>
+            {
+                folded.unknown.insert(expression);
+            }
+            SlangConstantValue::Integer { .. } => {
+                if let Some(value) = value_data_from_slang(value).to_i128() {
+                    folded.integers.insert(expression, value);
+                }
+            }
+            SlangConstantValue::Real(value) => {
+                folded.reals.insert(expression, *value);
+            }
+            SlangConstantValue::ShortReal(value) => {
+                folded.reals.insert(expression, f64::from(*value));
+            }
+            _ => {}
         }
     };
-    for node in nodes {
+    for (position, node) in nodes.iter().enumerate() {
         match &node.kind {
             NodeKind::Expr(ExprKind::BitSelect { index, .. }) => fold(*index),
             NodeKind::Expr(ExprKind::PartSelect { left, right, .. }) => {
@@ -2365,7 +2384,45 @@ fn folded_selectors(snapshot: &SlangSnapshot, nodes: &[Node]) -> IdMap<NodeId, i
             NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => {
                 indices.iter().copied().for_each(&mut fold)
             }
-            _ => {}
+            NodeKind::Expr(ExprKind::Operation {
+                op: Operation::MultiConcat,
+                operands,
+                ..
+            }) => {
+                if let Some(count) = operands.first() {
+                    fold(*count);
+                }
+            }
+            _ => {
+                // The values of a delay control (`#d`, `#(r, f, z)`), which
+                // the capture folds when they are constant, and the path
+                // delays and timing-check limits of a specify item, which
+                // the frontend folds.
+                let Some(semantic) = snapshot.semantic_nodes.get(position) else {
+                    continue;
+                };
+                if !matches!(
+                    semantic.kind,
+                    SemanticKind::TimingControl | SemanticKind::Specify
+                ) {
+                    continue;
+                }
+                let start = usize::try_from(semantic.edge_start()).unwrap_or(usize::MAX);
+                let count = usize::try_from(semantic.edge_count()).unwrap_or(0);
+                for edge in snapshot
+                    .semantic_edges
+                    .iter()
+                    .skip(start)
+                    .take(count)
+                    .filter(|edge| edge.role == SemanticEdgeRole::Delay)
+                {
+                    if let Ok(target) = usize::try_from(edge.target_id) {
+                        if target < nodes.len() {
+                            fold(NodeId::from_index(target));
+                        }
+                    }
+                }
+            }
         }
     }
     folded
