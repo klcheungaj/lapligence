@@ -22,7 +22,7 @@ index b00c007df..965a0a0cc 100644
  /// Various flags that can be applied to a constant expression evaluation.
  enum class SLANG_EXPORT EvalFlags : uint8_t {
 diff --git a/source/ast/expressions/SelectExpressions.cpp b/source/ast/expressions/SelectExpressions.cpp
-index 412ab537a..322151fe8 100644
+index 412ab537a..046af1aef 100644
 --- a/source/ast/expressions/SelectExpressions.cpp
 +++ b/source/ast/expressions/SelectExpressions.cpp
 @@ -80,6 +80,33 @@ static void checkForVectoredSelect(const Expression& value, SourceRange range,
@@ -91,7 +91,31 @@ index 412ab537a..322151fe8 100644
          if constexpr (std::is_same_v<T, RangeSelectExpression>) {
              if (!context.eval(expr.left()) || !context.eval(expr.right()))
                  return false;
-@@ -926,6 +976,19 @@ Expression& MemberAccessExpression::fromSelector(
+@@ -539,7 +589,22 @@ Expression& RangeSelectExpression::fromSyntax(Compilation& comp, Expression& val
+ 
+             // If the lhs is a known constant, we can check that now too.
+             ConstantValue leftVal;
+-            if (!context.inUnevaluatedBranch() && (leftVal = context.tryEval(left))) {
++            if (!context.inUnevaluatedBranch())
++                leftVal = context.tryEval(left);
++
++            // A constant base with unknown bits selects no bit: the select
++            // reads x and a write through it has no effect (IEEE 1800-2009
++            // 11.5.1). Warn as for an element select and type the select as
++            // one with a base known only at run time.
++            if (leftVal && leftVal.isInteger() && leftVal.integer().hasUnknown()) {
++                auto& diag = context.addDiag(diag::IndexOOB, left.sourceRange);
++                diag << leftVal;
++                diag << valueType;
++                result->warnedAboutRange = true;
++                leftVal = nullptr;
++            }
++
++            if (leftVal) {
+                 std::optional<int32_t> index = leftVal.integer().as<int32_t>();
+                 if (!index) {
+                     auto& diag = context.addDiag(diag::IndexValueInvalid, left.sourceRange);
+@@ -926,6 +991,19 @@ Expression& MemberAccessExpression::fromSelector(
              if (auto base = ct.getBaseClass(); base && base->isError())
                  return badExpr(comp, &expr);
  
@@ -111,7 +135,7 @@ index 412ab537a..322151fe8 100644
              scope = &ct;
              break;
          }
-@@ -1214,6 +1277,12 @@ ConstantValue MemberAccessExpression::evalImpl(EvalContext& context) const {
+@@ -1214,6 +1292,12 @@ ConstantValue MemberAccessExpression::evalImpl(EvalContext& context) const {
      if (!cv)
          return nullptr;
  
