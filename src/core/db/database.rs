@@ -295,6 +295,28 @@ pub struct PrimitiveArrayPosition {
     pub count: u32,
 }
 
+/// A constant the frontend folded where consumers need one
+/// ([`Db::folded_constant`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FoldedConstant {
+    /// A known integer.
+    Integer(i128),
+    /// A real value (a real or time delay).
+    Real(f64),
+    /// An integer with unknown (`x` or `z`) bits: a select through it
+    /// addresses no bit (IEEE 1800-2009 11.5.1).
+    Unknown,
+}
+
+/// The tables behind [`Db::folded_constant`]: one per kind of value, since a
+/// design has many folded selectors and few real or unknown ones.
+#[derive(Debug, Default)]
+pub(crate) struct FoldedConstants {
+    pub(crate) integers: IdMap<NodeId, i128>,
+    pub(crate) reals: IdMap<NodeId, f64>,
+    pub(crate) unknown: IdSet<NodeId>,
+}
+
 #[derive(Debug)]
 pub struct Db {
     nodes: Vec<Node>,
@@ -425,9 +447,10 @@ pub struct Db {
     /// whole target, or one member of a concatenation or pattern target).
     /// Empty in a design without such a target.
     runtime_selected_continuous_targets: IdMap<NodeId, NodeId>,
-    /// The frontend's value of each select selector that is not a literal
-    /// and folds to a known integer (see [`Db::folded_selector`]).
-    folded_selectors: IdMap<NodeId, i128>,
+    /// The frontend's value of each select selector, replication count and
+    /// delay value that is not a literal and folds to a constant (see
+    /// [`Db::folded_constant`]).
+    folded_constants: FoldedConstants,
     vars_init: IdMap<NodeId, NodeId>,
     /// The default expression of each value parameter that has one.
     param_inits: HashMap<NodeId, NodeId>,
@@ -624,7 +647,7 @@ impl Db {
             subroutine_arrays: IdMap::new(),
             array_select_paths: IdMap::new(),
             runtime_selected_continuous_targets: IdMap::new(),
-            folded_selectors: IdMap::new(),
+            folded_constants: FoldedConstants::default(),
             vars_init: IdMap::new(),
             param_inits: HashMap::new(),
             net_delays: HashMap::new(),
@@ -742,7 +765,7 @@ impl Db {
             subroutine_arrays: IdMap::new(),
             array_select_paths: IdMap::new(),
             runtime_selected_continuous_targets: IdMap::new(),
-            folded_selectors: IdMap::new(),
+            folded_constants: FoldedConstants::default(),
             vars_init: IdMap::new(),
             param_inits: HashMap::new(),
             net_delays: HashMap::new(),
@@ -1212,16 +1235,34 @@ impl Db {
             .collect()
     }
 
-    /// The value of select selector `selector` (a bit-select index, a
-    /// part-select bound, an indexed part-select base or width, or an
-    /// element index) that is not a literal, as the frontend folded it: it
-    /// folds every constant selector it binds (IEEE 1800-2009 11.2.1),
-    /// constant system function and constant function calls included, so
-    /// consumers read this value instead of evaluating the expression again.
-    /// `None` for a literal, a selector read at run time, and a constant
-    /// with unknown bits or outside `i128`.
-    pub fn folded_selector(&self, selector: NodeId) -> Option<i128> {
-        self.folded_selectors.get(&selector).copied()
+    /// The value the frontend folded for expression `expression` where
+    /// consumers need a constant: a select selector (a bit-select index, a
+    /// part-select bound, an indexed part-select base or width, an element
+    /// index), a replication count, a delay value (each expression of a
+    /// `#` delay control: procedural, intra-assignment, continuous
+    /// assignment, gate, net and clocking skew delays), a module path delay
+    /// or a timing-check limit. The frontend folds every constant
+    /// expression it binds there (IEEE 1800-2009 11.2.1), constant system
+    /// and constant function calls included, so consumers read this value
+    /// instead of evaluating the expression again. `None` for a literal (its
+    /// node holds the value), an expression read at run time, and an integer
+    /// outside `i128`.
+    pub fn folded_constant(&self, expression: NodeId) -> Option<FoldedConstant> {
+        if let Some(value) = self.folded_constants.integers.get(&expression) {
+            return Some(FoldedConstant::Integer(*value));
+        }
+        if let Some(value) = self.folded_constants.reals.get(&expression) {
+            return Some(FoldedConstant::Real(*value));
+        }
+        self.folded_constants
+            .unknown
+            .contains(&expression)
+            .then_some(FoldedConstant::Unknown)
+    }
+
+    /// The known integer [`Db::folded_constant`] gives `expression`.
+    pub fn folded_integer(&self, expression: NodeId) -> Option<i128> {
+        self.folded_constants.integers.get(&expression).copied()
     }
 
     /// Resolve an array-select expression, or a `foreach` statement over a

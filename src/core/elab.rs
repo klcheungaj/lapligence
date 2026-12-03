@@ -190,6 +190,19 @@ impl Value {
         }
     }
 
+    /// A signed 128-bit value of `v`.
+    pub fn from_i128(v: i128) -> Value {
+        let bits = (0..i128::BITS)
+            .rev()
+            .map(|i| if v >> i & 1 != 0 { Bit::One } else { Bit::Zero })
+            .collect();
+        Value {
+            bits,
+            signed: true,
+            fill: None,
+        }
+    }
+
     /// Build a value directly from an MSB-first bit vector.
     pub fn from_bits(bits: Vec<Bit>, signed: bool) -> Value {
         Value {

@@ -1419,10 +1419,10 @@ fn driven_elements(db: &Db, expr: NodeId, signal: NodeId) -> Option<Vec<i128>> {
 }
 
 /// The value of a select selector: a literal's, or the one the frontend
-/// folded ([`Db::folded_selector`]: parameters, genvars and constant
+/// folded ([`Db::folded_integer`]: parameters, genvars and constant
 /// function calls such as `$clog2(W)`).
 fn selector_i128(db: &Db, id: NodeId) -> Option<i128> {
-    const_i128(db, id).or_else(|| db.folded_selector(id))
+    const_i128(db, id).or_else(|| db.folded_integer(id))
 }
 
 /// The part of `signal` that the target expression `expr` drives: constant
