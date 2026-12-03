@@ -730,34 +730,35 @@ processes or clock edges, at the cost of a few bytes per object.
   backend. No per-target tunable.
 - **Evidence:** every output is unchanged: the fixture tree in the default,
   `--no-opt` and `--vpi` modes (base and tip models built and run whenever
-  their C differs), the design testbenches and the perf rows. One final pass
-  against the base, under the load of unrelated jobs on the host (1-minute
-  load 20 falling to 7): medians of three alternating runs of each design
-  testbench, six at a time on separate physical cores, and of five batched
-  samples of each perf row on one CPU. Design testbenches: `vpu` 2.21 times
-  as fast, `fp_add` 1.27, `sfu_exp2` 1.22, `head_post` 1.20, `seq_top` 1.12,
-  `attn_block` 1.04 and `tmac_tile` 0.88, with spreads of up to 49% (one
-  `tmac_tile` run of 31.9 s against 20.7 and 22.7 s). The `attn_block`
-  executable of this pass ran 6.8 s instead of 8.5 s in an earlier pass of
-  two testbenches, where the shadows alone made `attn_block` and `fp_add`
-  1.21 times as fast. A profile of `tmac_tile` puts its 3.0 M shadow updates
-  at 0.2% of the time, with 0.19 M records left: its nonblocking traffic is
-  too small to move it either way. Perf rows: `rtl_datapath.sv` 15.0%
-  (narrow) and 14.5% (wide) less wall time, `prio_mux.sv` 14.4%, the
-  2,000-register corpus row 13.0% and the masked one 6.0%, `scheduler.sv`
-  7.0%, `assertions.sv` 6.6%; the other rows change by -1.9% to +2.3%,
-  inside the ±2% of a pass of identical executables. Of the rows that rise,
-  `comb.sv` (+1.1%), the zero-delay (+2.3%) and wide-value (+1.4%) corpus
-  rows and `containers.sv` (+0.3%) have no nonblocking assignment and
-  generate identical C, so only the runtime's code moved; `uart.sv` (+1.4%)
-  and `gen16_proto.sv` (+0.9%) are runs of 2.5 ms. Memory: a shadow is 48
-  bytes per variable (`tb_head_post`: 14,262 shadows, 1.1 MB more `.data`;
-  the 2,000-register row 160 kB) and saves a 272-byte allocation per pending
-  update; the peak RSS of every row stays within the 256 kB steps of its
-  samples. The 120-byte record was timed in a pass of `attn_block` (whose
-  14.7 M remaining records are array elements) and `fp_add` (none) against
-  the shadows alone, under a load of 20 to 26: 6.80 against 7.53 s and 21.91
-  against 20.22 s, which that spread does not resolve.
+  their C differs), the design testbenches and the perf rows. Two final
+  passes against the base, before and after a merge of unrelated work (base
+  rebuilt at each), under the load of unrelated jobs on the host: medians of
+  three alternating runs of each design testbench, six at a time on separate
+  physical cores, and of five batched samples of each perf row on one CPU.
+  Design testbenches, first and second pass: `vpu` 2.21 and 2.72 times as
+  fast, `sfu_exp2` 1.22 and 1.31, `attn_block` 1.04 and 1.42, `fp_add` 1.27
+  and 1.11, `seq_top` 1.12 and 1.11, `head_post` 1.20 and 0.93, `tmac_tile`
+  0.88 and 1.03, with spreads of up to 49% within a pass. Profiled, the base
+  and tip `tmac_tile` make the same calls outside the nonblocking path
+  (26.7 M change records, 49.4 M dependency wakes, whose identical code took
+  1.9 to 4.2 times as long in the base run as in the tip run), and its
+  nonblocking work falls from 3.27 M records to 3.0 M shadow updates (0.2%
+  of the time) and 0.19 M records: the slower testbenches' ratios are the
+  host's. Perf rows, first and second pass: `rtl_datapath.sv` 15.0% and
+  14.6% (narrow) and 14.5% and 14.4% (wide) less wall time, `prio_mux.sv`
+  14.4% and 13.2%, the 2,000-register corpus row 13.0% and 14.1%, the masked
+  one (no shadow: the smaller record alone) 6.0% and 6.1%, `assertions.sv`
+  6.6% and 6.8%, `scheduler.sv` 7.0% and 3.4%. The zero-delay corpus row
+  rises by 2.3% and 2.9% (±2% between identical executables), `comb.sv` by
+  1.1% and 0.7% and `containers.sv` by 0.3% twice: their sources have no
+  nonblocking assignment and their C is identical, so only the runtime
+  library differs, and their scheduler loops test the pending shadows a few
+  times per time slot; the cause of the zero-delay rise (most likely code
+  placement in the runtime's single translation unit) is not isolated and
+  is an open item. Memory: a shadow is 48 bytes per variable
+  (`tb_head_post`: 14,262 shadows, 1.1 MB more `.data`; the 2,000-register
+  row 160 kB) and saves a 272-byte allocation per pending update; the peak
+  RSS of every row stays within the 256 kB steps of its samples.
 
 ### Waveform records: end-of-step values compared with the last record
 
