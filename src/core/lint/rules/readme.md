@@ -44,10 +44,16 @@ See [shared lint](../readme.md).
 - `multi-driver` (`multidriver.rs`): writes resolve through unpacked element
   selects (`collect_element_writes`); a bit range inside an element still counts
   as disjoint. A selector counts as constant when it is a literal or the
-  frontend folded it (`Db::folded_selector`: parameters, genvars, `$clog2(W)`),
-  so `assign v[K] = a;` and `assign v[K + 3 -: 2] = b;` drive disjoint bits. Each assignment of a checker procedure drives only its constant
-  target bits (the 17.7.1 Single Assignment Rule keeps them disjoint), so two
-  checker procedures assigning different bits are not two drivers. A member
+  frontend folded it (`Db::folded_integer`: parameters, genvars, `$clog2(W)`),
+  so `assign v[K] = a;` and `assign v[K + 3 -: 2] = b;` drive disjoint bits.
+  A process or continuous assignment is one driver of the longest static
+  prefixes (11.5.3) of all its targets, merged: `always_ff` blocks of a
+  generate loop that each write `q[g]` drive disjoint elements and are not
+  reported, while two processes whose prefixes share a bit (or one writing
+  through a run-time index) still are. Each assignment of a checker procedure
+  drives only its constant target bits (the 17.7.1 Single Assignment Rule
+  keeps them disjoint), so two checker procedures assigning different bits are
+  not two drivers. A member
   array counts per variable and member path, since its node belongs to the
   record type: `a.m[i]` and `b.m[i]` are two objects. A port link to a member is
   not counted.
