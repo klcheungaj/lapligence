@@ -323,6 +323,36 @@ code at `-O1` instead of 0.13×).
   C changes only in long bodies and in formatting calls with constant
   arguments; `perf/` hot loops keep their C.
 
+### One solver feed per randomize problem
+
+- **Trade-off:** a class `randomize()` feeds, solves and commits its problem
+  in a few thousand lines of C. Inline at every call site, that code is
+  repeated per site and per instance and makes the calling function huge.
+  A shared function adds a call per `randomize()`, and the generic function
+  boundary (its own temporary scope, a return cell, copied formals) costs
+  about 250 ns.
+- **Decision:** a call without inline constraints calls the feed of its
+  dynamic class and variable selection: one generated method per problem,
+  with a per-site record of session, name and site string
+  ([lowering](../src/sim/codegen/services.md#constrained-randomization)).
+  Its C ABI costs no more than the inline feed: the site is a `uint32_t`, the
+  status is written through the caller's address, the call site has already
+  checked the receiver, and the feed works on a run of its caller's
+  temporaries instead of a scope of its own
+  ([emitter](../src/sim/emit_c/owned/readme.md)). The site argument is an
+  instance operand, so instance bodies that randomize share. Inline-constraint
+  sites stay inline.
+- **Evidence:** across the fixtures, 108 randomizing models per optimizer
+  mode change, 11.4 % smaller; their largest function goes from 42,829 to
+  7,627 lines at most and their `-O3` compile time from 413.7 to 303.3 s
+  (one pass; the slowest goes from 86.4 to 72.2 s, `wide_hierarchy_randomize`
+  from 49.3 to 13.9 s). The rest are byte-identical, as are the `perf/`
+  models. Simulation output is identical. Run time, alternating pairs:
+  `solve_before_size` -1.5 %, `dist_weights` 0.0 %, `S30-D1` -1.5 %,
+  `randc_wide` +1.8 % (3 pairs each, inside the spread), and 262,144 cheap
+  `randc` calls +1.2 % (4 of 11 pairs faster). With the generic boundary the
+  same calls ran 52 % slower and `randc_wide` 20 %.
+
 ### Record storage by size
 
 - **Trade-off:** a record keeps one leaf per member cell, each with direct
