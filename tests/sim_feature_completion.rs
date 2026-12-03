@@ -356,6 +356,9 @@ mod ki_class_defects;
 #[path = "sim_feature_completion/ki_fp_contract.rs"]
 mod ki_fp_contract;
 
+#[path = "sim_feature_completion/ki_rand_feed.rs"]
+mod ki_rand_feed;
+
 #[path = "sim_feature_completion/ki_record_shapes.rs"]
 mod ki_record_shapes;
 

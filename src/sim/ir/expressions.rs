@@ -960,11 +960,13 @@ pub enum IrSysFunc {
     /// to be called, then [`super::RAND_STEP_OK`], or
     /// [`super::RAND_STEP_FAILED`] after the runtime reported the failure.
     /// `stream` is the object whose stream supplies the draws; `None` uses
-    /// the calling thread's stream (S29-D3). `site` names the call.
+    /// the calling thread's stream (S29-D3). `site` names the call; it is
+    /// `None` in the feed function of `problem` ([`super::IrFunc::rand_feed`]),
+    /// where the record of the calling site ([`super::IrRandSite`]) names it.
     RandStep {
         problem: usize,
         stream: Option<Box<IrChandleExpr>>,
-        site: String,
+        site: Option<String>,
     },
     /// Whether constraint function call `call` is ready (one bit).
     RandCallReady { problem: usize, call: u32 },

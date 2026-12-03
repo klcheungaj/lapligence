@@ -385,6 +385,15 @@ pub(in crate::sim) fn dimension_size(left: i32, right: i32) -> u64 {
 }
 
 impl IrFormal {
+    /// The first formal of a randomize feed function
+    /// ([`IrFunc::rand_feed`]): the calling site's index, a 32-bit unsigned
+    /// two-state input.
+    pub fn rand_site() -> Self {
+        let mut formal = Self::new(false, 32, false).expect("32 bits is a valid formal width");
+        formal.two_state = true;
+        formal
+    }
+
     pub fn new(is_out: bool, width: u32, signed: bool) -> Result<Self, IrValidationError> {
         validate_width("formal.width", width)?;
         Ok(Self {
@@ -636,6 +645,13 @@ pub struct IrFunc {
     /// declaration order. Empty for a static subprogram and in models
     /// without the VPI catalog.
     pub(in crate::sim) vpi_automatics: Vec<IrVpiAutomatic>,
+    /// The feed function of randomize problem `problem` (IEEE 1800-2009
+    /// 18.6.1): a method of the randomized object's class that feeds,
+    /// solves and commits the problem for every call site that shares it.
+    /// Formal 0 is the index of the calling site in
+    /// [`super::IrModel::rand_sites`], whose record holds the site's solver
+    /// session and message text; the problem's statements use them.
+    pub(in crate::sim) rand_feed: Option<usize>,
 }
 
 impl IrFunc {
@@ -676,6 +692,7 @@ impl IrFunc {
             pre_fns,
             body,
             vpi_automatics: Vec::new(),
+            rand_feed: None,
         }
     }
 

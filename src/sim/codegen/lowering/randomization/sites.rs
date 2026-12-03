@@ -8,6 +8,7 @@ use super::*;
 use crate::sim::ir::{IrRandOp, IrSysFunc, RAND_STEP_NEED_CALLS};
 
 /// Which variables a class randomize call randomizes (18.11).
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum RandSelection {
     /// Every active `rand` property (`rand_mode`).
     Default,
@@ -62,6 +63,56 @@ pub(super) struct ProblemPlan {
     pub(super) builder: ProblemBuilder,
     pub(super) vars: Vec<VarPlan>,
     pub(super) blocks: Vec<IrExpr>,
+}
+
+/// The lowering context of a randomize call's caller, set aside while the
+/// feed function the call needs is lowered like a method of the
+/// randomized class (`Codegen::lower_rand_feed`).
+struct RandFeedContext {
+    func: Option<FuncCtx>,
+    depth_arg: String,
+    cur_fn_ir: Option<usize>,
+    fork_branch_receiver: Option<IrChandleExpr>,
+    inst: NodeId,
+    pending_container_pre_fns: Vec<crate::sim::ir::IrPreFn>,
+}
+
+impl RandFeedContext {
+    /// Enter the body of feed function `function`, a method of `class`.
+    fn enter(cg: &mut Codegen<'_>, function: usize, class: NodeId) -> Self {
+        let method = FuncCtx {
+            name: "randomize".to_owned(),
+            is_task: false,
+            class_receiver: Some(IrChandleExpr::LocalRead("_this".to_owned())),
+            ..FuncCtx::default()
+        };
+        Self {
+            func: cg.func.replace(method),
+            depth_arg: std::mem::replace(&mut cg.depth_arg, "depth + 1".to_owned()),
+            cur_fn_ir: cg.cur_fn_ir.replace(function),
+            fork_branch_receiver: cg.fork_branch_receiver.take(),
+            inst: std::mem::replace(&mut cg.inst, class),
+            pending_container_pre_fns: std::mem::take(&mut cg.pending_container_pre_fns),
+        }
+    }
+
+    /// Return to the caller's context.
+    fn leave(self, cg: &mut Codegen<'_>) {
+        cg.func = self.func;
+        cg.depth_arg = self.depth_arg;
+        cg.cur_fn_ir = self.cur_fn_ir;
+        cg.fork_branch_receiver = self.fork_branch_receiver;
+        cg.inst = self.inst;
+        cg.pending_container_pre_fns = self.pending_container_pre_fns;
+    }
+}
+
+/// One dynamic-class case of a class randomize call, ready to be fed: the
+/// object's `pre_randomize`/`post_randomize` calls around its problem.
+struct ClassCase {
+    pre: Option<IrStmt>,
+    plan: ProblemPlan,
+    post: Option<IrStmt>,
 }
 
 impl Codegen<'_> {
@@ -324,6 +375,9 @@ impl Codegen<'_> {
         })))
     }
 
+    /// One dynamic-class case of a class randomize call: a call without
+    /// inline constraints calls the feed function its class and variables
+    /// share; a call with inline constraints feeds its own problem in place.
     #[allow(clippy::too_many_arguments)]
     fn class_randomize_case(
         &mut self,
@@ -338,9 +392,234 @@ impl Codegen<'_> {
         explicit_object: bool,
         receiver_path: &[NodeId],
     ) -> Result<Vec<IrStmt>, String> {
+        if inline.is_none() {
+            return self.shared_randomize_case(path, node, class, object, selection, result, site);
+        }
+        let class_name = self.node(class).name.clone();
+        let tag = format!(
+            "_llg_rand_{}_{}",
+            node.index(),
+            self.class_nodes.get(&class).copied().unwrap_or(0)
+        );
+        let case = self.class_case_problem(
+            path,
+            node,
+            class,
+            object,
+            selection,
+            inline,
+            explicit_object,
+            receiver_path,
+            format!("{site} ({class_name})"),
+            tag,
+        )?;
+        let mut statements = Vec::new();
+        statements.extend(case.pre);
+        statements.extend(self.feed_problem(
+            node,
+            case.plan,
+            Some(object.clone()),
+            result,
+            Some(site),
+            case.post.into_iter().collect(),
+        )?);
+        Ok(statements)
+    }
+
+    /// The call of the shared feed function of `class` and `selection`
+    /// (created on first use) for the object `object`: `result` receives
+    /// its status. The call passes the index of its own site record, which
+    /// keeps a solver session and message text per call site.
+    #[allow(clippy::too_many_arguments)]
+    fn shared_randomize_case(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        class: NodeId,
+        object: &IrChandleExpr,
+        selection: &RandSelection,
+        result: &str,
+        site: &str,
+    ) -> Result<Vec<IrStmt>, String> {
+        // The order of a variable list does not change the problem (the
+        // class's declaration order does), so `randomize(a, b)` and
+        // `randomize(b, a)` share their feed.
+        let selection = match selection {
+            RandSelection::List(declarations) => {
+                let mut declarations = declarations.clone();
+                declarations.sort_unstable();
+                declarations.dedup();
+                RandSelection::List(declarations)
+            }
+            other => other.clone(),
+        };
+        let key = RandFeedKey { class, selection };
+        let function = match self.rand_feeds.get(&key) {
+            Some(function) => *function,
+            None => self.lower_rand_feed(path, node, key)?,
+        };
+        let problem = self.model.funcs[function]
+            .rand_feed
+            .ok_or_else(|| "randomize feed function without a problem".to_owned())?;
+        let index = self.model.rand_sites.len();
+        self.model.rand_sites.push(crate::sim::ir::IrRandSite {
+            problem,
+            name: format!("{site} ({})", self.node(class).name),
+            site: site.to_owned(),
+        });
+        let call = IrExpr::new(
+            IrExprKind::CallFn(Box::new(
+                IrCallExpr::new(
+                    function,
+                    vec![IrCallArg::Val(packed_const(index as u64, 32, false))],
+                    parse_depth(&self.depth_arg),
+                    false,
+                )
+                .with_receiver(object.clone()),
+            )),
+            32,
+            true,
+            None,
+        );
+        Ok(vec![IrStmt::Assign {
+            lhs: IrLhs::WholeRef {
+                addr: format!("&{result}"),
+                width: 32,
+                signed: true,
+                two_state: true,
+                shortreal: false,
+            },
+            rhs: call,
+            nba: false,
+        }])
+    }
+
+    /// Create the feed function of `key` and lower its body: a method of the
+    /// class that runs `pre_randomize`, feeds, solves and commits the
+    /// problem and runs `post_randomize` for its receiver, returning the
+    /// status. It is lowered like a method of the class, with the class's
+    /// scope, so nothing in it depends on the call site that first needs it.
+    fn lower_rand_feed(
+        &mut self,
+        caller_path: &str,
+        node: NodeId,
+        key: RandFeedKey,
+    ) -> Result<usize, String> {
+        let class = key.class;
+        let class_index = *self.class_nodes.get(&class).ok_or_else(|| {
+            self.rand_error(node, caller_path, "the randomized class has no layout")
+        })?;
+        let class_name = self.node(class).name.clone();
+        let function = self.model.funcs.len();
+        let mut feed = crate::sim::ir::IrFunc::new(
+            format!("llg_rand_feed_{}", self.rand_feeds.len()),
+            Some(IrType::Packed {
+                width: 32,
+                signed: true,
+                two_state: true,
+            }),
+            vec![IrFormal::rand_site()],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        feed.is_task = false;
+        feed.receiver_class = Some(class_index);
+        feed.diagnostic_name = Some(format!("{class_name}::randomize"));
+        feed.origin = crate::sim::semantic::Origin::Synthetic {
+            reason: format!("randomize feed of class {}", self.node(class).full_name),
+        };
+        self.model.funcs.push(feed);
+        self.rand_feeds.insert(key.clone(), function);
+        let path = self.scope_path_of(class);
+        let saved = RandFeedContext::enter(self, function, class);
+        let problem = self.model.rand_problems.len();
+        let lowered = self.rand_feed_body(&path, node, class, &key.selection);
+        let pre_fns = std::mem::take(&mut self.pending_container_pre_fns);
+        saved.leave(self);
+        let body = lowered?;
+        if self.model.rand_problems.len() != problem + 1 {
+            return Err(self.rand_error(
+                node,
+                caller_path,
+                "a randomize feed function must feed exactly one problem",
+            ));
+        }
+        let entry = &mut self.model.funcs[function];
+        entry.body = body;
+        entry.pre_fns = pre_fns;
+        entry.rand_feed = Some(problem);
+        Ok(function)
+    }
+
+    /// The body of a feed function: [`Self::class_case_problem`] for the
+    /// receiver `_this`, fed with the session of the calling site.
+    fn rand_feed_body(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        class: NodeId,
+        selection: &RandSelection,
+    ) -> Result<Vec<IrStmt>, String> {
+        const RESULT: &str = "_llg_rand_r";
+        let object = IrChandleExpr::LocalRead("_this".to_owned());
+        // Inside the method `_this` is the randomized object itself, so the
+        // constraints read its containers without a binding.
+        let case = self.class_case_problem(
+            path,
+            node,
+            class,
+            &object,
+            selection,
+            None,
+            false,
+            &[],
+            self.node(class).name.clone(),
+            "_llg_rand_t".to_owned(),
+        )?;
+        let mut body = vec![IrStmt::DeclLocal {
+            name: RESULT.to_owned(),
+            width: 32,
+            signed: true,
+            init: Some(Box::new(packed_const(0, 32, true))),
+            two_state: true,
+        }];
+        body.extend(case.pre);
+        body.extend(self.feed_problem_tagged(
+            "_llg_rand",
+            case.plan,
+            Some(object),
+            RESULT,
+            None,
+            case.post.into_iter().collect(),
+        )?);
+        body.push(IrStmt::Return {
+            value: Some(Box::new(local_read(RESULT, 32, true))),
+        });
+        Ok(body)
+    }
+
+    /// Build the problem of one dynamic-class case: its variables, blocks
+    /// (with the inline constraints, if any), units and the
+    /// `pre_randomize`/`post_randomize` calls of `object`. `name` names the
+    /// problem in run-time messages; `tag` prefixes its unit locals.
+    #[allow(clippy::too_many_arguments)]
+    fn class_case_problem(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        class: NodeId,
+        object: &IrChandleExpr,
+        selection: &RandSelection,
+        inline: Option<NodeId>,
+        explicit_object: bool,
+        receiver_path: &[NodeId],
+        name: String,
+        tag: String,
+    ) -> Result<ClassCase, String> {
         let chain = self.class_chain(class);
         let class_name = self.node(class).name.clone();
-        let mut builder = ProblemBuilder::new(format!("{site} ({class_name})"));
+        let mut builder = ProblemBuilder::new(name);
         let mut vars = Vec::new();
         let mut placeholders = HashMap::new();
         let mut listed = match selection {
@@ -352,11 +631,6 @@ impl Codegen<'_> {
         // problem a template with units (templates.rs); other problems keep
         // the flat form.
         if self.class_needs_units(&chain, &effective, inline, selection) {
-            let tag = format!(
-                "_llg_rand_{}_{}",
-                node.index(),
-                self.class_nodes.get(&class).copied().unwrap_or(0)
-            );
             builder.units =
                 Some(self.unit_state(tag, Some(class), Some(object.clone()), selection));
         }
@@ -482,17 +756,7 @@ impl Codegen<'_> {
             vars,
             blocks,
         };
-        let mut statements = Vec::new();
-        statements.extend(pre);
-        statements.extend(self.feed_problem(
-            node,
-            plan,
-            Some(object.clone()),
-            result,
-            site,
-            post.into_iter().collect(),
-        )?);
-        Ok(statements)
+        Ok(ClassCase { pre, plan, post })
     }
 
     /// Resolve the container properties that the constraints of an object
@@ -1241,7 +1505,7 @@ impl Codegen<'_> {
             vars,
             blocks,
         };
-        self.feed_problem(node, plan, None, result, &site, Vec::new())
+        self.feed_problem(node, plan, None, result, Some(&site), Vec::new())
     }
 
     /// Feed, solve and commit one problem; `result` receives the outcome.
@@ -1251,21 +1515,22 @@ impl Codegen<'_> {
         plan: ProblemPlan,
         stream: Option<IrChandleExpr>,
         result: &str,
-        site: &str,
+        site: Option<&str>,
         after_commit: Vec<IrStmt>,
     ) -> Result<Vec<IrStmt>, String> {
         let prefix = format!("_llg_rand_{}", node.index());
         self.feed_problem_tagged(&prefix, plan, stream, result, site, after_commit)
     }
 
-    /// [`Self::feed_problem`] with locals named after `prefix`.
+    /// [`Self::feed_problem`] with locals named after `prefix`. `site` is
+    /// `None` in a feed function, whose calling site names the call.
     pub(super) fn feed_problem_tagged(
         &mut self,
         prefix: &str,
         plan: ProblemPlan,
         stream: Option<IrChandleExpr>,
         result: &str,
-        site: &str,
+        site: Option<&str>,
         after_commit: Vec<IrStmt>,
     ) -> Result<Vec<IrStmt>, String> {
         let ProblemPlan {
@@ -1338,7 +1603,7 @@ impl Codegen<'_> {
                 IrExprKind::SysFunc(Box::new(IrSysFunc::RandStep {
                     problem,
                     stream: stream.clone().map(Box::new),
-                    site: site.to_owned(),
+                    site: site.map(str::to_owned),
                 })),
                 32,
                 true,

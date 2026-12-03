@@ -19,8 +19,27 @@ fn session(problem: usize) -> String {
     format!("llg_rand_session_{problem}()")
 }
 
-/// Static tables and session accessors of every randomize problem.
+/// The record of the site that called a feed function, from the C address
+/// of the feed's site-index formal (`IrFunc::rand_feed`).
+fn feed_site(index: &str) -> String {
+    format!("llg_rand_site_at({index})")
+}
+
+/// The problems fed by a feed function: their call sites own the sessions.
+fn fed_problems(model: &IrModel) -> std::collections::HashSet<usize> {
+    model
+        .funcs
+        .iter()
+        .filter_map(|function| function.rand_feed)
+        .collect()
+}
+
+/// Static tables and session accessors of every randomize problem, and the
+/// site records of the problems fed by a feed function: each site has its
+/// own problem name over the shared tables and its own session.
 pub(in crate::sim::emit_c) fn tables(model: &IrModel, out: &mut String) {
+    let fed = fed_problems(model);
+    let mut fields = Vec::with_capacity(model.rand_problems.len());
     for (index, problem) in model.rand_problems.iter().enumerate() {
         let name = problem_name(index);
         let mut args = problem.args.clone();
@@ -256,9 +275,9 @@ pub(in crate::sim::emit_c) fn tables(model: &IrModel, out: &mut String) {
                     .join(", ")
             ));
         }
-        out.push_str(&format!(
-            "static const llg_cr_problem_t {name} = {{\n    {}, {nodes}, {}u, {arg_table}, {}u, {consts}, {}u,\n    {vars}, {}u, {blocks}, {}u, {leaves}, {}u, {calls}, {}u,\n    {dists}, {}u, {dist_items}, {item_count}u, {orders}, {}u,\n    NULL, 0u, NULL, 0u, {units}, {}u, {unit_item_table}, {unit_item_count}u,\n    {rand_arrays}, {}u, {slots}, {}u\n}};\n",
-            c_string_literal(&problem.name),
+        // The fields after the name, shared by every site of a fed problem.
+        let tables = format!(
+            "{nodes}, {}u, {arg_table}, {}u, {consts}, {}u,\n    {vars}, {}u, {blocks}, {}u, {leaves}, {}u, {calls}, {}u,\n    {dists}, {}u, {dist_items}, {item_count}u, {orders}, {}u,\n    NULL, 0u, NULL, 0u, {units}, {}u, {unit_item_table}, {unit_item_count}u,\n    {rand_arrays}, {}u, {slots}, {}u",
             problem.nodes.len(),
             args.len(),
             problem.consts.len(),
@@ -271,17 +290,68 @@ pub(in crate::sim::emit_c) fn tables(model: &IrModel, out: &mut String) {
             problem.units.len(),
             problem.arrays.len(),
             problem.slots.len(),
-        ));
+        );
+        if !fed.contains(&index) {
+            out.push_str(&format!(
+                "static const llg_cr_problem_t {name} = {{\n    {}, {tables}\n}};\n",
+                c_string_literal(&problem.name)
+            ));
+            out.push_str(&format!(
+                "static llg_cr_session_t* llg_rand_slot_{index};\nstatic llg_cr_session_t* llg_rand_session_{index}(void) {{\n    return llg_cr_session_get(&{name}, &llg_rand_slot_{index});\n}}\n"
+            ));
+        }
+        fields.push(tables);
+    }
+    if model.rand_sites.is_empty() {
+        return;
+    }
+    let mut records = Vec::with_capacity(model.rand_sites.len());
+    for (index, site) in model.rand_sites.iter().enumerate() {
         out.push_str(&format!(
-            "static llg_cr_session_t* llg_rand_slot_{index};\nstatic llg_cr_session_t* llg_rand_session_{index}(void) {{\n    return llg_cr_session_get(&{name}, &llg_rand_slot_{index});\n}}\n"
+            "static const llg_cr_problem_t llg_rand_site_problem_{index} = {{\n    {}, {}\n}};\n",
+            c_string_literal(&site.name),
+            fields[site.problem]
+        ));
+        records.push(format!(
+            "{{&llg_rand_site_problem_{index}, &llg_rand_site_slots[{index}], {}}}",
+            c_string_literal(&site.site)
         ));
     }
+    out.push_str(&format!(
+        "typedef struct {{\n    const llg_cr_problem_t* problem;\n    llg_cr_session_t** slot;\n    const char* site;\n}} llg_rand_site_t;\nstatic llg_cr_session_t* llg_rand_site_slots[{}];\nstatic const llg_rand_site_t llg_rand_sites[] = {{\n    {}\n}};\n",
+        records.len(),
+        records.join(",\n    ")
+    ));
+    // A feed function names its caller's record by the index it was passed.
+    out.push_str(
+        "static const llg_rand_site_t* llg_rand_site_at(const sv4_t* index) {\n    return &llg_rand_sites[(size_t)sv4_to_u64(*index)];\n}\nstatic llg_cr_session_t* llg_rand_feed_session(const sv4_t* index) {\n    const llg_rand_site_t* site = llg_rand_site_at(index);\n    return llg_cr_session_get(site->problem, site->slot);\n}\n",
+    );
 }
 
 impl Frame<'_, '_> {
+    /// The C address of the site index of the feed function being rendered,
+    /// when it feeds `problem`; `None` outside its feed function.
+    fn rand_feed_index(&self, problem: usize) -> Result<Option<String>, String> {
+        if self.ctx.func.and_then(|function| function.rand_feed) != Some(problem) {
+            return Ok(None);
+        }
+        let binding = self
+            .lookup("a0")
+            .ok_or_else(|| "randomize feed function has no site index".to_owned())?;
+        Ok(Some(binding.address))
+    }
+
+    /// The session of `problem`: the calling site's in its feed function.
+    fn rand_session(&self, problem: usize) -> Result<String, String> {
+        Ok(match self.rand_feed_index(problem)? {
+            Some(index) => format!("llg_rand_feed_session({index})"),
+            None => session(problem),
+        })
+    }
+
     pub(super) fn rand_statement(&mut self, operation: &IrRandStmt) -> Result<(), String> {
         let problem = operation.problem();
-        let s = session(problem);
+        let s = self.rand_session(problem)?;
         match operation {
             IrRandStmt::Begin { .. } => self.line(format!("llg_cr_begin({s});")),
             IrRandStmt::SetVar {
@@ -532,7 +602,10 @@ impl Frame<'_, '_> {
         inst: &IrExpr,
     ) -> Result<String, String> {
         let inst = self.rand_index(inst)?;
-        Ok(format!("llg_cr_inst_handle({}, {inst})", session(problem)))
+        Ok(format!(
+            "llg_cr_inst_handle({}, {inst})",
+            self.rand_session(problem)?
+        ))
     }
 
     pub(super) fn rand_function(
@@ -546,19 +619,34 @@ impl Frame<'_, '_> {
                 stream,
                 site,
             } => {
+                let (problem_table, session, site) = match (self.rand_feed_index(*problem)?, site) {
+                    (Some(index), None) => (
+                        format!("{}->problem", feed_site(&index)),
+                        format!("llg_rand_feed_session({index})"),
+                        format!("{}->site", feed_site(&index)),
+                    ),
+                    (None, Some(site)) => (
+                        format!("&{}", problem_name(*problem)),
+                        session(*problem),
+                        c_string_literal(site),
+                    ),
+                    _ => {
+                        return Err(
+                            "a randomize step names its site exactly outside its feed function"
+                                .to_owned(),
+                        )
+                    }
+                };
                 let stream = match stream {
                     Some(handle) => {
                         let handle = self.chandle(handle)?;
-                        format!("llg_class_rng({handle}, {})", c_string_literal(site))
+                        format!("llg_class_rng({handle}, {site})")
                     }
                     None => "NULL".to_owned(),
                 };
                 Ok(self.value(
                     format!(
-                        "sv4_from_i64(llg_randomize_step(&{}, {}, {stream}, {}), 32)",
-                        problem_name(*problem),
-                        session(*problem),
-                        c_string_literal(site)
+                        "sv4_from_i64(llg_randomize_step({problem_table}, {session}, {stream}, {site}), 32)"
                     ),
                     32,
                     true,
@@ -567,7 +655,7 @@ impl Frame<'_, '_> {
             IrSysFunc::RandCallReady { problem, call } => Ok(self.value(
                 format!(
                     "sv4_from_u64((uint64_t)llg_cr_call_ready({}, {call}u), 1, 0)",
-                    session(*problem)
+                    self.rand_session(*problem)?
                 ),
                 1,
                 false,
@@ -575,7 +663,7 @@ impl Frame<'_, '_> {
             IrSysFunc::RandValue { problem, var } => Ok(self.value(
                 format!(
                     "llg_cr_value_sv4({}, {var}u, {}u, {})",
-                    session(*problem),
+                    self.rand_session(*problem)?,
                     expr.width,
                     u8::from(expr.signed)
                 ),
@@ -585,7 +673,7 @@ impl Frame<'_, '_> {
             IrSysFunc::RandCyclic { problem, var } => Ok(self.value(
                 format!(
                     "llg_cr_cyclic_sv4({}, {var}u, {}u)",
-                    session(*problem),
+                    self.rand_session(*problem)?,
                     expr.width
                 ),
                 expr.width,
@@ -598,7 +686,7 @@ impl Frame<'_, '_> {
                 index,
             } => {
                 use crate::sim::ir::IrRandQuery;
-                let s = session(*problem);
+                let s = self.rand_session(*problem)?;
                 let inst = match inst {
                     Some(inst) => self.rand_index(inst)?,
                     None => String::new(),

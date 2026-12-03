@@ -133,7 +133,7 @@ mod randomize;
 pub use randomize::{
     rand_cyclic_state_width, IrRandArray, IrRandArrayKind, IrRandBlock, IrRandCall, IrRandDist,
     IrRandDistItem, IrRandLeaf, IrRandNode, IrRandOp, IrRandOrder, IrRandProblem, IrRandQuery,
-    IrRandSlot, IrRandStmt, IrRandUnit, IrRandVar, RAND_CYCLIC_MAX_WIDTH, RAND_NONE,
+    IrRandSite, IrRandSlot, IrRandStmt, IrRandUnit, IrRandVar, RAND_CYCLIC_MAX_WIDTH, RAND_NONE,
     RAND_ORDER_ARRAY, RAND_ORDER_ELEM, RAND_ORDER_SIZE, RAND_RANGE_LOOP, RAND_SLOT_ARRAY,
     RAND_STEP_FAILED, RAND_STEP_NEED_CALLS, RAND_STEP_OK,
 };
@@ -744,6 +744,10 @@ pub struct IrModel {
     /// Constraint problems of randomize calls (IEEE 1800-2009 18), one per
     /// call site and dynamic class; each owns one runtime solver session.
     pub(in crate::sim) rand_problems: Vec<IrRandProblem>,
+    /// Call sites of the problems fed by a shared feed function
+    /// ([`IrFunc::rand_feed`]); a call passes its index as the feed's
+    /// first formal.
+    pub(in crate::sim) rand_sites: Vec<IrRandSite>,
     /// Active free checker variables, ascending: assertions and other
     /// sampled contexts read their current value (IEEE 1800-2009 17.7.2).
     pub(in crate::sim) free_variables: Vec<usize>,
@@ -938,6 +942,7 @@ impl IrModel {
             random: IrRandomUse::default(),
             clocking_history: parts.clocking_history,
             rand_problems: Vec::new(),
+            rand_sites: Vec::new(),
             free_variables: Vec::new(),
             free_sets: Vec::new(),
             covergroups: Vec::new(),

@@ -184,6 +184,7 @@ pub(super) fn mark_unused_storage(model: &mut IrModel, execution: Option<&[Execu
         random: _,
         clocking_history,
         rand_problems: _,
+        rand_sites: _,
         // Free variables are signals the solve callbacks write and the
         // assertions read; both are walked with their owners.
         free_variables: _,

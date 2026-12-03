@@ -111,7 +111,7 @@ impl Codegen<'_> {
             plan,
             None,
             &result,
-            site,
+            Some(site),
             Vec::new(),
         )?));
         Ok((vec![IrStmt::Block(statements)], enforced))

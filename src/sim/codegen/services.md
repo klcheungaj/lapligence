@@ -4,8 +4,16 @@
 
 `randomization/` lowers `randomize()`, `std::randomize()` and the mode methods
 (IEEE 1800-2009 clause 18; scope and decisions S29-D1..D10 and S30-D1..D11 in
-[docs/lrm_decisions.md](../../../docs/lrm_decisions.md)). Each call site and
-dynamic class case owns one static `IrRandProblem`; constraint expressions are
+[docs/lrm_decisions.md](../../../docs/lrm_decisions.md)). Each problem is one
+static `IrRandProblem`. A class `randomize()` without inline constraints
+calls, per dynamic class case, the feed function of its class and selection
+(`lower_rand_feed`): a method of that class, lowered once in the class scope,
+with the call's index into `IrModel::rand_sites` as formal 0. Each site record
+keeps the call site's own solver session, problem name and site string, so
+caches, warnings, messages and the object's stream are per call site as if
+the feed were inline. Inline-constraint calls, `std::randomize` and free
+checker variables are fed in place, one problem per site and dynamic class
+case, because their constraints read the caller's storage. Constraint expressions are
 lowered by the ordinary expression path while `RandLowering` maps every random
 variable to a `_llg_randvar_<k>` placeholder (`lower_expr`, `class_field_cell`,
 receiver and `this` hooks), and `ProblemBuilder` turns the placeholder-bearing
