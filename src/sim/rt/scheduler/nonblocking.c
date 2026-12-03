@@ -13,27 +13,14 @@ static llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
     // the current time slot's NBA region, as industry-standard simulators
     // do (decision S01-D2).
     if (ticks > UINT64_MAX - g.now) ticks = 0;
+    // Zeroed: a packed update with no target yet, mask, range or checks;
+    // the caller sets another kind before its payload.
     llg_nba_t* n = (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
-    n->target = NULL;
-    n->net_target = NULL;
-    n->net_slot = -1;
-    n->event_target = NULL;
-    n->is_real = 0;
-    n->is_event = 0;
-    n->has_mask = 0;
-    n->has_range = 0;
-    n->real_target = NULL;
-    n->real_value = 0.0;
-    n->is_string = 0;
-    n->is_chandle = 0;
-    n->is_values = 0;
-    n->is_container = 0;
-    n->tag_view = NULL;
     n->locator = g.nba_locator;
     g.nba_locator = NULL;
     n->time = g.now + ticks;
     n->sequence = nba_next_sequence();
-    n->region = region;
+    n->region = (uint8_t)region;
     return n;
 }
 
@@ -199,7 +186,8 @@ static void nba_capture_masked(llg_nba_t* n, uint32_t target_width,
         return;
     }
     sv4_copy(&n->value, &value);
-    sv4_copy(&n->mask, &mask);
+    n->mask = (sv4_t*)llg_checked_malloc(1, sizeof(sv4_t), "nonblocking assignment mask");
+    *n->mask = sv4_clone(&mask);
     n->has_mask = 1;
 }
 
@@ -239,7 +227,7 @@ void llg_nba_hold_release(void* held, uint64_t ticks) {
         after = ticks > UINT64_MAX - after ? UINT64_MAX : after + ticks;
         n->time = after > UINT64_MAX - g.now ? g.now : g.now + after;
         n->sequence = nba_next_sequence();
-        n->region = region;
+        n->region = (uint8_t)region;
         enqueue_nba(n);
     }
     nba_hold_destroy(hold);
@@ -454,8 +442,8 @@ void llg_clocking_nba_d_sync_after(double* target, double value, uint64_t ticks,
 static llg_nba_t* nba_event_queue(llg_event_object_t* target, uint64_t ticks) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return NULL;
+    n->kind = LLG_NBA_KIND_EVENT;
     n->event_target = target;
-    n->is_event = 1;
     enqueue_nba(n);
     return n;
 }
@@ -581,7 +569,7 @@ void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,
 void llg_nba_d_after(double* target, double value, uint64_t ticks) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_real = 1;
+    n->kind = LLG_NBA_KIND_REAL;
     n->real_target = target;
     n->real_value = value;
     enqueue_nba(n);
@@ -594,7 +582,7 @@ void llg_string_nba_after(llg_string_t* target, llg_string_t value,
         llg_string_destroy(&value);
         return;
     }
-    n->is_string = 1;
+    n->kind = LLG_NBA_KIND_STRING;
     n->native.string.target = target;
     n->native.string.value = value;
     enqueue_nba(n);
@@ -604,7 +592,7 @@ void llg_chandle_nba_after(void** target, void* value, uint64_t ticks,
                            sv4_t* dependency) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_chandle = LLG_NBA_HANDLE;
+    n->kind = LLG_NBA_KIND_HANDLE;
     n->native.chandle.target = target;
     n->native.chandle.value = value;
     n->native.chandle.dependency = dependency;
@@ -616,7 +604,7 @@ LLG_OUTLYING void llg_process_nba_after(llg_process_handle_t** target,
                                         uint64_t ticks, sv4_t* dependency) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_chandle = LLG_NBA_PROCESS;
+    n->kind = LLG_NBA_KIND_PROCESS;
     n->native.process.target = target;
     n->native.process.value = value;
     n->native.process.dependency = dependency;
@@ -732,7 +720,7 @@ static void* nba_container_clone(int32_t kind, const void* src) {
 void llg_container_nba_after(int32_t kind, void* target, const void* src, uint64_t ticks) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_container = 1;
+    n->kind = LLG_NBA_KIND_CONTAINER;
     n->native.container.kind = kind;
     n->native.container.target = target;
     n->native.container.payload = nba_container_clone(kind, src);
@@ -765,7 +753,7 @@ void llg_dyn_value_nba_after(llg_dyn_value_array_t* target, sv4_t dst_start,
         sv4_destroy(&size);
         n->value = sv4_clone(&dst_start);
     }
-    n->is_values = 1;
+    n->kind = LLG_NBA_KIND_VALUES;
     n->native.values.target = target;
     n->native.values.payload = payload;
     n->native.values.whole = whole;

@@ -773,6 +773,7 @@ static void fixed_array_simple_stream_copy(llg_fixed_array_t* dst, const llg_fix
     if (nba) {
         llg_nba_t* update = new_nba(0);
         if (update) {
+            update->kind = LLG_NBA_KIND_FIXED;
             update->fixed_target = dst;
             update->target_scope = value_scope_retain_target(dst);
             update->fixed_value = llg_checked_calloc(1, sizeof(*snapshot), "fixed array NBA snapshot");
@@ -1158,6 +1159,7 @@ static void fixed_snapshot_publish(llg_fixed_array_t* dst, llg_fixed_array_t* sn
     if (nba) {
         llg_nba_t* update = new_nba(0);
         if (update) {
+            update->kind = LLG_NBA_KIND_FIXED;
             update->fixed_target = dst;
             update->target_scope = value_scope_retain_target(dst);
             update->fixed_value = llg_checked_calloc(1, sizeof(*snapshot), "fixed array NBA image");

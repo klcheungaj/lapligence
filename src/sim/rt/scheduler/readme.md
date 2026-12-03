@@ -385,6 +385,10 @@ a run, and the table stays for final procedures.
 
 Future NBAs own values and retained destinations after issuers finish, and can
 advance time without a process waiter. Masked writes merge into current storage.
+A queued update (`llg_nba_t`, `storage.c`) is a header every kind has (queue
+links, time, sequence, region, kind, locator, value-scope pin, packed value)
+and the payload of its kind in a union: `kind` alone selects what the commit,
+the release and the collector's trace read. A mask, rare, is held out of line.
 Tagged-member NBAs own a copy of their tag checks and re-check the target's tags
 at commit; a mismatch reports a runtime error and stores nothing.
 Inertial sites own pending Active events: changed pending values cancel, unchanged

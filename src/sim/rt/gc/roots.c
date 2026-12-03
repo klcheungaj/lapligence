@@ -56,21 +56,23 @@ static void gc_trace_frames(llg_gc_tracer_t* tracer) {
 }
 
 static void gc_trace_nba(llg_gc_tracer_t* tracer, const llg_nba_t* nba) {
-    llg_gc_visit_interior(tracer, nba->target);
-    llg_gc_visit_interior(tracer, nba->real_target);
-    if (nba->is_string) llg_gc_visit_interior(tracer, nba->native.string.target);
-    if (nba->is_chandle == LLG_NBA_HANDLE) {
+    switch (nba->kind) {
+    case LLG_NBA_KIND_PACKED: llg_gc_visit_interior(tracer, nba->target); break;
+    case LLG_NBA_KIND_REAL: llg_gc_visit_interior(tracer, nba->real_target); break;
+    case LLG_NBA_KIND_STRING: llg_gc_visit_interior(tracer, nba->native.string.target); break;
+    case LLG_NBA_KIND_HANDLE:
         llg_gc_visit_interior(tracer, nba->native.chandle.target);
         llg_gc_visit(tracer, nba->native.chandle.value);
-    }
-    if (nba->is_values) {
+        break;
+    case LLG_NBA_KIND_VALUES: {
         llg_gc_visit_interior(tracer, nba->native.values.target);
         const llg_dyn_value_array_t* payload = nba->native.values.payload;
         if (payload)
             for (size_t i = 0; i < payload->size; ++i)
                 llg_gc_visit_value(tracer, &payload->data[i]);
+        break;
     }
-    if (nba->is_container) {
+    case LLG_NBA_KIND_CONTAINER: {
         const void* payload = nba->native.container.payload;
         switch (nba->native.container.kind) {
         case LLG_NBA_CONTAINER_DYN_VALUE: llg_gc_trace_dyn_values(payload, tracer); break;
@@ -79,6 +81,9 @@ static void gc_trace_nba(llg_gc_tracer_t* tracer, const llg_nba_t* nba) {
         case LLG_NBA_CONTAINER_ASSOC: llg_gc_trace_assoc(payload, tracer); break;
         default: break;
         }
+        break;
+    }
+    default: break;
     }
 }
 

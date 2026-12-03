@@ -57,74 +57,105 @@ typedef struct llg_nba_locator {
     struct llg_bound_update* bound;
 } llg_nba_locator_t;
 
-enum { LLG_NBA_HANDLE = 1, LLG_NBA_PROCESS = 2 };
+// What a queued update writes. It selects the member of the record's payload
+// union in use; no other member may be read or released.
+enum {
+    LLG_NBA_KIND_PACKED = 0, // packed variable, net driver slot or packed item
+    LLG_NBA_KIND_REAL,
+    LLG_NBA_KIND_EVENT,
+    LLG_NBA_KIND_FIXED,
+    LLG_NBA_KIND_STRING,
+    LLG_NBA_KIND_HANDLE,
+    LLG_NBA_KIND_PROCESS,
+    LLG_NBA_KIND_VALUES,
+    LLG_NBA_KIND_CONTAINER,
+};
 
+// One queued nonblocking update: what every kind has, then the payload of
+// its kind. 120 bytes with 64-bit pointers and the compact value backend (a
+// 128-byte heap chunk); a variable with a static shadow takes none
+// (llg_nba_shadow_t).
 typedef struct llg_nba {
     struct llg_nba* queue_next;
     struct llg_nba* queue_prev;
-    sv4_t* target;
-    llg_fixed_array_t *fixed_target, *fixed_value;
-    llg_value_scope_t* target_scope;
-    llg_net_t* net_target;
-    int32_t net_slot;
-    llg_event_object_t* event_target;
-    sv4_t value;
-    sv4_t mask;
-    int32_t has_mask;
-    uint32_t range_offset;
-    uint32_t range_width;
-    int32_t has_range;
     uint64_t time;
     uint64_t sequence;
-    llg_region_t region;
-    int32_t is_real;
-    int32_t is_event;
-    double* real_target;
-    double real_value;
-    int32_t is_string;
-    int32_t is_chandle; // LLG_NBA_HANDLE or LLG_NBA_PROCESS.
-    int32_t is_values;
-    int32_t is_container;
-    // Persistent native destination and its owned issue-time value;
-    // is_string, is_chandle, is_values or is_container selects the member.
-    union {
-        struct {
-            llg_string_t* target;
-            llg_string_t value;
-        } string;
-        struct {
-            void** target;
-            void* value;
-            // Change marker of handle storage, or NULL.
-            sv4_t* dependency;
-        } chandle;
-        // A process variable and a pinned handle.
-        struct {
-            llg_process_handle_t** target;
-            llg_process_handle_t* value;
-            sv4_t* dependency;
-        } process;
-        // Descriptor-backed array write: the whole array (`whole`) or the
-        // payload's elements from the storage position held in `value`.
-        struct {
-            llg_dyn_value_array_t* target;
-            llg_dyn_value_array_t* payload;
-            int32_t whole;
-        } values;
-        // Whole-container write: a deep copy of the source, replacing
-        // `target`, or the located item when `target` is NULL.
-        struct {
-            void* target;
-            void* payload;
-            int32_t kind;
-        } container;
-    } native;
-    // Owned copy of a tagged-member write's commit-time checks, or NULL.
-    llg_ref_view_t* tag_view;
+    uint8_t region; // llg_region_t
+    uint8_t kind;
+    // Packed kind: `mask` holds the bits the update writes, or `value` is
+    // the slice for range_offset/range_width (an empty range writes nothing).
+    uint8_t has_mask;
+    uint8_t has_range;
+    // Packed kind: the driver slot of net_target (here, it fills the line).
+    int32_t net_slot;
     // Destination inside a native value, resolved at commit (the target
-    // fields above are unused until then), or the binding to an issuer.
+    // fields are unused until then), or the binding to an issuer.
     struct llg_nba_locator* locator;
+    // Pin of a packed or fixed-array destination's value scope, or NULL.
+    llg_value_scope_t* target_scope;
+    // Packed kind: the value or slice. Values kind: the storage position of
+    // a range write.
+    sv4_t value;
+    union {
+        struct { // LLG_NBA_KIND_PACKED
+            sv4_t* target;
+            // A driver slot of this net instead of `target`, or NULL.
+            llg_net_t* net_target;
+            uint32_t range_offset;
+            uint32_t range_width;
+            // Owned copy of a tagged-member write's commit-time checks, or NULL.
+            llg_ref_view_t* tag_view;
+            // Owned mask of a masked update (has_mask), or NULL: rare, so
+            // held out of line.
+            sv4_t* mask;
+        };
+        struct { // LLG_NBA_KIND_REAL
+            double* real_target;
+            double real_value;
+        };
+        llg_event_object_t* event_target; // LLG_NBA_KIND_EVENT
+        struct { // LLG_NBA_KIND_FIXED: the owned image to apply
+            llg_fixed_array_t* fixed_target;
+            llg_fixed_array_t* fixed_value;
+        };
+        // Persistent native destination and its owned issue-time value.
+        union {
+            struct { // LLG_NBA_KIND_STRING
+                llg_string_t* target;
+                llg_string_t value;
+            } string;
+            struct { // LLG_NBA_KIND_HANDLE
+                void** target;
+                void* value;
+                // Change marker of handle storage, or NULL.
+                sv4_t* dependency;
+            } chandle;
+            // LLG_NBA_KIND_PROCESS: a process variable and a pinned handle.
+            struct {
+                llg_process_handle_t** target;
+                llg_process_handle_t* value;
+                sv4_t* dependency;
+            } process;
+            // LLG_NBA_KIND_VALUES: descriptor-backed array write, the whole
+            // array (`whole`) or the payload's elements from the storage
+            // position held in `value`.
+            struct {
+                llg_dyn_value_array_t* target;
+                llg_dyn_value_array_t* payload;
+                int32_t whole;
+            } values;
+            // LLG_NBA_KIND_CONTAINER: whole-container write, a deep copy of
+            // the source, replacing `target`, or the located item when
+            // `target` is NULL.
+            struct {
+                void* target;
+                void* payload;
+                int32_t kind;
+            } container;
+        } native;
+    };
 } llg_nba_t;
+_Static_assert(LLG_REGION_COUNT <= UINT8_MAX + 1, "a queued update's region fits a byte");
 
 typedef struct {
     llg_nba_t* head;
@@ -171,20 +202,33 @@ typedef struct llg_nba_hold {
 static void nba_destroy(llg_nba_t* nba) {
     if (!nba) return;
     nba_locator_destroy(nba->locator);
-    if (nba->fixed_value) {
-        llg_fixed_array_destroy(nba->fixed_value);
-        free(nba->fixed_value);
-    }
     sv4_destroy(&nba->value);
-    sv4_destroy(&nba->mask);
-    if (nba->is_string) llg_string_destroy(&nba->native.string.value);
-    if (nba->is_values && nba->native.values.payload) {
-        llg_dyn_value_destroy(nba->native.values.payload);
-        free(nba->native.values.payload);
-    }
-    if (nba->is_container)
+    switch (nba->kind) {
+    case LLG_NBA_KIND_PACKED:
+        if (nba->mask) {
+            sv4_destroy(nba->mask);
+            free(nba->mask);
+        }
+        free(nba->tag_view);
+        break;
+    case LLG_NBA_KIND_FIXED:
+        if (nba->fixed_value) {
+            llg_fixed_array_destroy(nba->fixed_value);
+            free(nba->fixed_value);
+        }
+        break;
+    case LLG_NBA_KIND_STRING: llg_string_destroy(&nba->native.string.value); break;
+    case LLG_NBA_KIND_VALUES:
+        if (nba->native.values.payload) {
+            llg_dyn_value_destroy(nba->native.values.payload);
+            free(nba->native.values.payload);
+        }
+        break;
+    case LLG_NBA_KIND_CONTAINER:
         nba_container_destroy(nba->native.container.kind, nba->native.container.payload);
-    free(nba->tag_view);
+        break;
+    default: break;
+    }
     value_scope_release(nba->target_scope);
     free(nba);
 }

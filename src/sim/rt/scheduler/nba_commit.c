@@ -31,17 +31,45 @@ static LLG_OUTLYING void nba_apply_process(const llg_nba_t* next) {
     llg_handle_changed(next->native.process.dependency, (void* const*)target, previous);
 }
 
+static void apply_packed_nba(llg_nba_t* next) {
+    sv4_t* target = next->target;
+    int32_t forced = 0;
+    if (next->net_target) {
+        if (next->net_slot < 0 || next->net_slot >= next->net_target->n_drivers)
+            return;
+        target = next->net_target->drivers[next->net_slot];
+    } else if (llg_is_forced(target)) {
+        forced = 1;
+    }
+    if (!target) return;
+    if (next->tag_view && !nba_tag_commit_valid(next->tag_view, target)) return;
+    sv4_t value = (next->has_mask || next->has_range)
+                      ? sv4_clone(target)
+                      : sv4_clone(&next->value);
+    if (next->has_mask) {
+        llg_sv4_masked_merge(&value, next->value, *next->mask);
+    } else if (next->has_range) {
+        nba_range_set(&value, next->range_offset, next->range_width, next->value);
+    }
+    // Bits a force leaves uncovered still take the update (10.6.2).
+    if (next->net_target) llg_net_write(next->net_target, next->net_slot, value);
+    else if (forced) force_write_unforced(target, value);
+    else sig_write(target, value);
+    sv4_destroy(&value);
+}
+
 static void apply_nba_target(llg_nba_t* next) {
-    if (next->fixed_target) {
-        fixed_array_apply(next->fixed_target, next->fixed_value);
-    } else if (next->is_event) {
-        event_trigger_object(next->event_target);
-    } else if (next->is_string) {
+    switch (next->kind) {
+    case LLG_NBA_KIND_PACKED: apply_packed_nba(next); break;
+    case LLG_NBA_KIND_FIXED: fixed_array_apply(next->fixed_target, next->fixed_value); break;
+    case LLG_NBA_KIND_EVENT: event_trigger_object(next->event_target); break;
+    case LLG_NBA_KIND_STRING:
         if (next->native.string.target) {
             llg_string_move(next->native.string.target, next->native.string.value);
             next->native.string.value = (llg_string_t){0};
         }
-    } else if (next->is_values) {
+        break;
+    case LLG_NBA_KIND_VALUES: {
         llg_dyn_value_array_t* payload = next->native.values.payload;
         if (next->native.values.whole) {
             llg_dyn_value_copy(next->native.values.target, payload);
@@ -51,7 +79,9 @@ static void apply_nba_target(llg_nba_t* next) {
                                      payload, zero, payload->size);
             sv4_destroy(&zero);
         }
-    } else if (next->is_container) {
+        break;
+    }
+    case LLG_NBA_KIND_CONTAINER: {
         void* target = next->native.container.target;
         void* payload = next->native.container.payload;
         switch (next->native.container.kind) {
@@ -62,11 +92,10 @@ static void apply_nba_target(llg_nba_t* next) {
         case LLG_NBA_CONTAINER_QUEUE_VALUE: llg_queue_value_copy(target, payload); break;
         default: llg_assoc_value_copy(target, payload); break;
         }
-    } else if (next->is_chandle) {
-        if (next->is_chandle == LLG_NBA_PROCESS) {
-            nba_apply_process(next);
-            return;
-        }
+        break;
+    }
+    case LLG_NBA_KIND_PROCESS: nba_apply_process(next); break;
+    case LLG_NBA_KIND_HANDLE: {
         // Handle storage publishes its change marker on a changed value,
         // matching a blocking handle write.
         void** target = next->native.chandle.target;
@@ -75,34 +104,13 @@ static void apply_nba_target(llg_nba_t* next) {
             *target = next->native.chandle.value;
             llg_handle_changed(next->native.chandle.dependency, (void* const*)target, previous);
         }
-    } else if (next->is_real) {
+        break;
+    }
+    case LLG_NBA_KIND_REAL:
         if (!llg_is_real_forced(next->real_target))
             real_write(next->real_target, next->real_value);
-    } else {
-        sv4_t* target = next->target;
-        int32_t forced = 0;
-        if (next->net_target) {
-            if (next->net_slot < 0 || next->net_slot >= next->net_target->n_drivers)
-                return;
-            target = next->net_target->drivers[next->net_slot];
-        } else if (llg_is_forced(target)) {
-            forced = 1;
-        }
-        if (!target) return;
-        if (next->tag_view && !nba_tag_commit_valid(next->tag_view, target)) return;
-        sv4_t value = (next->has_mask || next->has_range)
-                          ? sv4_clone(target)
-                          : sv4_clone(&next->value);
-        if (next->has_mask) {
-            llg_sv4_masked_merge(&value, next->value, next->mask);
-        } else if (next->has_range) {
-            nba_range_set(&value, next->range_offset, next->range_width, next->value);
-        }
-        // Bits a force leaves uncovered still take the update (10.6.2).
-        if (next->net_target) llg_net_write(next->net_target, next->net_slot, value);
-        else if (forced) force_write_unforced(target, value);
-        else sig_write(target, value);
-        sv4_destroy(&value);
+        break;
+    default: break;
     }
 }
 
@@ -134,7 +142,7 @@ static void apply_located_nba(llg_nba_t* next) {
         if (locator->items[step] == LLG_NATIVE_ITEM_INVALID) return;
         item = &item->value.items[locator->items[step]];
     }
-    if (next->is_container) {
+    if (next->kind == LLG_NBA_KIND_CONTAINER) {
         const void* payload = next->native.container.payload;
         switch (next->native.container.kind) {
         case LLG_NBA_CONTAINER_DYN: llg_value_item_from_dyn(item, payload); break;
@@ -146,10 +154,14 @@ static void apply_located_nba(llg_nba_t* next) {
         nba_located_committed(locator);
         return;
     }
-    if (next->is_string) next->native.string.target = &item->value.string;
-    else if (next->is_chandle) next->native.chandle.target = &item->value.handle;
-    else if (next->is_real) next->real_target = &item->value.real;
-    else next->target = &item->value.packed;
+    switch (next->kind) {
+    case LLG_NBA_KIND_STRING: next->native.string.target = &item->value.string; break;
+    case LLG_NBA_KIND_HANDLE:
+    case LLG_NBA_KIND_PROCESS: next->native.chandle.target = &item->value.handle; break;
+    case LLG_NBA_KIND_REAL: next->real_target = &item->value.real; break;
+    case LLG_NBA_KIND_PACKED: next->target = &item->value.packed; break;
+    default: break;
+    }
     apply_nba_target(next);
     nba_located_committed(locator);
 }
