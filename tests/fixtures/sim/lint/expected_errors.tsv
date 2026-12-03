@@ -134,6 +134,7 @@ monitor/display_base_variants.sv	mixed-assignments	7:3
 monitor/monitor_off_on_coalesced.sv	mixed-assignments	4:3
 monitor/monitor_registration_postponed.sv	mixed-assignments	4:3
 monitor/monitor_replacement_coalesced.sv	mixed-assignments	4:3
+nba_shadows/order.sv	mixed-assignments	17:3
 p30_fixed_arrays/fixed_array_assignment.sv	mixed-assignments	22:5
 p30_fixed_arrays/replicated_assignment_patterns.sv	mixed-assignments	26:5
 partial_features/array_indexed_bounds.sv	mixed-assignments	6:5

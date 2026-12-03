@@ -100,7 +100,7 @@ pub(in crate::sim::codegen) fn merge_overridden_nbas(
     model: &mut IrModel,
     monitors: &MonitorReads,
 ) -> usize {
-    let Some(observed) = observed_storage(model, monitors) else {
+    let Some(observed) = observed_storage(model, monitors, true) else {
         return 0;
     };
     let mut processes = std::mem::take(&mut model.processes);
@@ -123,8 +123,19 @@ pub(in crate::sim::codegen) fn merge_overridden_nbas(
 
 /// C names of the storage a consumer sees at each write; `None` when the
 /// model has a consumer that sees each write of any storage, or reads other
-/// storage while a write publishes.
-fn observed_storage(model: &IrModel, monitors: &MonitorReads) -> Option<HashSet<String>> {
+/// storage while a write publishes. Also the exclusions of the static
+/// nonblocking shadows (`nba_shadows.rs`).
+///
+/// A value-only sampled registration (`RegisterSampledValue`) has no
+/// per-write action: the runtime records each write only for a registration
+/// with history (`find_sampled_value`) and copies the others once at the
+/// start of a time step. This pass still counts it as observed
+/// (`value_sampled`); the shadows do not.
+pub(super) fn observed_storage(
+    model: &IrModel,
+    monitors: &MonitorReads,
+    value_sampled: bool,
+) -> Option<HashSet<String>> {
     let coverage_watches = model
         .assertion_coverage
         .as_ref()
@@ -160,11 +171,14 @@ fn observed_storage(model: &IrModel, monitors: &MonitorReads) -> Option<HashSet<
     }
     let mut observed = monitors.names.clone();
     for step in &model.init_steps {
-        if let IrInitStep::RegisterSampled(sig)
-        | IrInitStep::RegisterSampledHistory { sig, .. }
-        | IrInitStep::RegisterSampledValue(sig) = step
-        {
-            observed.insert(model.signals[*sig].c_name.clone());
+        match step {
+            IrInitStep::RegisterSampled(sig) | IrInitStep::RegisterSampledHistory { sig, .. } => {
+                observed.insert(model.signals[*sig].c_name.clone());
+            }
+            IrInitStep::RegisterSampledValue(sig) if value_sampled => {
+                observed.insert(model.signals[*sig].c_name.clone());
+            }
+            _ => {}
         }
     }
     Some(observed)
@@ -261,16 +275,22 @@ impl MergeRules<'_> {
             return None;
         }
         let signal = target_signal(lhs)?;
-        let declared = &self.signals[signal];
-        let storage = &self.signals[declared.alias.unwrap_or(signal)];
-        let plain = |signal: &IrSignal| {
-            matches!(signal.ty, IrType::Packed { .. })
-                && signal.net_driver.is_none()
-                && signal.net_alias.is_empty()
-        };
-        (plain(declared) && plain(storage) && !self.observed.contains(&storage.c_name))
+        let storage = &self.signals[self.signals[signal].alias.unwrap_or(signal)];
+        (plain_variable(self.signals, signal) && !self.observed.contains(&storage.c_name))
             .then_some(lhs)
     }
+}
+
+/// Whether signal `signal` and the storage it names (itself or its alias
+/// target) are packed variables: no net stores or aliases them.
+pub(super) fn plain_variable(signals: &[IrSignal], signal: usize) -> bool {
+    let plain = |signal: &IrSignal| {
+        matches!(signal.ty, IrType::Packed { .. })
+            && signal.net_driver.is_none()
+            && signal.net_alias.is_empty()
+    };
+    let declared = &signals[signal];
+    plain(declared) && plain(&signals[declared.alias.unwrap_or(signal)])
 }
 
 enum Override {

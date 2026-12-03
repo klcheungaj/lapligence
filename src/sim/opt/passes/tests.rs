@@ -236,6 +236,7 @@ fn model_with(body: Vec<IrStmt>, signals: Vec<IrSignal>) -> IrModel {
         clocking_history: Default::default(),
         dpi_scopes: Vec::new(),
         dpi_sites: Vec::new(),
+        nba_shadows: Vec::new(),
     }
 }
 

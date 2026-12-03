@@ -128,6 +128,15 @@ fn registry(
             );
         }
     }
+    // A shadow is an operand like its variable, so the instances of one
+    // process share a body when they shadow the same variables.
+    for name in nba_shadow_storage(model) {
+        let name = nba_shadow_name(name);
+        registry.insert(
+            name.clone(),
+            Operand::pointer("llg_nba_shadow_t", "nba shadow".to_owned(), &name),
+        );
+    }
     for (index, signal) in model.signals.iter().enumerate() {
         if !signal.net_alias.is_empty() {
             let name = format!("llg_net_alias_{index}");

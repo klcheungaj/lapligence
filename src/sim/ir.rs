@@ -767,6 +767,10 @@ pub struct IrModel {
     /// Source positions of context import calls for `svGetCallerInfo`
     /// (H.9.3). Set by lowering.
     pub(in crate::sim) dpi_sites: Vec<IrDpiSite>,
+    /// Per signal index, whether the variable's nonblocking updates go to a
+    /// static shadow instead of queued records; signals beyond the end have
+    /// none. Set by lowering (`codegen/lowering/statements/nba_shadows.rs`).
+    pub(in crate::sim) nba_shadows: Vec<bool>,
 }
 
 /// One instantiated scope of DPI-C declarations (SV Annex H.9.2).
@@ -945,6 +949,7 @@ impl IrModel {
             assertion_coverage: None,
             dpi_scopes: Vec::new(),
             dpi_sites: Vec::new(),
+            nba_shadows: Vec::new(),
         };
         model.validate()?;
         Ok(model)
@@ -1121,6 +1126,12 @@ impl IrModel {
 
     pub fn signal(&self, idx: usize) -> &IrSignal {
         &self.signals[idx]
+    }
+
+    /// Whether signal `idx` keeps a static nonblocking shadow
+    /// ([`IrModel::nba_shadows`]).
+    pub(in crate::sim) fn nba_shadowed(&self, idx: usize) -> bool {
+        self.nba_shadows.get(idx).copied().unwrap_or(false)
     }
 
     pub fn array(&self, idx: usize) -> &IrArray {

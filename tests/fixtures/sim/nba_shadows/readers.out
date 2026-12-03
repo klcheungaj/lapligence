@@ -1,0 +1,10 @@
+1 after: x=01 y=80 p=00,00,00 acc=00
+5 before: x=01 y=80 p=00,00,00 acc=00
+11 after: x=80 y=01 p=81,00,00 acc=00
+15 before: x=80 y=01 p=81,00,00 acc=00
+21 after: x=01 y=80 p=81,81,00 acc=00
+25 before: x=01 y=80 p=81,81,00 acc=00
+31 after: x=80 y=01 p=81,81,81 acc=00
+35 before: x=80 y=01 p=81,81,81 acc=00
+41 after: x=01 y=80 p=81,81,81 acc=81
+45 before: x=01 y=80 p=81,81,81 acc=81

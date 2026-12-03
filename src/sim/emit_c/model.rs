@@ -37,8 +37,10 @@ use classes::{
 mod assertions;
 use assertions::{assertion_predicate_name, assertion_sequence_name};
 pub(super) mod storage;
-pub(in crate::sim::emit_c) use storage::path_source_storage;
 use storage::{event_array_tables, render_signal_decls, render_static_local_decls};
+pub(in crate::sim::emit_c) use storage::{
+    nba_shadow_name, nba_shadow_storage, path_source_storage,
+};
 pub(in crate::sim::emit_c) mod vpi;
 use vpi::{render_vpi_builtin_calls, render_vpi_compile_calls, render_vpi_metadata};
 mod functions;

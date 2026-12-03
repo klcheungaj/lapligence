@@ -10,9 +10,10 @@
 //! compile here until it is classified. Nested payloads are walked through
 //! their IR-owned `expressions()` visitors.
 //!
-//! The walk also tells writes from reads ([`StorageRefs`]) for a recorder
-//! that needs every write of a signal, so every reference that can store into
-//! one is reported as a write.
+//! The walk also tells writes from reads ([`StorageRefs`]): lowering's static
+//! nonblocking shadows (`codegen/lowering/statements/nba_shadows.rs`) need
+//! every write of a signal, so every reference that can store into one is
+//! reported as a write.
 
 use std::collections::HashMap;
 
@@ -22,9 +23,11 @@ use super::*;
 
 /// What the reference walk ([`walk_storage_references`]) reports: every
 /// reference to a signal it finds, by role. The storage pass keeps what is
-/// referenced at all ([`Rw`]); a recorder that decides from the writes of a
-/// signal needs all of them: every role that can store into a signal is a
-/// write or a writing address.
+/// referenced at all ([`Rw`]); lowering decides which variables keep a static
+/// nonblocking shadow from the writes
+/// (`codegen/lowering/statements/nba_shadows.rs`), so a write the walk counts
+/// as a read would be a wrong shadow there: every role that can store into a
+/// signal is a write or a writing address.
 pub(in crate::sim) trait StorageRefs {
     /// The C names references can spell.
     fn names(&self) -> &SignalNames;
@@ -329,6 +332,8 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
         assertion_coverage,
         dpi_scopes: _,
         dpi_sites: _,
+        // A shadowed signal's updates are writes here, which keep it.
+        nba_shadows: _,
     } = model;
     for access in native_accesses {
         access
