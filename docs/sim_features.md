@@ -1667,8 +1667,11 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   `$bits`, `$size`), constant function calls and enumeration constants
   included, in targets and operands alike
   ([ki_simb_defects_2](../tests/fixtures/sim/feature_completion/ki_simb_defects_2/readme.md));
-  a net target whose constant selector has unknown bits, which writes nothing
-  (SV §11.5.1), is rejected as unsupported. V §6.1 **[1995]**.
+  a constant selector with unknown bits writes nothing (SV §11.5.1, §7.4.6),
+  so a net driver through one drives no bit (decision SB-D5,
+  [ki_simb_defects_3](../tests/fixtures/sim/feature_completion/ki_simb_defects_3/readme.md)).
+  Replication counts and delay values also take the frontend's folded
+  constant. V §6.1 **[1995]**.
 - 🟦 **Hierarchical continuous assignments** — Module-scope `assign` into a
   net of another instance through downward, multi-level, generate-if/for,
   instance-array, top-name, `$root` and upward paths, constant part-selects of a
