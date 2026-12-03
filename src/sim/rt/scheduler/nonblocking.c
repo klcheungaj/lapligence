@@ -66,6 +66,18 @@ static void nba_queue_remove(llg_nba_queue_t* queue, llg_nba_t* n) {
     n->queue_prev = NULL;
 }
 
+// The `next` of the last held shadow, so that a held shadow never has NULL.
+static llg_nba_shadow_t nba_shadow_end;
+
+// The first held shadow leaves the list; the commit writes it.
+static llg_nba_shadow_t* nba_shadow_take(void) {
+    llg_nba_shadow_t* shadow = g.nba_shadow_head;
+    g.nba_shadow_head = shadow->next == &nba_shadow_end ? NULL : shadow->next;
+    if (!g.nba_shadow_head) g.nba_shadow_tail = NULL;
+    shadow->next = NULL;
+    return shadow;
+}
+
 static llg_nba_bucket_t* delayed_nba_bucket(uint64_t time) {
     llg_nba_bucket_t** slot = &g.delayed_nba_buckets;
     while (*slot && (*slot)->time < time) slot = &(*slot)->next;
@@ -138,6 +150,14 @@ static void nba_capture_range(llg_nba_t* n, uint32_t target_width,
     n->value = nba_range_slice(target_width, value, plan, reverse,
                                &n->range_offset, &n->range_width);
     n->has_range = 1;
+}
+
+// Store a slice nba_range_slice captured into `value`, the target's whole
+// value; an empty slice (no valid bit) stores nothing.
+static void nba_range_set(sv4_t* value, uint32_t offset, uint32_t width, sv4_t slice) {
+    if (!width) return;
+    sv4_select_plan_t plan = {llg_sv4_width(*value), width, offset, 0, width};
+    sv4_select_plan_set(value, &plan, slice);
 }
 
 static int32_t nba_mask_contiguous(uint32_t target_width, sv4_t value, sv4_t mask,
@@ -226,6 +246,8 @@ void llg_nba_hold_release(void* held, uint64_t ticks) {
 }
 
 static void free_all_nbas(void) {
+    // Held shadows commit nothing after the run; the model releases them.
+    while (g.nba_shadow_head) (void)nba_shadow_take();
     for (int32_t region = 0; region < LLG_REGION_COUNT; ++region) {
         llg_nba_queue_t* queue = &g.nba_queues[region];
         while (queue->head) {
@@ -472,6 +494,51 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
     n->target_scope = value_scope_retain_target(target);
     nba_capture_range(n, llg_sv4_width(*target), value, plan, reverse);
     enqueue_nba(n);
+}
+
+// Holds `shadow` for this slot's NBA region at the sequence number the record
+// of this update would take. Its sites are zero-delay updates of module
+// procedures, which run in the Active region, so that record would have gone
+// to the NBA region.
+static void nba_shadow_open(llg_nba_shadow_t* shadow) {
+    if (LLG_CO_UNLIKELY(nba_region() != LLG_REGION_NBA)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "nonblocking shadow update outside the design regions");
+        abort();
+    }
+    shadow->sequence = nba_next_sequence();
+    shadow->next = &nba_shadow_end;
+    if (g.nba_shadow_tail) g.nba_shadow_tail->next = shadow;
+    else g.nba_shadow_head = shadow;
+    g.nba_shadow_tail = shadow;
+}
+
+void llg_nba_shadow(llg_nba_shadow_t* shadow, sv4_t value) {
+    if (!region_can_mutate("nonblocking scheduling")) return;
+    if (!shadow->next) nba_shadow_open(shadow);
+    sv4_copy(&shadow->value, &value);
+}
+
+void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
+                             sv4_select_plan_t plan, int32_t reverse) {
+    if (!region_can_mutate("nonblocking scheduling")) return;
+    // Nothing else writes the target, so it holds the value the first record
+    // of the batch would have merged into at commit.
+    if (!shadow->next) {
+        nba_shadow_open(shadow);
+        sv4_copy(&shadow->value, shadow->target);
+    }
+    uint32_t offset;
+    uint32_t width;
+    sv4_t slice = nba_range_slice(llg_sv4_width(*shadow->target), value, plan, reverse,
+                                  &offset, &width);
+    nba_range_set(&shadow->value, offset, width, slice);
+    sv4_destroy(&slice);
+}
+
+void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
+    if (!shadow) return;
+    shadow->next = NULL;
+    sv4_destroy(&shadow->value);
 }
 
 void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,

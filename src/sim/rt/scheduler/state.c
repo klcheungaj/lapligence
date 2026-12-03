@@ -887,6 +887,10 @@ typedef struct {
     llg_proc_t* current;
     llg_proc_queue_t process_queues[LLG_REGION_COUNT];
     llg_nba_queue_t nba_queues[LLG_REGION_COUNT];
+    // Shadows holding updates for this slot's NBA region, in sequence order;
+    // the last one's `next` is `&nba_shadow_end`.
+    llg_nba_shadow_t* nba_shadow_head;
+    llg_nba_shadow_t* nba_shadow_tail;
     llg_nba_bucket_t* delayed_nba_buckets;
     llg_nba_hold_t* nba_holds;     // every hold, for the GC and for cleanup
     llg_nba_hold_t* nba_hold_open; // takes new updates instead of the queues

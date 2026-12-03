@@ -1,7 +1,8 @@
 
 static int32_t nba_due(llg_region_t region) {
     promote_delayed_nbas();
-    return g.nba_queues[region].head != NULL;
+    return g.nba_queues[region].head != NULL ||
+           (region == LLG_REGION_NBA && g.nba_shadow_head != NULL);
 }
 
 // SV 11.9 checks a member assignment against the tag current when it is
@@ -95,13 +96,7 @@ static void apply_nba_target(llg_nba_t* next) {
         if (next->has_mask) {
             llg_sv4_masked_merge(&value, next->value, next->mask);
         } else if (next->has_range) {
-            if (next->range_width) {
-                sv4_select_plan_t plan = {
-                    llg_sv4_width(value), next->range_width, next->range_offset, 0,
-                    next->range_width,
-                };
-                sv4_select_plan_set(&value, &plan, next->value);
-            }
+            nba_range_set(&value, next->range_offset, next->range_width, next->value);
         }
         // Bits a force leaves uncovered still take the update (10.6.2).
         if (next->net_target) llg_net_write(next->net_target, next->net_slot, value);
@@ -164,15 +159,33 @@ static void apply_nba(llg_nba_t* next) {
     else apply_nba_target(next);
 }
 
+// Queued updates and held shadows commit in issue order: a shadow at the
+// sequence of the batch's first update of its target, with the value of the
+// last. So every storage is first written where the first record of the
+// batch to write it would have been, and the change records open, and the
+// check settles them, in the same order.
 static void commit_nbas(llg_region_t region) {
     promote_delayed_nbas();
     llg_nba_queue_t* queue = &g.nba_queues[region];
+    int32_t shadows = region == LLG_REGION_NBA;
     // Updates that matured from an earlier slot lead the queue and are a batch
     // of their own: a later update of this slot undoing one is still a change.
+    // Shadows hold updates of this slot only.
     int32_t matured = queue->head && queue->head->sequence < g.nba_slot_sequence;
     change_defer_active = 1;
-    while (queue->head) {
+    for (;;) {
         llg_nba_t* next = queue->head;
+        llg_nba_shadow_t* shadow = shadows ? g.nba_shadow_head : NULL;
+        if (shadow && (!next || shadow->sequence < next->sequence)) {
+            if (matured) {
+                matured = 0;
+                change_check();
+            }
+            shadow = nba_shadow_take();
+            sig_write(shadow->target, shadow->value);
+            continue;
+        }
+        if (!next) break;
         if (matured && next->sequence >= g.nba_slot_sequence) {
             matured = 0;
             change_check();

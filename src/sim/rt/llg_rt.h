@@ -3766,6 +3766,28 @@ void llg_dyn_value_nba_after(struct llg_dyn_value_array_t* target,
 void llg_nba_selected_after(sv4_t* target, sv4_t value,
                             sv4_select_plan_t plan, int32_t reverse,
                             uint64_t ticks);
+// The static shadow of a variable whose every write is a zero-delay
+// nonblocking assignment of one module `always` procedure (codegen
+// `lowering/statements/nba_shadows.rs` decides which). The model owns one per
+// such variable and instance, zero-initialized apart from `target`, and
+// releases it with llg_nba_shadow_destroy after llg_rt_cleanup. The first
+// update of an NBA batch takes the sequence number a queued update would
+// take and links the shadow; every update applies to `value` (a selected
+// one copies the target into it first when it opens the shadow), and the NBA
+// region writes `value` to `target` once, at the position of that first
+// update among the queued updates, so the target is first written where its
+// first update's record would have been. `next` is NULL while no update is
+// held. Values and plans are borrowed as by llg_nba_after.
+typedef struct llg_nba_shadow {
+    struct llg_nba_shadow* next;
+    sv4_t* target;
+    uint64_t sequence;
+    sv4_t value;
+} llg_nba_shadow_t;
+void llg_nba_shadow(llg_nba_shadow_t* shadow, sv4_t value);
+void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
+                             sv4_select_plan_t plan, int32_t reverse);
+void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow);
 // A tagged-member NBA (SV 11.9): the target and value are fixed at issue,
 // and the commit repeats each borrowed active-tag check against the target's
 // storage at that time. A failed check reports a source-addressed runtime

@@ -120,6 +120,20 @@ clocking event, which happens in Observed, queues its update from Active. So kil
 reach them like held descendants, `wait fork` does not see them, and a process
 that issues none carries nothing. A bound NBA names its binding in its locator,
 the one test the commit of an ordinary update has anyway.
+A variable whose every write is an untimed nonblocking assignment of one
+module `always` procedure keeps a static shadow instead of queued records
+(`llg_nba_shadow_t`, decided by `codegen/lowering/statements/nba_shadows.rs`):
+`llg_nba_shadow`/`llg_nba_shadow_selected` apply each update to the shadow's
+value, and the first update of a batch takes the sequence number its record
+would have taken and links the shadow (`g.nba_shadow_head`). `commit_nbas`
+merges the shadows with the NBA queue by sequence and writes each shadow's
+value once, where the batch's first record of the variable would have been
+written, so storages are first written, and their changes settled, in the
+same order. A selected update copies the variable into the shadow when it
+opens it: the single writer leaves nothing else to change it before the
+commit. Shadows hold updates of the issuing slot only, so they follow the
+matured batch, and a run that ends with one held commits nothing
+(`free_all_nbas` unlinks it; the model releases the value).
 Fork children are freed with their zombie groups; finals never retire.
 Creators release frame references after spawn; children release on completion,
 cancellation and teardown. Joined children may borrow live parent cells; cancel

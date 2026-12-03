@@ -2324,6 +2324,96 @@ LLG_SELFTEST_PROCESS(f_nba_writer, 1) {
     LLG_SELFTEST_FINISH();
 }
 
+// A shadow commits once, at the position of its target's first update among
+// the queued updates, with the value of the last: the waiters of four targets
+// updated in one batch wake in the order of those first updates, as they did
+// when each update was a queued record. A selected update copies the target
+// first; an out-of-range one writes nothing.
+static sv4_t sh_sig_a = SV4_EMPTY, sh_sig_b = SV4_EMPTY, sh_sig_c = SV4_EMPTY;
+static sv4_t sh_sig_m = SV4_EMPTY, sh_sig_p = SV4_EMPTY;
+static llg_nba_shadow_t sh_a = {.target = &sh_sig_a};
+static llg_nba_shadow_t sh_b = {.target = &sh_sig_b};
+static llg_nba_shadow_t sh_c = {.target = &sh_sig_c};
+static char sh_log[8];
+static int32_t sh_log_n;
+static int32_t sh_issue_ok, sh_commit_ok;
+
+#define SH_WAITER(name, signal, mark)                                          \
+    LLG_SELFTEST_PROCESS(name, 1) {                                            \
+        LLG_SELFTEST_BEGIN(1);                                                 \
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&signal}, 1));      \
+        if (sh_log_n < (int32_t)sizeof sh_log) sh_log[sh_log_n++] = mark;      \
+        LLG_SELFTEST_DONE();                                                   \
+    }
+SH_WAITER(sh_wait_a, sh_sig_a, 'a')
+SH_WAITER(sh_wait_b, sh_sig_b, 'b')
+SH_WAITER(sh_wait_m, sh_sig_m, 'm')
+SH_WAITER(sh_wait_p, sh_sig_p, 'p')
+#undef SH_WAITER
+
+LLG_SELFTEST_PROCESS(sh_producer, 2) {
+    LLG_SELFTEST_BEGIN(2);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    llg_nba_after(&sh_sig_p, test_temp(SV4_C(1, 8)), 0);
+    llg_nba_shadow(&sh_a, test_temp(SV4_C(1, 8)));
+    llg_nba_after(&sh_sig_m, test_temp(SV4_C(2, 8)), 0);
+    llg_nba_shadow(&sh_b, test_temp(SV4_C(3, 8)));
+    llg_nba_shadow(&sh_a, test_temp(SV4_C(4, 8)));
+    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 0), 0);
+    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
+    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 9), 0);
+    // Reads before the commit see the old values.
+    sh_issue_ok = u(sh_sig_a) == 0 && u(sh_sig_b) == 0 && u(sh_sig_c) == 0xf0 &&
+                  sh_a.next != NULL && sh_c.next != NULL;
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    sh_commit_ok = u(sh_sig_a) == 4 && u(sh_sig_b) == 3 && u(sh_sig_c) == 0xf3 &&
+                   u(sh_sig_m) == 2 && u(sh_sig_p) == 1 && sh_a.next == NULL &&
+                   sh_b.next == NULL && sh_c.next == NULL;
+    LLG_SELFTEST_FINISH();
+}
+
+LLG_SELFTEST_PROCESS(sh_finisher, 0) {
+    LLG_SELFTEST_BEGIN(0);
+    llg_nba_shadow(&sh_a, test_temp(SV4_C(9, 8)));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_nba_shadows(void) {
+    llg_rt_init();
+    sv4_replace(&sh_sig_a, SV4_C(0, 8));
+    sv4_replace(&sh_sig_b, SV4_C(0, 8));
+    sv4_replace(&sh_sig_c, SV4_C(0xf0, 8));
+    sv4_replace(&sh_sig_m, SV4_C(0, 8));
+    sv4_replace(&sh_sig_p, SV4_C(0, 8));
+    sh_log_n = 0;
+    sh_issue_ok = sh_commit_ok = 0;
+    llg_spawn(&sh_wait_a_desc, "sha");
+    llg_spawn(&sh_wait_b_desc, "shb");
+    llg_spawn(&sh_wait_m_desc, "shm");
+    llg_spawn(&sh_wait_p_desc, "shp");
+    llg_spawn(&sh_producer_desc, "shw");
+    llg_rt_run();
+    CHECK(sh_issue_ok);
+    CHECK(sh_commit_ok);
+    CHECK(sh_log_n == 4 && memcmp(sh_log, "pamb", 4) == 0);
+
+    // A run that ends with a shadow held commits nothing; the cleanup at
+    // its end unlinks the shadow.
+    llg_rt_init();
+    sv4_replace(&sh_sig_a, SV4_C(0, 8));
+    llg_spawn(&sh_finisher_desc, "shf");
+    llg_rt_run();
+    CHECK(sh_a.next == NULL && u(sh_sig_a) == 0);
+    llg_nba_shadow_destroy(&sh_a);
+    llg_nba_shadow_destroy(&sh_b);
+    llg_nba_shadow_destroy(&sh_c);
+    sv4_destroy(&sh_sig_a);
+    sv4_destroy(&sh_sig_b);
+    sv4_destroy(&sh_sig_c);
+    sv4_destroy(&sh_sig_m);
+    sv4_destroy(&sh_sig_p);
+}
+
 static void test_force_nba_dropped(void) {
     llg_rt_init();
     sv4_replace(&f_nba_sig, SV4_C(0, 8));
@@ -3326,6 +3416,8 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_force_live_expression();
     test_clear_temporaries();
     test_force_nba_dropped();
+    test_clear_temporaries();
+    test_nba_shadows();
     test_clear_temporaries();
     test_force_wakes_waiters();
     test_clear_temporaries();
