@@ -88,3 +88,128 @@ fn a_variable_list_shares_its_feed_in_any_order() {
     // either order, two for `y`.
     assert_eq!(counts(&model), (4, 4, 6));
 }
+
+/// The generated C of `source` (top `tb`), unoptimized.
+fn generated_c(source: &str) -> String {
+    let execution = crate::sim::execution::ExecutionModel::lower(lowered(source))
+        .unwrap_or_else(|error| panic!("{source}: {error}"));
+    crate::sim::emit_c::render(&execution).unwrap_or_else(|error| panic!("{source}: {error}"))
+}
+
+/// The body of C function `name` in `source`.
+fn c_function<'s>(source: &'s str, name: &str) -> &'s str {
+    let start = source
+        .find(&format!("{name}) {{\n"))
+        .unwrap_or_else(|| panic!("no definition of `{name}`"));
+    let end = source[start..].find("\n}\n").expect("function end") + start;
+    &source[start..end]
+}
+
+#[test]
+fn a_plain_feed_runs_on_its_callers_temporaries() {
+    // A feed called per randomize must cost no more than the inline feed it
+    // replaced: it begins no temporary scope and checks no receiver, takes
+    // the site as an integer and writes the status through the caller's
+    // address. Each caller lends it a run of its own temporaries.
+    let source = generated_c(&format!(
+        "{CLASSES} class user; wide h = new; \
+         function int twice(); return h.randomize() + h.randomize(); endfunction endclass \
+         module tb; wide w = new; user u = new; int n; \
+         initial begin void'(w.randomize()); n = u.twice(); end endmodule"
+    ));
+    let signature =
+        "void llg_rand_feed_0(void * _this, sv4_t* o1, uint32_t a0, sv4_t* _llg_t, int depth";
+    assert!(
+        source.contains(&format!("static {signature});")),
+        "{source}"
+    );
+    let body = c_function(&source, signature);
+    assert!(!body.contains("_llg_temp_scope"), "{body}");
+    assert!(!body.contains("llg_class_require(_this"), "{body}");
+    let temps = source
+        .split("enum { llg_rand_feed_0_temps = ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|count| count.parse::<usize>().ok())
+        .expect("temporaries constant");
+    assert!(temps > 0, "{source}");
+    // The process and the method each lend a run and cover it.
+    let calls = source
+        .lines()
+        .filter(|line| line.contains("llg_rand_feed_0(_llg_"))
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 3, "{source}");
+    for call in calls {
+        assert!(call.contains("u, &_llg_t["), "{call}");
+    }
+    assert_eq!(
+        source
+            .matches("llg_value_scope_begin(llg_rand_feed_cover(")
+            .count(),
+        2,
+        "{source}"
+    );
+}
+
+#[test]
+fn a_recursive_feed_keeps_its_own_temporaries() {
+    // The hook randomizes another object of the class, so the feed is
+    // recursive and runs as a coroutine with its own temporaries; callers
+    // outside the recursion still pass a run, of no slots.
+    let source = generated_c(
+        "class node; rand bit [3:0] v; node next; \
+         function void post_randomize(); if (next != null) void'(next.randomize()); endfunction \
+         endclass module tb; node a = new; initial begin a.next = new; void'(a.randomize()); end \
+         endmodule",
+    );
+    assert!(
+        source.contains("enum { llg_rand_feed_0_temps = 0 };"),
+        "{source}"
+    );
+    assert!(
+        source.contains("static llg_co_status_t llg_rand_feed_0_co("),
+        "{source}"
+    );
+}
+
+#[test]
+fn module_instances_share_the_body_that_calls_a_feed() {
+    // The site index is each instance's own call identity, so the instance
+    // bodies that differ only in it share one body with the index as an
+    // instance operand (`model/sharing.rs`).
+    let source = generated_c(&format!(
+        "{CLASSES} module m; item h = new; int ok; initial ok = h.randomize(); endmodule \
+         module tb; m u0(); m u1(); m u2(); m u3(); m u4(); endmodule"
+    ));
+    let calls = source
+        .lines()
+        .filter(|line| line.contains("llg_rand_feed_0(_llg_"))
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 1, "{source}");
+    assert!(calls[0].contains(", I->"), "{}", calls[0]);
+}
+
+#[test]
+fn a_frame_calling_many_feeds_sizes_its_temporaries_linearly() {
+    // One process randomizes objects of many classes: its temporary scope
+    // covers the run of every feed with one helper call each, so the
+    // expression grows with the number of feeds, not exponentially.
+    let classes = (0..40)
+        .map(|k| format!("class c{k}; rand bit [3:0] v; constraint k {{ v != {k}; }} endclass "))
+        .collect::<String>();
+    let calls = (0..40)
+        .map(|k| format!("begin c{k} h = new; void'(h.randomize()); end "))
+        .collect::<String>();
+    let source = generated_c(&format!(
+        "{classes} module tb; initial begin {calls} end endmodule"
+    ));
+    let prologue = source
+        .lines()
+        .find(|line| line.contains("llg_value_scope_begin(llg_rand_feed_cover("))
+        .expect("a lending frame");
+    assert_eq!(
+        prologue.matches("llg_rand_feed_cover(").count(),
+        40,
+        "{prologue}"
+    );
+}

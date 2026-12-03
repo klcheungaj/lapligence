@@ -44,7 +44,9 @@ use vpi::{render_vpi_builtin_calls, render_vpi_compile_calls, render_vpi_metadat
 mod functions;
 pub(super) use functions::handle_marker_param;
 pub(super) use functions::native_companion_param;
+pub(super) use functions::rand_feed_temps;
 use functions::{block_stmts_of, func_params, func_prototype, packed_result};
+use functions::{RAND_FEED_COVER, RAND_FEED_SITE_ARGUMENT};
 mod dpi;
 mod dpi_exports;
 use dpi::{dpi_external_prototype, dpi_helpers, internal_return_type, render_dpi_thunk};
@@ -1325,6 +1327,8 @@ fn render_model(
         &mut coroutine_branches,
     )?;
     let mut plain_functions = BTreeMap::new();
+    // Caller temporaries each plain-form randomize feed uses.
+    let mut feed_temps = BTreeMap::new();
     let function_policy = function_outline_policy(model, threshold);
     for (index, function) in model.funcs.iter().enumerate() {
         if !super::owned::model::inline_template(function)
@@ -1340,15 +1344,16 @@ fn render_model(
                 activation_label: None,
                 constants: Some(&constants),
             };
-            plain_functions.insert(
-                index,
-                retained(super::owned::model::function(
-                    &ctx,
-                    function,
-                    &names,
-                    function_policy.outlines(&origin_location(function.origin())),
-                )?),
-            );
+            let (source, temps) = super::owned::model::function(
+                &ctx,
+                function,
+                &names,
+                function_policy.outlines(&origin_location(function.origin())),
+            )?;
+            if function.rand_feed.is_some() {
+                feed_temps.insert(index, temps);
+            }
+            plain_functions.insert(index, retained(source));
         }
     }
     let net_tables = net_batches::collect(model, &coroutine_processes);
@@ -1716,6 +1721,9 @@ fn render_model(
     if uses_dpi {
         out.push_str(dpi_helpers());
     }
+    if model.funcs.iter().any(|f| f.rand_feed.is_some()) {
+        out.push_str(RAND_FEED_COVER);
+    }
     for (index, f) in model.funcs.iter().enumerate() {
         if super::owned::model::inline_template(f) {
             continue;
@@ -1731,6 +1739,15 @@ fn render_model(
             }
         } else {
             out.push_str(&func_prototype(f).map_err(|error| locate_at_origin(f.origin(), error))?);
+        }
+        if f.rand_feed.is_some() {
+            // Callers size their temporary scope with it (`rand_feed_temps`);
+            // a feed in coroutine form uses none of theirs.
+            out.push_str(&format!(
+                "enum {{ {} = {} }};\n",
+                rand_feed_temps(f),
+                feed_temps.get(&index).copied().unwrap_or(0)
+            ));
         }
     }
     out.push_str(&render_dpi_declarations(model)?);

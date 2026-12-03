@@ -823,6 +823,7 @@ impl Frame<'_, '_> {
         if helper.slots.len() > self.slots.len() {
             self.slots.resize(helper.slots.len(), false);
         }
+        self.adopt_feed_temps(&mut helper);
         let tables = std::mem::take(&mut helper.net_batches);
         self.net_batches.batches.extend(tables.batches);
         self.net_batches.statics.extend(tables.statics);

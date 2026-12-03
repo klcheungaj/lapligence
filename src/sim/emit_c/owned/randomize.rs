@@ -19,10 +19,10 @@ fn session(problem: usize) -> String {
     format!("llg_rand_session_{problem}()")
 }
 
-/// The record of the site that called a feed function, from the C address
-/// of the feed's site-index formal (`IrFunc::rand_feed`).
+/// The record of the site that called a feed function, from the feed's
+/// `uint32_t` site-index parameter (`IrFunc::rand_feed`).
 fn feed_site(index: &str) -> String {
-    format!("llg_rand_site_at({index})")
+    format!("(&llg_rand_sites[{index}])")
 }
 
 /// The problems fed by a feed function: their call sites own the sessions.
@@ -324,21 +324,18 @@ pub(in crate::sim::emit_c) fn tables(model: &IrModel, out: &mut String) {
     ));
     // A feed function names its caller's record by the index it was passed.
     out.push_str(
-        "static const llg_rand_site_t* llg_rand_site_at(const sv4_t* index) {\n    return &llg_rand_sites[(size_t)sv4_to_u64(*index)];\n}\nstatic llg_cr_session_t* llg_rand_feed_session(const sv4_t* index) {\n    const llg_rand_site_t* site = llg_rand_site_at(index);\n    return llg_cr_session_get(site->problem, site->slot);\n}\n",
+        "static llg_cr_session_t* llg_rand_feed_session(uint32_t index) {\n    return llg_cr_session_get(llg_rand_sites[index].problem, llg_rand_sites[index].slot);\n}\n",
     );
 }
 
 impl Frame<'_, '_> {
-    /// The C address of the site index of the feed function being rendered,
-    /// when it feeds `problem`; `None` outside its feed function.
+    /// The `uint32_t` site index of the feed function being rendered, when
+    /// it feeds `problem`; `None` outside its feed function.
     fn rand_feed_index(&self, problem: usize) -> Result<Option<String>, String> {
         if self.ctx.func.and_then(|function| function.rand_feed) != Some(problem) {
             return Ok(None);
         }
-        let binding = self
-            .lookup("a0")
-            .ok_or_else(|| "randomize feed function has no site index".to_owned())?;
-        Ok(Some(binding.address))
+        Ok(Some(format!("a{}", crate::sim::ir::RAND_FEED_SITE)))
     }
 
     /// The session of `problem`: the calling site's in its feed function.

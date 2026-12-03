@@ -72,12 +72,13 @@ impl Validator<'_> {
             };
             if problem >= self.model.rand_problems.len()
                 || function.receiver_class.is_none()
-                || function.formals.first() != Some(&IrFormal::rand_site())
+                || function.ret.is_some()
+                || function.formals != IrFormal::rand_feed_formals()
                 || !fed.insert(problem)
             {
                 return self.fail(
                     format_args!("funcs[{idx}].rand_feed"),
-                    "a randomize feed function must be a method whose first formal is the site index and feed a problem of its own",
+                    "a randomize feed function must be a void method with the site index and status formals that feeds a problem of its own",
                 );
             }
         }

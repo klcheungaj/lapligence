@@ -18,3 +18,17 @@ fn many_call_sites_of_several_classes() {
         &[],
     );
 }
+
+/// A `post_randomize` that randomizes another object of the same class: the
+/// class's feed function reaches itself through the hook, so it runs in its
+/// recursive form, called from a process and from a class method.
+#[test]
+fn feed_reached_again_through_its_hook() {
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "recursive_hook",
+        include_str!("../fixtures/sim/feature_completion/ki_rand_feed/recursive_hook.out"),
+        &[],
+        &[],
+    );
+}

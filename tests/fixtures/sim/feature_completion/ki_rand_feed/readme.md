@@ -54,3 +54,20 @@ hook counts, so it holds for every legal draw.
   null to indicate no random variables for the duration of the call. [...] A
   checker evaluates all constraints and simply returns 1 if all constraints
   are satisfied and 0 otherwise." (`cfg null`)
+
+## A feed reached again through its hook
+
+`recursive_hook.sv` chains five objects of one class; each object's
+`post_randomize()` randomizes the next one, so the feed function of the class
+calls itself through the hook. The chain is randomized from an initial block
+and, from its middle, from a class method. Each line prints the hook counts
+of one object and the number of results that break the constraint.
+
+- 18.6.2 L30445-30447: "When obj.randomize() is invoked, it first invokes
+  pre_randomize() on obj [...] After the new random values are computed and
+  assigned, randomize() invokes post_randomize() on obj" (each object counts
+  one `pre` and one `post` per randomization of the chain that reaches it:
+  3, then 5 from the third object on)
+- 18.6.1 L30402-30403: "The randomize() method returns 1 if it successfully
+  sets all the random variables and objects to valid values; otherwise, it
+  returns 0." (`fails=0 bad=0`)

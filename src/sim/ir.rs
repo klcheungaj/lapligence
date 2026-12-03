@@ -165,7 +165,9 @@ pub use processes::{
     IrRedriveTarget, IrShape,
 };
 mod functions;
-pub(in crate::sim) use functions::{dimension_size, CALLBACK_CALL_DEPTH, CALLBACK_INLINED_CALLS};
+pub(in crate::sim) use functions::{
+    dimension_size, CALLBACK_CALL_DEPTH, CALLBACK_INLINED_CALLS, RAND_FEED_SITE, RAND_FEED_STATUS,
+};
 mod callback_inline;
 pub(in crate::sim) use callback_inline::{
     callback_argument_values, callback_body, callback_call_blocker, callback_safe_statements,

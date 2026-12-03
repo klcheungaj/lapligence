@@ -384,14 +384,23 @@ pub(in crate::sim) fn dimension_size(left: i32, right: i32) -> u64 {
     (i64::from(left) - i64::from(right)).unsigned_abs() + 1
 }
 
+/// Formal of a randomize feed function ([`IrFunc::rand_feed`]) holding the
+/// calling site's index, a 32-bit unsigned two-state input. The C function
+/// takes it as a `uint32_t`, since the call passes a constant.
+pub(in crate::sim) const RAND_FEED_SITE: usize = 0;
+/// Formal of a randomize feed function receiving the randomize status, a
+/// 32-bit signed two-state output written through the caller's address.
+pub(in crate::sim) const RAND_FEED_STATUS: usize = 1;
+
 impl IrFormal {
-    /// The first formal of a randomize feed function
-    /// ([`IrFunc::rand_feed`]): the calling site's index, a 32-bit unsigned
-    /// two-state input.
-    pub fn rand_site() -> Self {
-        let mut formal = Self::new(false, 32, false).expect("32 bits is a valid formal width");
-        formal.two_state = true;
-        formal
+    /// The formals of a randomize feed function, in order: the site index
+    /// ([`RAND_FEED_SITE`]) and the status ([`RAND_FEED_STATUS`]).
+    pub fn rand_feed_formals() -> Vec<Self> {
+        let mut site = Self::new(false, 32, false).expect("32 bits is a valid formal width");
+        site.two_state = true;
+        let mut status = Self::new(true, 32, true).expect("32 bits is a valid formal width");
+        status.two_state = true;
+        vec![site, status]
     }
 
     pub fn new(is_out: bool, width: u32, signed: bool) -> Result<Self, IrValidationError> {
@@ -646,11 +655,11 @@ pub struct IrFunc {
     /// without the VPI catalog.
     pub(in crate::sim) vpi_automatics: Vec<IrVpiAutomatic>,
     /// The feed function of randomize problem `problem` (IEEE 1800-2009
-    /// 18.6.1): a method of the randomized object's class that feeds,
+    /// 18.6.1): a void method of the randomized object's class that feeds,
     /// solves and commits the problem for every call site that shares it.
-    /// Formal 0 is the index of the calling site in
-    /// [`super::IrModel::rand_sites`], whose record holds the site's solver
-    /// session and message text; the problem's statements use them.
+    /// Its formals are [`IrFormal::rand_feed_formals`]: the index of the
+    /// calling site in [`super::IrModel::rand_sites`], whose record holds
+    /// the site's solver session and message text, and the status output.
     pub(in crate::sim) rand_feed: Option<usize>,
 }
 

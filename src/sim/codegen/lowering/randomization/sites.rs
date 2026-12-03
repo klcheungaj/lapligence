@@ -65,6 +65,18 @@ pub(super) struct ProblemPlan {
     pub(super) blocks: Vec<IrExpr>,
 }
 
+/// The 32-bit signed status local `name` as the destination of a randomize
+/// status (18.6.1: 1 on success, 0 on failure).
+pub(super) fn status_local(name: &str) -> IrLhs {
+    IrLhs::WholeRef {
+        addr: format!("&{name}"),
+        width: 32,
+        signed: true,
+        two_state: true,
+        shortreal: false,
+    }
+}
+
 /// The lowering context of a randomize call's caller, set aside while the
 /// feed function the call needs is lowered like a method of the
 /// randomized class (`Codegen::lower_rand_feed`).
@@ -428,8 +440,9 @@ impl Codegen<'_> {
 
     /// The call of the shared feed function of `class` and `selection`
     /// (created on first use) for the object `object`: `result` receives
-    /// its status. The call passes the index of its own site record, which
-    /// keeps a solver session and message text per call site.
+    /// its status through the feed's output formal, by address, since the
+    /// feed never suspends. The call passes the index of its own site
+    /// record, which keeps a solver session and message text per call site.
     #[allow(clippy::too_many_arguments)]
     fn shared_randomize_case(
         &mut self,
@@ -467,37 +480,27 @@ impl Codegen<'_> {
             name: format!("{site} ({})", self.node(class).name),
             site: site.to_owned(),
         });
-        let call = IrExpr::new(
-            IrExprKind::CallFn(Box::new(
-                IrCallExpr::new(
-                    function,
-                    vec![IrCallArg::Val(packed_const(index as u64, 32, false))],
-                    parse_depth(&self.depth_arg),
-                    false,
-                )
-                .with_receiver(object.clone()),
-            )),
-            32,
-            true,
-            None,
-        );
-        Ok(vec![IrStmt::Assign {
-            lhs: IrLhs::WholeRef {
-                addr: format!("&{result}"),
-                width: 32,
-                signed: true,
-                two_state: true,
-                shortreal: false,
-            },
-            rhs: call,
-            nba: false,
-        }])
+        // Arguments in C ABI order: the status address, then the site.
+        let args = vec![
+            IrCallArg::OutAddr(format!("&{result}")),
+            IrCallArg::Val(packed_const(index as u64, 32, false)),
+        ];
+        Ok(vec![IrStmt::Call(Box::new(
+            IrCall::new(
+                function,
+                args,
+                parse_depth(&self.depth_arg),
+                Vec::new(),
+                Vec::new(),
+            )
+            .with_receiver(object.clone()),
+        ))])
     }
 
     /// Create the feed function of `key` and lower its body: a method of the
     /// class that runs `pre_randomize`, feeds, solves and commits the
-    /// problem and runs `post_randomize` for its receiver, returning the
-    /// status. It is lowered like a method of the class, with the class's
+    /// problem and runs `post_randomize` for its receiver, writing the
+    /// status to its output formal. It is lowered like a method of the class, with the class's
     /// scope, so nothing in it depends on the call site that first needs it.
     fn lower_rand_feed(
         &mut self,
@@ -513,12 +516,8 @@ impl Codegen<'_> {
         let function = self.model.funcs.len();
         let mut feed = crate::sim::ir::IrFunc::new(
             format!("llg_rand_feed_{}", self.rand_feeds.len()),
-            Some(IrType::Packed {
-                width: 32,
-                signed: true,
-                two_state: true,
-            }),
-            vec![IrFormal::rand_site()],
+            None,
+            IrFormal::rand_feed_formals(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -561,7 +560,6 @@ impl Codegen<'_> {
         class: NodeId,
         selection: &RandSelection,
     ) -> Result<Vec<IrStmt>, String> {
-        const RESULT: &str = "_llg_rand_r";
         let object = IrChandleExpr::LocalRead("_this".to_owned());
         // Inside the method `_this` is the randomized object itself, so the
         // constraints read its containers without a binding.
@@ -577,25 +575,22 @@ impl Codegen<'_> {
             self.node(class).name.clone(),
             "_llg_rand_t".to_owned(),
         )?;
-        let mut body = vec![IrStmt::DeclLocal {
-            name: RESULT.to_owned(),
+        let status = IrLhs::WholeRef {
+            addr: format!("o{}", crate::sim::ir::RAND_FEED_STATUS),
             width: 32,
             signed: true,
-            init: Some(Box::new(packed_const(0, 32, true))),
             two_state: true,
-        }];
-        body.extend(case.pre);
+            shortreal: false,
+        };
+        let mut body: Vec<IrStmt> = case.pre.into_iter().collect();
         body.extend(self.feed_problem_tagged(
             "_llg_rand",
             case.plan,
             Some(object),
-            RESULT,
+            status,
             None,
             case.post.into_iter().collect(),
         )?);
-        body.push(IrStmt::Return {
-            value: Some(Box::new(local_read(RESULT, 32, true))),
-        });
         Ok(body)
     }
 
@@ -1519,17 +1514,25 @@ impl Codegen<'_> {
         after_commit: Vec<IrStmt>,
     ) -> Result<Vec<IrStmt>, String> {
         let prefix = format!("_llg_rand_{}", node.index());
-        self.feed_problem_tagged(&prefix, plan, stream, result, site, after_commit)
+        self.feed_problem_tagged(
+            &prefix,
+            plan,
+            stream,
+            status_local(result),
+            site,
+            after_commit,
+        )
     }
 
-    /// [`Self::feed_problem`] with locals named after `prefix`. `site` is
-    /// `None` in a feed function, whose calling site names the call.
+    /// [`Self::feed_problem`] with locals named after `prefix`, writing the
+    /// status to `result`. `site` is `None` in a feed function, whose
+    /// calling site names the call.
     pub(super) fn feed_problem_tagged(
         &mut self,
         prefix: &str,
         plan: ProblemPlan,
         stream: Option<IrChandleExpr>,
-        result: &str,
+        result: IrLhs,
         site: Option<&str>,
         after_commit: Vec<IrStmt>,
     ) -> Result<Vec<IrStmt>, String> {
@@ -1717,13 +1720,7 @@ impl Codegen<'_> {
             });
         }
         statements.push(IrStmt::Assign {
-            lhs: IrLhs::WholeRef {
-                addr: format!("&{result}"),
-                width: 32,
-                signed: true,
-                two_state: true,
-                shortreal: false,
-            },
+            lhs: result,
             rhs: local_read(&status, 32, true),
             nba: false,
         });
@@ -1779,8 +1776,10 @@ impl Codegen<'_> {
         commit.extend(code.commit);
         commit.extend(after_commit);
         commit.extend(code.posts);
+        // The status local, not `result`: a feed function's result is its
+        // caller's variable, read back only through its output formal.
         statements.push(IrStmt::If {
-            cond: local_read(result, 32, true),
+            cond: local_read(&status, 32, true),
             then_: commit,
             els: None,
             check: IrUniquePriorityCheck::None,

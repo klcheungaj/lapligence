@@ -625,6 +625,10 @@ fn normalize(
             let identity = preceding.ends_with(".drivers[")
                 || preceding.trim_end().ends_with("llg_vpi_next_origin =")
                 || preceding.ends_with("llg_sdf_gate_delays[")
+                // The randomize call site a shared feed function serves.
+                || arguments.last().is_some_and(|(call, arg)| {
+                    call.starts_with("llg_rand_feed_") && *arg == super::RAND_FEED_SITE_ARGUMENT
+                })
                 || arguments.last().is_some_and(|(call, arg)| match *call {
                     "llg_net_write"
                     | "llg_net_write_selected"

@@ -110,7 +110,7 @@ impl Codegen<'_> {
             tag,
             plan,
             None,
-            &result,
+            super::sites::status_local(&result),
             Some(site),
             Vec::new(),
         )?));
