@@ -101,7 +101,7 @@ fn constant_system_functions_select_continuous_targets_and_operands() {
     assert_eq!(multi_driver_lines("constant_selects"), Vec::<String>::new());
     // Nearest variants: folded selects of one variable that overlap are two
     // continuous assignments to bit 3; a net select whose constant index has
-    // unknown bits is rejected as unsupported, naming the cause.
+    // unknown bits drives no bit of the net (SB-D5).
     sim_cli::reject_case_with_id(
         SUITE,
         "neg_overlapping_variable_selects",
@@ -109,13 +109,14 @@ fn constant_system_functions_select_continuous_targets_and_operands() {
         Some("10:12"),
         "semantic error: multiple continuous assignments to variable storage `tb.v[0 +: 4]`",
     );
-    sim_cli::reject_case_with_id(
+    sim_cli::run_case(
         SUITE,
-        "neg_unknown_constant_net_select",
-        "CODEGEN-001",
-        Some("13:12"),
-        "continuous assignment to a resolved net in `tb` selects through a constant index or \
-         bound with unknown bits or wider than 128 bits, which is not supported",
+        "unknown_constant_net_select",
+        include_str!(
+            "../fixtures/sim/feature_completion/ki_simb_defects_2/unknown_constant_net_select.out"
+        ),
+        ENDED_AT_1,
+        &[],
     );
 }
 
