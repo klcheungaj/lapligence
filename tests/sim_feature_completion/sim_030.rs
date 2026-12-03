@@ -130,13 +130,36 @@ fn associative_array_forms_outside_the_entries_are_located_errors() {
 /// randomized object reached again, evaluate their own constraint functions.
 #[test]
 fn linked_objects_of_one_class_call_their_own_functions() {
-    sim_cli::run_case_backend_parity(
-        SUITE,
-        "linked_function_receivers",
-        include_str!("../fixtures/sim/feature_completion/sim_030/linked_function_receivers.out"),
-        &[],
-        &[],
-    );
+    // One call site per case keeps each model small enough to build within
+    // the run timeout under sanitizers.
+    for (case, expected) in [
+        (
+            "linked_function_receivers",
+            include_str!(
+                "../fixtures/sim/feature_completion/sim_030/linked_function_receivers.out"
+            ),
+        ),
+        (
+            "linked_function_receivers_children",
+            include_str!(
+                "../fixtures/sim/feature_completion/sim_030/linked_function_receivers_children.out"
+            ),
+        ),
+        (
+            "linked_function_receivers_derived",
+            include_str!(
+                "../fixtures/sim/feature_completion/sim_030/linked_function_receivers_derived.out"
+            ),
+        ),
+        (
+            "linked_function_receivers_inline",
+            include_str!(
+                "../fixtures/sim/feature_completion/sim_030/linked_function_receivers_inline.out"
+            ),
+        ),
+    ] {
+        sim_cli::run_case_backend_parity(SUITE, case, expected, &[], &[]);
+    }
     sim_cli::reject_case(
         SUITE,
         "neg_call_receiver_element",
