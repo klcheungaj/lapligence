@@ -2,10 +2,7 @@
 // 1800-2009 18.5.11): every object evaluates its own calls with itself as the
 // receiver, also the randomized object reached again through a ring, objects
 // of a derived class, and elements of handle arrays and queues of the class.
-// Lines print relations every legal solution satisfies. This file randomizes
-// from the ring's first object; its siblings `linked_function_receivers*.sv`
-// start from the other objects, one call site each, so that every model stays
-// small.
+// Lines print relations every legal solution satisfies.
 class node;
   rand bit [3:0] v;
   rand bit [3:0] w;
@@ -68,6 +65,22 @@ module tb;
       check_all();
     end
     $display("from the ring's first object: fails=%0d bad=%0d", fails, bad);
+    repeat (200) begin
+      if (!b.randomize()) fails++;
+      check_all();
+    end
+    $display("from the object with children: fails=%0d bad=%0d", fails, bad);
+    repeat (200) begin
+      if (!x.randomize()) fails++;
+      check_all();
+    end
+    $display("from the derived object: fails=%0d bad=%0d", fails, bad);
+    repeat (200) begin
+      if (!k1.randomize() with { v == cap(4'd10); }) fails++;
+      check_all();
+      if (k1.v != 4'd10) bad++;
+    end
+    $display("inline call on a child: fails=%0d bad=%0d", fails, bad);
     $finish;
   end
 endmodule
