@@ -373,6 +373,12 @@ code at `-O1` instead of 0.13×).
   identical. Run time, 21 alternating pairs twice on one CPU: 200,000 `with`
   calls in a process -0.1 % and +0.2 %, in a function reading a `ref` formal
   and a queue +0.5 % and -0.3 %.
+  An inline-constraint feed names no instance in its origin, and its site
+  and temporary count are instance operands, so the instance copies of one
+  body share its feeds and the bodies that call them: a module calling one
+  inline randomize, instantiated 1, 5 and 50 times, takes 1,397, 1,770 and
+  5,111 model lines instead of 1,397, 2,883 and 19,094 (the per-instance
+  problem tables remain, about 76 lines a copy).
 
 ### Record storage by size
 

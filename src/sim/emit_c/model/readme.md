@@ -156,6 +156,12 @@ structural; they share a body with the instance record passed as the set's
 condition context. Net driver slots (`.drivers[slot]`, the slot argument of
 `llg_net_write*`, `llg_nba_net_*` and `llg_inertial_*net`) and an SDF-annotated
 gate's `llg_sdf_gate_delays` index are identity operands of every body.
+So is the site argument of a randomize feed call (`RAND_FEED_SITE_ARGUMENT`,
+one position earlier for an inline-constraint feed, which takes no
+receiver), and a feed's temporary count (`<feed>_temps`) is a `size_t`
+operand: the feeds of an inline-constraint call site in each instance copy
+of a body, whose origin names no instance, share one body, and so do the
+bodies that call them.
 Statement coverage counters are elements of one model array
 (`llg_scov[entity]`): a body's accesses become `llg_scov[base + offset]`
 with its lowest entity as one `uint32_t` record field, so instances whose

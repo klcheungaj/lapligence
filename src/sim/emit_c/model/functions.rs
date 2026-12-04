@@ -99,7 +99,8 @@ pub(in crate::sim::emit_c) fn rand_feed_temps(f: &IrFunc) -> String {
 pub(in crate::sim::emit_c) const RAND_FEED_COVER: &str = "static size_t llg_rand_feed_cover(size_t count, size_t first, size_t temps) {\n    size_t end = first + (temps ? temps : 1u);\n    return count > end ? count : end;\n}\n";
 
 /// Position of the site index among the C arguments of a plain-form feed
-/// call (`_this`, the status address, the site; see [`frame_param_fields`]).
+/// call (`_this`, the status address, the site; see [`frame_param_fields`]);
+/// one less for a feed without a receiver.
 /// The site is the call's own identity, so instance-body sharing makes it a
 /// per-instance operand.
 pub(in crate::sim::emit_c) const RAND_FEED_SITE_ARGUMENT: usize = 2;

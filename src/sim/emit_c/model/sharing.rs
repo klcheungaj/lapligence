@@ -309,6 +309,22 @@ fn registry(
                 "I->@",
             ),
         );
+        // A feed's temporary count is an enumeration constant named after
+        // it: the copies of one inline-constraint call site in the instances
+        // of a module body call feeds of their own, so the caller's run of
+        // lent temporaries names each one's count.
+        if function.rand_feed.is_some() {
+            let name = rand_feed_temps(function);
+            registry.insert(
+                name.clone(),
+                Operand::new(
+                    "size_t @".to_owned(),
+                    "rand feed temps".to_owned(),
+                    name,
+                    "I->@",
+                ),
+            );
+        }
     }
     for artifact in functions.values().chain(branches.values()) {
         registry.insert(
@@ -634,9 +650,15 @@ fn normalize(
             let identity = preceding.ends_with(".drivers[")
                 || preceding.trim_end().ends_with("llg_vpi_next_origin =")
                 || preceding.ends_with("llg_sdf_gate_delays[")
-                // The randomize call site a shared feed function serves.
+                // The randomize call site a feed function serves: after the
+                // status address, which follows the receiver of a feed that
+                // has one (an inline-constraint feed outside a class method
+                // has none).
                 || arguments.last().is_some_and(|(call, arg)| {
-                    call.starts_with("llg_rand_feed_") && *arg == super::RAND_FEED_SITE_ARGUMENT
+                    call.strip_prefix("llg_rand_feed_")
+                        .is_some_and(|feed| feed.bytes().all(|byte| byte.is_ascii_digit()))
+                        && (*arg == super::RAND_FEED_SITE_ARGUMENT
+                            || *arg + 1 == super::RAND_FEED_SITE_ARGUMENT)
                 })
                 || arguments.last().is_some_and(|(call, arg)| match *call {
                     "llg_net_write"

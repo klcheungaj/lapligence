@@ -259,6 +259,51 @@ fn module_instances_share_the_body_that_calls_a_feed() {
 }
 
 #[test]
+fn module_instances_share_one_inline_feed_body() {
+    // Each instance copy of an inline-constraint call site has a feed and a
+    // problem of its own (the block reads the instance's statics), but the
+    // feed bodies, and the bodies of the task holding the call, differ only
+    // in instance operands: the statics, the feed, its temporary count and
+    // the site record, whose problem is the instance's. One body serves
+    // every copy, so a copy costs a thunk, a record and its problem tables.
+    let model = |instances: usize| {
+        let units = (0..instances)
+            .map(|index| format!("m u{index}(); "))
+            .collect::<String>();
+        generated_c(&format!(
+            "{CLASSES} module m; int lim = 9; int bad; \
+             task automatic run(int lo); item h = new; \
+             if (!h.randomize() with {{ y < lim; x >= lo; }}) bad++; endtask \
+             initial run(1); endmodule module tb; {units}endmodule"
+        ))
+    };
+    let small = model(5);
+    let large = model(50);
+    for (source, instances) in [(&small, 5), (&large, 50)] {
+        // Every feed (one per dynamic class case, `item` and `wide`) and
+        // every copy of the calling task is a thunk into a shared body.
+        let lines = source.lines().collect::<Vec<_>>();
+        let thunks = |prefix: &str| {
+            lines
+                .windows(2)
+                .filter(|pair| pair[0].starts_with(prefix) && pair[0].ends_with(") {"))
+                .map(|pair| pair[1].trim_start().starts_with("llg_shared_body_"))
+                .collect::<Vec<_>>()
+        };
+        let feeds = thunks("static void llg_rand_feed_");
+        assert_eq!(feeds.len(), 2 * instances, "{source}");
+        assert!(feeds.iter().all(|shared| *shared), "{source}");
+        let tasks = thunks("static void fn_cI_tbZpu");
+        assert_eq!(tasks.len(), instances, "{source}");
+        assert!(tasks.iter().all(|shared| *shared), "{source}");
+    }
+    // Bounded growth per copy; an unshared feed and task cost about 300
+    // lines each.
+    let per_instance = (large.lines().count() - small.lines().count()) / 45;
+    assert!(per_instance < 120, "{per_instance} lines per instance");
+}
+
+#[test]
 fn a_frame_calling_many_feeds_sizes_its_temporaries_linearly() {
     // One process randomizes objects of many classes: its temporary scope
     // covers the run of every feed with one helper call each, so the
