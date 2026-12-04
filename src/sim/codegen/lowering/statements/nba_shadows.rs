@@ -1,4 +1,4 @@
-//! Static nonblocking shadows of single-writer variables (F2).
+//! Static nonblocking shadows of single-writer variables and array cells (F2).
 //!
 //! A queued nonblocking update costs a heap record per executed assignment:
 //! allocated at issue, committed and freed in the NBA region. A variable
