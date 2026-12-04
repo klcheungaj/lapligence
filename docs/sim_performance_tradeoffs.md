@@ -853,14 +853,25 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Evidence:** executed updates, counted per site in copies of the models:
   `attn_block` 14,742,196 records before, 43,600 records and 14,698,596 cell
   shadow updates after; `head_post` 42,920,643 before, 2,420,616 and
-  40,500,027 after. Every output is unchanged (fixture sweep in the default,
-  `--no-opt` and `--vpi` modes, design testbenches, perf rows). Memory:
-  `head_post` gets 2,711 tables of 19,298 cells (+946 KB `.bss`, of which
-  only the pages of written cells are touched, +140 KB text, +0.7%),
-  `attn_block` 96 tables of 1,084 cells (+52 KB `.bss`). Time, per-mechanism
-  check under a load of 13-17 (3 alternating pairs, CPU seconds):
-  `head_post` 67.9 -> 58.0 s, `attn_block` 8.66 -> 7.71 s, where two
-  identical `attn_block` executables differed by 13% in the same pass.
+  40,500,027 after. Every output is unchanged: the fixture tree and perf
+  designs in the default, `--no-opt` and `--vpi` modes (16 models change, 2
+  outputs, both the intended order of the widened merge above), the design
+  testbenches and the perf rows. Final pass against the base (3 alternating
+  runs per testbench on separate physical cores, CPU seconds, load 3-8):
+  `head_post` 46.4 -> 39.1 s (1.19x), `sfu_exp2` 1.11x, `attn_block` 5.96
+  -> 5.43 s (1.10x, all three tip runs below all three base runs), `vpu`
+  1.07x (likewise); `fp_add`, whose model is identical, and `tmac_tile`
+  (0.19 M records) drifted from 15-17 s to 8.5 s within the pass for both
+  executables, so their medians (0.88x, 0.78x) are the host's; an earlier
+  pass against the previous base gave them 1.00x and 1.02x. Perf rows:
+  only `fifo.sv` and `cpu.sv` change their C; every row is within the
+  spread of identical executables (median of 5 batched samples between
+  -3.7% and +3.8%; the A/A pass gave -3.1% to +4.0%). Memory: `head_post`
+  gets 2,711 tables of 19,298 cells (+946 KB `.bss`, +140 KB text, +0.7%),
+  and its peak RSS rises by 452 kB (+0.8%: the pages of the written
+  cells); `vpu` +242 KB `.bss`, +512 kB peak RSS; `attn_block` +52 KB
+  `.bss`, +256 kB (one step); the rows stay within their 256 kB steps.
+  The runtime grows by 1.1 KB of text in every model.
 
 ### Waveform records: end-of-step values compared with the last record
 
