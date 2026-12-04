@@ -116,6 +116,10 @@ typedef struct {
     uint32_t hold;
     // Set while a pass evaluates members.
     uint32_t passing;
+    // One more than the member being evaluated, 0 between evaluations: a
+    // record opened meanwhile does not mark that member at its check
+    // (llg_change_t.comb_writer).
+    uint32_t evaluating;
     // The first output of the member being evaluated.
     uint32_t output_base;
     uint32_t n_outputs;

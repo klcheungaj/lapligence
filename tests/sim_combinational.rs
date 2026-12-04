@@ -308,6 +308,20 @@ fn assignments_reading_a_port_through_an_alias_view_are_members() {
 }
 
 #[test]
+fn a_member_does_not_see_what_its_own_evaluation_wrote() {
+    sim_cli::run_case(
+        SUITE,
+        "self_writes",
+        include_str!("fixtures/sim/combinational/self_writes.out"),
+        "INFO: self_writes.sv:31:5: [SIM-001] (tb @ 4 ns) $finish called\n",
+        &[],
+    );
+    // The counting assignment reads `calls` through its function and writes
+    // it; it stays a member, and `seen` still follows `calls`.
+    assert_eq!(members("self_writes").0, 2);
+}
+
+#[test]
 fn a_release_reestablishes_a_member_target_at_once() {
     sim_cli::run_case(
         SUITE,

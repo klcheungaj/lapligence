@@ -306,9 +306,9 @@ static inline int32_t comb_bits_same(sv4_t a, sv4_t b, uint32_t lsb, uint32_t wi
 
 // Mark the readers of `fanout` whose bits differ between `old` and `value`,
 // every reader when `old` is not the complete old value (NULL, or another
-// width than `value`).
+// width than `value`), except member `writer` - 1 (none when `writer` is 0).
 static void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
-                              const sv4_t* value) {
+                              const sv4_t* value, uint32_t writer) {
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
     const llg_comb_reader_t* end = reader + fanout->count;
     int32_t complete = old && value && llg_sv4_width(*old) == llg_sv4_width(*value);
@@ -316,6 +316,7 @@ static void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
         if (reader->width && complete &&
             comb_bits_same(*old, *value, reader->lsb, reader->width))
             continue;
+        if (reader->member + 1u == writer) continue;
         comb_mark(reader->member);
     }
 }
@@ -323,7 +324,8 @@ static void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
 // A publication of a storage members read reached its subscription, which
 // stands just before `cursor`, the walk's cursor: that of the record being
 // checked when `serial` is not UINT64_MAX. When every write the record
-// covers was a member's store, those stores marked the readers already.
+// covers was a member's store, those stores marked the readers already; a
+// record a member's evaluation opened does not mark that member.
 // `old` is the value before the change (or NULL); `target` the packed
 // storage, or NULL for a real one.
 static void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* target,
@@ -332,9 +334,10 @@ static void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* t
     // so `prev_link` is that subscription's `next`, its first member; the
     // subscription is the fanout's first member.
     const llg_comb_fanout_t* fanout = (const llg_comb_fanout_t*)(const void*)cursor->prev_link;
-    if (serial != UINT64_MAX && ((const llg_change_t*)(const void*)cursor)->comb_marked)
-        return;
-    comb_mark_readers(fanout, target ? old : NULL, target);
+    const llg_change_t* change =
+        serial != UINT64_MAX ? (const llg_change_t*)(const void*)cursor : NULL;
+    if (change && change->comb_marked) return;
+    comb_mark_readers(fanout, target ? old : NULL, target, change ? change->comb_writer : 0u);
 }
 
 // ── Stores ──────────────────────────────────────────────────────────────────
@@ -395,7 +398,7 @@ static inline int32_t comb_plain(llg_comb_fanout_t* fanout, sv4_t* target, const
 // and run the consumers that see every write of any storage.
 static inline void comb_plain_store(llg_comb_fanout_t* fanout, sv4_t* target,
                                     const sv4_t* value) {
-    comb_mark_readers(fanout, target, value);
+    comb_mark_readers(fanout, target, value, 0u);
     sv4_copy(target, value);
     if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
         assertion_abort_condition_changed();
@@ -421,7 +424,7 @@ static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* 
     }
     llg_change_t* open = row->change;
     uint8_t marked = (uint8_t)(!open || open->comb_marked);
-    comb_mark_readers(fanout, target, &value);
+    comb_mark_readers(fanout, target, &value, 0u);
     sig_write(target, value);
     if (row->change) row->change->comb_marked = marked;
 }
@@ -461,7 +464,9 @@ static void comb_settle(llg_proc_t* runner) {
         comb->output_base = slot->outputs;
         runner->budget_time = g.now;
         runner->budget_steps = 0;
+        comb->evaluating = member + 1u;
         slot->fn(slot->context, comb->temps, NULL);
+        comb->evaluating = 0;
         slot->state = LLG_COMB_IDLE;
         if (LLG_CO_UNLIKELY(runner->chain.exiting != LLG_EXIT_NONE || g.finish ||
                             g.deferred_stop))
@@ -508,7 +513,9 @@ static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t coun
         runner->budget_steps = 0;
         comb->output_base = slot->outputs;
         slot->state = LLG_COMB_RUNNING;
+        comb->evaluating = member + 1u;
         slot->fn(slot->context, comb->temps, waits ? &start : NULL);
+        comb->evaluating = 0;
         slot->state = LLG_COMB_IDLE;
         if (LLG_CO_UNLIKELY(runner->chain.exiting != LLG_EXIT_NONE || g.finish ||
                             g.deferred_stop))

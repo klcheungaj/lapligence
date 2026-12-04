@@ -209,7 +209,10 @@ target. Those consumers bump `comb_observer_epoch` when they register, which
 invalidates the cached test per fanout. Any other store publishes
 (`comb_store_published`) and sets `comb_marked` on its change record, which
 `sig_publish` clears for a write by anything else, so the check does not mark
-the readers twice. A marked member joins the queue of its rank (a bitmap and
+the readers twice. A record that a member's evaluation opened (a function it
+calls writing what it reads) notes the member (`comb_writer`), and its check
+marks every reader but that one: like a process that waits again after its
+body, a member does not see its own changes. A marked member joins the queue of its rank (a bitmap and
 one summary level over the ranks); the carrier, an unregistered runtime
 process, evaluates them in its turn, the settle pass, lowest rank first and in
 marking order within a rank, and `run_region_queue(Active)` takes it before

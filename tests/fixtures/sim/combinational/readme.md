@@ -119,6 +119,15 @@ decoders' assignments are members like `bus = src`. From `21`: 2 and 3; from
 L14585-14586, quoted above for `slices.sv`). The lines are those of a trusted
 simulator.
 
+`self_writes.sv`: the function of a continuous assignment counts its calls in
+a module variable, which the assignment therefore reads and writes, and a
+second assignment reads the count. Each change of `a` calls the function
+once: like a process that waits again after its writes, a member does not see
+the changes its own evaluation made, while `seen` does. The lines print the
+calls since the previous line, so whether an assignment runs at time 0 does
+not show. 4.9.1 L3507-3509 (quoted above). The lines are those of a trusted
+simulator.
+
 `release.sv`: force and release of a variable a continuous assignment drives
 (`v = a & b`), of an input of members (`a`) and of a net a member drives
 (`n = a | b`), each with readers behind it. While `v` is forced its readers

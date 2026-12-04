@@ -944,6 +944,7 @@ static llg_change_t* change_take(llg_change_kind_t kind) {
     change->contents_known = 0;
     change->fires_exact = 0;
     change->comb_marked = 0;
+    change->comb_writer = g.comb.evaluating;
     change->serial = ++g.change_serial;
     change->index = g.change_count;
     g.changes[g.change_count++] = change;

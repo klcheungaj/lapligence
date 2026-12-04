@@ -446,6 +446,12 @@ typedef struct llg_change {
     // Every write the record covers was a combinational member's store, which
     // marked the members that read the storage (combinational.c).
     uint8_t comb_marked;
+    // One more than the combinational member whose evaluation opened the
+    // record, 0 for none (llg_comb_t.evaluating). Its check does not mark
+    // that member: like a process that waits again after its writes, a
+    // member does not see the changes its own evaluation made (a function
+    // it calls may write what it reads).
+    uint32_t comb_writer;
 } llg_change_t;
 
 struct llg_wait_source {
