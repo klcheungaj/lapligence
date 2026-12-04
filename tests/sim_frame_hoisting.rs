@@ -420,7 +420,7 @@ fn suspension_sites_emit_the_reviewed_one_shot_arms() {
         "basic_arms.sv",
         r#"
 module tb;
-    logic a, b, c;
+    logic a, b, c, d;
     event first, second;
     initial begin
         #1;
@@ -434,6 +434,9 @@ module tb;
     end
     always @(a or b) b = a;
     assign c = a & b;
+    // A combinational member is a function that arms nothing; a delayed
+    // continuous assignment stays a process and arms its dependencies.
+    assign #1 d = a | b;
 endmodule
 "#,
         ExecutionAnalysisOptions::default(),
