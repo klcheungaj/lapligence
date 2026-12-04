@@ -879,3 +879,132 @@ fn concatenated_targets_split_only_where_alias_and_ordinary_bits_mix() {
     assert_eq!(plain, AliasTarget::Plain);
     assert_eq!(cg.driver_site_label(top), "continuous assignment in `tb`");
 }
+
+/// Each guard of a plain net on its own (`plain_nets.rs`): the nets that pass
+/// every guard keep their storage, a port sink of one aliases it, and every
+/// other net gets a resolved group.
+#[test]
+fn single_driver_nets_are_plain_storage_only_when_every_guard_holds() {
+    let database = checked_database(
+        "plain_nets.sv",
+        r#"
+module child(input wire i, output wire o);
+    assign o = ~i;
+endmodule
+module timed(input wire i, output wire o);
+    assign o = i;
+    specify
+        (i => o) = 1;
+    endspecify
+endmodule
+module tb;
+    reg a, b, en;
+    wire decl = a & b;
+    wire high_z;
+    assign high_z = en ? a : 1'bz;
+    wire two;
+    assign two = a;
+    assign two = b;
+    wire forced;
+    assign forced = a;
+    wire delayed;
+    assign #1 delayed = a;
+    wire #1 net_delayed;
+    assign net_delayed = a;
+    wire weak_net;
+    assign (weak0, weak1) weak_net = a;
+    wire strong_net;
+    assign (strong0, strong1) strong_net = a;
+    wire [3:0] part;
+    assign part[1:0] = {a, b};
+    wire [1:0] concat_low, concat_high;
+    assign {concat_high, concat_low} = {a, b, a, b};
+    wire gated;
+    buf (gated, a);
+    tri0 pulled;
+    assign pulled = a;
+    wand wired;
+    assign wired = a;
+    uwire single;
+    assign single = b;
+    wire source, out;
+    wire forced_source;
+    child u1(.i(source), .o(out));
+    child u2(.i(forced_source), .o());
+    assign source = a;
+    assign forced_source = b;
+    wire timed_out;
+    timed u3(.i(a), .o(timed_out));
+    initial begin
+        force forced = 1'b0;
+        force u2.i = 1'b1;
+    end
+endmodule
+"#,
+        "tb",
+    );
+    let semantic = crate::sim::semantic::SemanticModel::from_db(&database);
+    let mut cg = Codegen::new(&semantic);
+    cg.collapse_ports = true;
+    cg.alias_net_ports = true;
+    cg.merge_ports = true;
+    cg.plain_nets.enabled = true;
+    prepare_nets(&mut cg);
+    let mut kinds = std::collections::BTreeMap::new();
+    for (node, info) in cg.sig_globals.sorted() {
+        if !matches!(cg.kind(*node), NodeKind::Net { .. }) {
+            continue;
+        }
+        // A port sink shares its source's storage, a plain net's included.
+        let kind = if cg.port_alias_sinks.contains(node) {
+            "alias"
+        } else if cg.plain_nets.contains(info.ir) {
+            "plain"
+        } else if cg.model.signals[info.ir].net_driver.is_some() {
+            "resolved"
+        } else {
+            "other"
+        };
+        kinds.insert(cg.display_name(*node), kind);
+    }
+    let expected = [
+        ("decl", "plain"),
+        ("high_z", "plain"),
+        ("strong_net", "plain"),
+        ("single", "plain"),
+        ("source", "plain"),
+        ("tb.u1.o", "plain"),
+        ("tb.u2.o", "plain"),
+        ("tb.u1.i", "alias"),
+        ("out", "alias"),
+        ("tb.u2.i", "alias"),
+        ("two", "resolved"),
+        ("forced", "resolved"),
+        ("forced_source", "resolved"),
+        ("delayed", "resolved"),
+        ("net_delayed", "resolved"),
+        ("weak_net", "resolved"),
+        ("part", "resolved"),
+        ("concat_low", "resolved"),
+        ("concat_high", "resolved"),
+        ("gated", "resolved"),
+        ("pulled", "resolved"),
+        ("wired", "resolved"),
+        ("tb.u3.i", "resolved"),
+        ("tb.u3.o", "resolved"),
+        ("timed_out", "resolved"),
+    ];
+    for (name, kind) in expected {
+        assert_eq!(kinds.get(name).copied(), Some(kind), "{name}: {kinds:?}");
+    }
+    assert_eq!(kinds.len(), expected.len(), "{kinds:?}");
+
+    // With plain nets off every one of them is resolved.
+    let semantic = crate::sim::semantic::SemanticModel::from_db(&database);
+    let mut cg = Codegen::new(&semantic);
+    cg.collapse_ports = true;
+    cg.alias_net_ports = true;
+    cg.merge_ports = true;
+    prepare_nets(&mut cg);
+    assert!(!cg.plain_nets.any());
+}

@@ -322,7 +322,7 @@ impl Codegen<'_> {
     }
 
     /// The resolved group bit that owns one structural net bit.
-    fn electrical_bit(&self, bit: AliasBit) -> Option<(usize, u32)> {
+    pub(super) fn electrical_bit(&self, bit: AliasBit) -> Option<(usize, u32)> {
         let (signal, signal_bit) = match bit {
             AliasBit::Net { net, bit } => (self.sig_globals.get(&net)?.ir, bit),
             AliasBit::Array {
@@ -556,6 +556,9 @@ impl Codegen<'_> {
         let Ok(bits) = self.alias_expression_bits(node, node) else {
             return Ok(None);
         };
+        if self.plain_nets.any() {
+            self.note_plain_net_strength(&bits, &accept);
+        }
         // Undriven net-array cells have no electrical group until a strength
         // consumer needs one.
         let mut cells = bits
