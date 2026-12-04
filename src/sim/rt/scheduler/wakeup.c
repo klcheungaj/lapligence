@@ -25,9 +25,11 @@ static int32_t expression_qualifies(const llg_expr_event_spec_t* spec) {
 // wake: only a combinational member reads it (comb_wake).
 static void wake_proc_at(llg_proc_t* p, uint64_t serial) {
     uint32_t member = p->comb_rank;
-    // A member's wait stays registered, and so does a clock domain's.
-    if (LLG_CO_UNLIKELY(p->comb_state)) {
-        if (member) comb_wake(p, serial);
+    // A member's wait stays registered, and so does a clock domain's. The
+    // rank is tested first, so the wake of any other process reads only the
+    // tail of its record.
+    if (LLG_CO_UNLIKELY(member) && p->comb_state) {
+        if (LLG_CO_LIKELY(member != LLG_DOMAIN_RANK)) comb_wake(p, serial);
         else domain_wake(p, serial);
         return;
     }

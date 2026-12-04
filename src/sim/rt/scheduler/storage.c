@@ -744,6 +744,8 @@ enum { LLG_QUEUED_REGION = 1, LLG_QUEUED_COMB = 2 };
 enum { LLG_COMB_ARMED = 1, LLG_COMB_WOKEN = 2, LLG_DOMAIN_ARMED = 4, LLG_DOMAIN_WOKEN = 8 };
 // llg_proc_t.domain_member.
 enum { LLG_DOMAIN_QUALIFIED = 1, LLG_DOMAIN_JOINED = 2 };
+// llg_proc_t.comb_rank of a clock domain's carrier: above every rank.
+#define LLG_DOMAIN_RANK UINT32_MAX
 
 struct llg_proc {
     llg_region_t wait_resume_region;
@@ -838,8 +840,9 @@ struct llg_proc {
     llg_region_t region;
     int32_t queued; // 0, LLG_QUEUED_REGION or LLG_QUEUED_COMB
     int32_t status;
-    // Rank of a combinational member from 1, else 0 (combinational.c); in
-    // the padding before the budgets.
+    // Rank of a combinational member from 1, LLG_DOMAIN_RANK for a clock
+    // domain's carrier, else 0 (combinational.c); in the padding before the
+    // budgets.
     uint32_t comb_rank;
     uint64_t budget_steps;
     uint64_t budget_time;

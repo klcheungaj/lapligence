@@ -264,7 +264,9 @@ list's ordinary `W_EVENTS_INLINE` or `W_EVENTS` wait, registered by
 the subscription code out of `register_wait`, which every wait runs).
 That wait stays registered as a combinational member's does (`comb_state`
 `LLG_DOMAIN_ARMED`/`LLG_DOMAIN_WOKEN`, the serial rule, subscriptions asleep
-from the wake to the re-arm), and its subscriptions stand behind every
+from the wake to the re-arm; the carrier's rank is `LLG_DOMAIN_RANK`, so
+`wake_proc_at` still skips every other process on its rank alone, without
+reading the head of its record), and its subscriptions stand behind every
 subscriber that registers at the head and in front of the members'
 (`comb_subscriptions_gather`), so `change_observed` still meets an
 observer that is no combinational member first. Members join in spawn order

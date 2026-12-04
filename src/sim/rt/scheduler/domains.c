@@ -206,6 +206,7 @@ static LLG_COLD LLG_OUTLYING llg_domain_t* domain_create(const llg_event_spec_t*
     llg_co_start(&carrier->chain, &domain_desc, carrier);
     ((llg_domain_frame_t*)LLG_CO_ROOT(&carrier->chain))->domain = d;
     carrier->registry_slot = -1;
+    carrier->comb_rank = LLG_DOMAIN_RANK;
     carrier->budget_time = g.now;
     carrier->region = LLG_REGION_ACTIVE;
     d->carrier = carrier;
