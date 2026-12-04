@@ -1,7 +1,11 @@
-//! Single-driver nets as plain storage (F8). A net whose only driver is one
-//! strong, undelayed continuous assignment to the whole net keeps no
-//! resolved group (`src/sim/codegen/lowering/collection/nets/plain_nets.rs`).
-//! Every output is that of resolved nets. The fixtures and their expected
+//! Single-driver nets as plain storage (F8) and selected readers that a
+//! publication outside their bits does not wake. A net whose only driver is
+//! one strong, undelayed continuous assignment to the whole net keeps no
+//! resolved group (`src/sim/codegen/lowering/collection/nets/plain_nets.rs`);
+//! the runtime skips the selected dependencies outside the bits a
+//! publication changed (`publish_span_t`,
+//! `src/sim/rt/scheduler/dependencies.c`). Every output is that of resolved
+//! nets and of comparing every selection. The fixtures and their expected
 //! results: `tests/fixtures/sim/plain_nets/readme.md`; each runs in both
 //! optimizer modes.
 
@@ -268,4 +272,58 @@ fn vpi_sees_single_driver_nets_as_nets() {
             &args,
         );
     }
+}
+
+/// Bits stored without notification (A20-D7) differ from those a process
+/// last read: a later ordinary write of other bits of the element (a sparse
+/// memory cell, which waits name directly) still runs the process.
+#[test]
+fn selected_readers_see_bits_stored_without_notification() {
+    let directory = sim_harness::TempDir::new("plain-nets-quiet").expect("temporary directory");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sim")
+        .join(SUITE)
+        .join("quiet_element.c");
+    let archive = c_compiler::static_archive(&source, directory.path(), "quiet_element", &[])
+        .unwrap_or_else(|error| panic!("quiet_element: {error}"));
+    let archive = archive.to_string_lossy().into_owned();
+    sim_cli::run_case_with_args(
+        SUITE,
+        "quiet_element",
+        "put level=0
+2 mem[5]=30
+2 comb mem[5][7:4]=3
+3 mem[5]=31
+",
+        &finish("quiet_element", 17, 5, 3),
+        &[],
+        &[
+            "--define-system-task",
+            "task $quiet_put()",
+            "--dpi-lib",
+            archive.as_str(),
+        ],
+    );
+}
+
+/// A process sensitive to some bits of a vector runs when one of them
+/// changes and stays asleep when only other bits change: at 1 (bit 4), 7
+/// (bits 3:0 of `r`), 9 (bit 100), 10 (bits 63:0) and 12 (bit 66) no
+/// process runs.
+#[test]
+fn selected_readers_wake_only_for_their_bits() {
+    sim_cli::run_case(
+        SUITE,
+        "selected_readers",
+        "2 comb v[3:0]=0011\n\
+         3 event v[7:6]=01\n\
+         4 comb v[3:0]=0z11\n\
+         5 comb v[3:0]=0x11\n\
+         6 event v[7:6]=x1\n\
+         8 comb r[65:64]=01 r[129]=0\n\
+         11 comb r[65:64]=01 r[129]=x\n",
+        &finish("selected_readers", 28, 8, 13),
+        &[],
+    );
+    assert_eq!(default_groups("selected_readers"), 0);
 }
