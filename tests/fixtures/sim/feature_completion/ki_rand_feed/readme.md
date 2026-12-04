@@ -110,6 +110,27 @@ line is fully determined.
   the subroutine. The subroutine can then access the argument data via the
   reference." (`nested ref rf=33`)
 
+## Inline constraints in more caller contexts
+
+`inline_contexts.sv` randomizes with inline constraints in a constructor
+(`this.randomize() with`), a static class method, a joined fork branch of a
+task that reads the task's `ref` and input formals, a joined fork branch of a
+class method that reads the method's `ref` formal, a branch-local automatic
+and the object's property, and a detached branch that reads a fork-local
+automatic.
+
+- 18.7 L30536-30537: "The randomize() with constraint block can also reference
+  local variables and subroutine arguments, eliminating the need for mirroring
+  a local state as member variables in the object class."
+- 9.3.2 L11480-11481: "Variables declared in the block_item_declaration of a
+  fork-join block shall be initialized to their initialization value
+  expression whenever execution enters their scope and before any processes
+  are spawned." (`join_none branch v=9`)
+- 13.5.2 L19103-19104: "Arguments passed by reference are not copied into the
+  subroutine area, rather, a reference to the original argument is passed to
+  the subroutine. The subroutine can then access the argument data via the
+  reference." (`task fork v=11`, `join branch v=14`)
+
 ## Inline constraints read borrowed values in place
 
 `inline_values.sv` reads a record with a string member, a 40-element fixed

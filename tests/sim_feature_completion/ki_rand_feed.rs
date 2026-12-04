@@ -50,6 +50,20 @@ fn inline_constraints_read_every_caller_variable_kind() {
     );
 }
 
+/// Inline constraints in a constructor, a static method and fork branches
+/// of a task and a class method (a `ref` formal, branch-local and fork-local
+/// automatics, the method's object property).
+#[test]
+fn inline_constraints_in_constructors_static_methods_and_fork_branches() {
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "inline_contexts",
+        include_str!("../fixtures/sim/feature_completion/ki_rand_feed/inline_contexts.out"),
+        &[],
+        &[],
+    );
+}
+
 /// Inline constraints read a record with a string member, a large fixed
 /// array, class handles and a string formal; a `ref` formal is read after
 /// `pre_randomize()` changed its variable; an inline call reached again
