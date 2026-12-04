@@ -1697,7 +1697,12 @@ processes or clock edges, at the cost of a few bytes per object.
   while the row's only subscription is the members' and no per-write
   consumer names the target, is a plain copy: no change record, row lookup,
   publication, wake, queue or re-arm. Any other writer publishes, and the
-  subscription marks the readers. The ranks, the time-0 hold and the order of
+  subscription marks the readers. That plain-store rule is one classifier
+  (`comb_plain`), so that other writers whose stores only merged code reads
+  take it instead of a rule of their own: a clocked domain body or a
+  nonblocking commit registers its targets as outputs and stores through
+  `comb_plain_store`, which is also the mark that brings the scheduler back
+  to the Active region for the pass. The ranks, the time-0 hold and the order of
   marks within a rank keep decision T1-D15. Every eligibility rule is a
   compile-time fact per process; nothing falls back at run time, and the old
   process-member path is removed. In a model with the VPI catalog a

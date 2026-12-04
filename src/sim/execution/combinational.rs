@@ -27,7 +27,10 @@ use std::collections::HashMap;
 
 use std::collections::HashSet;
 
-use super::{ExecutionEffect, ExecutionProcess, ExecutionTerminator, ScheduleRegion, TriggerPlan};
+use super::{
+    ExecutionEffect, ExecutionProcess, ExecutionTerminator, ScheduleRegion, TriggerPlan,
+    TriggerStorage,
+};
 use crate::sim::ir::{
     continuous_writes, IrContinuousDriver, IrDependency, IrModel, IrProcess, IrProcessKind, IrStmt,
 };
@@ -333,30 +336,31 @@ fn waits_first(operations: &[IrStmt]) -> Option<MemberEvaluation<'_>> {
 /// is fixed for the run. Process and activation storage, `ref` formals and
 /// native accesses resolve when a wait arms.
 struct StaticStorage<'a> {
-    /// C names of the signals and the static subroutine locals.
-    names: HashSet<&'a str>,
+    /// The signals, and the alias-visible cells of nets read through alias
+    /// views, that a trigger may wait on.
+    signals: TriggerStorage<'a>,
+    /// C names of the static subroutine locals.
+    locals: HashSet<&'a str>,
 }
 
 impl<'a> StaticStorage<'a> {
     fn new(ir: &'a IrModel) -> Self {
-        let names = ir
-            .signals
+        let locals = ir
+            .funcs
             .iter()
-            .map(|signal| signal.c_name())
-            .chain(
-                ir.funcs
-                    .iter()
-                    .flat_map(|function| function.locals.iter().map(|local| local.c_name())),
-            )
+            .flat_map(|function| function.locals.iter().map(|local| local.c_name()))
             .collect();
-        Self { names }
+        Self {
+            signals: TriggerStorage::new(ir),
+            locals,
+        }
     }
 
     fn holds(&self, ir: &IrModel, dependency: &IrDependency) -> bool {
         match dependency {
             IrDependency::PackedRange { storage, .. } => self.holds(ir, storage),
             IrDependency::Scalar(name) | IrDependency::Real(name) => {
-                self.names.contains(name.as_str())
+                self.locals.contains(name.as_str()) || self.signals.emits(dependency)
             }
             IrDependency::ArrayElement { array, .. } | IrDependency::ArrayContents(array) => ir
                 .arrays

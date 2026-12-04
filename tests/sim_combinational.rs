@@ -294,6 +294,20 @@ fn slice_stores_reach_the_readers_of_any_part() {
 }
 
 #[test]
+fn assignments_reading_a_port_through_an_alias_view_are_members() {
+    sim_cli::run_case(
+        SUITE,
+        "alias_readers",
+        include_str!("fixtures/sim/combinational/alias_readers.out"),
+        "INFO: alias_readers.sv:22:5: [SIM-001] (tb @ 3 ns) $finish called\n",
+        &[],
+    );
+    // `bus = src` and the assignment of each decoder, whose port reads a
+    // slice of `bus` through an alias view.
+    assert_eq!(members("alias_readers"), (3, 1));
+}
+
+#[test]
 fn a_release_reestablishes_a_member_target_at_once() {
     sim_cli::run_case(
         SUITE,

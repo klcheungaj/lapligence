@@ -112,6 +112,13 @@ operand bit value is the unknown value x or the high-impedance value z, then
 the entire result value shall be x." The lines are those of a trusted
 simulator.
 
+`alias_readers.sv`: two instances of a decoder whose input port is one
+nibble of the net `bus`, which the port reads through an alias view; the
+decoders' assignments are members like `bus = src`. From `21`: 2 and 3; from
+`3f`: 16 and 4; a source with x and z bits makes both sums x (11.4.3
+L14585-14586, quoted above for `slices.sv`). The lines are those of a trusted
+simulator.
+
 `release.sv`: force and release of a variable a continuous assignment drives
 (`v = a & b`), of an input of members (`a`) and of a net a member drives
 (`n = a | b`), each with readers behind it. While `v` is forced its readers
