@@ -582,6 +582,11 @@ processes or clock edges, at the cost of a few bytes per object.
   the rest were within noise. Each eligible local adds 112 B to its frame (a
   task root frame grows from 1,640 to 2,760 B). Designs without eligible
   locals are unchanged.
+- **Later (simb-scopes):** a cell that owns nothing (a compact packed local of
+  at most 64 bits or a real, outside a VPI catalog model) keeps no ownership
+  node: it adds only its 16 or 8 B to the frame and costs no registration,
+  index entry or release per activation. Wider, string and handle cells and
+  every cell of a catalog model keep the node.
 
 ### Value changes settled at checks
 

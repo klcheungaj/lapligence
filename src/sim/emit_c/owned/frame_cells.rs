@@ -520,8 +520,35 @@ impl Frame<'_, '_> {
         name
     }
 
+    /// Whether the proven cell of a local of `width` (0: a real) owns
+    /// nothing a value scope must release, so it needs no scope node. A
+    /// compact descriptor of at most 64 bits keeps its value in the
+    /// descriptor and a real is a `double`; every store converts to the
+    /// declared width first. The proof already excludes every retainer of
+    /// the cell's address, and with no VPI catalog a packed cell is written
+    /// only by `llg_ba_local`, which neither publishes nor pins. A model with
+    /// the catalog exposes its automatics to the application (publishing
+    /// stores, VPI frames), so its cells keep their nodes; the legacy
+    /// descriptor always owns heap planes.
+    pub(super) fn cell_owns_nothing(&self, width: u32) -> bool {
+        width <= 64
+            && !self.ctx.model.vpi_catalog
+            && self.ctx.value_backend == crate::sim::value_backend::ValueBackend::Compact
+    }
+
+    /// A proven cell that owns nothing (`cell_owns_nothing`): zeroed frame
+    /// storage, registered nowhere, so no exit path has anything to end.
+    pub(super) fn plain_frame_cell(&mut self, ty: &str) -> String {
+        let cell = self.cell_storage(ty, "cell");
+        self.line(format!("{cell} = ({ty}){{0}};"));
+        format!("&{cell}")
+    }
+
     pub(super) fn frame_cell(&mut self, ty: &str, destructor: Option<&str>) -> String {
         let node = self.cell_storage("llg_value_scope_t", "cell_scope");
+        if self.layout.storage() == FrameStorage::CStack {
+            self.stack_cell_owners = true;
+        }
         let cell = self.cell_storage(ty, "cell");
         self.line(format!("{cell} = ({ty}){{0}};"));
         let register = if let Some(destructor) = destructor {

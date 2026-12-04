@@ -53,7 +53,7 @@ endmodule
 "#;
 
 #[test]
-fn resume_free_process_keeps_registered_cells_in_frame_and_other_c_locals() {
+fn resume_free_process_keeps_cells_in_frame_and_other_c_locals() {
     let c = render_source_with_execution_options(
         "resume_free_frame.sv",
         r#"
@@ -68,12 +68,13 @@ endmodule
         ExecutionAnalysisOptions::default(),
     );
 
-    assert!(c.contains("llg_value_scope_t _llg_cell_scope_"), "{c}");
+    // Narrow cells own nothing: they stay in the frame without a scope node.
     assert!(
         c.lines()
-            .any(|line| line.contains("llg_value_scope_register(") && line.contains("&F->")),
+            .any(|line| line.contains("F->_llg_cell_") && line.contains("= (sv4_t){0};")),
         "{c}"
     );
+    assert!(!c.contains("llg_value_scope_t _llg_cell_scope_"), "{c}");
     assert!(
         c.contains("llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();"),
         "{c}"
@@ -82,7 +83,7 @@ endmodule
 }
 
 #[test]
-fn resume_free_nested_scope_uses_c_pointer_locals_and_registered_frame_cells() {
+fn resume_free_nested_scope_uses_c_pointer_locals_and_frame_cells() {
     let c = render_source_with_execution_options(
         "narrow_nested_scope.sv",
         r#"
@@ -107,7 +108,8 @@ endmodule
             .any(|line| line.contains("_llg_local_") && line.contains("= F->")),
         "{c}"
     );
-    assert!(c.matches("llg_value_scope_register(").count() >= 2, "{c}");
+    assert!(c.matches("= (sv4_t){0};").count() >= 2, "{c}");
+    assert!(!c.contains("llg_value_scope_register("), "{c}");
 }
 
 #[test]

@@ -324,6 +324,9 @@ pub(super) struct Frame<'a, 'm> {
     /// (`store_unobserved`).
     unobserved_cells: BTreeSet<String>,
     stack_cells: String,
+    /// A cell on the C stack is registered in a value scope
+    /// (`Frame::frame_cell`): the frame must end it before it returns.
+    stack_cell_owners: bool,
     /// Calls of a recursive subprogram's coroutine that enter the chain
     /// arena (see `execution::recursion`); empty for every other frame.
     recursive_targets: BTreeSet<crate::sim::execution::CallTarget>,
@@ -681,6 +684,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             cell_eligibility: frame_cells::CellEligibility::default(),
             unobserved_cells: BTreeSet::new(),
             stack_cells: String::new(),
+            stack_cell_owners: false,
             recursive_targets: BTreeSet::new(),
             suspendable_slots: &NO_FUNCTIONS,
             suspendable_interface_methods: &NO_INTERFACE_METHODS,
@@ -1422,10 +1426,12 @@ impl<'a, 'm> Frame<'a, 'm> {
     ) -> Result<(), String> {
         let pointer = self.name("local");
         let address = if self.cell_eligibility.permits(name) {
-            let cell = self.frame_cell(
-                if width == 0 { "double" } else { "sv4_t" },
-                (width == 0).then_some("NULL"),
-            );
+            let ty = if width == 0 { "double" } else { "sv4_t" };
+            let cell = if self.cell_owns_nothing(width) {
+                self.plain_frame_cell(ty)
+            } else {
+                self.frame_cell(ty, (width == 0).then_some("NULL"))
+            };
             let address = self.declare_named_cached(
                 if width == 0 { "double*" } else { "sv4_t*" },
                 &pointer,
@@ -1568,9 +1574,10 @@ impl<'a, 'm> Frame<'a, 'm> {
         Ok(format!("{}{mark}", self.stack_cells))
     }
 
-    /// Whether the frame keeps value cells on the C stack (`frame_cells`).
-    pub(super) fn has_stack_cells(&self) -> bool {
-        !self.stack_cells.is_empty()
+    /// Whether the frame registers value cells on the C stack
+    /// (`frame_cells`); cells that own nothing register no node.
+    pub(super) fn has_stack_cell_owners(&self) -> bool {
+        self.stack_cell_owners
     }
     /// The number of slots this frame's temporaries use.
     pub(super) fn temp_slots(&self) -> usize {

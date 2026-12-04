@@ -44,7 +44,14 @@ of `llg_ba` and publishes nothing. Heap-backed locals, every other target and
 all locals of a model with the VPI catalog (whose automatics an application
 can reach) keep `llg_ba_from`.
 
-The runtime exact-pointer index includes both kinds of cell. Scope end destroys
+A proven packed local of at most 64 bits or real local owns no memory on the
+compact descriptor, so outside a VPI catalog model its frame cell registers no
+scope node (`Frame::cell_owns_nothing`): nothing reaches it by address (the
+proof), its stores are `llg_ba_local` or, for a real, a write no observer
+watches, and no exit path has anything to release. Wider packed, string and
+handle cells, every cell of a catalog model and every cell on the legacy
+descriptor keep their nodes. The runtime exact-pointer index includes every
+registered cell. Scope end destroys
 payloads and forgets R1 clock history before unregistering/reusing intrusive
 storage; intrusive end with an outstanding retain is a fatal contract violation.
 See the [runtime retainer inventory](../rt/scheduler/readme.md#frame-resident-cells).

@@ -1061,8 +1061,8 @@ fn statement_counters_keep_the_shape_of_the_counted_code() {
         assert!(c.contains("++llg_scov["), "the model counts statements");
         assert!(
             c.lines()
-                .any(|line| line.contains("llg_value_scope_register(") && line.contains("&F->")),
-            "`right` is a registered frame cell"
+                .any(|line| line.contains("F->_llg_cell_") && line.contains("= (sv4_t){0};")),
+            "`right` is a frame cell"
         );
     }
 }

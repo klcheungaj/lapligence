@@ -31,7 +31,10 @@ fn nonescaping_cells_survive_resumes_returns_disable_and_frame_reuse() {
     );
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("reuse", &options);
-        assert!(source.contains("llg_value_scope_register("));
+        // Packed and real cells of at most 64 bits own nothing and register
+        // no node (`Frame::cell_owns_nothing`); the string cell keeps its node.
+        assert!(!source.contains("llg_value_scope_register("));
+        assert!(source.contains("F->_llg_cell_"));
         assert!(source.contains("llg_value_scope_register_object("));
         assert!(source.contains("llg_value_scope_t _llg_cell_scope_"));
     }
@@ -42,10 +45,12 @@ fn zero_resume_cells_survive_finish_until_runtime_unwind() {
     sim_cli::run_case("frame_cells", "finish", "finish 7 0.5\n", "", &[]);
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("finish", &options);
-        assert!(source.contains("llg_value_scope_t _llg_cell_scope_"));
+        // The cells stay in the frame; owning nothing, they register no node
+        // the runtime would have to unwind.
         assert!(source
             .lines()
-            .any(|line| line.contains("llg_value_scope_register(") && line.contains("&F->")));
+            .any(|line| line.contains("F->_llg_cell_") && line.contains("= (sv4_t){0};")));
+        assert!(!source.contains("llg_value_scope_t _llg_cell_scope_"));
     }
 }
 
@@ -130,6 +135,6 @@ fn static_effect_site_keeps_stack_cells() {
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("static_effect_site", &options);
         assert!(source.contains("if (llg_static_init_variable) llg_rt_static_effect("));
-        assert!(source.contains("llg_value_scope_t _llg_cell_scope_"));
+        assert!(source.contains("    sv4_t _llg_cell_"));
     }
 }
