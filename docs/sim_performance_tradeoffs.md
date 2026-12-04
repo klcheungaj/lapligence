@@ -1783,19 +1783,22 @@ processes or clock edges, at the cost of a few bytes per object.
   masked -12.3%, `rtl_datapath` narrow -6.9% and wide -4.2%, the others
   between -3.6% and +1.6% except `gen64_proto.sv` +7.7% (-3.0% built with
   `-falign-functions=64`; the A/A pass gave -5.4% to +6.1%). Of the rows
-  whose C did not change, two were slower at ten times their size and with
-  `-falign-functions=64`. `zero_delay_churn.sv` (+5.4% and +8.6%) woke each
+  whose C did not change, three were slower at ten times their size and
+  with `-falign-functions=64`. `zero_delay_churn.sv` (+5.4% and +8.6%) woke each
   of its thousand processes reading the head of the process record, which
   the base did not touch there; the rank test comes first again, so the wake
   of a process that is no carrier compiles to the base's code (not timed
   after this repair). `prio_mux.sv` remains 0.7% to 0.8% slower at ten
   times its size and 2.7% to 4.5% with aligned functions; the paths it
   runs compile to the base's code plus one byte test per arm and per
-  registration, and the rest is not explained. An earlier pass found
+  registration, and the rest is not explained. `wide_values.sv`, whose
+  workers wait on an edge and on `#0` as those two do, was 0.5% to 2.5%
+  slower by minima (its medians changed sign between passes); it is not
+  explained either. An earlier pass found
   three more such changes in that code (the subscription code taken out of
   `register_wait`, the one-edge arm's specification stored for an address,
   two comparisons for a member's kept wait); they are repaired. Peak RSS
-  is within one 256 kB step on every row and testbench. Every model's
+  is within 260 kB on every row and testbench (`fp_add` 0.09%). Every model's
   runtime grows by 4.5 KB of text and 64 bytes each of data and bss; a
   model with members adds one bit per startup process (`head_post`
   2.3 KB). Generation time was not measured separately.

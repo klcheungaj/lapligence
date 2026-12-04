@@ -81,8 +81,13 @@ nothing outside a process body reads (the storage walk
 assignment from a blocking store), and every storage of its
 `IrProcess::writes` one its own body stores into, so no callee stores for it.
 A model with the VPI object catalog has no members. The runtime groups the
-members by the list they arm (`rt/scheduler/domains.c`); the order argument is
-in the decision.
+members by the list they arm (`rt/scheduler/domains.c`), so a domain spans
+instances and modules, and another storage (an uncollapsed port), edge or
+list order is another domain; the order argument is in the decision. Members
+and combinational members are disjoint by their wait (`WaitEvents` over
+signals here, `WaitAny` or a signal suspension there), so a pass that merges
+combinational processes leaves membership alone as long as the storage walk
+still reports their reads.
 
 `execution/analysis.rs` derives the stackless coroutine set and suspendable call
 graph after each effect refresh. Processes and fork branches are depth-zero
