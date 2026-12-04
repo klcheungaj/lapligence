@@ -51,6 +51,32 @@ pub(super) fn render_alias_parts(
     (parts, runs.len())
 }
 
+/// The C name of the static nonblocking shadow of the variable `c_name`
+/// (`llg_nba_shadow_t`, [`IrModel::nba_shadows`]). The `llg_` prefix marks
+/// a model global also for a static local (`_ls<instance>_<node>`), whose
+/// name with a suffix would match no generated form.
+pub(in crate::sim::emit_c) fn nba_shadow_name(c_name: &str) -> String {
+    format!("llg_shadow_{c_name}")
+}
+
+/// The C names of the declared variables that keep a nonblocking shadow,
+/// each once, in signal order.
+pub(in crate::sim::emit_c) fn nba_shadow_storage(model: &IrModel) -> Vec<&str> {
+    let mut emitted = std::collections::HashSet::new();
+    model
+        .signals
+        .iter()
+        .enumerate()
+        .filter(|(index, signal)| {
+            model.nba_shadowed(*index)
+                && signal.alias.is_none()
+                && !signal.omit
+                && emitted.insert(signal.c_name.as_str())
+        })
+        .map(|(_, signal)| signal.c_name.as_str())
+        .collect()
+}
+
 pub(super) fn render_signal_decls(model: &IrModel, out: &mut String) {
     let mut emitted: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for sig in &model.signals {
@@ -72,6 +98,13 @@ pub(super) fn render_signal_decls(model: &IrModel, out: &mut String) {
                 out.push_str(&format!("sv4_t {} = {init};\n", sig.c_name));
             }
         }
+    }
+    // The value of a shadow starts empty (all-zero bytes), like a variable.
+    for name in nba_shadow_storage(model) {
+        out.push_str(&format!(
+            "static llg_nba_shadow_t {} = {{ .target = &{name} }};\n",
+            nba_shadow_name(name)
+        ));
     }
     // Net records are zero until `llg_net_layout` configures them at start
     // from their shape (`initialization.rs`), so a net costs one name here.

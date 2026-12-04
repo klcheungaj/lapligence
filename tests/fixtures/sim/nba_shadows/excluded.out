@@ -1,0 +1,14 @@
+0 monitored=0
+1 plain=0 blocking=4 second=2 forked=2 tasked=2 delayed=0 evented=0 forced=0 by_ref=1
+5 cb.sampled=0
+5 monitored=2
+11 plain=1 blocking=9 second=5 forked=5 tasked=5 delayed=3 evented=2 forced=1 by_ref=3
+15 cb.sampled=1
+15 monitored=4
+21 plain=2 blocking=14 second=8 forked=8 tasked=8 delayed=6 evented=3 forced=9 by_ref=5
+25 cb.sampled=2
+25 monitored=6
+31 plain=3 blocking=3 second=11 forked=11 tasked=11 delayed=9 evented=5 forced=10 by_ref=7
+35 cb.sampled=3
+35 monitored=8
+41 plain=4 blocking=8 second=14 forked=14 tasked=14 delayed=12 evented=6 forced=11 by_ref=9

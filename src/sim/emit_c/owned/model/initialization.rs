@@ -719,6 +719,19 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             table_loop(table)
         ));
     }
+    // The runtime unlinks held shadows at cleanup, before this releases them.
+    let shadows = super::super::super::model::nba_shadow_storage(model)
+        .into_iter()
+        .map(super::super::super::model::nba_shadow_name)
+        .collect::<Vec<_>>();
+    if !shadows.is_empty() {
+        let table = "llg_nba_shadows";
+        tables.named_pointer_table("llg_nba_shadow_t", table, &shadows);
+        destroy.push_str(&format!(
+            "    {}\n        llg_nba_shadow_destroy({table}[_llg_n]);\n",
+            table_loop(table)
+        ));
+    }
     for container in model
         .containers
         .iter()

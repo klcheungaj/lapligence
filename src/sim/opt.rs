@@ -3,7 +3,9 @@
 mod passes;
 #[cfg(test)]
 pub(in crate::sim) use passes::walk_model_exprs_mut;
-pub(in crate::sim) use passes::{walk_expr_mut, walk_stmts_mut};
+pub(in crate::sim) use passes::{
+    walk_expr_mut, walk_stmts_mut, walk_storage_references, SignalNames, StorageRefs,
+};
 
 pub use passes::OptConfig;
 

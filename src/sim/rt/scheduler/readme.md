@@ -120,6 +120,20 @@ clocking event, which happens in Observed, queues its update from Active. So kil
 reach them like held descendants, `wait fork` does not see them, and a process
 that issues none carries nothing. A bound NBA names its binding in its locator,
 the one test the commit of an ordinary update has anyway.
+A variable whose every write is an untimed nonblocking assignment of one
+module `always` procedure keeps a static shadow instead of queued records
+(`llg_nba_shadow_t`, decided by `codegen/lowering/statements/nba_shadows.rs`):
+`llg_nba_shadow`/`llg_nba_shadow_selected` apply each update to the shadow's
+value, and the first update of a batch takes the sequence number its record
+would have taken and links the shadow (`g.nba_shadow_head`). `commit_nbas`
+merges the shadows with the NBA queue by sequence and writes each shadow's
+value once, where the batch's first record of the variable would have been
+written, so storages are first written, and their changes settled, in the
+same order. A selected update copies the variable into the shadow when it
+opens it: the single writer leaves nothing else to change it before the
+commit. Shadows hold updates of the issuing slot only, so they follow the
+matured batch, and a run that ends with one held commits nothing
+(`free_all_nbas` unlinks it; the model releases the value).
 Fork children are freed with their zombie groups; finals never retire.
 Creators release frame references after spawn; children release on completion,
 cancellation and teardown. Joined children may borrow live parent cells; cancel
@@ -270,8 +284,10 @@ walked through `write_walkers`); moving one to the check means calling it
 from `sig_settle` and counting what it observes in `wait_source_observed`.
 Lowering drops a nonblocking update that a later one in the same process
 turn overrides only where none of these per-write consumers can see it
-(`codegen/lowering/statements/nba_merge.rs`), so a new per-write consumer
-must be added to its exclusions. Waveforms are not excluded by default: the
+(`codegen/lowering/statements/nba_merge.rs`), and the static nonblocking
+shadows (above) never write a batch's intermediate values, under the same
+exclusions (`observed_storage`), so a new per-write consumer must be added
+to them. Waveforms are not excluded by default: the
 writer compares each end-of-step value with the last record (S47-D14), so
 the dropped write leaves no trace; only the per-delta dump (`--wave-deltas`,
 S47-D15) records each write and keeps every update. Ordered change logs (`llg_wait_changes`) also log per write.
@@ -369,6 +385,10 @@ a run, and the table stays for final procedures.
 
 Future NBAs own values and retained destinations after issuers finish, and can
 advance time without a process waiter. Masked writes merge into current storage.
+A queued update (`llg_nba_t`, `storage.c`) is a header every kind has (queue
+links, time, sequence, region, kind, locator, value-scope pin, packed value)
+and the payload of its kind in a union: `kind` alone selects what the commit,
+the release and the collector's trace read. A mask, rare, is held out of line.
 Tagged-member NBAs own a copy of their tag checks and re-check the target's tags
 at commit; a mismatch reports a runtime error and stores nothing.
 Inertial sites own pending Active events: changed pending values cancel, unchanged

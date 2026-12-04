@@ -9,12 +9,58 @@
 //! statement, expression, wait source, call argument or table fails to
 //! compile here until it is classified. Nested payloads are walked through
 //! their IR-owned `expressions()` visitors.
+//!
+//! The walk also tells writes from reads ([`StorageRefs`]): lowering's static
+//! nonblocking shadows (`codegen/lowering/statements/nba_shadows.rs`) need
+//! every write of a signal, so every reference that can store into one is
+//! reported as a write.
 
 use std::collections::HashMap;
 
 use super::*;
 
 // ── Pass: unused_storage ──────────────────────────────────────────────────────
+
+/// What the reference walk ([`walk_storage_references`]) reports: every
+/// reference to a signal it finds, by role. The storage pass keeps what is
+/// referenced at all ([`Rw`]); lowering decides which variables keep a static
+/// nonblocking shadow from the writes
+/// (`codegen/lowering/statements/nba_shadows.rs`), so a write the walk counts
+/// as a read would be a wrong shadow there: every role that can store into a
+/// signal is a write or a writing address.
+pub(in crate::sim) trait StorageRefs {
+    /// The C names references can spell.
+    fn names(&self) -> &SignalNames;
+    fn read(&mut self, signal: usize);
+    fn write(&mut self, signal: usize);
+    /// An address actual (`&G_sig` or `G_sig`), writable unless it is
+    /// read-only. Function-scope names match no signal.
+    fn address(&mut self, address: &str, write: bool) {
+        if let Some(i) = self.names().get(address.trim_start_matches('&')) {
+            self.read(i);
+            if write {
+                self.write(i);
+            }
+        }
+    }
+    /// Called before the walk visits `statement` (unlocated), for every
+    /// statement in execution order, nested lists depth-first.
+    fn statement(&mut self, _statement: &IrStmt) {}
+    /// Whether the untimed nonblocking assignment `statement` updates a
+    /// shadow: its lvalue root is then not a write.
+    fn shadow_update(&mut self, _statement: &IrStmt) -> bool {
+        false
+    }
+    /// The statements that follow are the body of process `process`
+    /// (`Some`), or of anything else: a subroutine, a fork branch or another
+    /// helper of a process, an initializer.
+    fn body(&mut self, _process: Option<usize>) {}
+    /// A declaration initializer stores into `signal`, before every process
+    /// starts (`before_processes`) or as an Active-region process.
+    fn initializer(&mut self, signal: usize, _before_processes: bool) {
+        self.write(signal);
+    }
+}
 
 /// Signals referenced so far, plus a name index: lowering spells some
 /// references as C names (`&G_x` actuals, wait sources, dependencies), and a
@@ -33,7 +79,16 @@ impl Rw {
             names: SignalNames::new(signals),
         }
     }
-    pub(super) fn read(&mut self, i: usize) {
+    fn referenced(&self, i: usize) -> bool {
+        self.reads[i] || self.writes[i]
+    }
+}
+
+impl StorageRefs for Rw {
+    fn names(&self) -> &SignalNames {
+        &self.names
+    }
+    fn read(&mut self, i: usize) {
         if let Some(read) = self.reads.get_mut(i) {
             *read = true;
         }
@@ -43,26 +98,13 @@ impl Rw {
             *write = true;
         }
     }
-    fn referenced(&self, i: usize) -> bool {
-        self.reads[i] || self.writes[i]
-    }
-    /// Count an address actual (`&G_sig` or `G_sig`) as a read and, unless it
-    /// is read-only, a write. Function-scope names match no signal.
-    fn address(&mut self, address: &str, write: bool) {
-        if let Some(i) = self.names.get(address.trim_start_matches('&')) {
-            self.read(i);
-            if write {
-                self.write(i);
-            }
-        }
-    }
 }
 
 /// The first signal with each C name, like a front-to-back search.
-struct SignalNames(HashMap<String, usize>);
+pub(in crate::sim) struct SignalNames(HashMap<String, usize>);
 
 impl SignalNames {
-    fn new(signals: &[crate::sim::ir::IrSignal]) -> Self {
+    pub(in crate::sim) fn new(signals: &[crate::sim::ir::IrSignal]) -> Self {
         let mut names = HashMap::with_capacity(signals.len());
         for (index, signal) in signals.iter().enumerate() {
             names.entry(signal.c_name.clone()).or_insert(index);
@@ -70,7 +112,7 @@ impl SignalNames {
         Self(names)
     }
 
-    fn get(&self, name: &str) -> Option<usize> {
+    pub(in crate::sim) fn get(&self, name: &str) -> Option<usize> {
         self.0.get(name).copied()
     }
 
@@ -109,333 +151,18 @@ impl SignalNames {
     }
 }
 
-fn mark_dependency_read(dependency: &IrDependency, model: &IrModel, rw: &mut Rw) {
-    if let Some(i) = rw.names.dependency(dependency, &model.signals) {
+fn mark_dependency_read<R: StorageRefs>(dependency: &IrDependency, model: &IrModel, rw: &mut R) {
+    if let Some(i) = rw.names().dependency(dependency, &model.signals) {
         rw.read(i);
     }
 }
 
 pub(super) fn mark_unused_storage(model: &mut IrModel, execution: Option<&[ExecutionProcess]>) {
     let mut rw = Rw::new(&model.signals);
-    // Every table is named, without a rest pattern, so a new table fails to
-    // compile here until it is classified as signal-referencing or not.
-    let IrModel {
-        design_name: _,
-        precision_fs: _,
-        // Waveform models keep every HDL-visible signal (below).
-        waveform,
-        wave_start: _,
-        wave_deltas: _,
-        wave_variables,
-        signals: _,
-        net_groups: _,
-        arrays,
-        containers,
-        objects,
-        classes: _,
-        native_accesses,
-        native_types: _,
-        native_values,
-        pattern_types: _,
-        pattern_classes: _,
-        class_allocations,
-        virtual_interfaces,
-        udp_tables: _,
-        udp_states: _,
-        module_paths,
-        // Switch nodes name net groups, never pruned signals.
-        switch_network,
-        path_pulse: _,
-        timing_checks,
-        timing_check_options: _,
-        timing_doorbell,
-        sdf_annotations: _,
-        sdf_startup: _,
-        sdf_gate_delays: _,
-        sdf_loads: _,
-        events: _,
-        funcs,
-        assertions,
-        sampled_clocks,
-        sampled_domains,
-        processes,
-        // Redrive rows are no readers or writers: they repeat a driver that
-        // is walked itself, and a row whose storage is pruned goes with it
-        // (below).
-        redrives: _,
-        init_steps,
-        spawns: _,
-        final_spawns: _,
-        vpi_objects,
-        vpi_typespecs: _,
-        vpi_scope_typedefs: _,
-        vpi_scope_imports: _,
-        // Dynamic catalog objects name objects and containers, never signals.
-        vpi_dynamic: _,
-        vpi_code: _,
-        vpi_code_files: _,
-        vpi_udps: _,
-        vpi_call_rows: _,
-        vpi_compile_calls: _,
-        vpi_builtin_calls: _,
-        vpi_catalog: _,
-        vpi_delays_writable: _,
-        vpi_delay_select: _,
-        random: _,
-        clocking_history,
-        rand_problems: _,
-        rand_sites: _,
-        // Free variables are signals the solve callbacks write and the
-        // assertions read; both are walked with their owners.
-        free_variables: _,
-        free_sets: _,
-        // Coverage metadata names no storage; samples read through statements.
-        covergroups: _,
-        coverage_types: _,
-        assertion_coverage,
-        dpi_scopes: _,
-        dpi_sites: _,
-    } = &*model;
-    for access in native_accesses {
-        access
-            .receiver
-            .expressions(&mut |child| collect_expr_reads(child, model, &mut rw));
-    }
-    // Startup registers each clocking history source by address.
-    for name in clocking_history {
-        mark_dependency_read(&IrDependency::scalar(name), model, &mut rw);
-    }
-    // A class-member container or native value is reached through its
-    // receiver handle expression.
-    for receiver in containers
-        .iter()
-        .filter_map(|container| container.receiver.as_ref())
-        .chain(
-            native_values
-                .iter()
-                .filter_map(|value| value.receiver.as_ref()),
-        )
-    {
-        receiver.expressions(&mut |child| collect_expr_reads(child, model, &mut rw));
-    }
-    // The runtime reads module path sources through their storage address
-    // and evaluates the path conditions when it schedules a destination.
-    for set in module_paths {
-        for &signal in &set.sources {
-            rw.read(signal);
-        }
-        for condition in &set.conditions {
-            collect_expr_reads(condition, model, &mut rw);
-        }
-    }
-    // The FSM coverage monitor reads each state signal through its storage
-    // address.
-    for fsm in assertion_coverage.iter().flat_map(|table| &table.fsms) {
-        for part in &fsm.parts {
-            rw.read(part.signal);
-        }
-    }
-    // So does the toggle coverage monitor with each toggle signal.
-    for toggle in assertion_coverage.iter().flat_map(|table| &table.toggles) {
-        rw.read(toggle.signal);
-    }
-    // The runtime reads direct switch controls through their storage address.
-    for control in &switch_network.controls {
-        rw.read(control.signal);
-    }
-    // The runtime reads timing check terminals through their storage address
-    // and evaluates the event conditions when a step needs them. It writes
-    // the notifiers, the delayed signals and the doorbell of the timing
-    // process.
-    for set in timing_checks {
-        for terminal in &set.terminals {
-            rw.read(terminal.signal);
-        }
-        for condition in &set.conditions {
-            collect_expr_reads(condition, model, &mut rw);
-        }
-        for &notifier in &set.notifiers {
-            rw.read(notifier);
-            rw.write(notifier);
-        }
-        for line in &set.lines {
-            if let Some(target) = set.terminals.get(line.target as usize) {
-                rw.write(target.signal);
-            }
-        }
-    }
-    if let Some(doorbell) = *timing_doorbell {
-        rw.read(doorbell);
-        rw.write(doorbell);
-    }
-    // A net-array cell observes its canonical resolved net signal.
-    for (_, signal) in arrays.iter().flat_map(|array| &array.net_elements) {
-        rw.read(*signal);
-    }
-    for allocation in class_allocations {
-        collect_stmts_rw(&allocation.body, model, &mut rw);
-    }
-    for object in objects {
-        if let Some(initial) = &object.initial {
-            initial.expressions(&mut |child| collect_expr_reads(child, model, &mut rw));
-        }
-    }
-    // Sensitivity loops and execution trigger plans are reads; waits inside
-    // statements are counted by the statement walk.
-    for process in processes {
-        match &process.shape {
-            crate::sim::ir::IrShape::SensLoop { reads } => {
-                for dependency in reads {
-                    mark_dependency_read(dependency, model, &mut rw);
-                }
-            }
-            crate::sim::ir::IrShape::RunOnce | crate::sim::ir::IrShape::Loop => {}
-        }
-    }
-    if let Some(processes) = execution {
-        for process in processes {
-            for block in &process.blocks {
-                if let crate::sim::execution::ExecutionTerminator::Suspend {
-                    trigger: TriggerPlan::Signals(signals),
-                    ..
-                } = &block.terminator
-                {
-                    for dependency in signals {
-                        mark_dependency_read(dependency, model, &mut rw);
-                    }
-                }
-            }
-        }
-    }
-    for func in funcs {
-        // A lowered static result signal is read by the generated function
-        // epilogue even when no IR expression directly names that return
-        // value. Keep its storage alive through unused-storage pruning.
-        if let Some(signal) = func.return_signal {
-            rw.read(signal);
-        }
-        for local in &func.locals {
-            if let Some(initial) = &local.initial {
-                collect_expr_reads(initial, model, &mut rw);
-            }
-        }
-        collect_pre_fns_rw(&func.pre_fns, model, &mut rw);
-        collect_stmts_rw(&func.body, model, &mut rw);
-    }
-    for p in processes {
-        collect_pre_fns_rw(&p.pre_fns, model, &mut rw);
-        collect_stmts_rw(&p.body, model, &mut rw);
-    }
-    if let Some(processes) = execution {
-        for process in processes {
-            for block in &process.blocks {
-                collect_stmts_rw(&block.operations, model, &mut rw);
-            }
-        }
-    }
-    for assertion in assertions {
-        rw.read(assertion.clock_signal);
-        if let Some(disable) = assertion.disable_signal {
-            rw.read(disable);
-        }
-        if let Some(condition) = &assertion.abort_condition {
-            collect_expr_reads(condition, model, &mut rw);
-        }
-        if let Some(antecedent) = &assertion.antecedent {
-            collect_expr_reads(antecedent, model, &mut rw);
-        }
-        if let Some(consequent) = &assertion.consequent {
-            collect_expr_reads(consequent, model, &mut rw);
-        }
-        if let Some(property) = &assertion.property {
-            for atom in &property.atoms {
-                collect_expr_reads(atom, model, &mut rw);
-            }
-            for clock in &property.clocks {
-                rw.read(clock.signal);
-            }
-        }
-        for sequence in [
-            assertion.antecedent_sequence.as_ref(),
-            assertion.consequent_sequence.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(
-            assertion
-                .property
-                .iter()
-                .flat_map(|property| property.sequences.iter()),
-        ) {
-            for transition in &sequence.transitions {
-                if let Some(clock) = transition.clock_signal {
-                    rw.read(clock);
-                }
-            }
-            for atom in &sequence.atoms {
-                collect_expr_reads(atom, model, &mut rw);
-            }
-            for item in &sequence.match_items {
-                collect_expr_reads(item, model, &mut rw);
-            }
-            for initializer in &sequence.initializers {
-                collect_expr_reads(initializer, model, &mut rw);
-            }
-        }
-    }
-    for clock in sampled_clocks {
-        match clock.kind {
-            crate::sim::ir::IrSampledClockKind::Edge { signal, .. } => rw.read(signal),
-            crate::sim::ir::IrSampledClockKind::Event => {}
-        }
-        if let Some(gate) = &clock.gate {
-            collect_expr_reads(gate, model, &mut rw);
-        }
-    }
-    for domain in sampled_domains {
-        if domain.history_ticks != 0 {
-            collect_expr_reads(&domain.sample, model, &mut rw);
-        }
-    }
-    // A virtual-interface member is addressed through a runtime environment,
-    // so its generated access has no textual signal dependency for this pass
-    // to discover. Keep every descriptor member's concrete storage alive.
-    for interface in virtual_interfaces {
-        for instance in &interface.instances {
-            for signal in instance.members.iter().flatten() {
-                rw.read(*signal);
-            }
-        }
-    }
-    // Declaration initializers count as writes and their RHSs count as reads.
-    for step in init_steps {
-        match step {
-            crate::sim::ir::IrInitStep::SetScalar { sig, .. } => rw.write(*sig),
-            crate::sim::ir::IrInitStep::Initialize(initialization) => {
-                collect_expr_reads(&initialization.value, model, &mut rw);
-                match &initialization.target {
-                    crate::sim::ir::IrInitTarget::Signal(sig) => rw.write(*sig),
-                    crate::sim::ir::IrInitTarget::Fixed(lhs) => collect_lhs_rw(lhs, model, &mut rw),
-                    crate::sim::ir::IrInitTarget::StaticLocal { .. } => {}
-                }
-            }
-            crate::sim::ir::IrInitStep::Execute { body, .. } => {
-                collect_stmt_rw(body, model, &mut rw);
-            }
-            // Sampled-value registration takes the signal's address.
-            crate::sim::ir::IrInitStep::RegisterSampled(sig)
-            | crate::sim::ir::IrInitStep::RegisterSampledHistory { sig, .. }
-            | crate::sim::ir::IrInitStep::RegisterSampledValue(sig) => rw.read(*sig),
-            // Arrays and net groups are not signal storage.
-            crate::sim::ir::IrInitStep::StaticScopeEnter { .. }
-            | crate::sim::ir::IrInitStep::StaticScopeLeave
-            | crate::sim::ir::IrInitStep::FillArrayX(_)
-            | crate::sim::ir::IrInitStep::FillArrayZ(_)
-            | crate::sim::ir::IrInitStep::SetArrayElem { .. }
-            | crate::sim::ir::IrInitStep::WriteNet { .. } => {}
-        }
-    }
-    let waveform = *waveform;
+    walk_storage_references(model, execution, &mut rw);
+    let waveform = model.waveform;
+    let wave_variables = &model.wave_variables;
+    let vpi_objects = &model.vpi_objects;
     // One pass over the catalog: every signal is VPI-visible in a model with
     // a full catalog, so a per-signal scan would be quadratic. Dumped static
     // variables stay for the same reason: something outside the model reads
@@ -519,10 +246,350 @@ pub(super) fn mark_unused_storage(model: &mut IrModel, execution: Option<&[Execu
     }
 }
 
+/// Report every reference to a signal in `model` (and in the blocks of
+/// `execution`, which hold the process bodies after execution lowering) to
+/// `rw`. Omitting storage that generated code still names breaks the model,
+/// so the walk must see every reference (module docs).
+pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
+    model: &IrModel,
+    execution: Option<&[ExecutionProcess]>,
+    rw: &mut R,
+) {
+    // Every table is named, without a rest pattern, so a new table fails to
+    // compile here until it is classified as signal-referencing or not.
+    let IrModel {
+        design_name: _,
+        precision_fs: _,
+        // Waveform models keep every HDL-visible signal (the pass).
+        waveform: _,
+        wave_start: _,
+        wave_deltas: _,
+        wave_variables: _,
+        signals: _,
+        net_groups: _,
+        arrays,
+        containers,
+        objects,
+        classes: _,
+        native_accesses,
+        native_types: _,
+        native_values,
+        pattern_types: _,
+        pattern_classes: _,
+        class_allocations,
+        virtual_interfaces,
+        udp_tables: _,
+        udp_states: _,
+        module_paths,
+        // Switch nodes name net groups, never pruned signals.
+        switch_network,
+        path_pulse: _,
+        timing_checks,
+        timing_check_options: _,
+        timing_doorbell,
+        sdf_annotations: _,
+        sdf_startup: _,
+        sdf_gate_delays: _,
+        sdf_loads: _,
+        events: _,
+        funcs,
+        assertions,
+        sampled_clocks,
+        sampled_domains,
+        processes,
+        // Redrive rows are no readers or writers: they repeat a driver that
+        // is walked itself, and a row whose storage is pruned goes with it
+        // (below).
+        redrives: _,
+        init_steps,
+        spawns: _,
+        final_spawns: _,
+        vpi_objects: _,
+        vpi_typespecs: _,
+        vpi_scope_typedefs: _,
+        vpi_scope_imports: _,
+        // Dynamic catalog objects name objects and containers, never signals.
+        vpi_dynamic: _,
+        vpi_code: _,
+        vpi_code_files: _,
+        vpi_udps: _,
+        vpi_call_rows: _,
+        vpi_compile_calls: _,
+        vpi_builtin_calls: _,
+        vpi_catalog: _,
+        vpi_delays_writable: _,
+        vpi_delay_select: _,
+        random: _,
+        clocking_history,
+        rand_problems: _,
+        rand_sites: _,
+        // Free variables are signals the solve callbacks write and the
+        // assertions read; both are walked with their owners.
+        free_variables: _,
+        free_sets: _,
+        // Coverage metadata names no storage; samples read through statements.
+        covergroups: _,
+        coverage_types: _,
+        assertion_coverage,
+        dpi_scopes: _,
+        dpi_sites: _,
+        // A shadowed signal's updates are writes here, which keep it.
+        nba_shadows: _,
+    } = model;
+    for access in native_accesses {
+        access
+            .receiver
+            .expressions(&mut |child| collect_expr_reads(child, model, rw));
+    }
+    // Startup registers each clocking history source by address.
+    for name in clocking_history {
+        mark_dependency_read(&IrDependency::scalar(name), model, rw);
+    }
+    // A class-member container or native value is reached through its
+    // receiver handle expression.
+    for receiver in containers
+        .iter()
+        .filter_map(|container| container.receiver.as_ref())
+        .chain(
+            native_values
+                .iter()
+                .filter_map(|value| value.receiver.as_ref()),
+        )
+    {
+        receiver.expressions(&mut |child| collect_expr_reads(child, model, rw));
+    }
+    // The runtime reads module path sources through their storage address
+    // and evaluates the path conditions when it schedules a destination.
+    for set in module_paths {
+        for &signal in &set.sources {
+            rw.read(signal);
+        }
+        for condition in &set.conditions {
+            collect_expr_reads(condition, model, rw);
+        }
+    }
+    // The FSM coverage monitor reads each state signal through its storage
+    // address.
+    for fsm in assertion_coverage.iter().flat_map(|table| &table.fsms) {
+        for part in &fsm.parts {
+            rw.read(part.signal);
+        }
+    }
+    // So does the toggle coverage monitor with each toggle signal.
+    for toggle in assertion_coverage.iter().flat_map(|table| &table.toggles) {
+        rw.read(toggle.signal);
+    }
+    // The runtime reads direct switch controls through their storage address.
+    for control in &switch_network.controls {
+        rw.read(control.signal);
+    }
+    // The runtime reads timing check terminals through their storage address
+    // and evaluates the event conditions when a step needs them. It writes
+    // the notifiers, the delayed signals and the doorbell of the timing
+    // process.
+    for set in timing_checks {
+        for terminal in &set.terminals {
+            rw.read(terminal.signal);
+        }
+        for condition in &set.conditions {
+            collect_expr_reads(condition, model, rw);
+        }
+        for &notifier in &set.notifiers {
+            rw.read(notifier);
+            rw.write(notifier);
+        }
+        for line in &set.lines {
+            if let Some(target) = set.terminals.get(line.target as usize) {
+                rw.write(target.signal);
+            }
+        }
+    }
+    if let Some(doorbell) = *timing_doorbell {
+        rw.read(doorbell);
+        rw.write(doorbell);
+    }
+    // A net-array cell observes its canonical resolved net signal.
+    for (_, signal) in arrays.iter().flat_map(|array| &array.net_elements) {
+        rw.read(*signal);
+    }
+    for allocation in class_allocations {
+        collect_stmts_rw(&allocation.body, model, rw);
+    }
+    for object in objects {
+        if let Some(initial) = &object.initial {
+            initial.expressions(&mut |child| collect_expr_reads(child, model, rw));
+        }
+    }
+    // Sensitivity loops and execution trigger plans are reads; waits inside
+    // statements are counted by the statement walk.
+    for process in processes {
+        match &process.shape {
+            crate::sim::ir::IrShape::SensLoop { reads } => {
+                for dependency in reads {
+                    mark_dependency_read(dependency, model, rw);
+                }
+            }
+            crate::sim::ir::IrShape::RunOnce | crate::sim::ir::IrShape::Loop => {}
+        }
+    }
+    if let Some(processes) = execution {
+        for process in processes {
+            for block in &process.blocks {
+                if let crate::sim::execution::ExecutionTerminator::Suspend {
+                    trigger: TriggerPlan::Signals(signals),
+                    ..
+                } = &block.terminator
+                {
+                    for dependency in signals {
+                        mark_dependency_read(dependency, model, rw);
+                    }
+                }
+            }
+        }
+    }
+    for func in funcs {
+        // A lowered static result signal is read by the generated function
+        // epilogue even when no IR expression directly names that return
+        // value. Keep its storage alive through unused-storage pruning.
+        if let Some(signal) = func.return_signal {
+            rw.read(signal);
+        }
+        for local in &func.locals {
+            if let Some(initial) = &local.initial {
+                collect_expr_reads(initial, model, rw);
+            }
+        }
+        collect_pre_fns_rw(&func.pre_fns, model, rw);
+        collect_stmts_rw(&func.body, model, rw);
+    }
+    for (index, p) in processes.iter().enumerate() {
+        rw.body(None);
+        collect_pre_fns_rw(&p.pre_fns, model, rw);
+        rw.body(Some(index));
+        collect_stmts_rw(&p.body, model, rw);
+    }
+    if let Some(processes) = execution {
+        for process in processes {
+            rw.body(Some(process.semantic_process));
+            for block in &process.blocks {
+                collect_stmts_rw(&block.operations, model, rw);
+            }
+        }
+    }
+    rw.body(None);
+    for assertion in assertions {
+        rw.read(assertion.clock_signal);
+        if let Some(disable) = assertion.disable_signal {
+            rw.read(disable);
+        }
+        if let Some(condition) = &assertion.abort_condition {
+            collect_expr_reads(condition, model, rw);
+        }
+        if let Some(antecedent) = &assertion.antecedent {
+            collect_expr_reads(antecedent, model, rw);
+        }
+        if let Some(consequent) = &assertion.consequent {
+            collect_expr_reads(consequent, model, rw);
+        }
+        if let Some(property) = &assertion.property {
+            for atom in &property.atoms {
+                collect_expr_reads(atom, model, rw);
+            }
+            for clock in &property.clocks {
+                rw.read(clock.signal);
+            }
+        }
+        for sequence in [
+            assertion.antecedent_sequence.as_ref(),
+            assertion.consequent_sequence.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(
+            assertion
+                .property
+                .iter()
+                .flat_map(|property| property.sequences.iter()),
+        ) {
+            for transition in &sequence.transitions {
+                if let Some(clock) = transition.clock_signal {
+                    rw.read(clock);
+                }
+            }
+            for atom in &sequence.atoms {
+                collect_expr_reads(atom, model, rw);
+            }
+            for item in &sequence.match_items {
+                collect_expr_reads(item, model, rw);
+            }
+            for initializer in &sequence.initializers {
+                collect_expr_reads(initializer, model, rw);
+            }
+        }
+    }
+    for clock in sampled_clocks {
+        match clock.kind {
+            crate::sim::ir::IrSampledClockKind::Edge { signal, .. } => rw.read(signal),
+            crate::sim::ir::IrSampledClockKind::Event => {}
+        }
+        if let Some(gate) = &clock.gate {
+            collect_expr_reads(gate, model, rw);
+        }
+    }
+    for domain in sampled_domains {
+        if domain.history_ticks != 0 {
+            collect_expr_reads(&domain.sample, model, rw);
+        }
+    }
+    // A virtual-interface member is addressed through a runtime environment,
+    // so its generated access has no textual signal dependency for this pass
+    // to discover. Keep every descriptor member's concrete storage alive.
+    // Accesses through the interface write the members too.
+    for interface in virtual_interfaces {
+        for instance in &interface.instances {
+            for signal in instance.members.iter().flatten() {
+                rw.read(*signal);
+                rw.write(*signal);
+            }
+        }
+    }
+    // Declaration initializers count as writes and their RHSs count as reads.
+    for step in init_steps {
+        match step {
+            crate::sim::ir::IrInitStep::SetScalar { sig, .. } => rw.initializer(*sig, true),
+            crate::sim::ir::IrInitStep::Initialize(initialization) => {
+                collect_expr_reads(&initialization.value, model, rw);
+                match &initialization.target {
+                    crate::sim::ir::IrInitTarget::Signal(sig) => rw.initializer(
+                        *sig,
+                        initialization.phase() == crate::sim::ir::IrInitPhase::BeforeProcesses,
+                    ),
+                    crate::sim::ir::IrInitTarget::Fixed(lhs) => collect_lhs_rw(lhs, model, rw),
+                    crate::sim::ir::IrInitTarget::StaticLocal { .. } => {}
+                }
+            }
+            crate::sim::ir::IrInitStep::Execute { body, .. } => {
+                collect_stmt_rw(body, model, rw);
+            }
+            // Sampled-value registration takes the signal's address.
+            crate::sim::ir::IrInitStep::RegisterSampled(sig)
+            | crate::sim::ir::IrInitStep::RegisterSampledHistory { sig, .. }
+            | crate::sim::ir::IrInitStep::RegisterSampledValue(sig) => rw.read(*sig),
+            // Arrays and net groups are not signal storage.
+            crate::sim::ir::IrInitStep::StaticScopeEnter { .. }
+            | crate::sim::ir::IrInitStep::StaticScopeLeave
+            | crate::sim::ir::IrInitStep::FillArrayX(_)
+            | crate::sim::ir::IrInitStep::FillArrayZ(_)
+            | crate::sim::ir::IrInitStep::SetArrayElem { .. }
+            | crate::sim::ir::IrInitStep::WriteNet { .. } => {}
+        }
+    }
+}
+
 /// Reads/writes of a function's or process's attached helpers: monitor/strobe
 /// evaluators read their arguments; fork-branch coroutines run whole
 /// statement trees.
-fn collect_pre_fns_rw(pre_fns: &[IrPreFn], model: &IrModel, rw: &mut Rw) {
+fn collect_pre_fns_rw<R: StorageRefs>(pre_fns: &[IrPreFn], model: &IrModel, rw: &mut R) {
     for pre in pre_fns {
         match pre {
             IrPreFn::MonEval { args, context, .. } => {
@@ -581,13 +648,14 @@ fn collect_pre_fns_rw(pre_fns: &[IrPreFn], model: &IrModel, rw: &mut Rw) {
     }
 }
 
-fn collect_stmts_rw(stmts: &[IrStmt], model: &IrModel, rw: &mut Rw) {
+fn collect_stmts_rw<R: StorageRefs>(stmts: &[IrStmt], model: &IrModel, rw: &mut R) {
     for s in stmts {
         collect_stmt_rw(s, model, rw);
     }
 }
 
-fn collect_stmt_rw(s: &IrStmt, model: &IrModel, rw: &mut Rw) {
+fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
+    rw.statement(s.unlocated());
     for value in s.delay_expressions() {
         collect_expr_reads(value, model, rw);
     }
@@ -688,6 +756,14 @@ fn collect_stmt_rw(s: &IrStmt, model: &IrModel, rw: &mut Rw) {
             if let Some(cycles) = cycles {
                 collect_expr_reads(cycles, model, rw);
             }
+        }
+        IrStmt::Assign {
+            lhs,
+            rhs,
+            nba: true,
+        } if rw.shadow_update(s.unlocated()) => {
+            collect_lhs_read(lhs, model, rw);
+            collect_expr_reads(rhs, model, rw);
         }
         IrStmt::Assign { lhs, rhs, .. }
         | IrStmt::DelayedAssign { lhs, rhs, .. }
@@ -1092,7 +1168,7 @@ fn collect_stmt_rw(s: &IrStmt, model: &IrModel, rw: &mut Rw) {
 /// output argument it counts as a read and a write of the named signal, so
 /// the storage stays even when nothing else reads it (function-scope names
 /// never match).
-fn collect_mailbox_target_rw(target: &crate::sim::ir::IrMailboxTarget, rw: &mut Rw) {
+fn collect_mailbox_target_rw<R: StorageRefs>(target: &crate::sim::ir::IrMailboxTarget, rw: &mut R) {
     if let Some(addr) = target.address() {
         rw.address(addr, true);
     }
@@ -1103,10 +1179,10 @@ fn collect_mailbox_target_rw(target: &crate::sim::ir::IrMailboxTarget, rw: &mut 
 /// referenced only here still needs its storage. A named event is not signal
 /// storage, but an event-array index or handle expression is evaluated when
 /// the wait is armed.
-fn collect_wait_specs_rw(
+fn collect_wait_specs_rw<R: StorageRefs>(
     specs: &[(IrWaitSrc, crate::sim::ir::IrEdge)],
     model: &IrModel,
-    rw: &mut Rw,
+    rw: &mut R,
 ) {
     for (src, _) in specs {
         match src {
@@ -1128,11 +1204,19 @@ fn collect_wait_specs_rw(
     }
 }
 
-fn collect_event_reads(event: &crate::sim::ir::IrEventRef, model: &IrModel, rw: &mut Rw) {
+fn collect_event_reads<R: StorageRefs>(
+    event: &crate::sim::ir::IrEventRef,
+    model: &IrModel,
+    rw: &mut R,
+) {
     event.expressions(&mut |child| collect_expr_reads(child, model, rw));
 }
 
-fn collect_stream_selector_reads(selector: &IrStreamSelector, model: &IrModel, rw: &mut Rw) {
+fn collect_stream_selector_reads<R: StorageRefs>(
+    selector: &IrStreamSelector,
+    model: &IrModel,
+    rw: &mut R,
+) {
     match selector {
         IrStreamSelector::Index(index) => collect_expr_reads(index, model, rw),
         IrStreamSelector::Range { left, right } => {
@@ -1146,7 +1230,7 @@ fn collect_stream_selector_reads(selector: &IrStreamSelector, model: &IrModel, r
     }
 }
 
-fn collect_call_rw(call: &crate::sim::ir::IrCall, model: &IrModel, rw: &mut Rw) {
+fn collect_call_rw<R: StorageRefs>(call: &crate::sim::ir::IrCall, model: &IrModel, rw: &mut R) {
     let crate::sim::ir::IrCall {
         f,
         args,
@@ -1175,7 +1259,11 @@ fn collect_call_rw(call: &crate::sim::ir::IrCall, model: &IrModel, rw: &mut Rw) 
     }
 }
 
-fn collect_call_expr_rw(call: &crate::sim::ir::IrCallExpr, model: &IrModel, rw: &mut Rw) {
+fn collect_call_expr_rw<R: StorageRefs>(
+    call: &crate::sim::ir::IrCallExpr,
+    model: &IrModel,
+    rw: &mut R,
+) {
     let crate::sim::ir::IrCallExpr {
         f,
         args,
@@ -1193,11 +1281,11 @@ fn collect_call_expr_rw(call: &crate::sim::ir::IrCallExpr, model: &IrModel, rw: 
 
 /// A method receiver such as `q[i].f()` evaluates its selectors at the call
 /// site.
-fn collect_call_target_reads(
+fn collect_call_target_reads<R: StorageRefs>(
     receiver: Option<&crate::sim::ir::IrChandleExpr>,
     virtual_call: Option<&crate::sim::ir::IrVirtualCall>,
     model: &IrModel,
-    rw: &mut Rw,
+    rw: &mut R,
 ) {
     if let Some(receiver) = receiver {
         receiver.expressions(&mut |child| collect_expr_reads(child, model, rw));
@@ -1211,7 +1299,12 @@ fn collect_call_target_reads(
 
 /// Arguments of statement and expression calls alike: an output, inout or
 /// non-const `ref` actual is written through its address by the callee.
-fn collect_call_args_rw(function: usize, args: &[IrCallArg], model: &IrModel, rw: &mut Rw) {
+fn collect_call_args_rw<R: StorageRefs>(
+    function: usize,
+    args: &[IrCallArg],
+    model: &IrModel,
+    rw: &mut R,
+) {
     for (index, arg) in args.iter().enumerate() {
         match arg {
             IrCallArg::FixedValue(value) => {
@@ -1316,7 +1409,7 @@ fn collect_call_args_rw(function: usize, args: &[IrCallArg], model: &IrModel, rw
     }
 }
 
-fn collect_lhs_rw(l: &IrLhs, model: &IrModel, rw: &mut Rw) {
+fn collect_lhs_rw<R: StorageRefs>(l: &IrLhs, model: &IrModel, rw: &mut R) {
     match l {
         IrLhs::PackedSelect { target, steps, .. } => {
             collect_lhs_rw(target, model, rw);
@@ -1331,7 +1424,9 @@ fn collect_lhs_rw(l: &IrLhs, model: &IrModel, rw: &mut Rw) {
             }
         }
         IrLhs::Whole(i) => rw.write(*i),
-        IrLhs::WholeRef { .. } => {}
+        // Mostly a formal or a local; one spelling a signal's address
+        // stores into the signal.
+        IrLhs::WholeRef { addr, .. } => rw.address(addr, true),
         IrLhs::Ref { bit, .. } => {
             if let Some(index) = bit {
                 collect_expr_reads(index, model, rw);
@@ -1363,7 +1458,7 @@ fn collect_lhs_rw(l: &IrLhs, model: &IrModel, rw: &mut Rw) {
     }
 }
 
-fn collect_lhs_read(l: &IrLhs, model: &IrModel, rw: &mut Rw) {
+fn collect_lhs_read<R: StorageRefs>(l: &IrLhs, model: &IrModel, rw: &mut R) {
     match l {
         IrLhs::PackedSelect { target, steps, .. } => {
             collect_lhs_read(target, model, rw);
@@ -1405,11 +1500,11 @@ fn collect_lhs_read(l: &IrLhs, model: &IrModel, rw: &mut Rw) {
                 collect_expr_reads(index, model, rw);
             }
         }
-        IrLhs::WholeRef { .. } => {}
+        IrLhs::WholeRef { addr, .. } => rw.address(addr, false),
     }
 }
 
-fn collect_expr_reads(e: &IrExpr, model: &IrModel, rw: &mut Rw) {
+fn collect_expr_reads<R: StorageRefs>(e: &IrExpr, model: &IrModel, rw: &mut R) {
     match &e.kind {
         IrExprKind::SigRead(i) => rw.read(*i),
         // Activation locals and formals, constants, fixed-array storage and
@@ -1442,8 +1537,10 @@ fn collect_expr_reads(e: &IrExpr, model: &IrModel, rw: &mut Rw) {
             reduction.expressions(&mut |child| collect_expr_reads(child, model, rw));
         }
         IrExprKind::Container(operation) => {
+            // An associative-array traversal reads and stores its key.
             if let Some(signal) = operation.traversal_signal() {
                 rw.read(signal);
+                rw.write(signal);
             }
             operation.expressions(&mut |child| collect_expr_reads(child, model, rw));
         }

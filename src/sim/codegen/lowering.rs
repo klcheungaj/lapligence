@@ -1176,6 +1176,8 @@ fn finish_generation(
     // After the coverage tables are settled: their toggle and FSM watches
     // see each write.
     statements::nba_merge::merge_overridden_nbas(&mut model, &monitor_reads);
+    // On the same settled coverage tables as the merge.
+    statements::nba_shadows::assign_nba_shadows(&mut model, &monitor_reads);
     let execution_stage = crate::profile::Stage::new("execution");
     let mut execution =
         crate::sim::execution::ExecutionModel::lower_with_options(model, options.execution)

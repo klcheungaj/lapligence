@@ -164,6 +164,10 @@ static void check_narrow_selected_nbas(void) {
     llg_nba_masked(&target, target, mask, 0);
     queued = g.nba_queues[LLG_REGION_NBA].head;
     CHECK(queued && queued->has_mask && !queued->has_range);
+    CHECK(queued->kind == LLG_NBA_KIND_PACKED && queued->mask && queued->mask->width == 16);
+    // A queued update is a header and the payload of its kind (storage.c):
+    // 120 bytes with the compact value backend's 24-byte descriptor.
+    CHECK(sizeof(llg_nba_t) <= 96 + sizeof(sv4_t));
     commit_nbas(LLG_REGION_NBA);
 
     plan = sv4_select_plan_bit(target.width, UINT64_MAX);

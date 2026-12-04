@@ -23,6 +23,7 @@ mod formatting;
 mod memory_tasks;
 mod native_delays;
 pub(super) mod nba_merge;
+pub(super) mod nba_shadows;
 mod randsequence;
 mod system_tasks;
 

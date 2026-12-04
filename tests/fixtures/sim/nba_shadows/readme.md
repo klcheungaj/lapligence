@@ -1,0 +1,87 @@
+# Static nonblocking shadows
+
+`sim_nba_shadows` runs these tracked inputs through the CLI in both optimizer
+modes and counts, in the generated model, the variables with a static
+nonblocking shadow (`llg_nba_shadow_t`), the assignments that update one and
+the assignments that still queue a record. A variable whose every write is an
+untimed nonblocking assignment of one module `always` procedure updates its
+shadow; the NBA region writes the shadow's value to the variable once, where
+the batch's first queued update of it would have been written
+(`src/sim/codegen/lowering/statements/nba_shadows.rs`,
+`src/sim/rt/scheduler/nba_commit.c`). Every output is that of the queued
+updates: each fixture prints the same with the base llg, whose every
+assignment queues a record, and its expected output is the reference
+simulator's except where this readme names llg's order.
+`SystemVerilog-1800-2009.txt` 4.6 L3443-3444: "Nonblocking assignment updates
+shall be performed in the order the statements were executed (see 10.4.2).";
+10.4.2 L13170-13173: "The order of the execution of distinct nonblocking
+assignments to a given variable shall be preserved. In other words, if there
+is clear ordering of the execution of a set of nonblocking assignments, then
+the order of the resulting updates of the destination of the nonblocking
+assignments shall be the same as the ordering of the execution (see 4.6)."
+
+`updates.sv`: two whole updates of `q` per edge (the merge of overridden
+updates keeps the last, `nba_merge.rs`), constant part and bit selects of
+`r`, run-time bit selects of `s`, indexed part selects of `t` and members of
+the packed structure `p`, one of which reads the other's old value. The
+`$display` after the updates reads the values before the edge; `$strobe`
+reads the committed ones. 4.4.2.9 L3210: "$monitor, $strobe and other
+similar events are scheduled in the Postponed region." The second edge's
+`s[k]` with `k` 9 and the third's with `k` unknown write nothing, and
+`t[i+:2]` with `i` 7 writes bit 7 only. 11.5.1 L15784-15788: "A part-select
+that addresses a range of bits that are completely out of the address bounds
+of the vector, packed array, packed structure, parameter or concatenation, or
+a part-select that is x or z shall yield the value x when read and shall have
+no effect on the data stored when written. Part-selects that are partially
+out of range shall, when read, return x for the bits that are out of range
+and shall, when written, only affect the bits that are in range." The
+variables start at their declaration initializers, which run before the
+procedures start and so leave the shadows to the procedure. 6.8 L5286-5287:
+"Setting the initial value of a static variable as part of the variable
+declaration (including static class members) shall occur before any initial
+or always procedures are started". `sim_nba_shadows` also dumps this fixture:
+the default dump records `q`'s committed value once per edge, and the
+per-delta dump (`--wave-deltas`, S47-D15), which records each write and so
+keeps the records, records `q`'s two values at 5 ns. With `--vpi` the model
+keeps every record (an application may write or force any variable) and
+prints the same.
+
+`order.sv`: one procedure updates `a` twice, `b` and `c` once, and the array
+elements `m[0]` and `m[1]` and the variable `late` (which another procedure
+updates with a delay) in between; `b`'s update reads the blocking temporary
+`tmp` (listed in `fixtures/sim/lint/expected_errors.tsv`). Six waiters,
+declared against the order of the writes, print the changes. llg wakes the
+waiters of the variables of one batch in the order the batch first wrote
+them (decision T1-D11 settles the changes at the end of the batch), `a`, `b`,
+`late`, `c`, and those of the array elements after them; `a`'s shadow is
+committed at its first update, ahead of `b`, where its first record was. The reference simulator prints the same
+values and wakes `a`'s waiter after `b`'s (at the last of `a`'s updates):
+lines 3-4, 8-9 and 15-16 of `order.out` are llg's order. 4.7 L3465-3466: "One
+source of nondeterminism is the fact that active events can be taken off the
+Active or Reactive event region and processed in any order."
+
+`readers.sv`: two procedures swap `x` and `y` through nonblocking updates, a
+third shifts `x ^ y` through `p0`, `p1` and `p2`, and a fourth accumulates
+`p2` into `acc`. Each reads the other procedures' targets before the edge's
+commit, whichever runs first. 4.4.2.4 L3163-3164: "If events are being
+executed in the active region set, a nonblocking assignment creates an event
+in the NBA region scheduled for the current or a later simulation time."
+
+`sampled.sv`: `cnt` counts every edge, `slow` toggles on odd counts and
+clocks `slow_cnt`; an assertion and a cover on `$rose`, an assertion with
+`$past`, an assertion clocked by `slow` and a cover on `$fell(slow)`, and a
+procedural `$sampled`. Assertions read the values before the edge's commit.
+16.9.3 L22669-22670: "The $sampled function returns the value of the
+expression sampled in the Preponed region of the simulation time step in which
+the function is called."; 16.5.1 L21447: "All variables in a concurrent
+assertion use the value sampled in the Preponed region of a time slot".
+These variables keep their shadows: the model copies a value-only sampled
+registration at the start of each time step and does nothing at a write.
+
+`excluded.sv`: variables that keep their records, each updated by the same
+clocked procedure as the shadowed control `plain`: one `$monitor` reports
+(it marks the report at each write), one is a clocking block input (its
+sampled history is recorded at each write), and the others have one more
+writer: a blocking assignment, a nonblocking assignment of a second
+procedure, of a fork branch or of a task, a delayed or an event-controlled
+nonblocking assignment, a `force`, and a `ref` actual of a task.

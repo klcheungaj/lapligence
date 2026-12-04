@@ -1435,8 +1435,10 @@ fn the_storage_pass_never_changes_a_dump() {
     );
 }
 
-/// The `llg_nba_after` updates of `target` in the generated `model.c` under
-/// `dir`: fewer when lowering merged an overridden update (FIN-001 O2).
+/// The nonblocking update sites of `target` in the generated `model.c` under
+/// `dir`, queued (`llg_nba_after`) or applied to the variable's static shadow
+/// (`llg_nba_shadow`, F2): fewer when lowering merged an overridden update
+/// (FIN-001 O2).
 fn nba_updates_of(dir: &Path, target: &str) -> usize {
     fn find(dir: &Path) -> Option<std::path::PathBuf> {
         for entry in std::fs::read_dir(dir).ok()? {
@@ -1454,6 +1456,9 @@ fn nba_updates_of(dir: &Path, target: &str) -> usize {
     let model = find(dir).unwrap_or_else(|| panic!("no model.c under {}", dir.display()));
     let text = std::fs::read_to_string(&model).expect("read model.c");
     text.matches(&format!("llg_nba_after(&{target},")).count()
+        + text
+            .matches(&format!("llg_nba_shadow(&llg_shadow_{target},"))
+            .count()
 }
 
 /// `restored.sv` with the default dump (fixture readme): a value that ends

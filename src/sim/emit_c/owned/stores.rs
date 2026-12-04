@@ -21,6 +21,10 @@ pub(super) struct Target {
     pub reference: Option<String>,
     /// Active-tag checks a nonblocking tagged-member write repeats at commit.
     pub tagged_commit: Option<TaggedCommit>,
+    /// The address of the variable's static nonblocking shadow
+    /// ([`crate::sim::ir::IrModel::nba_shadows`]): its untimed nonblocking
+    /// updates go there, and nothing else may write it.
+    pub shadow: Option<String>,
 }
 
 /// Issue-time receiver plans for each tagged-member guard of one lvalue.
@@ -494,6 +498,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                         sequence_local: false,
                         reference: None,
                         tagged_commit: None,
+                        shadow: None,
                     });
                 }
                 let selection = bit
@@ -518,6 +523,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     sequence_local: false,
                     reference: Some(address),
                     tagged_commit: None,
+                    shadow: None,
                 });
             }
             IrLhs::Stream { width, .. } => {
@@ -549,6 +555,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     sequence_local: false,
                     reference: Some(pointer),
                     tagged_commit: None,
+                    shadow: None,
                 });
             }
         };
@@ -561,6 +568,21 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
         };
         let sequence_local = matches!(lhs, IrLhs::WholeRef { addr, .. } if self.sequence_addresses.contains_key(addr));
+        let shadow = match lhs {
+            IrLhs::Whole(index)
+            | IrLhs::Bit(index, ..)
+            | IrLhs::Part(index, ..)
+            | IrLhs::IdxPart(index, ..)
+                if self.ctx.model.nba_shadowed(*index)
+                    && self.callback_results.last() != Some(&Some(*index)) =>
+            {
+                Some(format!(
+                    "&{}",
+                    super::super::model::nba_shadow_name(&self.ctx.model.signal(*index).c_name)
+                ))
+            }
+            _ => None,
+        };
         Ok(Target {
             reference_scopes: Vec::new(),
             binding,
@@ -572,6 +594,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             sequence_local,
             reference: None,
             tagged_commit: None,
+            shadow,
         })
     }
 
@@ -886,6 +909,21 @@ impl<'a, 'm> Frame<'a, 'm> {
             self.discard(value);
             return Ok(());
         }
+        // Lowering gives a variable a shadow only when every write of it is
+        // such an update; a declaration initializer runs before them.
+        if target.shadow.is_some() {
+            let update = nba
+                && ticks == "0"
+                && !self.updates.any()
+                && target.tagged_commit.is_none()
+                && target.net.is_none();
+            if !update && !(!nba && self.static_initialization) {
+                return Err(
+                    "a variable with a nonblocking shadow is written other than by an untimed nonblocking update"
+                        .to_owned(),
+                );
+            }
+        }
         let value = self.convert(
             value,
             target.width,
@@ -1025,6 +1063,13 @@ impl<'a, 'm> Frame<'a, 'm> {
                     tagged.checks.len(),
                     c_string_literal(&tagged.location)
                 ));
+            } else if let (true, Some(shadow)) = (nba, &target.shadow) {
+                let (plan, reverse) = self.selection_plan(selection, binding.width);
+                self.line(format!(
+                    "llg_nba_shadow_selected({shadow}, {}, {plan}, {});",
+                    value.code,
+                    u8::from(reverse)
+                ));
             } else if nba {
                 let (plan, reverse) = self.selection_plan(selection, binding.width);
                 self.line(if let Some((name, slot)) = &target.net {
@@ -1071,10 +1116,13 @@ impl<'a, 'm> Frame<'a, 'm> {
                     value.code
                 ),
                 (None, false) => self.blocking_store(&binding.address, &value.address()),
-                (None, true) => format!(
-                    "llg_nba_after({}, {}, {ticks});",
-                    binding.address, value.code
-                ),
+                (None, true) => match &target.shadow {
+                    Some(shadow) => format!("llg_nba_shadow({shadow}, {});", value.code),
+                    None => format!(
+                        "llg_nba_after({}, {}, {ticks});",
+                        binding.address, value.code
+                    ),
+                },
             });
         }
         if nba {
@@ -1134,6 +1182,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             reference: None,
             reference_scopes: Vec::new(),
             tagged_commit: None,
+            shadow: None,
         };
         let value = match uninitialized {
             // A whole aggregate element read through an invalid index keeps

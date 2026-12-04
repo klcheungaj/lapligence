@@ -23,7 +23,8 @@
 //!   whose only jump was pruned away are stripped afterwards.
 //! - `unused_storage`: signals that are neither read nor written anywhere get
 //!   `omit = true`; the emitter skips their declarations.  Indices are never
-//!   remapped.
+//!   remapped. Its reference walk ([`walk_storage_references`]) also serves
+//!   lowering, which needs every write of a signal.
 
 use std::collections::HashSet;
 
@@ -50,6 +51,7 @@ use control_flow::truthy_const;
 use control_flow::{prune_stmt_list, strip_unreferenced_labels};
 mod storage;
 use storage::mark_unused_storage;
+pub(in crate::sim) use storage::{walk_storage_references, SignalNames, StorageRefs};
 
 /// Run the enabled passes over `model` in a fixed order.
 #[cfg(test)]

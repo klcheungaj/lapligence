@@ -1,0 +1,7 @@
+5 issue: q=00 r=00 s=00 t=00 p=00
+5 strobe: q=13 r=d2 s=05 t=02 p=02
+15 issue: q=13 r=d2 s=05 t=02 p=02
+15 strobe: q=b5 r=b6 s=25 t=82 p=24
+25 issue: q=b5 r=b6 s=25 t=82 p=24
+25 strobe: q=57 r=96 s=a5 t=42 p=46
+30 final: q=57 r=96 s=a5 t=42 p=46

@@ -13,27 +13,14 @@ static llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
     // the current time slot's NBA region, as industry-standard simulators
     // do (decision S01-D2).
     if (ticks > UINT64_MAX - g.now) ticks = 0;
+    // Zeroed: a packed update with no target yet, mask, range or checks;
+    // the caller sets another kind before its payload.
     llg_nba_t* n = (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
-    n->target = NULL;
-    n->net_target = NULL;
-    n->net_slot = -1;
-    n->event_target = NULL;
-    n->is_real = 0;
-    n->is_event = 0;
-    n->has_mask = 0;
-    n->has_range = 0;
-    n->real_target = NULL;
-    n->real_value = 0.0;
-    n->is_string = 0;
-    n->is_chandle = 0;
-    n->is_values = 0;
-    n->is_container = 0;
-    n->tag_view = NULL;
     n->locator = g.nba_locator;
     g.nba_locator = NULL;
     n->time = g.now + ticks;
     n->sequence = nba_next_sequence();
-    n->region = region;
+    n->region = (uint8_t)region;
     return n;
 }
 
@@ -64,6 +51,18 @@ static void nba_queue_remove(llg_nba_queue_t* queue, llg_nba_t* n) {
     else queue->tail = n->queue_prev;
     n->queue_next = NULL;
     n->queue_prev = NULL;
+}
+
+// The `next` of the last held shadow, so that a held shadow never has NULL.
+static llg_nba_shadow_t nba_shadow_end;
+
+// The first held shadow leaves the list; the commit writes it.
+static llg_nba_shadow_t* nba_shadow_take(void) {
+    llg_nba_shadow_t* shadow = g.nba_shadow_head;
+    g.nba_shadow_head = shadow->next == &nba_shadow_end ? NULL : shadow->next;
+    if (!g.nba_shadow_head) g.nba_shadow_tail = NULL;
+    shadow->next = NULL;
+    return shadow;
 }
 
 static llg_nba_bucket_t* delayed_nba_bucket(uint64_t time) {
@@ -140,6 +139,14 @@ static void nba_capture_range(llg_nba_t* n, uint32_t target_width,
     n->has_range = 1;
 }
 
+// Store a slice nba_range_slice captured into `value`, the target's whole
+// value; an empty slice (no valid bit) stores nothing.
+static void nba_range_set(sv4_t* value, uint32_t offset, uint32_t width, sv4_t slice) {
+    if (!width) return;
+    sv4_select_plan_t plan = {llg_sv4_width(*value), width, offset, 0, width};
+    sv4_select_plan_set(value, &plan, slice);
+}
+
 static int32_t nba_mask_contiguous(uint32_t target_width, sv4_t value, sv4_t mask,
                                uint32_t* offset, uint32_t* width) {
     uint32_t limit = target_width;
@@ -179,7 +186,8 @@ static void nba_capture_masked(llg_nba_t* n, uint32_t target_width,
         return;
     }
     sv4_copy(&n->value, &value);
-    sv4_copy(&n->mask, &mask);
+    n->mask = (sv4_t*)llg_checked_malloc(1, sizeof(sv4_t), "nonblocking assignment mask");
+    *n->mask = sv4_clone(&mask);
     n->has_mask = 1;
 }
 
@@ -219,13 +227,15 @@ void llg_nba_hold_release(void* held, uint64_t ticks) {
         after = ticks > UINT64_MAX - after ? UINT64_MAX : after + ticks;
         n->time = after > UINT64_MAX - g.now ? g.now : g.now + after;
         n->sequence = nba_next_sequence();
-        n->region = region;
+        n->region = (uint8_t)region;
         enqueue_nba(n);
     }
     nba_hold_destroy(hold);
 }
 
 static void free_all_nbas(void) {
+    // Held shadows commit nothing after the run; the model releases them.
+    while (g.nba_shadow_head) (void)nba_shadow_take();
     for (int32_t region = 0; region < LLG_REGION_COUNT; ++region) {
         llg_nba_queue_t* queue = &g.nba_queues[region];
         while (queue->head) {
@@ -432,8 +442,8 @@ void llg_clocking_nba_d_sync_after(double* target, double value, uint64_t ticks,
 static llg_nba_t* nba_event_queue(llg_event_object_t* target, uint64_t ticks) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return NULL;
+    n->kind = LLG_NBA_KIND_EVENT;
     n->event_target = target;
-    n->is_event = 1;
     enqueue_nba(n);
     return n;
 }
@@ -472,6 +482,51 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
     n->target_scope = value_scope_retain_target(target);
     nba_capture_range(n, llg_sv4_width(*target), value, plan, reverse);
     enqueue_nba(n);
+}
+
+// Holds `shadow` for this slot's NBA region at the sequence number the record
+// of this update would take. Its sites are zero-delay updates of module
+// procedures, which run in the Active region, so that record would have gone
+// to the NBA region.
+static void nba_shadow_open(llg_nba_shadow_t* shadow) {
+    if (LLG_CO_UNLIKELY(nba_region() != LLG_REGION_NBA)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "nonblocking shadow update outside the design regions");
+        abort();
+    }
+    shadow->sequence = nba_next_sequence();
+    shadow->next = &nba_shadow_end;
+    if (g.nba_shadow_tail) g.nba_shadow_tail->next = shadow;
+    else g.nba_shadow_head = shadow;
+    g.nba_shadow_tail = shadow;
+}
+
+void llg_nba_shadow(llg_nba_shadow_t* shadow, sv4_t value) {
+    if (!region_can_mutate("nonblocking scheduling")) return;
+    if (!shadow->next) nba_shadow_open(shadow);
+    sv4_copy(&shadow->value, &value);
+}
+
+void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
+                             sv4_select_plan_t plan, int32_t reverse) {
+    if (!region_can_mutate("nonblocking scheduling")) return;
+    // Nothing else writes the target, so it holds the value the first record
+    // of the batch would have merged into at commit.
+    if (!shadow->next) {
+        nba_shadow_open(shadow);
+        sv4_copy(&shadow->value, shadow->target);
+    }
+    uint32_t offset;
+    uint32_t width;
+    sv4_t slice = nba_range_slice(llg_sv4_width(*shadow->target), value, plan, reverse,
+                                  &offset, &width);
+    nba_range_set(&shadow->value, offset, width, slice);
+    sv4_destroy(&slice);
+}
+
+void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
+    if (!shadow) return;
+    shadow->next = NULL;
+    sv4_destroy(&shadow->value);
 }
 
 void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,
@@ -514,7 +569,7 @@ void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,
 void llg_nba_d_after(double* target, double value, uint64_t ticks) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_real = 1;
+    n->kind = LLG_NBA_KIND_REAL;
     n->real_target = target;
     n->real_value = value;
     enqueue_nba(n);
@@ -527,7 +582,7 @@ void llg_string_nba_after(llg_string_t* target, llg_string_t value,
         llg_string_destroy(&value);
         return;
     }
-    n->is_string = 1;
+    n->kind = LLG_NBA_KIND_STRING;
     n->native.string.target = target;
     n->native.string.value = value;
     enqueue_nba(n);
@@ -537,7 +592,7 @@ void llg_chandle_nba_after(void** target, void* value, uint64_t ticks,
                            sv4_t* dependency) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_chandle = LLG_NBA_HANDLE;
+    n->kind = LLG_NBA_KIND_HANDLE;
     n->native.chandle.target = target;
     n->native.chandle.value = value;
     n->native.chandle.dependency = dependency;
@@ -549,7 +604,7 @@ LLG_OUTLYING void llg_process_nba_after(llg_process_handle_t** target,
                                         uint64_t ticks, sv4_t* dependency) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_chandle = LLG_NBA_PROCESS;
+    n->kind = LLG_NBA_KIND_PROCESS;
     n->native.process.target = target;
     n->native.process.value = value;
     n->native.process.dependency = dependency;
@@ -665,7 +720,7 @@ static void* nba_container_clone(int32_t kind, const void* src) {
 void llg_container_nba_after(int32_t kind, void* target, const void* src, uint64_t ticks) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
-    n->is_container = 1;
+    n->kind = LLG_NBA_KIND_CONTAINER;
     n->native.container.kind = kind;
     n->native.container.target = target;
     n->native.container.payload = nba_container_clone(kind, src);
@@ -698,7 +753,7 @@ void llg_dyn_value_nba_after(llg_dyn_value_array_t* target, sv4_t dst_start,
         sv4_destroy(&size);
         n->value = sv4_clone(&dst_start);
     }
-    n->is_values = 1;
+    n->kind = LLG_NBA_KIND_VALUES;
     n->native.values.target = target;
     n->native.values.payload = payload;
     n->native.values.whole = whole;

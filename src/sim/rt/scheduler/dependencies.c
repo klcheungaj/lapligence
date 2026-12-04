@@ -473,19 +473,26 @@ static void free_clocking_drive(llg_clocking_drive_t* drive) {
 static void clocking_drive_enqueue(const llg_clocking_drive_t* drive) {
     llg_nba_t* n = new_clocking_nba(drive->ticks);
     if (!n) return;
+    if (drive->is_real) {
+        n->kind = LLG_NBA_KIND_REAL;
+        n->real_target = drive->real_target;
+        n->real_value = drive->real_value;
+        enqueue_nba(n);
+        return;
+    }
     n->target = drive->target;
     n->target_scope = value_scope_retain_target(drive->target);
     n->net_target = drive->net_target;
     n->net_slot = drive->net_slot;
     sv4_copy(&n->value, &drive->value);
-    sv4_copy(&n->mask, &drive->mask);
-    n->has_mask = drive->has_mask;
+    if (drive->has_mask) {
+        n->mask = (sv4_t*)llg_checked_malloc(1, sizeof(sv4_t), "clocking drive mask");
+        *n->mask = sv4_clone(&drive->mask);
+        n->has_mask = 1;
+    }
     n->range_offset = drive->range_offset;
     n->range_width = drive->range_width;
-    n->has_range = drive->has_range;
-    n->is_real = drive->is_real;
-    n->real_target = drive->real_target;
-    n->real_value = drive->real_value;
+    n->has_range = (uint8_t)drive->has_range;
     enqueue_nba(n);
 }
 

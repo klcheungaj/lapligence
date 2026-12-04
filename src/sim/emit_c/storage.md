@@ -14,6 +14,16 @@ A heap-backed native local of a C-stack body that no later line names gets a
 `(void)sizeof` use after its declaration (`Frame::body`), as coroutine
 declarations do in `resolve_local_uses`, so `-Wall` model builds stay quiet.
 
+A variable lowering gives a static nonblocking shadow
+(`IrModel::nba_shadows`, `codegen/lowering/statements/nba_shadows.rs`) is
+declared with one `llg_nba_shadow_t` named after it
+(`model/storage.rs`, `nba_shadow_name`), released by
+`llg_model_storage_destroy` after the runtime cleanup unlinked it. Its
+untimed nonblocking updates are `llg_nba_shadow` and
+`llg_nba_shadow_selected` (`owned/stores.rs`, `Target::shadow`); any other
+store into it fails generation, because lowering gives a variable a shadow
+only when every write of it is such an update.
+
 NBA destinations, all address/ref/output call actuals and local wait dependencies
 keep heap cells. Typed binding names identify cells; never infer eligibility from
 generated C. Unknown expression/statement forms fail closed for the whole

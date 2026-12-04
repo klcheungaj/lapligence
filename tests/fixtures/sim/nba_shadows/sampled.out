@@ -1,0 +1,13 @@
+5 clk: cnt=0 sampled=0 slow=0
+15 clk: cnt=1 sampled=1 slow=0
+25 clk: cnt=2 sampled=2 slow=1
+25 c_rose covered: cnt=2
+35 clk: cnt=3 sampled=3 slow=1
+45 clk: cnt=4 sampled=4 slow=0
+45 c_fell covered
+55 clk: cnt=5 sampled=5 slow=0
+55 a_slow passed: slow_cnt=1
+65 clk: cnt=6 sampled=6 slow=1
+65 c_rose covered: cnt=6
+75 clk: cnt=7 sampled=7 slow=1
+80 final: cnt=8 slow=0 slow_cnt=2

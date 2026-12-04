@@ -1,0 +1,234 @@
+//! Static nonblocking shadows (F2): a variable whose every write is an
+//! untimed nonblocking assignment of one module `always` procedure updates
+//! a static shadow that the NBA region commits once per batch
+//! (`src/sim/codegen/lowering/statements/nba_shadows.rs`,
+//! `src/sim/rt/scheduler/nba_commit.c`) instead of queueing a record per
+//! assignment. Every output stays that of the queued records. The fixtures
+//! and their expected results: `tests/fixtures/sim/nba_shadows/readme.md`;
+//! each runs in both optimizer modes.
+
+use llg::core::compile::{compile_checked, CompileOpts};
+use llg::core::db::Db;
+use llg::sim::{
+    codegen::{generate_from_db_with_codegen_options, CodegenOptions},
+    opt::OptConfig,
+};
+
+use crate::{sim_cli, sim_harness, vcd};
+
+const SUITE: &str = "nba_shadows";
+
+/// What the model of `stem` does with its nonblocking assignments of
+/// packed variables.
+#[derive(Debug, PartialEq, Eq)]
+struct Census {
+    /// Variables with a shadow.
+    shadows: usize,
+    /// Assignments that update a shadow.
+    shadow_sites: usize,
+    /// Assignments that queue a record.
+    record_sites: usize,
+}
+
+/// The census of `stem`, generated with the VPI catalog when `vpi`; it is
+/// the same in both optimizer modes.
+fn census(stem: &str, vpi: bool) -> Census {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sim/nba_shadows")
+        .join(format!("{stem}.sv"));
+    let compiled = compile_checked(&CompileOpts {
+        files: vec![path.to_string_lossy().into_owned()],
+        top: Some("tb".to_owned()),
+        ..Default::default()
+    })
+    .expect("nba_shadows fixture compiles");
+    let db = Db::from_slang(&compiled.snapshot).expect("owned nba_shadows database");
+    let count = |source: &str, needles: &[&str]| {
+        needles
+            .iter()
+            .map(|needle| source.matches(needle).count())
+            .sum::<usize>()
+    };
+    let [optimized, unoptimized] = [OptConfig::default(), OptConfig::none()].map(|optimization| {
+        let source = generate_from_db_with_codegen_options(
+            &db,
+            &CodegenOptions {
+                optimization,
+                vpi,
+                ..CodegenOptions::default()
+            },
+        )
+        .expect("nba_shadows emit")
+        .model_c;
+        Census {
+            shadows: count(&source, &["static llg_nba_shadow_t "]),
+            shadow_sites: count(&source, &["llg_nba_shadow(", "llg_nba_shadow_selected("]),
+            record_sites: count(&source, &["llg_nba_after(", "llg_nba_selected_after("]),
+        }
+    });
+    assert_eq!(optimized, unoptimized, "{stem}: census by optimizer mode");
+    optimized
+}
+
+fn run(stem: &str, expected: &str, finish: &str) {
+    sim_cli::run_case(SUITE, stem, expected, finish, &[]);
+}
+
+#[test]
+fn several_updates_and_selects_commit_once_per_edge() {
+    run(
+        "updates",
+        include_str!("fixtures/sim/nba_shadows/updates.out"),
+        "INFO: updates.sv:57:5: [SIM-001] (tb @ 30 ns) $finish called\n",
+    );
+    // q, r, s, t and p; the two whole updates of q merge (nba_merge.rs),
+    // the selects stay nine updates.
+    assert_eq!(
+        census("updates", false),
+        Census {
+            shadows: 5,
+            shadow_sites: 10,
+            record_sites: 0,
+        }
+    );
+}
+
+#[test]
+fn waiters_wake_in_the_order_of_the_first_updates() {
+    run(
+        "order",
+        include_str!("fixtures/sim/nba_shadows/order.out"),
+        "INFO: order.sv:46:8: [SIM-001] (tb @ 33 ns) $finish called\n",
+    );
+    // a, b and c; the array elements and `late` keep their records.
+    assert_eq!(
+        census("order", false),
+        Census {
+            shadows: 3,
+            shadow_sites: 4,
+            record_sites: 4,
+        }
+    );
+}
+
+#[test]
+fn procedures_read_each_others_targets_before_the_commit() {
+    run(
+        "readers",
+        include_str!("fixtures/sim/nba_shadows/readers.out"),
+        "INFO: readers.sv:31:5: [SIM-001] (tb @ 51 ns) $finish called\n",
+    );
+    assert_eq!(
+        census("readers", false),
+        Census {
+            shadows: 6,
+            shadow_sites: 6,
+            record_sites: 0,
+        }
+    );
+}
+
+#[test]
+fn sampled_values_and_assertions_see_the_committed_values() {
+    run(
+        "sampled",
+        include_str!("fixtures/sim/nba_shadows/sampled.out"),
+        "INFO: sampled.sv:37:5: [SIM-001] (tb @ 80 ns) $finish called\n",
+    );
+    assert_eq!(
+        census("sampled", false),
+        Census {
+            shadows: 3,
+            shadow_sites: 3,
+            record_sites: 0,
+        }
+    );
+}
+
+#[test]
+fn other_writers_and_consumers_of_each_write_keep_the_records() {
+    run(
+        "excluded",
+        include_str!("fixtures/sim/nba_shadows/excluded.out"),
+        "INFO: excluded.sv:72:8: [SIM-001] (tb @ 43 ns) $finish called\n",
+    );
+    // Only `plain` has a shadow.
+    assert_eq!(
+        census("excluded", false),
+        Census {
+            shadows: 1,
+            shadow_sites: 1,
+            record_sites: 16,
+        }
+    );
+}
+
+/// The VPI catalog lets an application write, delay-write or force any
+/// variable: the model keeps every record and prints the same.
+#[test]
+fn a_model_with_the_vpi_catalog_keeps_the_records() {
+    sim_cli::run_case_with_args(
+        SUITE,
+        "updates",
+        include_str!("fixtures/sim/nba_shadows/updates.out"),
+        "INFO: updates.sv:57:5: [SIM-001] (tb @ 30 ns) $finish called\n",
+        &[],
+        &["--vpi"],
+    );
+    // A model with the catalog counts statements, so the two whole updates
+    // of `q` do not merge either.
+    assert_eq!(
+        census("updates", true),
+        Census {
+            shadows: 0,
+            shadow_sites: 0,
+            record_sites: 11,
+        }
+    );
+}
+
+/// The default dump records a variable's value at the end of a time step
+/// (S47-D14), the committed value of its shadow. The per-delta dump records
+/// each write (S47-D15), so that model keeps the records and their
+/// intermediate values.
+#[test]
+fn waveforms_record_the_committed_values() {
+    for &optimized in sim_harness::optimizer_modes() {
+        for (deltas, at_five) in [
+            (false, vec!["00010011"]),
+            (true, vec!["00010010", "00010011"]),
+        ] {
+            let mut args = vec!["--wave", "w.vcd"];
+            if deltas {
+                args.push("--wave-deltas");
+            }
+            let (directory, output) =
+                sim_cli::run_case_keeping_dir(SUITE, "updates", optimized, &args, &[]);
+            let label = format!("updates, optimized={optimized}, deltas={deltas}");
+            assert!(output.status.success(), "{label}: {output:?}");
+            let text = std::fs::read_to_string(directory.path().join("w.vcd"))
+                .unwrap_or_else(|error| panic!("{label}: w.vcd: {error}"));
+            let dump = vcd::parse(&text).unwrap_or_else(|error| panic!("{label}: {error}"));
+            let changes = dump.changes_of("tb.q");
+            let at = |time: u64| {
+                changes
+                    .iter()
+                    .filter(|(at, _)| *at == time)
+                    .map(|(_, value)| value.as_str())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(at(5), at_five, "{label}: {changes:?}");
+            assert_eq!(
+                dump.step_values("tb.q"),
+                [
+                    (0, "00000000"),
+                    (5, "00010011"),
+                    (15, "10110101"),
+                    (25, "01010111")
+                ]
+                .map(|(time, value)| (time, value.to_owned())),
+                "{label}"
+            );
+        }
+    }
+}
