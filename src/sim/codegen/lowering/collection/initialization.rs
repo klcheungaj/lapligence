@@ -239,6 +239,14 @@ impl<'a> Codegen<'a> {
                 self.node(object).name
             )
         })?;
+        if self.reads_uncollected_storage(init) {
+            // A called subroutine has no prototype until collection finishes
+            // (as for a scalar initializer): the record assignment runs at
+            // the declaration's slot of the static schedule.
+            self.record_statement_initializers
+                .push((object, init, path.to_owned()));
+            return Ok(());
+        }
         let mut values = Vec::new();
         let leafwise = self.assignment_pattern_operands(path, init)?.is_some()
             && self

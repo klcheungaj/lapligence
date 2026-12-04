@@ -2618,6 +2618,69 @@ fn hoist_procedural_checkers(nodes: &mut [Node], checkers: &HashMap<NodeId, Chec
 mod tests {
     use super::*;
 
+    /// `slang-output-port-runtime-select.patch`: an indexed part-select
+    /// whose constant base has `x` or `z` bits is a warning (`IndexOOB`, as
+    /// for an element select), not the upstream error `IndexValueInvalid`,
+    /// and is typed like a select with a base known only at run time: its
+    /// width is the width expression's, and its base imports as an unknown
+    /// constant, which reads `x` and writes nothing (IEEE 1800-2009 11.5.1).
+    #[test]
+    fn an_indexed_part_select_with_an_unknown_constant_base_is_a_warning() {
+        let source = "module top;\n\
+            \x20 localparam logic [2:0] UBASE = 3'b1z0;\n\
+            \x20 logic [7:0] p = 8'h5a;\n\
+            \x20 logic [1:0] r;\n\
+            \x20 assign r = p[UBASE +: 2];\n\
+            \x20 initial p[UBASE -: 3] = 3'b111;\n\
+            endmodule\n";
+        let output = crate::core::compile::compile(&crate::core::compile::CompileOpts {
+            sources: vec![crate::core::compile::OwnedSource::compilation_unit(
+                "unknown_base.sv",
+                source,
+            )],
+            top: Some("top".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(output.ok(), "{:?}", output.diagnostics);
+        let selects = output
+            .diagnostics
+            .iter()
+            .filter(|diag| diag.id.as_deref() == Some("SLANG-IndexOOB"))
+            .map(|diag| (diag.severity, diag.line, diag.col))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            selects,
+            vec![
+                (crate::core::compile::Severity::Warning, 5, 16),
+                (crate::core::compile::Severity::Warning, 6, 13),
+            ],
+            "{:?}",
+            output.diagnostics
+        );
+        assert!(output
+            .diagnostics
+            .iter()
+            .all(|diag| diag.id.as_deref() != Some("SLANG-IndexValueInvalid")));
+        let db = Db::from_slang(&output.snapshot).unwrap();
+        let mut widths = db
+            .node_ids()
+            .filter_map(|id| match db.node_kind(id) {
+                NodeKind::Expr(ExprKind::IndexedPartSelect { base_expr, .. }) => {
+                    assert_eq!(
+                        db.folded_constant(*base_expr),
+                        Some(FoldedConstant::Unknown)
+                    );
+                    db.type_descriptor(id)
+                        .and_then(|descriptor| descriptor.info.width)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        widths.sort_unstable();
+        assert_eq!(widths, vec![2, 3]);
+    }
+
     #[test]
     fn owned_import_shares_type_descriptors_and_details_per_distinct_value() {
         let source = "module top; for (genvar i = 0; i < 32; i++) begin : g \

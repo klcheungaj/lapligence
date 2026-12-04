@@ -366,7 +366,12 @@ whole real array element, or a forwarded real reference (`IrLhs::Ref` width
 are ordinary real stores. `IrFormal::real_array` names real fixed-array
 storage of a formal or result (an `IrArray` with `real`); automatic storage is
 an activation declared by `FixedArrayDeclare` and emitted as a lexical
-`double` buffer, never `llg_fixed_array_t`. Its operands are
+`double` buffer, never `llg_fixed_array_t`. An activation array a
+fork-join_any or fork-join_none branch names is declared by
+`FixedArraySharedDeclare` instead: one object of a reference-counted frame
+that each detached branch captures (`StorageKind::Array`, `Shared`), so the
+array outlives the declaring activation; a fork-join branch borrows it.
+Procedural blocks declare real arrays the same way. Its operands are
 `IrCallArg::RealArray` (whole storage: copied for inputs/outputs, aliased for
 `ref`), `RealArrayValues` (declaration-order element values for an input) and
 `RealArrayCall` (a nested real-array result, like `NativeCall`).

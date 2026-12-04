@@ -662,6 +662,21 @@ impl<'a> Codegen<'a> {
                     shared_outputs.push((idx, crate::sim::ir::shared_native_capture_name(value)));
                 }
             }
+            // An array formal that a detached fork branch names is copied
+            // into a frame of its own at entry, which the branch shares like
+            // a declared array (`IrStmt::FixedArraySharedDeclare`), and an
+            // output is copied back at return. A `ref` formal cannot reach a
+            // detached branch (9.3.2).
+            if automatic && !self.is_ref_formal(*io) && self.fork_shared(*io) {
+                if let Some(array) = self
+                    .real_formal_array(*io)
+                    .or_else(|| self.fixed_formal_array(*io))
+                    .filter(|array| self.model.arrays[*array].activation)
+                {
+                    self.shared_locals.insert(*io);
+                    shared_outputs.push((idx, crate::sim::ir::fixed_array_capture_name(array)));
+                }
+            }
             if self.fixed_formal_array(*io).is_some()
                 || self.is_native_declaration(*io)
                 || self.is_subroutine_container(*io)

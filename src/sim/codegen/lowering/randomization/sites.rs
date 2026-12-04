@@ -455,8 +455,16 @@ impl Codegen<'_> {
         feed.is_task = false;
         feed.receiver_class = receiver_class;
         feed.diagnostic_name = Some(format!("{class_name}::randomize"));
+        // The origin names the source position, never the instance: the
+        // copies of one call site in instances of one module body are one
+        // sharing class (`emit_c/model/sharing.rs`), each reaching its own
+        // statics and site record (whose problem is the instance's) through
+        // the body's instance operands.
         feed.origin = crate::sim::semantic::Origin::Synthetic {
-            reason: format!("randomize feed of the inline constraints of {name}"),
+            reason: format!(
+                "randomize feed of the inline constraints at {} ({class_name})",
+                self.source_location(node)
+            ),
         };
         feed.caller_frame = Some(frame.clone());
         self.model.funcs.push(feed);

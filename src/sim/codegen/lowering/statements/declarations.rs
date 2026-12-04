@@ -226,6 +226,18 @@ impl EmitCtx<'_, '_> {
             }
             return Ok(statements);
         }
+        // Procedural-block real arrays keep `double` cells, as subroutine
+        // real arrays do (`real_arrays.rs`); a static one has no statement.
+        if self.func.is_none()
+            && matches!(
+                self.cg.kind(declaration),
+                NodeKind::Array { .. } | NodeKind::Var { .. }
+            )
+            && self.cg.prepare_real_array_local(declaration)?
+            && !self.cg.model.arrays[self.cg.array_globals[&declaration].ir].activation
+        {
+            return Ok(Vec::new());
+        }
         // Procedural-block descriptor arrays: static storage is persistent
         // and initializes once in the static schedule (SV §6.21); automatic
         // storage is a lexical activation initialized at each entry.
@@ -262,7 +274,15 @@ impl EmitCtx<'_, '_> {
             .cloned()
             .filter(|array| self.cg.model.arrays[array.ir].activation)
         {
-            let mut statements = vec![IrStmt::FixedArrayDeclare(array.ir)];
+            // An array that detached fork branches name lives in a shared
+            // frame.
+            let declare = if self.cg.fork_shared(declaration) {
+                self.cg.shared_locals.insert(declaration);
+                IrStmt::FixedArraySharedDeclare(array.ir)
+            } else {
+                IrStmt::FixedArrayDeclare(array.ir)
+            };
+            let mut statements = vec![declare];
             if let Some(value) = self.cg.db.var_initializer(declaration).or_else(|| {
                 self.cg
                     .db

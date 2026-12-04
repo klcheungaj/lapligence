@@ -222,13 +222,17 @@ impl EmitCtx<'_, '_> {
                         continue;
                     }
                 }
-                let source = self.cg.capture_source(*target).ok_or_else(|| {
-                    format!(
+                let source = self
+                    .cg
+                    .capture_source(*target)
+                    .or_else(|| self.cg.fork_array_source(*target))
+                    .ok_or_else(|| {
+                        format!(
                         "automatic declaration `{}` was not collected before fork capture in `{}`",
                         self.cg.node(*target).name,
                         self.path
                     )
-                })?;
+                    })?;
                 let initial = source.initial;
                 let storage = StorageRef::for_declaration(
                     frame,
@@ -267,6 +271,7 @@ impl EmitCtx<'_, '_> {
                                 | StorageKind::Container
                                 | StorageKind::Native
                                 | StorageKind::Opaque
+                                | StorageKind::Array
                         )
                     {
                         // A detached branch shares the declaring frame's cell.
@@ -276,6 +281,19 @@ impl EmitCtx<'_, '_> {
                     },
                 )
                 .with_kind(source.kind);
+                // An array is never copied into a branch frame: a detached
+                // branch shares the frame of a declared array or of a
+                // by-value input formal, so it cannot reach any other array
+                // formal.
+                if source.kind == StorageKind::Array
+                    && storage.ownership() == StorageOwnership::Owned
+                {
+                    return Err(format!(
+                        "a fork-join_any or fork-join_none branch in `{}` naming output, inout or ref array formal `{}` of the enclosing subroutine is not supported",
+                        self.path,
+                        self.cg.node(*target).name
+                    ));
+                }
                 // Selected accesses in the branch name the variable by the
                 // declaring subroutine's local, which a nested branch's
                 // initializer (the outer capture) does not carry.

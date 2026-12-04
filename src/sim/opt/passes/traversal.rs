@@ -849,6 +849,7 @@ fn walk_stmt_mut(s: &mut IrStmt, f: &mut impl FnMut(&mut IrExpr)) {
         // control by index or name, constant payloads and markers.
         IrStmt::FixedArrayCopy { .. }
         | IrStmt::FixedArrayDeclare(_)
+        | IrStmt::FixedArraySharedDeclare(_)
         | IrStmt::NativeValueDeclare(_)
         | IrStmt::NativeValueSharedDeclare(_)
         | IrStmt::NativeValueCopy { .. }

@@ -1656,8 +1656,8 @@ impl Validator<'_> {
                 .iter()
                 .filter(|capture| capture.storage().kind() == StorageKind::Array)
                 .filter_map(|capture| match capture.initial().kind() {
-                    IrExprKind::LocalRead(name) => (0..self.model.arrays.len())
-                        .find(|index| crate::sim::ir::fixed_array_capture_name(*index) == *name),
+                    IrExprKind::LocalRead(name) => crate::sim::ir::fixed_array_capture_index(name)
+                        .filter(|index| *index < self.model.arrays.len()),
                     _ => None,
                 })
                 .collect::<HashSet<_>>();

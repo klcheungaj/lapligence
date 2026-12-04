@@ -56,18 +56,63 @@ impl<'a, 'm> Frame<'a, 'm> {
         index: usize,
         total: u64,
     ) -> Result<String, String> {
-        let initial = super::super::expressions::fixed_array_initial(self.ctx.model.array(index));
         let pointer = self.scalar("llg_fixed_array_t*", "(llg_fixed_array_t*)llg_value_scope_object(llg_value_scope_begin_object(sizeof(llg_fixed_array_t), llg_fixed_array_destroy))".to_owned());
+        self.init_fixed_array(index, &pointer, total);
+        Ok(pointer)
+    }
+
+    /// Give the descriptor at `pointer` the `total` initial cells of array
+    /// `index`.
+    fn init_fixed_array(&mut self, index: usize, pointer: &str, total: u64) {
+        let initial = super::super::expressions::fixed_array_initial(self.ctx.model.array(index));
         self.line(format!(
             "llg_fixed_array_init({pointer}, {total}ULL, {initial}, NULL);"
         ));
         if let Some(cells) = super::super::expressions::fixed_array_initial_cells(
             self.ctx.model.array(index),
-            &pointer,
+            pointer,
         ) {
             self.line(cells);
         }
-        Ok(pointer)
+    }
+
+    /// Activation array `index` in slot 0 of a frame of its own, which the
+    /// declaring scope's value scope releases with its reference, and which
+    /// every detached fork branch that names the array retains
+    /// (`IrStmt::FixedArraySharedDeclare`): the branch may outlive the
+    /// declaring activation (SV 6.21, 9.3.2). Frame objects start zeroed,
+    /// and all-zero bits are +0.0 for real cells.
+    pub(super) fn shared_fixed_array(&mut self, index: usize) -> Result<(), String> {
+        let array = self.ctx.model.array(index);
+        if !array.activation {
+            return Err("only activation arrays are declared lexically".to_owned());
+        }
+        let (real, total) = (array.real, array.total);
+        let owner = self.scalar(
+            "llg_frame_t**",
+            "(llg_frame_t**)llg_value_scope_object(llg_value_scope_begin_object(sizeof(llg_frame_t*), llg_owned_frame_drop))"
+                .to_owned(),
+        );
+        self.line(format!("*{owner} = llg_frame_new(1ULL);"));
+        let pointer = if real {
+            self.scalar(
+                "double*",
+                format!("(double*)llg_frame_capture_object(*{owner}, 0u, sizeof(double) * {total}ULL, NULL)"),
+            )
+        } else {
+            let pointer = self.scalar(
+                "llg_fixed_array_t*",
+                format!("(llg_fixed_array_t*)llg_frame_capture_object(*{owner}, 0u, sizeof(llg_fixed_array_t), llg_fixed_array_destroy)"),
+            );
+            self.init_fixed_array(index, &pointer, total);
+            pointer
+        };
+        self.fixed_arrays.insert(index, pointer);
+        self.shared_cells.insert(
+            crate::sim::ir::fixed_array_capture_name(index),
+            (format!("(*{owner})"), 0),
+        );
+        Ok(())
     }
 
     /// A fresh lexical `double` buffer, every cell +0.0, for a real

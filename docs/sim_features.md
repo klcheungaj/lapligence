@@ -363,7 +363,11 @@ Macros, includes and their edition-specific behavior are counted in §11.
   formals alias real variables, locals, formals, record members and fixed-array
   elements (constant or run-time index) through nested calls, recursion and
   suspension, notifying the cell's waiters on every write; real fixed arrays
-  cross input/output/inout/ref formals and results. Output/inout actuals that
+  cross input/output/inout/ref formals and results, and are declared in
+  processes as in subroutines; fork branches borrow (fork-join) or share
+  (join_any, join_none) the activation arrays and array formals they name
+  ([ki_simb_defects_4](../tests/fixtures/sim/feature_completion/ki_simb_defects_4/readme.md)).
+  Output/inout actuals that
   select a real fixed-array element freeze their selectors before the call and
   copy back into that cell (an out-of-range index reads 0.0 and copies
   nowhere; `real_element_copyout`). Real arrays sort, reverse
