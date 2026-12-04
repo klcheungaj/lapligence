@@ -219,8 +219,14 @@ ordinary check and net deferral. Members start at their spawn position through
 start tokens (`llg_comb_start`, T0-D2); until the first Active queue of the
 run has emptied (`g.comb.hold`, ended by an Inactive callback) a mark queues
 the carrier behind the starts still queued instead of running first.
-Statistics count members as processes; a release through VPI marks the member
-of a `LLG_REDRIVE_MEMBER` row. Members never appear as threads, so a model with
+The plain-store rule lives in one place (`comb_plain` and `comb_plain_store`,
+"Stores" in `combinational.c`): a clocked domain body or an NBA commit that
+stores into storage only members read registers its targets as outputs and
+takes the same calls instead of a rule of its own, and `comb_plain_store` is
+then the dirty mark that triggers the settle pass from any region (`g.comb.ready` makes
+`region_pending(Active)` true, so the scheduler returns to the Active region
+and runs the pass first). Statistics count members as processes; a release
+through VPI marks the member of a `LLG_REDRIVE_MEMBER` row. Members never appear as threads, so a model with
 the VPI catalog keeps its procedures processes
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 

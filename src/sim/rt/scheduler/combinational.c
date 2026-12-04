@@ -338,6 +338,25 @@ static void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* t
 }
 
 // ── Stores ──────────────────────────────────────────────────────────────────
+//
+// The plain-store rule (the one place it lives): a store into a packed
+// storage needs no change record, row lookup or publication when every
+// reader is merged code and nothing else observes the storage. Merged code
+// is the members today. A clocked domain body or an NBA (shadow) commit that
+// stores into such a storage takes the same rule through the same calls:
+// it registers its targets once as outputs (llg_comb_describe), which gives
+// each target a fanout whether or not a member reads it, keeps the handle
+// (g.comb.outputs[k]) and stores through
+//
+//   if (comb_plain(fanout, target, &value)) comb_plain_store(fanout, target, &value);
+//   else <its ordinary write, which publishes; the subscription marks the readers>
+//
+// comb_plain_store is also the dirty mark that triggers the settle pass from
+// outside the Active region: it marks the readers whose bits changed, which
+// sets g.comb.ready, and region_pending(Active) then counts the pass, so the
+// scheduler returns to the Active region and runs it first (after an NBA
+// commit too). Waves, $monitor and asynchronous aborts see every write, so a
+// plain store runs them itself; they do not make a store publish.
 
 // Bumped by every registration of a consumer that observes a packed storage
 // at each write without a row (clocking history, bound markers, sampled
@@ -353,6 +372,37 @@ static LLG_NOINLINE int32_t comb_fanout_quiet(llg_comb_fanout_t* fanout, sv4_t* 
                               !dependency_bound(target, LLG_DEPENDENCY_BINDING_PACKED) &&
                               !find_sampled_value(target) && !clock_signal_find(target));
     return fanout->quiet;
+}
+
+// The plain-store rule: whether storing `value` into `target`, the storage
+// of `fanout`, may be a plain store. Only members observe it: their
+// subscription is the row's only one, no record is open, no consumer of the
+// row runs at a write or a check (checks, write walkers, value watches such
+// as VPI callbacks and coverage, timing terminals), no consumer outside the
+// row observes the storage (comb_fanout_quiet), nothing is forced and no
+// deferred trigger collects writes; and the value has the target's width.
+static inline int32_t comb_plain(llg_comb_fanout_t* fanout, sv4_t* target, const sv4_t* value) {
+    const llg_wait_source_t* row = fanout->node.source;
+    return LLG_CO_LIKELY(row->head == &fanout->node && !row->change && !row->checks &&
+                         !row->write_walkers && !row->watchers && !row->timing &&
+                         !g.deferred_triggers && !g.force_count &&
+                         llg_sv4_width(*target) == llg_sv4_width(*value)) &&
+           LLG_CO_LIKELY(fanout->epoch == comb_observer_epoch ? fanout->quiet
+                                                              : comb_fanout_quiet(fanout, target));
+}
+
+// A plain store (comb_plain holds): mark the readers whose bits change, copy,
+// and run the consumers that see every write of any storage.
+static inline void comb_plain_store(llg_comb_fanout_t* fanout, sv4_t* target,
+                                    const sv4_t* value) {
+    comb_mark_readers(fanout, target, value);
+    sv4_copy(target, value);
+    if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+        assertion_abort_condition_changed();
+    if (LLG_CO_UNLIKELY(g.monitors != NULL)) llg_monitor_target_changed(target, LLG_FMT_PACKED);
+#ifdef LLG_WAVEFORM
+    llg_wave_changed_sv4(target);
+#endif
 }
 
 // A member's store into a signal something else observes, which is forced,
@@ -380,24 +430,8 @@ LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t out
     if (llg_sv4_width(*target) == llg_sv4_width(*value) && sv4_same(*target, *value)) return;
     llg_comb_t* comb = &g.comb;
     llg_comb_fanout_t* fanout = comb->outputs[comb->output_base + output];
-    const llg_wait_source_t* row = fanout->node.source;
-    // Only members observe it: the subscription is the row's only one, no
-    // record is open and no consumer of the row runs at a write or a check.
-    if (LLG_CO_LIKELY(row->head == &fanout->node && !row->change && !row->checks &&
-                      !row->write_walkers && !row->watchers && !row->timing &&
-                      !g.deferred_triggers && !g.force_count &&
-                      llg_sv4_width(*target) == llg_sv4_width(*value)) &&
-        LLG_CO_LIKELY(fanout->epoch == comb_observer_epoch ? fanout->quiet
-                                                           : comb_fanout_quiet(fanout, target))) {
-        comb_mark_readers(fanout, target, value);
-        sv4_copy(target, value);
-        // The per-write consumers sig_publish runs for any storage.
-        if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
-            assertion_abort_condition_changed();
-        if (LLG_CO_UNLIKELY(g.monitors != NULL)) llg_monitor_target_changed(target, LLG_FMT_PACKED);
-#ifdef LLG_WAVEFORM
-        llg_wave_changed_sv4(target);
-#endif
+    if (comb_plain(fanout, target, value)) {
+        comb_plain_store(fanout, target, value);
         return;
     }
     comb_store_published(fanout, target, *value);
