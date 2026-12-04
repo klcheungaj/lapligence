@@ -36,6 +36,11 @@ pub(in crate::sim::emit_c) struct StorageNames<'m> {
 }
 
 impl<'m> StorageNames<'m> {
+    /// The signal whose storage has C name `name`.
+    pub(in crate::sim::emit_c) fn signal_named(&self, name: &str) -> Option<usize> {
+        self.signals.get(name).copied()
+    }
+
     pub(in crate::sim::emit_c) fn new(model: &'m IrModel) -> Self {
         let mut locals = HashMap::new();
         for (function, definition) in model.funcs.iter().enumerate() {

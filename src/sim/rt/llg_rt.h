@@ -2768,19 +2768,49 @@ llg_proc_t* llg_spawn_instance_in_region(const llg_co_desc_t* desc,
 llg_proc_t* llg_spawn_program_instance_in_region(const llg_co_desc_t* desc,
     const char* name, llg_region_t region, uint64_t instance, int32_t is_initial,
     const void* record, size_t record_offset);
-// Combinational members (scheduler/combinational.c, decision T1-D15). `ranks`
-// holds one entry per process the model spawns at startup, in spawn order: a
-// member's rank, from 1 to `highest`, or 0 for any other process. Once the
-// first Active queue of the run has emptied, a woken member runs before the
-// Active queue: the lowest rank first, one rank in the order of the wakes.
-// LLG_COMB_DIRECT added to a rank says that an evaluation of the member
-// stores each of its targets once and calls nothing that stores, so a store
-// marks the members waiting on it at the write.
-// Call llg_comb_ranks_begin before the first startup spawn and
-// llg_comb_ranks_end after the last; the table is read only between them.
-#define LLG_COMB_DIRECT UINT32_C(0x80000000)
-LLG_INTERNAL void llg_comb_ranks_begin(const uint32_t* ranks, size_t count, uint32_t highest);
-LLG_INTERNAL void llg_comb_ranks_end(void);
+// Combinational members (scheduler/combinational.c, decision T1-D15): the
+// zero-delay continuous assignments, port links, gates and always_comb,
+// always_latch and always @* procedures whose evaluation only computes
+// stores from what they read. A member is a plain function, not a process:
+// the runtime calls it with `describe` NULL to evaluate it once, with
+// `temps` its temporaries and `context` the instance record of a body shared
+// between instances (else NULL). With `describe` set, the function calls
+// llg_comb_describe and returns when that returns nonzero; when it returns
+// 0, the function runs the statements an always @* member runs before its
+// first wait (statement coverage hits) and returns.
+typedef struct llg_comb_describe llg_comb_describe_t;
+typedef void (*llg_comb_fn_t)(void* context, sv4_t* temps, llg_comb_describe_t* describe);
+// One member, in the order of the model's startup spawns: its function, its
+// context, its label (the process name messages use) and its rank, from 1 to
+// the highest rank: its level in the logic.
+typedef struct {
+    llg_comb_fn_t fn;
+    const void* context;
+    const char* label;
+    uint32_t rank;
+} llg_comb_member_t;
+// The member waits before its first evaluation (always @*).
+#define LLG_COMB_WAITS_FIRST 1u
+// Report the member being described: its `n` dependencies (the list its
+// wait would arm, each with storage that stays put for the whole run), the
+// `n_outputs` packed signals it stores through llg_comb_store (output k is
+// `outputs[k]`), how many temporaries it uses and its LLG_COMB_* flags.
+// Copies everything; returns 1 when the member must return.
+LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
+                                       const llg_wait_dependency_t* deps, int32_t n,
+                                       sv4_t* const* outputs, uint32_t n_outputs,
+                                       uint32_t temps, uint32_t flags);
+// Register the model's members (`members` stays valid for the run) before
+// the first startup spawn: each describes itself once.
+LLG_INTERNAL void llg_comb_register(const llg_comb_member_t* members, uint32_t count,
+                                    uint32_t highest);
+// The startup spawns of members `first` to `first + count - 1` (T0-D2): one
+// Active event at the position of their spawns starts them all.
+LLG_INTERNAL void llg_comb_start(uint32_t first, uint32_t count);
+// A member's blocking store of `value` into its output `output` (`target`,
+// as described): a plain store with an inline change test when only members
+// observe the signal, else the ordinary write (llg_ba_from).
+LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output);
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
 // callbacks without a process. The scheduler sets and clears this around
@@ -3953,11 +3983,14 @@ void llg_release_parts(const llg_force_part_t* parts, int32_t n_parts,
 //   `process` and, for a body shared between instances, the instance record
 //   `operand[row]` at `instance_offset` of its root frame (else 0); it is
 //   woken as by a change of a value it waits on.
+// - LLG_REDRIVE_MEMBER: the driver is the combinational member whose row of
+//   the table llg_comb_register took is `operand[row]`; it is marked as by a
+//   change of a value it reads.
 // The first four and RUN_ONCE act in place for every release, so the variable holds the
 // driven value when the release returns. A `release` statement
 // (llg_release_parts, llg_release_real) also runs the EVALUATE rows in place
-// and ignores PROCESS rows; a release through VPI (the `_scheduled` entries)
-// wakes the PROCESS rows instead, so an expression driver delivers its value
+// and ignores PROCESS and MEMBER rows; a release through VPI (the `_scheduled` entries)
+// wakes the PROCESS and MEMBER rows instead, so an expression driver delivers its value
 // when it next runs in the same time step, and ignores EVALUATE rows: a
 // catalog model then needs no generated code per driver, only these tables.
 // The per-row data are flat arrays, which compile in a fraction of the time
@@ -3971,7 +4004,8 @@ enum {
     LLG_REDRIVE_EVALUATE = 3,
     LLG_REDRIVE_PROCESS = 4,
     LLG_REDRIVE_BITS = 5,
-    LLG_REDRIVE_RUN_ONCE = 6
+    LLG_REDRIVE_RUN_ONCE = 6,
+    LLG_REDRIVE_MEMBER = 7
 };
 typedef struct {
     uint32_t first;

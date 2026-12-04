@@ -24,6 +24,10 @@ These file-backed designs cover the ordinary Verilog waveform tasks in IEEE
 - `cli_wave.sv` has no waveform tasks; `llg --wave` dumps it as VCD or FST,
   with and without `--wave-depth`, and the same option overrides `depth.sv`'s
   own `$dumpfile`/`$dumpvars`.
+- `members.sv`: combinational members (decision T1-D15) store slices of one
+  vector from a generate loop, a chain through an instance and a reader of
+  parts of both; `llg --wave` records each settled value, as a trusted
+  simulator dumps them at the end of each step (x and z sources included).
 - `output_redirect.sv` writes a waveform, a `$fopen` file and `$writememh`
   output and reads `$readmemh` input, so one built model can be rerun with
   `LLG_SIM_OUT_DIR`, `LLG_SIM_WAVE_FILE` and `LLG_SIM_LOG_FILE`.

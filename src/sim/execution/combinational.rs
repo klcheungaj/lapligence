@@ -3,11 +3,13 @@
 //! A member is a process that only computes stores from the storage it is
 //! sensitive to: a zero-delay continuous assignment, port link or gate, or an
 //! `always_comb`, `always_latch` or `always @*` procedure without any other
-//! effect. The runtime takes a member whose sensitivity fired before any
-//! other pending Active process, the lowest rank first and the members of
-//! one rank in the order they were woken (decision T1-D15), so logic that
-//! feeds other logic settles in one sweep and logic with no path between it
-//! keeps the order of the writes that woke it.
+//! effect. The model renders a member as a plain function, not a process
+//! (`emit_c`, `MemberEvaluation`): one settle pass of the runtime evaluates
+//! the members whose inputs changed before any other pending Active process,
+//! the lowest rank first and the members of one rank in the order they were
+//! marked (decision T1-D15), so logic that feeds other logic settles in one
+//! sweep and logic with no path between it keeps the order of the writes
+//! that marked it.
 //!
 //! The rank is the member's level in the member graph, where member A
 //! precedes member B when A writes storage B is sensitive to: 1 for a member
@@ -23,43 +25,64 @@
 
 use std::collections::HashMap;
 
+use std::collections::HashSet;
+
 use super::{ExecutionEffect, ExecutionProcess, ExecutionTerminator, ScheduleRegion, TriggerPlan};
 use crate::sim::ir::{
-    continuous_writes, IrContinuousDriver, IrDependency, IrLhs, IrModel, IrProcess, IrProcessKind,
-    IrStmt,
+    continuous_writes, IrContinuousDriver, IrDependency, IrModel, IrProcess, IrProcessKind, IrStmt,
 };
 
 /// The rank of every combinational member of a model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CombinationalOrder {
     /// By lowered process (`ExecutionProcess::semantic_process`): the
-    /// member's rank, from 1, or 0 for any other process; with
-    /// [`Self::DIRECT`] for a member that stores each target once.
+    /// member's rank, from 1, or 0 for any other process.
     ranks: Vec<u32>,
     members: u32,
     /// The highest rank.
     highest: u32,
 }
 
+/// What one evaluation of a member is: the function the model renders in
+/// place of its process.
+#[derive(Clone, Copy, Debug)]
+pub struct MemberEvaluation<'a> {
+    /// The member's dependency list: what its wait arms on, each with
+    /// storage that stays put for the whole run.
+    pub reads: &'a [IrDependency],
+    /// The statements in front of the wait of a member that waits first
+    /// (statement coverage hits): they run once when it starts and after
+    /// each evaluation, where its loop ran them before each wait.
+    pub leading: &'a [IrStmt],
+    /// The statements of one evaluation.
+    pub body: &'a [IrStmt],
+    /// The member waits before its first evaluation (`always @*`).
+    pub waits_first: bool,
+}
+
 impl CombinationalOrder {
-    /// Added to the table entry of a member whose evaluation stores each of
-    /// its targets once and calls nothing (the runtime's `LLG_COMB_DIRECT`):
-    /// the value such a store leaves is the value the turn ends with, so the
-    /// runtime marks the members that read it at the store.
-    const DIRECT: u32 = 1 << 31;
+    /// The largest rank the runtime takes (`uint32_t`, with room for its
+    /// one empty queue behind the last rank).
+    const MAX_RANK: u32 = u32::MAX - 1;
 
     /// The rank of `process`, from 1, or 0 when it is no member.
     pub fn rank(&self, process: &ExecutionProcess) -> u32 {
-        self.table_entry(process) & !Self::DIRECT
-    }
-
-    /// The entry of `process` in the model's rank table: its rank, with the
-    /// runtime's `LLG_COMB_DIRECT` when it stores each target once.
-    pub fn table_entry(&self, process: &ExecutionProcess) -> u32 {
         self.ranks
             .get(process.semantic_process)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// The evaluation of `process` when it is a member.
+    pub fn evaluation<'a>(
+        &self,
+        ir: &IrModel,
+        process: &'a ExecutionProcess,
+    ) -> Option<MemberEvaluation<'a>> {
+        if self.rank(process) == 0 {
+            return None;
+        }
+        evaluation(ir.processes.get(process.semantic_process)?, process)
     }
 
     /// How many processes are members.
@@ -73,25 +96,25 @@ impl CombinationalOrder {
     }
 
     /// Rank the members of `processes`. `effects` gives the effects of
-    /// statements, without those of a terminator; with [`Calls::Stateless`]
-    /// a call of a function that keeps nothing between calls counts as its
-    /// body alone.
+    /// statements, without those of a terminator; a call of a function that
+    /// keeps nothing between calls counts as its body alone.
     pub(super) fn of(
         ir: &IrModel,
         processes: &[ExecutionProcess],
-        mut effects: impl FnMut(&[IrStmt], Calls) -> Vec<ExecutionEffect>,
+        mut effects: impl FnMut(&[IrStmt]) -> Vec<ExecutionEffect>,
     ) -> Self {
         let mut ranks = vec![0; ir.processes.len()];
         let staged = StagedNets::new(ir);
+        let storage = StaticStorage::new(ir);
         let members = processes
             .iter()
             .enumerate()
-            .filter(|(_, process)| is_member(ir, process, &staged, &mut effects))
+            .filter(|(_, process)| is_member(ir, process, &staged, &storage, &mut effects))
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        // A model past the runtime's rank type has no members: the ranks are
-        // an order, so dropping some of them would change it.
-        if members.is_empty() || members.len() >= Self::DIRECT as usize {
+        // A model past the runtime's member index has no members: the ranks
+        // are an order, so dropping some of them would change it.
+        if members.is_empty() || members.len() >= Self::MAX_RANK as usize {
             return Self {
                 ranks,
                 members: 0,
@@ -108,9 +131,7 @@ impl CombinationalOrder {
         };
         let (levels, highest) = graph.levels();
         for (&index, level) in members.iter().zip(levels) {
-            let process = &processes[index];
-            let direct = stores_each_target_once(ir, process, &mut effects);
-            ranks[process.semantic_process] = (level + 1) | if direct { Self::DIRECT } else { 0 };
+            ranks[processes[index].semantic_process] = level + 1;
         }
         Self {
             ranks,
@@ -126,7 +147,8 @@ fn is_member(
     ir: &IrModel,
     process: &ExecutionProcess,
     staged: &StagedNets,
-    effects: &mut impl FnMut(&[IrStmt], Calls) -> Vec<ExecutionEffect>,
+    storage: &StaticStorage,
+    effects: &mut impl FnMut(&[IrStmt]) -> Vec<ExecutionEffect>,
 ) -> bool {
     let Some(semantic) = ir.processes.get(process.semantic_process) else {
         return false;
@@ -141,10 +163,23 @@ fn is_member(
     {
         return false;
     }
-    let Some((reads, body)) = evaluation(semantic, process) else {
+    // A procedure of a model with the VPI catalog is a VPI thread (37.40):
+    // an application may watch it start and run, which a function does not.
+    if ir.vpi_catalog && semantic.kind() != IrProcessKind::Synthetic {
+        return false;
+    }
+    let Some(MemberEvaluation {
+        reads,
+        leading,
+        body,
+        ..
+    }) = evaluation(semantic, process)
+    else {
         return false;
     };
-    if reads.is_empty() {
+    // The runtime takes the list once, when the member describes itself, so
+    // each dependency must name the same storage for the whole run.
+    if reads.is_empty() || !reads.iter().all(|read| storage.holds(ir, read)) {
         return false;
     }
     // A sequential primitive advances its state once per evaluation and
@@ -163,17 +198,7 @@ fn is_member(
     // Only stores: every other effect (a delayed or nonblocking update, a
     // suspension, a trigger, a fork, a disable, a system or foreign call)
     // has an order of its own among the processes that a member gives up.
-    stores_only(&effects(body, Calls::Stateless))
-}
-
-/// How an effect walk for the member question treats calls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Calls {
-    /// Every call is a runtime service, as for every other consumer.
-    Services,
-    /// A call of a function that keeps nothing between calls adds only the
-    /// effects of its body.
-    Stateless,
+    stores_only(&effects(body)) && stores_only(&effects(leading))
 }
 
 fn stores_only(effects: &[ExecutionEffect]) -> bool {
@@ -183,40 +208,6 @@ fn stores_only(effects: &[ExecutionEffect]) -> bool {
             ExecutionEffect::ImmediateStore | ExecutionEffect::Terminate
         )
     })
-}
-
-/// Whether an evaluation of member `process` is one assignment to one target
-/// that calls nothing: no second store of the turn can undo the first, so
-/// the value at the store is the value at the check that ends the turn.
-fn stores_each_target_once(
-    ir: &IrModel,
-    process: &ExecutionProcess,
-    effects: &mut impl FnMut(&[IrStmt], Calls) -> Vec<ExecutionEffect>,
-) -> bool {
-    let Some((_, body)) = ir
-        .processes
-        .get(process.semantic_process)
-        .and_then(|semantic| evaluation(semantic, process))
-    else {
-        return false;
-    };
-    let mut statements = body;
-    loop {
-        let [statement] = statements else {
-            return false;
-        };
-        match statement.unlocated() {
-            IrStmt::Block(inner) => statements = inner,
-            IrStmt::Assign {
-                lhs, nba: false, ..
-            } => {
-                // A concatenation target is several stores.
-                return !matches!(lhs, IrLhs::Stream { .. })
-                    && stores_only(&effects(body, Calls::Services));
-            }
-            _ => return false,
-        }
-    }
 }
 
 /// The nets whose drivers' writes pass through a stage that schedules the
@@ -284,14 +275,14 @@ impl StagedNets {
     }
 }
 
-/// The sensitivity list of a process whose every turn is one evaluation, and
-/// the statements of that evaluation: one block that evaluates and then waits
-/// on the list (a continuous driver, `always_comb`, `always_latch`), or the
-/// `always @* statement` procedure, which waits first.
+/// The evaluation of a process whose every turn is one: one block that
+/// evaluates and then waits on its list (a continuous driver, `always_comb`,
+/// `always_latch`), or the `always @* statement` procedure, which waits
+/// first.
 fn evaluation<'a>(
     semantic: &IrProcess,
     process: &'a ExecutionProcess,
-) -> Option<(&'a [IrDependency], &'a [IrStmt])> {
+) -> Option<MemberEvaluation<'a>> {
     let [block] = process.blocks.as_slice() else {
         return None;
     };
@@ -303,7 +294,12 @@ fn evaluation<'a>(
             trigger: TriggerPlan::Signals(reads),
             resume: 0,
             region: ScheduleRegion::Active,
-        } => Some((reads, &block.operations)),
+        } => Some(MemberEvaluation {
+            reads,
+            leading: &[],
+            body: &block.operations,
+            waits_first: false,
+        }),
         ExecutionTerminator::Jump { target: 0 } if semantic.kind() == IrProcessKind::Always => {
             waits_first(&block.operations)
         }
@@ -311,11 +307,11 @@ fn evaluation<'a>(
     }
 }
 
-/// The sensitivity list and the statements of an `always @* statement` body:
-/// the event control stands first. A statement coverage hit in front of it
-/// only counts (a model with the VPI catalog or statement coverage has one),
-/// so it does not decide whether the procedure is a member.
-fn waits_first(operations: &[IrStmt]) -> Option<(&[IrDependency], &[IrStmt])> {
+/// The evaluation of an `always @* statement` body: the event control stands
+/// first. A statement coverage hit in front of it only counts (a model with
+/// the VPI catalog or statement coverage has one), so it does not decide
+/// whether the procedure is a member.
+fn waits_first(operations: &[IrStmt]) -> Option<MemberEvaluation<'_>> {
     let wait = operations
         .iter()
         .position(|operation| !operation.is_statement_hit())?;
@@ -323,8 +319,68 @@ fn waits_first(operations: &[IrStmt]) -> Option<(&[IrDependency], &[IrStmt])> {
         IrStmt::WaitAny {
             sens,
             refresh: false,
-        } => Some((sens, &operations[wait + 1..])),
+        } => Some(MemberEvaluation {
+            reads: sens,
+            leading: &operations[..wait],
+            body: &operations[wait + 1..],
+            waits_first: true,
+        }),
         _ => None,
+    }
+}
+
+/// The storage a member's dependency may name: model storage whose address
+/// is fixed for the run. Process and activation storage, `ref` formals and
+/// native accesses resolve when a wait arms.
+struct StaticStorage<'a> {
+    /// C names of the signals and the static subroutine locals.
+    names: HashSet<&'a str>,
+}
+
+impl<'a> StaticStorage<'a> {
+    fn new(ir: &'a IrModel) -> Self {
+        let names = ir
+            .signals
+            .iter()
+            .map(|signal| signal.c_name())
+            .chain(
+                ir.funcs
+                    .iter()
+                    .flat_map(|function| function.locals.iter().map(|local| local.c_name())),
+            )
+            .collect();
+        Self { names }
+    }
+
+    fn holds(&self, ir: &IrModel, dependency: &IrDependency) -> bool {
+        match dependency {
+            IrDependency::PackedRange { storage, .. } => self.holds(ir, storage),
+            IrDependency::Scalar(name) | IrDependency::Real(name) => {
+                self.names.contains(name.as_str())
+            }
+            IrDependency::ArrayElement { array, .. } | IrDependency::ArrayContents(array) => ir
+                .arrays
+                .get(*array)
+                .is_some_and(|array| array.is_model_storage() && !array.sparse()),
+            IrDependency::ContainerContents(container)
+            | IrDependency::ContainerShape(container) => ir
+                .containers
+                .get(*container)
+                .is_some_and(|container| container.is_global_storage()),
+            IrDependency::Object(object) => ir
+                .objects
+                .get(*object)
+                .is_some_and(|object| object.ty.has_change_marker()),
+            IrDependency::NativeValue(value) => ir
+                .native_values
+                .get(*value)
+                .is_some_and(|value| !value.activation && value.class_field.is_none()),
+            IrDependency::SharedCell { .. }
+            | IrDependency::SharedNative { .. }
+            | IrDependency::RefFormal { .. }
+            | IrDependency::NativeRefFormal { .. }
+            | IrDependency::NativeAccess(_) => false,
+        }
     }
 }
 
@@ -418,7 +474,7 @@ impl MemberGraph {
         for (member, &index) in members.iter().enumerate() {
             let process = &processes[index];
             let semantic = &ir.processes[process.semantic_process];
-            let Some((reads, body)) = evaluation(semantic, process) else {
+            let Some(MemberEvaluation { reads, body, .. }) = evaluation(semantic, process) else {
                 continue;
             };
             for key in reads.iter().filter_map(StorageKey::of) {
@@ -637,6 +693,11 @@ mod tests {
     }
 
     fn lowered(processes: Vec<IrProcess>) -> ExecutionModel {
+        lowered_with(processes, false)
+    }
+
+    /// `processes` lowered in a model with or without the VPI catalog.
+    fn lowered_with(processes: Vec<IrProcess>, catalog: bool) -> ExecutionModel {
         let signals = NAMES
             .iter()
             .map(|name| {
@@ -653,7 +714,7 @@ mod tests {
             .iter()
             .map(|process| process.c_name().to_owned())
             .collect();
-        let ir = IrModel::from_parts(
+        let mut ir = IrModel::from_parts(
             "top".into(),
             1,
             IrModelParts {
@@ -664,12 +725,17 @@ mod tests {
             },
         )
         .unwrap();
+        ir.vpi_catalog = catalog;
         ExecutionModel::lower(ir).unwrap()
     }
 
     /// The ranks of `processes`, in their order, and the highest rank.
     fn ranks(processes: Vec<IrProcess>) -> (Vec<u32>, u32) {
-        let model = lowered(processes);
+        ranks_with(processes, false)
+    }
+
+    fn ranks_with(processes: Vec<IrProcess>, catalog: bool) -> (Vec<u32>, u32) {
+        let model = lowered_with(processes, catalog);
         let order = model.combinational();
         let ranks = model
             .processes()
@@ -763,35 +829,63 @@ mod tests {
     }
 
     #[test]
-    fn only_one_assignment_to_one_target_is_marked_direct() {
+    fn a_procedure_of_a_model_with_the_vpi_catalog_is_no_member() {
         let sens = || IrShape::SensLoop {
-            reads: sensitive_to(&[A, B]),
+            reads: sensitive_to(&[A]),
         };
-        let model = lowered(vec![
-            driver("one", X, &[A]),
-            // always_comb begin y = a; y = b; end
-            procedure(
-                "twice",
-                IrProcessKind::Comb,
-                sens(),
-                vec![assign(Y, A, false), assign(Y, B, false)],
-            ),
-            // always_comb begin z = a; end
-            procedure(
-                "block",
-                IrProcessKind::Comb,
-                sens(),
-                vec![IrStmt::Block(vec![assign(Z, A, false)])],
-            ),
-        ]);
-        let order = model.combinational();
-        let entries = model
-            .processes()
-            .iter()
-            .map(|process| order.table_entry(process))
-            .collect::<Vec<_>>();
-        let direct = CombinationalOrder::DIRECT;
-        assert_eq!(entries, [1 | direct, 1, 1 | direct]);
+        let processes = || {
+            vec![
+                driver("px", X, &[A]),
+                // always_comb y = a;
+                procedure(
+                    "comb",
+                    IrProcessKind::Comb,
+                    sens(),
+                    vec![assign(Y, A, false)],
+                ),
+            ]
+        };
+        assert_eq!(ranks_with(processes(), false).0, [1, 1]);
+        // The continuous driver stays a member: no VPI thread runs it.
+        assert_eq!(ranks_with(processes(), true).0, [1, 0]);
+    }
+
+    #[test]
+    fn a_dependency_on_storage_resolved_when_the_wait_arms_is_no_member() {
+        let model = lowered(vec![driver("px", X, &[A])]);
+        let ir = model.ir();
+        let storage = StaticStorage::new(ir);
+        let a = || IrDependency::scalar("a");
+        assert!(storage.holds(ir, &a()));
+        // A packed range of model storage stays put.
+        assert!(storage.holds(
+            ir,
+            &IrDependency::PackedRange {
+                storage: Box::new(a()),
+                lsb: 0,
+                width: 1,
+            }
+        ));
+        // Storage that is not the model's: a process or activation local.
+        assert!(!storage.holds(ir, &IrDependency::scalar("local")));
+        // Selected when the wait arms: a virtual-interface member, a `ref`
+        // formal, a fork-shared cell.
+        for resolved in [
+            IrDependency::NativeAccess("vif.a".to_owned()),
+            IrDependency::RefFormal {
+                index: 0,
+                real: false,
+            },
+            IrDependency::SharedCell {
+                local: "a".to_owned(),
+                real: false,
+            },
+        ] {
+            assert!(!storage.holds(ir, &resolved), "{resolved:?}");
+        }
+        // Storage the model does not have.
+        assert!(!storage.holds(ir, &IrDependency::ArrayContents(0)));
+        assert!(!storage.holds(ir, &IrDependency::ContainerContents(0)));
     }
 
     #[test]
@@ -837,9 +931,11 @@ mod tests {
         // always @* x = a; with a counter on the event control and on the
         // assignment: the evaluation is the assignment and its counter.
         let counted = [hit(0), wait.clone(), hit(1), assign(X, A, false)];
-        let (sens, body) = waits_first(&counted).expect("the wait comes first");
-        assert_eq!(sens, sensitive_to(&[A]).as_slice());
-        assert_eq!(body.len(), 2);
+        let evaluation = waits_first(&counted).expect("the wait comes first");
+        assert_eq!(evaluation.reads, sensitive_to(&[A]).as_slice());
+        assert_eq!(evaluation.leading.len(), 1);
+        assert_eq!(evaluation.body.len(), 2);
+        assert!(evaluation.waits_first);
         // A statement in front of the wait is not a counter.
         assert!(waits_first(&[assign(Y, A, false), hit(0), wait]).is_none());
         assert!(waits_first(&[hit(0)]).is_none());

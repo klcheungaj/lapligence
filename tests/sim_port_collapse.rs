@@ -57,16 +57,26 @@ fn render_error(source: &str) -> String {
     }
 }
 
-/// Link processes of instance `tb.u`: one coroutine descriptor each.
+/// Links of instance `tb.u`: one coroutine descriptor each, or one row of
+/// the combinational member table for a link that is a member (T1-D15).
 fn links(model: &str) -> usize {
     links_named(model, "\"tb.u.link\"")
 }
 
 fn links_named(model: &str, name: &str) -> usize {
-    model
+    let processes = model
         .lines()
         .filter(|line| line.starts_with("static const llg_co_desc_t ") && line.contains(name))
-        .count()
+        .count();
+    let members = model
+        .split_once("static const llg_comb_member_t llg_comb_members[")
+        .and_then(|(_, table)| table.split_once("};"))
+        .map_or(0, |(rows, _)| {
+            rows.lines()
+                .filter(|row| row.starts_with("    { ") && row.contains(name))
+                .count()
+        });
+    processes + members
 }
 
 const CHILD: &str = "module child(input logic a, input logic [3:0] v);
@@ -1365,12 +1375,17 @@ endmodule
         model.contains("sv4_part_select_to(&_llg_t[0], &G_tb_lfsr, I->v"),
         "{model}"
     );
-    // One shared link body and one shared flop body for the eight
-    // iterations, plus the two `tb` always procedures and the initial.
-    assert_eq!(model.matches("LLG_CO_DISPATCH_BEGIN").count(), 5, "{model}");
+    // One shared flop body for the eight iterations, plus the two `tb`
+    // always procedures and the initial; the eight links are combinational
+    // members that run one shared function.
+    assert_eq!(model.matches("LLG_CO_DISPATCH_BEGIN").count(), 4, "{model}");
+    assert_eq!(links_named(&model, ".link\""), 8, "{model}");
     assert_eq!(
-        links_named(&model, ".link\""),
-        0,
+        model
+            .lines()
+            .filter(|line| line.starts_with("    { llg_shared_body_") && line.contains(".link\""))
+            .count(),
+        8,
         "links are shared: {model}"
     );
 }
@@ -1403,11 +1418,13 @@ endmodule
     );
     assert_eq!(links_named(&model, "\"tb.u.l.link\""), 0, "{model}");
     assert_eq!(net_groups(&model), 1, "{model}");
-    // `assign y = b` reads the kept net `a`, not `x`.
+    // `assign y = b`, a combinational member, reads the kept net `a`, not
+    // `x`.
     assert!(
         model
             .lines()
-            .any(|line| line.contains("llg_ba_from(") && line.ends_with(", &g_net_0.resolved);")),
+            .any(|line| line.contains("llg_comb_store(")
+                && line.ends_with(", &g_net_0.resolved, 0u);")),
         "{model}"
     );
 }

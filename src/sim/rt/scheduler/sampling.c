@@ -82,6 +82,7 @@ static void sampled_register(sv4_t* signal, uint64_t history_ticks) {
     item->history_tail = NULL;
     item->history_ticks = history_ticks;
     item->historied = 1;
+    ++comb_observer_epoch;
     sampled_history_record(item, signal);
     item->next = g.sampled;
     g.sampled = item;

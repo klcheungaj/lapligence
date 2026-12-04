@@ -559,10 +559,6 @@ static llg_proc_t* dequeue_region(llg_region_t region) {
 }
 
 static void remove_region_entry(llg_proc_t* p) {
-    if (p->queued == LLG_QUEUED_COMB) {
-        comb_remove(p);
-        return;
-    }
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
         llg_proc_queue_t* queue = &g.process_queues[i];
         llg_proc_t** pp = &queue->head;

@@ -59,28 +59,82 @@ typedef struct {
     llg_proc_t* tail;
 } llg_proc_queue_t;
 
+// A combinational member (combinational.c): not started, idle, waiting in
+// its rank's queue, or being evaluated.
+enum { LLG_COMB_UNSTARTED = 0, LLG_COMB_IDLE, LLG_COMB_QUEUED, LLG_COMB_RUNNING };
+
+typedef struct {
+    llg_comb_fn_t fn;
+    void* context;
+    const char* label;
+    uint32_t rank;     // from 1
+    uint32_t next;     // the next member in its rank's queue
+    uint32_t outputs;  // its first entry of llg_comb_t.outputs
+    uint8_t state;
+    uint8_t flags;     // LLG_COMB_WAITS_FIRST
+} llg_comb_slot_t;
+
+// A member that reads a storage: bits [lsb, lsb + width), or every change
+// when `width` is 0.
+typedef struct {
+    uint32_t member;
+    uint32_t lsb;
+    uint32_t width;
+} llg_comb_reader_t;
+
+// The members that read one storage, and the permanent subscription at the
+// end of its row through which every other writer's publication marks them.
+typedef struct {
+    llg_wait_subscription_t node;  // first: comb_published finds the fanout from it
+    uint32_t first;                // its readers in llg_comb_t.readers
+    uint32_t count;
+    // Whether nothing but members observes the storage outside its row, as
+    // of observer epoch `epoch` (comb_fanout_quiet).
+    uint64_t epoch;
+    uint8_t quiet;
+} llg_comb_fanout_t;
+
 // The combinational members and those waiting to run (combinational.c).
 typedef struct {
-    // By rank - 1: its woken members, in wake order (`tail` is valid while
-    // `head` is set), and one queue that stays empty behind the last rank.
-    llg_proc_queue_t* ranks;
+    // By member, in the order of the model's table.
+    llg_comb_slot_t* members;
+    const llg_comb_member_t* table;
+    uint32_t count;
+    // By rank - 1: its queued members, in mark order (`tails` is valid while
+    // `heads` is set), and one queue that stays empty behind the last rank.
+    uint32_t* heads;
+    uint32_t* tails;
     uint64_t* pending;       // bit rank - 1: that queue is not empty
     uint64_t* summary;       // bit w: pending[w] is not zero (same block)
-    uint32_t count;          // the highest rank the model gave
+    uint32_t ranks;          // the highest rank the model gave
     uint32_t pending_count;  // members in the queues
     uint32_t low;            // no queue below this index has a member
-    // Set during the turn of a member that stores each target once: a
-    // deferred write then marks the members waiting on its row itself
-    // (dependencies.c, change_observed and comb_mark_readers).
-    uint32_t direct;
-    // Set until the first Active queue of the run has emptied (comb_start):
-    // a member is an ordinary process until then.
+    // Set while members are pending and the hold is over: the Active region
+    // runs the carrier before its queue.
+    uint32_t ready;
+    // Set until the first Active queue of the run has emptied.
     uint32_t hold;
-    // The model's table while its startup processes spawn: one rank per
-    // process in spawn order.
-    const uint32_t* startup_ranks;
-    size_t startup_count;
-    size_t startup_next;
+    // Set while a pass evaluates members.
+    uint32_t passing;
+    // The first output of the member being evaluated.
+    uint32_t output_base;
+    uint32_t n_outputs;
+    uint32_t n_fanouts;
+    llg_comb_fanout_t* fanouts;
+    llg_comb_reader_t* readers;
+    // By member output (`llg_comb_slot_t.outputs` + k): the fanout of the
+    // signal it stores.
+    llg_comb_fanout_t** outputs;
+    // The temporaries every member evaluation uses.
+    sv4_t* temps;
+    size_t n_temps;
+    // The runner of the settle passes, and the start tokens.
+    llg_proc_t* carrier;
+    llg_proc_t** tokens;
+    size_t n_tokens;
+    size_t token_capacity;
+    // The waiter of every fanout's subscription (W_COMB).
+    llg_wait_t sentinel;
 } llg_comb_t;
 
 typedef struct {

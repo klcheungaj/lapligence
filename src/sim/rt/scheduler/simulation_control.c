@@ -133,10 +133,17 @@ static void llg_rt_report_summary(void) {
 }
 
 
+// The processes of the statistics line: the registered ones and the
+// combinational members, which the model runs as functions (T1-D15).
+static int64_t statistics_processes(void) {
+    return (int64_t)g.n_procs + (int64_t)g.comb.count;
+}
+
 static void report_finish(int32_t verbosity, const char* location) {
     if (verbosity >= 1) llg_rt_framed_line(LLG_MSG_FINISH, location, "$finish called");
     if (verbosity >= 2) {
-        llg_msg(LLG_MSG_STATISTICS, NULL, "simulation statistics: processes=%" PRId32, g.n_procs);
+        llg_msg(LLG_MSG_STATISTICS, NULL, "simulation statistics: processes=%" PRId64,
+                statistics_processes());
         if (llg_severity_counts[LLG_SEVERITY_INFO] != 0 ||
             llg_severity_counts[LLG_SEVERITY_WARNING] != 0 ||
             llg_severity_counts[LLG_SEVERITY_ERROR] != 0 ||
@@ -254,7 +261,8 @@ void llg_rt_skip_finals(void) {
 static void report_stop(int32_t verbosity, const char* location) {
     if (verbosity >= 1) llg_rt_framed_line(LLG_MSG_STOP, location, "$stop called");
     if (verbosity >= 2)
-        llg_msg(LLG_MSG_STATISTICS, NULL, "simulation statistics: processes=%" PRId32, g.n_procs);
+        llg_msg(LLG_MSG_STATISTICS, NULL, "simulation statistics: processes=%" PRId64,
+                statistics_processes());
 }
 
 static int32_t resume_stopped_process(void) {

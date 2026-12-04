@@ -1,9 +1,9 @@
 # Combinational members
 
 `sim_combinational` runs these tracked inputs through the CLI in both
-optimizer modes and checks the rank table of the generated model
-(`llg_comb_rank_table`, one entry per startup process, 0 for a process that is
-no member). Decision T1-D15: a process that only computes stores from what it
+optimizer modes and checks the member table of the generated model
+(`llg_comb_members`, one row per member with its function and rank). A member
+is a model function, not a process. Decision T1-D15: a process that only computes stores from what it
 is sensitive to is evaluated before any other pending Active process once an
 input changed, in dependency order; a rank is a level of the logic, shared by
 members with no path between them.
@@ -86,7 +86,38 @@ L3465-3466 and 4.8 L3475-3486 (quoted above): the text leaves this race
 open. A simulator that keeps `always_comb` and `always_latch` procedures in
 one order with the other processes reads the old values of those two and of
 the far end here; the decision row says why llg evaluates them first.
-The suite runs the fixture a second time as a model with the VPI catalog
-(`--vpi`), whose procedures count their statements: a counter in front of the
-event control of `always @*` must not change the order, and the lines are the
-same.
+The suite runs the fixture a second time with statement coverage
+(`--code-coverage=statement`), whose procedures count their statements: a
+counter in front of the event control of `always @*` must not change the
+order, and the lines are the same. In a model with the VPI catalog (`--vpi`)
+a procedure is a thread (37.40), whose start, resumes and end are callbacks
+(38.36.1), so its procedures stay processes and only its continuous
+assignments and links are members: the waiters and the three procedures of
+`tb` are then woken in the order of Active events, which alternates between
+two waiters of one signal at every wake (T1-D15, "Unchanged"), and the far
+end is read before the stages settle. `waiters_vpi.out` holds llg's lines for
+that order; a trusted simulator prints others for the same race.
+
+`slices.sv`: four continuous assignments from a generate loop store the
+slices of `bus` (`src ^ i`) and of `raw` (`src`), each slice feeds an
+instance adding `i` into a slice of the net `lanes`, and readers take one
+slice (`hi`, `lo`), a nibble inside one slice (`nib`), two slices (`sum`)
+and the whole net (`whole`); `always @(hi)` copies `hi`. From `00`: `bus`
+`03020100`, `lanes` `06040200`, `sum` `02 + 04`; from `10`: `13121110` and
+`16141210`. A source with x and z bits (`0000_1z1x`) leaves x in every bit an
+x or z operand reaches, and the copy keeps z (`raw`); an all-z source makes
+every computed slice x. `SystemVerilog-1800-2009.txt` Table 11-13 L14947-14960
+gives `z ^ 0` as x; 11.4.3 L14585-14586: "For the arithmetic operators, if any
+operand bit value is the unknown value x or the high-impedance value z, then
+the entire result value shall be x." The lines are those of a trusted
+simulator.
+
+`release.sv`: force and release of a variable a continuous assignment drives
+(`v = a & b`), of an input of members (`a`) and of a net a member drives
+(`n = a | b`), each with readers behind it. While `v` is forced its readers
+see the forced value; its release assigns the driver's value at once (the
+line printed right after `release` shows it). The release of `a`, which no
+continuous assignment drives, keeps the forced value until the next
+procedural assignment; the release of `n` gives it its driver's value.
+10.6.2 L13390-13393 and L13397-13399 (quoted above for `observers.sv`). The
+lines are those of a trusted simulator.

@@ -15,7 +15,7 @@ pub use analysis::{
     SuspensionSite, DEFAULT_EMBED_LIMIT, DEFAULT_POLL_DEPTH_MAX,
 };
 
-pub use combinational::CombinationalOrder;
+pub use combinational::{CombinationalOrder, MemberEvaluation};
 pub(in crate::sim) use effects::{EffectSummaries, NestedEffects};
 
 use std::collections::{BTreeSet, HashSet};
@@ -231,14 +231,9 @@ impl ExecutionModel {
     ) -> Result<Self, IrValidationError> {
         ir.validate()?;
         let (processes, summaries) = build_processes(&mut ir);
-        let combinational = CombinationalOrder::of(&ir, &processes, |operations, calls| {
+        let combinational = CombinationalOrder::of(&ir, &processes, |operations| {
             let mut effects = EffectSet::default();
-            let mut visited_calls = match calls {
-                combinational::Calls::Services => CallVisits::summarized(&summaries),
-                combinational::Calls::Stateless => {
-                    CallVisits::summarized_stateless_calls(&summaries)
-                }
-            };
+            let mut visited_calls = CallVisits::summarized_stateless_calls(&summaries);
             collect_effects(&ir, operations, &mut effects, &mut visited_calls);
             effects.into_vec()
         });
@@ -305,8 +300,18 @@ impl ExecutionModel {
     /// can keep indexes of the IR while it releases each rendered body.
     pub(crate) fn emission_parts(
         &mut self,
-    ) -> (&IrModel, &mut [ExecutionProcess], &ExecutionAnalysis) {
-        (&self.ir, &mut self.processes, &self.analysis)
+    ) -> (
+        &IrModel,
+        &mut [ExecutionProcess],
+        &ExecutionAnalysis,
+        &CombinationalOrder,
+    ) {
+        (
+            &self.ir,
+            &mut self.processes,
+            &self.analysis,
+            &self.combinational,
+        )
     }
 
     pub fn packed_capacity(&self) -> Result<u128, IrValidationError> {

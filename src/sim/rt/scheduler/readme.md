@@ -109,8 +109,8 @@ illegal writes or read-only scheduling fail controllably.
 
 Active coroutines are FIFO, behind the pending combinational members
 ("Combinational members" below). A blocking fork starts the pending `join_none`
-children of its parent before its own (decision S09-D10). Each initial/always/link/continuous process owns a
-coroutine; ordinary forks use `llg_fork`, captured forks `llg_fork_with_frame`.
+children of its parent before its own (decision S09-D10). Each initial/always process, and each
+link or continuous driver that is no combinational member, owns a coroutine; ordinary forks use `llg_fork`, captured forks `llg_fork_with_frame`.
 Every spawn/fork call supplies an immutable `llg_co_desc_t`. The runtime
 co-allocates and initializes its root frame after the process record and owns one
 arena until that record is reclaimed, including kill and teardown paths.
@@ -190,64 +190,38 @@ keep the run alive. A pending carrier sits on `g.delayed_calls` until its
 callback starts; cancellation and cleanup discard it from there, and a
 started one retires through `proc_retire_completed`.
 
-Combinational members (decision T1-D15, `combinational.c`): the model gives
-each process that only computes stores from what it is sensitive to a rank
-(`llg_comb_ranks_begin`: one table entry per startup process in spawn order,
-0 for the others), its level in the logic: above every member that writes
-what it reads, and shared by members with no path between them. Until the
-first Active queue of the run has emptied (`g.comb.hold`) a member is an
-ordinary process: every process starts in spawn order (T0-D2) and what a
-start wakes runs behind the starts still queued, so an initial procedure that
-annotates delays precedes every re-evaluation. The hold ends in `comb_start`,
-a callback `llg_comb_ranks_end` schedules for the Inactive region of the first
-time step, the first thing to run once that queue is empty, so no later turn
-or region pass tests for it. From then on a wake of a member (`wake_proc_at`)
-appends it to the queue of its rank instead of the Active queue
-(`g.comb.ranks`, with a bitmap over the ranks and one summary level for the
-search, `p->queued == LLG_QUEUED_COMB`), and `run_region_queue(Active)` takes
-the first member of the lowest pending rank (`comb_take`, out of line so that
-the turn of another process keeps its code) before it takes a process from
-the Active queue, also from a rank below the one that just ran. So logic settles in rank order, each member
-at most once per set of settled inputs, before another process reads it, and
-members of one rank run in the order they were woken: the order of the writes
-for separate writes, the order of the row's subscriptions for one write;
-`region_pending(Active)` counts the queues. A member's turn is an ordinary
-turn: the zero-delay limit, the check that ends it and deferred net updates
-apply, and a loop of members repeats until none is pending or the limit
-reports it.
-A member's dependency wait stays registered (`comb_state`; `comb_start`
-registers the wait each member is armed on, `comb_keep_registered` a wait
-armed later): the wake clears the armed state and queues the member
-(`comb_wake`), the next arm compares the list with the registered one and
-arms (`comb_rearm`); another list, or the end of the process, ends the
-registration (`comb_end_wait`) and the ordinary path registers afresh. The
-rule that a waiter armed after a change record's first
-write is outside that record is kept without moving a subscription: a member
-notes `g.change_serial` when it arms, and the check of a record whose serial is
-not higher does not wake it (`wake_proc_at` gets the record's serial from
-`publish_waiters_packed`, UINT64_MAX outside a record), so a member never
-wakes on its own writes. A wait with a selected dependency keeps its
-subscriptions live while the member waits to run, so that the snapshot follows
-every publication; the subscriptions of any other wait sleep (`wait` NULL)
-from the wake to the arm, so a write of storage that only woken members read
-opens no change record. The subscriptions of members stand together at the
-end of each row's list (`comb_subscriptions_gather`; every other subscriber
-registers at the head), in spawn order for the members `comb_start`
-registered (one sort of their subscriptions by row, so each list is walked
-once), so one write wakes its member readers in the order of their
-declarations whatever ran before; a member that registers later stands in
-front of them. In the turn of a member that is one assignment to one
-target and calls nothing (`LLG_COMB_DIRECT` in its table entry,
-`g.comb.direct` from `comb_take` to the end of the turn), the value a deferred
-write leaves is the value at the check, so `change_observed` asks for a change
-record only when a consumer that runs at the check observes the row or its
-first armed subscription is not a member's, and a write without a record marks
-the members itself (`comb_mark_readers`), exactly those its check would have
-woken. Every other writer keeps the record. A new consumer of a check must
-therefore be counted in `checks` or subscribe at the head of the row, as every
-existing one does. The row (`llg_wait_source_t`) and the process record keep
-their sizes: a larger row moves to the allocator's next size class and changes
-the cost of unrelated allocations
+Combinational members (decision T1-D15, `combinational.c`, whose header
+comment is the design): a zero-delay continuous assignment, port link, gate or
+`always_comb`/`always_latch`/`always @*` procedure that only computes stores
+from what it is sensitive to is no process but a model function
+(`llg_comb_fn_t`), with a rank, its level in the logic (`llg_comb_register`).
+Registration asks each member to describe its dependency list and the packed
+signals it stores, and builds one fanout per storage address: the members
+that read it, with the bits they read, and one permanent subscription at the
+tail of the storage's wait-source row whose waiter is the shared sentinel of
+kind `W_COMB`. A publication by any other writer reaches the sentinel
+(`publish_waiters_packed`/`_real` call `comb_published`) and marks the readers
+whose bits changed; a member's own store (`llg_comb_store`) marks them at the
+store and is a plain store, with no change record or publication, while the
+row's only subscription is the sentinel and no per-write consumer (clocking
+edge, bound marker, sampled-value history, clock-signal record) names the
+target. Those consumers bump `comb_observer_epoch` when they register, which
+invalidates the cached test per fanout. Any other store publishes
+(`comb_store_published`) and sets `comb_marked` on its change record, which
+`sig_publish` clears for a write by anything else, so the check does not mark
+the readers twice. A marked member joins the queue of its rank (a bitmap and
+one summary level over the ranks); the carrier, an unregistered runtime
+process, evaluates them in its turn, the settle pass, lowest rank first and in
+marking order within a rank, and `run_region_queue(Active)` takes it before
+the Active queue whenever `g.comb.ready` is set. Each evaluation consumes one
+zero-delay pass and resets the loop budget, and the pass ends with the
+ordinary check and net deferral. Members start at their spawn position through
+start tokens (`llg_comb_start`, T0-D2); until the first Active queue of the
+run has emptied (`g.comb.hold`, ended by an Inactive callback) a mark queues
+the carrier behind the starts still queued instead of running first.
+Statistics count members as processes; a release through VPI marks the member
+of a `LLG_REDRIVE_MEMBER` row. Members never appear as threads, so a model with
+the VPI catalog keeps its procedures processes
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
 Waiters see a change at a check, not at each write (T1-D11, `dependencies.c`

@@ -380,6 +380,10 @@ pub(super) struct Frame<'a, 'm> {
     /// one-limb constant then stays a literal at its use; as a model
     /// constant every sibling would add a descriptor and a relocated pointer.
     pub(super) instance_payloads: bool,
+    /// The function of a combinational member (`model::member_function`):
+    /// the address of each signal it stores through `llg_comb_store`, by
+    /// output index.
+    pub(super) comb_outputs: Option<Vec<String>>,
     /// Rendering the exact branch of a narrow tree (`narrow.rs`): nothing
     /// inside it is lowered again.
     narrow_exact: u32,
@@ -651,6 +655,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             instance_payloads: ctx.func.is_some_and(|function| {
                 super::model::sharing::generate_iteration(function.diagnostic_name())
             }),
+            comb_outputs: None,
             narrow_exact: 0,
             narrow_leaves: Vec::new(),
             postponed_reader: false,

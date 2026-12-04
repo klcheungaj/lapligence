@@ -1,0 +1,5 @@
+1 bus=03020100 raw=00000000 lanes=06040200 hi=06 lo=00 nib=1 sum=06 whole=06040200 seen=06
+2 bus=13121110 raw=10101010 lanes=16141210 hi=16 lo=10 nib=1 sum=26 whole=16141210 seen=16
+3 bus=0X0X0X0X raw=0X0X0X0X lanes=xxxxxxxx hi=xx lo=xx nib=X sum=xx whole=xxxxxxxx seen=xx
+4 bus=xxxxxxxx raw=zzzzzzzz lanes=xxxxxxxx hi=xx lo=xx nib=x sum=xx whole=xxxxxxxx seen=xx
+5 bus=0c0d0e0f raw=0f0f0f0f lanes=0f0f0f0f hi=0f lo=0f nib=e sum=1e whole=0f0f0f0f seen=0f

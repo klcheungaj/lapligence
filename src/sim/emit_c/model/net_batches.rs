@@ -10,17 +10,18 @@ pub(super) struct Tables {
     pub site_statics: Vec<(String, &'static str, Option<u64>)>,
 }
 
-pub(super) fn collect(model: &IrModel, processes: &[Option<CoroutineArtifact>]) -> Tables {
+/// `processes`: the tables of each rendered process body and member
+/// function.
+pub(super) fn collect(
+    model: &IrModel,
+    processes: &[&crate::sim::emit_c::owned::net_batches::ProcessTables],
+) -> Tables {
     let mut tables = Tables {
         declarations: String::new(),
         operands: Vec::new(),
         site_statics: Vec::new(),
     };
-    for site in processes
-        .iter()
-        .flatten()
-        .flat_map(|artifact| &artifact.net_batches.statics)
-    {
+    for site in processes.iter().flat_map(|process| &process.statics) {
         tables.declarations.push_str(&match site.len {
             Some(len) => format!("static {} {}[{len}] = {{0}};\n", site.ty, site.name),
             None if site.ty.ends_with('*') => format!("static {} {} = NULL;\n", site.ty, site.name),
@@ -30,15 +31,11 @@ pub(super) fn collect(model: &IrModel, processes: &[Option<CoroutineArtifact>]) 
             .site_statics
             .push((site.name.clone(), site.ty, site.len));
     }
-    if processes
-        .iter()
-        .flatten()
-        .any(|artifact| !artifact.net_batches.batches.is_empty())
-    {
+    if processes.iter().any(|process| !process.batches.is_empty()) {
         tables.declarations.push_str("typedef struct { llg_net_t* net; int slot; int64_t left, right; uint32_t cast_width; uint8_t cast_signed; } llg_net_drive_row_t;\n");
     }
-    for artifact in processes.iter().flatten() {
-        for batch in &artifact.net_batches.batches {
+    for process in processes {
+        for batch in &process.batches {
             tables.declarations.push_str(&format!(
                 "static const llg_net_drive_row_t {}[] = {{\n",
                 batch.name

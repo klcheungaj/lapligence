@@ -446,9 +446,10 @@ fn render_coroutine_processes(
     constants: &super::constants::PackedConstants,
     upper_bounds: &BTreeMap<usize, usize>,
     threshold: usize,
-) -> Result<Vec<Option<CoroutineArtifact>>, String> {
+) -> Result<(Vec<Option<CoroutineArtifact>>, Vec<MemberFunction>), String> {
     let count = execution.processes().len();
     let mut artifacts = Vec::with_capacity(count);
+    let mut members = Vec::with_capacity(execution.combinational().members());
     let policy = {
         let model = execution.ir();
         OutlinePolicy::new(
@@ -465,37 +466,64 @@ fn render_coroutine_processes(
         Cow::Borrowed(execution) => {
             let model = execution.ir();
             let names = super::owned::StorageNames::new(model);
+            let tables = RenderTables {
+                backend,
+                constants,
+                names: &names,
+                policy: &policy,
+            };
             for (index, executable) in execution.processes().iter().enumerate() {
+                if let Some(evaluation) = execution.combinational().evaluation(model, executable) {
+                    members.push(render_member_function(
+                        model,
+                        executable,
+                        index,
+                        &evaluation,
+                        execution.analysis(),
+                        tables,
+                    )?);
+                    artifacts.push(None);
+                    continue;
+                }
                 artifacts.push(render_coroutine_process(
                     model,
                     executable,
                     index,
                     execution.analysis(),
-                    RenderTables {
-                        backend,
-                        constants,
-                        names: &names,
-                        policy: &policy,
-                    },
+                    tables,
                     upper_bounds,
                 )?);
             }
         }
         Cow::Owned(execution) => {
-            let (model, processes, analysis) = execution.emission_parts();
+            let (model, processes, analysis, combinational) = execution.emission_parts();
             let names = super::owned::StorageNames::new(model);
+            let tables = RenderTables {
+                backend,
+                constants,
+                names: &names,
+                policy: &policy,
+            };
             for (index, executable) in processes.iter_mut().enumerate() {
+                if let Some(evaluation) = combinational.evaluation(model, executable) {
+                    members.push(render_member_function(
+                        model,
+                        executable,
+                        index,
+                        &evaluation,
+                        analysis,
+                        tables,
+                    )?);
+                    executable.release_operations();
+                    artifacts.push(None);
+                    continue;
+                }
                 let artifact = render_coroutine_process(
                     model,
                     executable,
                     index,
                     analysis,
-                    RenderTables {
-                        backend,
-                        constants,
-                        names: &names,
-                        policy: &policy,
-                    },
+                    tables,
                     upper_bounds,
                 )?;
                 if artifact.is_some() {
@@ -505,7 +533,51 @@ fn render_coroutine_processes(
             }
         }
     }
-    Ok(artifacts)
+    Ok((artifacts, members))
+}
+
+/// A combinational member rendered as a plain function
+/// (`owned::model::member_function`) in place of its process.
+struct MemberFunction {
+    /// Its process, by index in `ExecutionModel::processes`.
+    process: usize,
+    /// The process C name, which the function takes.
+    name: String,
+    source: String,
+    /// The net drive tables and site state its body names.
+    tables: super::owned::net_batches::ProcessTables,
+    /// Its literal payloads may vary per instance (`sharing::generate_iteration`
+    /// or a port link).
+    generated: bool,
+}
+
+fn render_member_function(
+    model: &IrModel,
+    executable: &ExecutionProcess,
+    index: usize,
+    evaluation: &crate::sim::execution::MemberEvaluation<'_>,
+    analysis: &ExecutionAnalysis,
+    tables: RenderTables<'_, '_>,
+) -> Result<MemberFunction, String> {
+    let ctx = RCtx {
+        value_backend: tables.backend,
+        model,
+        effects: analysis.effects(),
+        func: None,
+        sampled: false,
+        activation_label: None,
+        constants: Some(tables.constants),
+    };
+    let process = &model.processes[executable.semantic_process];
+    let (source, net_tables) =
+        super::owned::model::member_function(&ctx, process, evaluation, tables.names)?;
+    Ok(MemberFunction {
+        process: index,
+        name: process.c_name.clone(),
+        source: retained(source),
+        tables: net_tables,
+        generated: sharing::generate_iteration(process.label()) || process.port_link(),
+    })
 }
 
 /// Model-wide rendering inputs shared by every process body.
@@ -1215,26 +1287,37 @@ fn redrive_driver_targets(
 /// harmless. A run-once driver has no process left to wake: its constant
 /// or run-once row re-establishes it.
 fn redrive_process_rows(
+    execution: &ExecutionModel,
     drivers: Vec<(usize, Vec<crate::sim::ir::IrRedriveTarget>)>,
     processes: &[Option<CoroutineArtifact>],
     spawns: &super::owned::model::SharedSpawns,
+    members: &super::owned::model::CombMembers,
 ) -> Vec<super::owned::model::ProcessRow> {
+    use super::owned::model::RedriveWaker;
+    let model = execution.ir();
     let mut rows = Vec::new();
     for (index, targets) in drivers {
-        let Some((desc, record)) = processes
-            .get(index)
-            .and_then(Option::as_ref)
-            .and_then(|artifact| process_identity(artifact, spawns))
-        else {
-            continue;
+        let member = execution.processes().get(index).and_then(|executable| {
+            members.row(&model.processes[executable.semantic_process].c_name)
+        });
+        let waker = if let Some(member) = member {
+            RedriveWaker::Member(member)
+        } else {
+            let Some((desc, record)) = processes
+                .get(index)
+                .and_then(Option::as_ref)
+                .and_then(|artifact| process_identity(artifact, spawns))
+            else {
+                continue;
+            };
+            RedriveWaker::Process { desc, record }
         };
         rows.extend(
             targets
                 .into_iter()
                 .map(|target| super::owned::model::ProcessRow {
                     target,
-                    desc: desc.clone(),
-                    record: record.clone(),
+                    waker: waker.clone(),
                 }),
         );
     }
@@ -1303,7 +1386,7 @@ fn render_model(
     let redrive_drivers = redrive_driver_targets(&execution);
     let (mut coroutine_functions, frame_upper_bounds) =
         render_coroutine_functions(&execution, config.backend, &constants, threshold)?;
-    let mut coroutine_processes = render_coroutine_processes(
+    let (mut coroutine_processes, mut member_functions) = render_coroutine_processes(
         &mut execution,
         config.backend,
         &constants,
@@ -1359,7 +1442,15 @@ fn render_model(
             plain_functions.insert(index, retained(source));
         }
     }
-    let net_tables = net_batches::collect(model, &coroutine_processes);
+    let net_tables = net_batches::collect(
+        model,
+        &coroutine_processes
+            .iter()
+            .flatten()
+            .map(|artifact| &artifact.net_batches)
+            .chain(member_functions.iter().map(|member| &member.tables))
+            .collect::<Vec<_>>(),
+    );
     let ctx = RCtx {
         value_backend: config.backend,
         model,
@@ -1380,6 +1471,24 @@ fn render_model(
         }
         evaluators.insert(name, retained(source));
     }
+    // Member functions share bodies like the evaluators: a body shared
+    // between instances reads its record through `context`.
+    let members = super::owned::model::CombMembers::new(
+        model,
+        &member_functions
+            .iter()
+            .map(|member| (member.process, member.name.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let mut member_processes = vec![false; execution.processes().len()];
+    for member in &mut member_functions {
+        member_processes[member.process] = true;
+        if member.generated {
+            generated_evaluators.insert(member.name.clone());
+        }
+        evaluators.insert(member.name.clone(), std::mem::take(&mut member.source));
+    }
+    drop(member_functions);
     drop(artifact_stage);
     let sharing_stage = crate::profile::Stage::new("render.sharing");
     let sharing = sharing::share(
@@ -1860,7 +1969,12 @@ fn render_model(
                 );
             }
         }
-        if let Some(artifact) = &mut coroutine_processes[index] {
+        if member_processes[index] {
+            // A member function no shared body replaced.
+            if let Some(source) = evaluators.remove(&p.c_name) {
+                out.push_str(&source);
+            }
+        } else if let Some(artifact) = &mut coroutine_processes[index] {
             out.push_str(&std::mem::take(&mut artifact.source));
         } else {
             out.push_str(&super::owned::model::process(&ctx, p, executable, &names)?);
@@ -1879,8 +1993,13 @@ fn render_model(
             out.push_str(&source);
         }
     }
-    let redrive_processes =
-        redrive_process_rows(redrive_drivers, &coroutine_processes, &sharing.spawns);
+    let redrive_processes = redrive_process_rows(
+        execution,
+        redrive_drivers,
+        &coroutine_processes,
+        &sharing.spawns,
+        &members,
+    );
     // Every body has been moved into the model text; release the artifacts
     // and their frame layouts before the remaining sections and the
     // identifier pass.
@@ -1892,6 +2011,9 @@ fn render_model(
         plain_functions,
     ));
     out.push_str(&sharing.bodies);
+    if !members.is_empty() {
+        members.render(execution, &sharing.evaluators, &mut out);
+    }
     out.push_str(&super::owned::assertions::callbacks(&ctx)?);
     out.push_str(&super::owned::assertions::registrations(model)?);
     super::owned::model::storage_lifecycle(
@@ -1907,7 +2029,7 @@ fn render_model(
         &mut out,
     );
     out.push_str(&constants.lifecycle());
-    let start = super::owned::model::main(execution, &sharing.spawns, redrives)?;
+    let start = super::owned::model::main(execution, &sharing.spawns, &members, redrives)?;
     let unobserved = unobserved_contents(model, &out, &start);
     out.push_str(&unobserved);
     unobserved_real_columns(model, &mut out, &start);

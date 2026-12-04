@@ -1205,7 +1205,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 }
             }
         } else {
-            self.line(match (&target.net, nba) {
+            let store = match (&target.net, nba) {
                 (Some((name, slot)), false) => {
                     format!("llg_net_write(&{name}, {slot}, {});", value.code)
                 }
@@ -1228,7 +1228,8 @@ impl<'a, 'm> Frame<'a, 'm> {
                         binding.address, value.code
                     ),
                 },
-            });
+            };
+            self.line(store);
         }
         if nba {
             self.close_updates();
@@ -1242,13 +1243,41 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// A local in a proven frame cell (`frame_cells.rs`) has no waiter,
     /// reference, fork capture, monitor, force or foreign reader, so the
     /// runtime only stores it; a model with the VPI catalog exposes its
-    /// automatics to the application and keeps the publishing write.
-    fn blocking_store(&self, target: &str, value: &str) -> String {
+    /// automatics to the application and keeps the publishing write. A
+    /// combinational member stores a packed signal through its output, which
+    /// is only a store while nothing but members observes it.
+    fn blocking_store(&mut self, target: &str, value: &str) -> String {
+        if let Some(output) = self.comb_output(target) {
+            return format!("llg_comb_store({target}, {value}, {output}u);");
+        }
         if self.unobserved_cells.contains(target) && !self.ctx.model.vpi_catalog {
             format!("llg_ba_local({target}, {value});")
         } else {
             format!("llg_ba_from({target}, {value});")
         }
+    }
+
+    /// The output index of `target` in a combinational member's function:
+    /// the address of a model signal with packed storage of its own.
+    fn comb_output(&mut self, target: &str) -> Option<usize> {
+        self.comb_outputs.as_ref()?;
+        let signal = self
+            .storage_names?
+            .signal_named(target.strip_prefix('&')?)
+            .map(|index| self.ctx.model.signal(index))?;
+        if signal.ty.width() == 0 || signal.net_driver.is_some() || !signal.net_alias.is_empty() {
+            return None;
+        }
+        let outputs = self.comb_outputs.as_mut()?;
+        Some(
+            outputs
+                .iter()
+                .position(|address| address == target)
+                .unwrap_or_else(|| {
+                    outputs.push(target.to_owned());
+                    outputs.len() - 1
+                }),
+        )
     }
 
     pub(super) fn array_read(

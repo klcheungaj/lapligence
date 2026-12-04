@@ -1,11 +1,12 @@
 //! Combinational members (decision T1-D15): processes that only compute
-//! stores from what they are sensitive to run before the Active queue, in
-//! dependency order. The fixtures and their expected values:
+//! stores from what they are sensitive to become model functions that one
+//! settle pass evaluates before the Active queue, in dependency order. The
+//! fixtures and their expected values:
 //! `tests/fixtures/sim/combinational/readme.md`.
 use llg::core::compile::{compile_checked, CompileOpts};
 use llg::core::db::Db;
 use llg::sim::{
-    codegen::{generate_from_db_with_codegen_options, CodegenOptions},
+    codegen::{generate_from_db_with_codegen_options, CodeCoverageKinds, CodegenOptions},
     opt::OptConfig,
 };
 
@@ -14,12 +15,22 @@ use crate::sim_cli;
 const SUITE: &str = "combinational";
 
 fn render(stem: &str, options: &OptConfig) -> String {
-    render_model(stem, options, false)
+    render_model(stem, options, Model::Plain)
 }
 
-/// The model of `stem`; with `vpi` it keeps the VPI catalog, as `--vpi`
-/// does, and so counts the statements of its procedures.
-fn render_model(stem: &str, options: &OptConfig, vpi: bool) -> String {
+/// What the model of a fixture keeps besides the design.
+#[derive(Clone, Copy)]
+enum Model {
+    Plain,
+    /// The VPI catalog, as `--vpi` keeps it: procedures are threads.
+    Vpi,
+    /// Statement coverage (`--code-coverage=statement`): a counter stands in
+    /// front of every statement of a procedure.
+    Statements,
+}
+
+/// The model of `stem`.
+fn render_model(stem: &str, options: &OptConfig, model: Model) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim/combinational")
         .join(format!("{stem}.sv"));
@@ -34,7 +45,11 @@ fn render_model(stem: &str, options: &OptConfig, vpi: bool) -> String {
         &db,
         &CodegenOptions {
             optimization: *options,
-            vpi,
+            vpi: matches!(model, Model::Vpi),
+            code_coverage: CodeCoverageKinds {
+                statement: matches!(model, Model::Statements),
+                toggle: false,
+            },
             ..CodegenOptions::default()
         },
     )
@@ -42,29 +57,37 @@ fn render_model(stem: &str, options: &OptConfig, vpi: bool) -> String {
     .model_c
 }
 
-/// The runtime's `LLG_COMB_DIRECT`: the member stores each target once.
-const DIRECT: u32 = 1 << 31;
-
-/// The entries of the model's rank table, in spawn order.
-fn rank_table(source: &str) -> Vec<u32> {
-    let start = source
-        .find("llg_comb_rank_table[")
-        .expect("the model has a combinational rank table");
+/// The rows of the model's member table (`llg_comb_members`): each member's
+/// function and rank, in table order. A model without members has none.
+fn member_rows(source: &str) -> Vec<(String, u32)> {
+    let Some(start) = source.find("static const llg_comb_member_t llg_comb_members[") else {
+        return Vec::new();
+    };
     let body = &source[start..];
-    let open = body.find('{').expect("rank table initializer");
-    let close = body.find("};").expect("rank table end");
-    body[open + 1..close]
-        .split(',')
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| entry.trim_end_matches('u').parse().expect("a rank"))
+    let open = body.find("{\n").expect("member table initializer");
+    let close = body.find("};").expect("member table end");
+    body[open + 2..close]
+        .lines()
+        .map(|row| {
+            let row = row
+                .trim()
+                .strip_prefix("{ ")
+                .and_then(|row| row.strip_suffix(" },"))
+                .expect("a member row");
+            let (function, rest) = row.split_once(", ").expect("a function");
+            let (_, rank) = rest.rsplit_once(", ").expect("a rank");
+            (
+                function.to_owned(),
+                rank.trim_end_matches('u').parse().expect("a rank"),
+            )
+        })
         .collect()
 }
 
-/// The highest rank the model passes to `llg_comb_ranks_begin`.
+/// The highest rank the model passes to `llg_comb_register`.
 fn highest_rank(source: &str) -> u32 {
-    let call = "llg_comb_ranks_begin(llg_comb_rank_table, ";
-    let start = source.find(call).expect("the model registers its ranks") + call.len();
+    let call = "llg_comb_register(llg_comb_members, ";
+    let start = source.find(call).expect("the model registers its members") + call.len();
     let arguments = &source[start..];
     let end = arguments.find(')').expect("end of the call");
     let (_, highest) = arguments[..end]
@@ -76,33 +99,30 @@ fn highest_rank(source: &str) -> u32 {
         .expect("the highest rank")
 }
 
-/// How many processes of `stem` are members, how many of them store each
-/// target once, and the highest rank. The table must be the same with and
-/// without optimization, use every rank from 1 to the highest, and the model
-/// must pass that highest rank to the runtime.
-fn members(stem: &str) -> (usize, usize, u32) {
-    members_of(stem, false)
+/// How many processes of `stem` are members and the highest rank. The ranks
+/// must be the same with and without optimization, use every rank from 1 to
+/// the highest, and the model must pass that highest rank to the runtime.
+fn members(stem: &str) -> (usize, u32) {
+    members_of(stem, Model::Plain)
 }
 
-/// [`members`] for the model with or without the VPI catalog.
-fn members_of(stem: &str, vpi: bool) -> (usize, usize, u32) {
-    let source = render_model(stem, &OptConfig::default(), vpi);
-    let optimized = rank_table(&source);
-    let plain = rank_table(&render_model(stem, &OptConfig::none(), vpi));
+/// [`members`] for the model that keeps `model`.
+fn members_of(stem: &str, model: Model) -> (usize, u32) {
+    let source = render_model(stem, &OptConfig::default(), model);
+    let ranks = |source: &str| {
+        member_rows(source)
+            .into_iter()
+            .map(|(_, rank)| rank)
+            .collect::<Vec<_>>()
+    };
+    let optimized = ranks(&source);
+    let plain = ranks(&render_model(stem, &OptConfig::none(), model));
     assert_eq!(
         optimized, plain,
         "{stem}: ranks differ between optimizer modes"
     );
-    let direct = optimized
-        .iter()
-        .filter(|entry| **entry & DIRECT != 0)
-        .count();
-    let mut ranks = optimized
-        .into_iter()
-        .map(|entry| entry & !DIRECT)
-        .filter(|rank| *rank != 0)
-        .collect::<Vec<_>>();
-    let members = ranks.len();
+    let members = optimized.len();
+    let mut ranks = optimized;
     ranks.sort_unstable();
     ranks.dedup();
     assert_eq!(
@@ -112,7 +132,7 @@ fn members_of(stem: &str, vpi: bool) -> (usize, usize, u32) {
     );
     let highest = highest_rank(&source);
     assert_eq!(ranks.len() as u32, highest, "{stem}: highest rank");
-    (members, direct, highest)
+    (members, highest)
 }
 
 #[test]
@@ -127,11 +147,16 @@ fn logic_across_shared_instances_settles_once_per_input_change() {
     // Five stages of three processes each, the net `r`, and the links of the
     // four input ports whose actual is a net (a variable input formal shares
     // storage only with a variable actual, A21-D1; the first stage's is `a`).
-    // One assignment without a call: each stage's `o`, `r` and the links.
     // Each member reads what the one before it writes: a rank each.
-    assert_eq!(members("chain"), (20, 10, 20));
-    // The stages still share their bodies.
-    assert!(render("chain", &OptConfig::default()).contains("llg_model_spawn_class("));
+    assert_eq!(members("chain"), (20, 20));
+    // The stages still share their bodies: every member but `r`, the three
+    // of each stage and the four links, runs a shared member function.
+    let source = render("chain", &OptConfig::default());
+    let shared = member_rows(&source)
+        .into_iter()
+        .filter(|(function, _)| function.starts_with("llg_shared_body_"))
+        .count();
+    assert_eq!(shared, 19, "{source}");
 }
 
 #[test]
@@ -143,9 +168,8 @@ fn processes_with_another_effect_or_a_delay_are_no_members() {
         "INFO: eligibility.sv:54:5: [SIM-001] (tb @ 30 ns) $finish called\n",
         &[],
     );
-    // All but the latch, whose statement is an `if`, are one assignment.
     // No member reads what another writes: one rank.
-    assert_eq!(members("eligibility"), (5, 4, 1));
+    assert_eq!(members("eligibility"), (5, 1));
 }
 
 #[test]
@@ -159,7 +183,7 @@ fn combinational_loops_settle_before_the_logic_behind_them() {
     );
     // q, qn, both, held and next; `held` repeats its store while its own
     // target changes.
-    assert_eq!(members("feedback"), (5, 4, 3));
+    assert_eq!(members("feedback"), (5, 3));
 }
 
 #[test]
@@ -171,7 +195,7 @@ fn monitors_strobes_and_forces_see_member_stores() {
         "INFO: observers.sv:25:8: [SIM-001] (tb @ 50 ns) $finish called\n",
         &[],
     );
-    assert_eq!(members("observers"), (3, 3, 3));
+    assert_eq!(members("observers"), (3, 3));
 }
 
 #[test]
@@ -183,7 +207,7 @@ fn members_wait_behind_the_processes_still_starting() {
         "INFO: start.sv:20:14: [SIM-001] (tb @ 2 ns) $finish called\n",
         &[],
     );
-    assert_eq!(members("start"), (2, 2, 1));
+    assert_eq!(members("start"), (2, 1));
 }
 
 #[test]
@@ -197,29 +221,86 @@ fn waiters_on_an_input_read_the_new_outputs_of_its_members() {
     );
     // The three procedures of `tb`, each stage's assignment and procedure,
     // and the link of the second stage's input, whose actual is a net (the
-    // first stage's shares `a`, A21-D1). All but the latch, whose statement
-    // is an `if`, are one assignment. The second stage's output stands four
-    // members behind the first stage's assignment: five ranks.
-    assert_eq!(members("waiters"), (8, 7, 5));
+    // first stage's shares `a`, A21-D1). The second stage's output stands
+    // four members behind the first stage's assignment: five ranks.
+    assert_eq!(members("waiters"), (8, 5));
 }
 
 #[test]
 fn procedures_that_count_their_statements_stay_members() {
-    // A model that keeps the VPI catalog counts statements: a counter stands
-    // in front of every statement of a procedure, also in front of the event
-    // control of `always @* zs = ~a`. The order must not depend on it.
+    // Statement coverage puts a counter in front of every statement of a
+    // procedure, also in front of the event control of `always @* zs = ~a`.
+    // The order must not depend on it.
     sim_cli::run_case_with_args(
         SUITE,
         "waiters",
         include_str!("fixtures/sim/combinational/waiters.out"),
         "INFO: waiters.sv:37:8: [SIM-001] (tb @ 12 ns) $finish called\n",
         &[],
+        &["--code-coverage=statement"],
+    );
+    assert_eq!(members_of("waiters", Model::Statements), (8, 5));
+}
+
+#[test]
+fn procedures_of_a_model_with_the_vpi_catalog_stay_threads() {
+    // A procedure is a VPI thread (37.40): its start, resumes and end are
+    // callbacks (38.36.1), which a member function would not take. With the
+    // catalog every port is a continuous assignment (A21-D1), so the first
+    // stage's input and both outputs have a link; the members are the two
+    // assignments and the four links. A link behind a procedure reads
+    // storage no member writes: ranks 1 to 3 per stage pair.
+    let source = render_model("waiters", &OptConfig::default(), Model::Vpi);
+    assert!(
+        member_rows(&source)
+            .iter()
+            .all(|(function, _)| !function.contains("_proc_")),
+        "{source}"
+    );
+    assert_eq!(members_of("waiters", Model::Vpi).0, 6);
+    // The waiters and the procedures are ordinary processes: the order of
+    // their wakes is the order of Active events (4.7), and the lines are
+    // llg's for that order.
+    sim_cli::run_case_with_args(
+        SUITE,
+        "waiters",
+        include_str!("fixtures/sim/combinational/waiters_vpi.out"),
+        "INFO: waiters.sv:37:8: [SIM-001] (tb @ 12 ns) $finish called\n",
+        &[],
         &["--vpi"],
     );
-    // The eight members of the model without the catalog, and three more
-    // links: with the catalog every port is a continuous assignment (A21-D1),
-    // so the first stage's input and both outputs have one. A procedure that
-    // counts is not one assignment: the two assignments and the four links
-    // are. Link, assignment, procedure and link per stage: eight ranks.
-    assert_eq!(members_of("waiters", true), (11, 6, 8));
+}
+
+#[test]
+fn slice_stores_reach_the_readers_of_any_part() {
+    sim_cli::run_case(
+        SUITE,
+        "slices",
+        include_str!("fixtures/sim/combinational/slices.out"),
+        "INFO: slices.sv:49:5: [SIM-001] (tb @ 5 ns) $finish called\n",
+        &[],
+    );
+    // Per iteration the two slice assignments, the lane's assignment and its
+    // two links, and the five readers; `always @(hi)` names its event and is
+    // no member. Slice, input link, lane, output link, reader: five ranks.
+    assert_eq!(members("slices"), (25, 5));
+    // The members of the four iterations share their functions.
+    let source = render("slices", &OptConfig::default());
+    let shared = member_rows(&source)
+        .into_iter()
+        .filter(|(function, _)| function.starts_with("llg_shared_body_"))
+        .count();
+    assert_eq!(shared, 20, "{source}");
+}
+
+#[test]
+fn a_release_reestablishes_a_member_target_at_once() {
+    sim_cli::run_case(
+        SUITE,
+        "release",
+        include_str!("fixtures/sim/combinational/release.out"),
+        "INFO: release.sv:40:8: [SIM-001] (tb @ 10 ns) $finish called\n",
+        &[],
+    );
+    assert_eq!(members("release").0, 4);
 }

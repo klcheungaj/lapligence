@@ -677,6 +677,9 @@ static LLG_OUTLYING void redrive_run(uint32_t row, void* cell) {
     case LLG_REDRIVE_RUN_ONCE:
         group->evaluate((void*)(uintptr_t)operand);
         break;
+    case LLG_REDRIVE_MEMBER:
+        if (redrive_scheduled) comb_redrive(operand);
+        break;
     default:
         if (redrive_scheduled) redrive_wake(group, operand);
         break;

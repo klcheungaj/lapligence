@@ -440,6 +440,76 @@ fn vpi_vector_of_delayed_bit_drivers_changes_once_per_batch() {
     }
 }
 
+/// Combinational members (decision T1-D15) under VPI (`vpi_members.c`): a
+/// value-change callback on a member's net, reads of what members store, a
+/// put into a member's input and a force and release of a variable a
+/// continuous assignment drives, which the release re-establishes through
+/// the member's redrive row. The lines are a trusted simulator's.
+#[test]
+fn vpi_reads_callbacks_puts_and_releases_reach_combinational_members() {
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    for optimization in [sim::opt::OptConfig::default(), sim::opt::OptConfig::none()] {
+        sim_harness::with_frontend_temp_cwd("vpi-members", |dir| {
+            let executable = build_model_with_opts(
+                dir,
+                "vpi_members.sv",
+                &fixture("vpi_members.sv"),
+                &[],
+                &optimization,
+            );
+            let model = fs::read_to_string(dir.join("model.c")).expect("generated model");
+            assert!(model.contains("LLG_REDRIVE_MEMBER"), "{model}");
+            let plugin = compile_plugin(dir, "vpi_members.c");
+            let output = run_plugin(dir, &executable, &plugin);
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "0 change out=1\n1 read bus=10 out=1 v=1\n5 change out=4\n\
+                 6 read bus=23 out=4 v=0\n10 change out=x\n11 read bus=XX out=x v=X\n\
+                 15 change out=7\n16 read bus=76 out=7 v=7\n17 put src=9\n\
+                 17 change out=a\n18 read bus=89 out=a v=8\n19 force v=f\n\
+                 20 read bus=89 out=a v=f\n21 release v\n22 read bus=89 out=a v=8\n"
+            );
+            Ok(())
+        })
+        .expect("VPI members");
+    }
+}
+
+/// Procedures of a model with the VPI catalog stay threads beside
+/// combinational members (decision T1-D15, 37.40, 38.36.1): `always_comb`,
+/// `always @*` and the initial procedure each start one; the continuous
+/// assignment is a member function and starts none.
+#[test]
+fn vpi_procedures_stay_threads_beside_combinational_members() {
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    sim_harness::with_frontend_temp_cwd("vpi-member-threads", |dir| {
+        let executable = build_model(
+            dir,
+            "vpi_member_threads.sv",
+            &fixture("vpi_member_threads.sv"),
+            &[],
+        );
+        let model = fs::read_to_string(dir.join("model.c")).expect("generated model");
+        assert!(model.contains("llg_comb_register(llg_comb_members, 1u, 1u);"));
+        let plugin = compile_plugin(dir, "vpi_member_threads.c");
+        let output = run_plugin(dir, &executable, &plugin);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "a=1 b=0 c=1 d=0\nthread starts: 3\n"
+        );
+        Ok(())
+    })
+    .expect("VPI member threads");
+}
+
 /// Net ports merge in a VPI model (decision A21-D6): a put, force or
 /// release through the sink reaches the source, a callback on the sink sees
 /// the source's driver change, and a merged port refuses port delays. A

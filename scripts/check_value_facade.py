@@ -40,6 +40,10 @@ METADATA = {
                              'part.shape', 'place.shape', 'shape', 'stored', 'typespec'),
     'rt/llg_wave.c': ('g_wave.regs[alias]', 'g_wave.regs[i]', 'reg'),
     'rt/scheduler/activations.c': ('binding->descriptor',),
+    # Member description entries, dependency rows and fanout readers: the
+    # bits a member reads.
+    'rt/scheduler/combinational.c': ('dependency', 'entry', 'first', 'last', 'reader',
+                                     'second'),
     'rt/scheduler/concurrent_assertions.c': ('local',),
     'rt/scheduler/dependencies.c': ('dependency', 'single'),
     'rt/scheduler/file_io.c': ('target',),

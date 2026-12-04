@@ -1673,39 +1673,37 @@ processes or clock edges, at the cost of a few bytes per object.
   bodies (one study measured 60.9 MB of generated code against llg's 5.4 MB
   for one testbench), and with operators that are calls on value descriptors
   the C compiler could keep nothing in registers across the members anyway.
-- **Decision:** the process and its generated body stay; what changes is
-  where a woken member waits and what its wake and arm cost
-  (`src/sim/execution/combinational.rs`, `src/sim/rt/scheduler/combinational.c`,
-  decision T1-D15). (1) Lowering ranks the processes that only compute stores
-  from what they are sensitive to by their level in the member def-use graph
-  (above every member that writes what they read); the model passes one rank
-  per startup process (4 bytes each, no change to any body, so sharing and
-  model build time are as before). A woken member joins the queue of its rank
-  and the Active region runs the lowest pending rank before its own queue, so
-  logic settles in one sweep before another process reads it. A unique rank
-  per member (a topological position, a bitmap instead of queues) cost the
-  same and was rejected: it reorders members that have no path between them,
-  so a sequential UDP or a value-change callback behind two unrelated
-  assignments saw their outputs change against the order of the writes (five
-  suite failures and a difference from a trusted commercial simulator). With
-  levels only a dependency reorders evaluations. The first Active queue of a
-  run is ordinary, so that an initial procedure that annotates delays
-  precedes every re-evaluation. (2) A member's dependency wait stays registered: the wake clears a flag,
-  the arm compares the list and sets it, and a serial per change record keeps
-  the rule that a process does not wake on its own writes. (3) A member that
-  is one assignment to one target marks the members reading it at the write
-  and opens a change record only for the other observers of the row; the
-  members' subscriptions sit at the end of each row's list so that those
-  observers are found in front of them. (4) A selected dependency is compared
-  with its snapshot in place (compact backend) and extracted only when it
-  changed. Every eligibility rule is a compile-time fact per process; nothing
-  falls back at run time. No threshold: a member without a member neighbour
-  is ranked too, because membership defines the order. What other processes
-  pay is one test of the member rank per wake and one test of the pending set
-  per turn; the wait-source row and the process record keep their sizes (a
-  pointer added to the row moved it to the allocator's next size class and
-  cost a model without any member 0.5% in unrelated allocations).
-- **Evidence:** wall time is the median of alternating base and tip runs
+- **Decision (first form, replaced):** the process and its generated body
+  stayed; a woken member joined the queue of its rank (its level in the
+  member def-use graph), the Active region ran the lowest pending rank before
+  its own queue, a member's dependency wait stayed registered, and a member
+  that was one assignment to one target marked its readers at the write. A
+  unique rank per member (a topological position) cost the same and was
+  rejected: it reorders members that have no path between them, so a
+  sequential UDP or a value-change callback behind two unrelated assignments
+  saw their outputs change against the order of the writes (five suite
+  failures and a difference from a trusted commercial simulator). With levels
+  only a dependency reorders evaluations.
+- **Decision (current, simb-assign):** a member is no process but a model
+  function (`owned::model::member_function`, `src/sim/rt/scheduler/
+  combinational.c`), shared between instances like a condition evaluator
+  (its record through `context`), so sharing and model size stay. Each member
+  describes once, at registration, its dependency list and the packed
+  signals it stores; the runtime builds one fanout per storage address (the
+  members reading it, with their bits) and one permanent subscription at the
+  tail of that storage's wait-source row. One settle pass, the turn of one
+  runtime process, evaluates the marked members lowest rank first. A
+  member's store (`llg_comb_store`) marks the readers whose bits changed and,
+  while the row's only subscription is the members' and no per-write
+  consumer names the target, is a plain copy: no change record, row lookup,
+  publication, wake, queue or re-arm. Any other writer publishes, and the
+  subscription marks the readers. The ranks, the time-0 hold and the order of
+  marks within a rank keep decision T1-D15. Every eligibility rule is a
+  compile-time fact per process; nothing falls back at run time, and the old
+  process-member path is removed. In a model with the VPI catalog a
+  procedure is a thread (37.40) and stays a process; its continuous
+  assignments and links are members.
+- **Evidence (first form):** wall time is the median of alternating base and tip runs
   pinned to one CPU; instruction counts are whole-run callgrind counts (no
   cache simulation, fixed `getrandom`, empty environment). With members:
   `perf/values/rtl_datapath.sv` takes 23.6% (narrow) and 23.2% (wide) less

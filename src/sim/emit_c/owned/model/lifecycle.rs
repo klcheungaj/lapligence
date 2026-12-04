@@ -21,6 +21,9 @@ enum StartupKind {
     /// `llg_vpi_procedures_started`, between the procedures and the
     /// deferred always_comb/always_latch spawns.
     ProceduresStarted,
+    /// `llg_comb_start`: the startup spawns of a run of combinational
+    /// members.
+    CombStart,
 }
 
 impl StartupKind {
@@ -38,6 +41,7 @@ impl StartupKind {
             Self::ClassSpawn => "llg_model_spawn_class",
             Self::Final => "llg_spawn_final",
             Self::ProceduresStarted => "llg_vpi_procedures_started",
+            Self::CombStart => "llg_comb_start",
         }
     }
 
@@ -101,6 +105,7 @@ impl StartupKind {
             ],
             Self::Final => &[("void (*fn)(void)", "fn"), ("const char* name", "name")],
             Self::ProceduresStarted => &[],
+            Self::CombStart => &[("uint32_t first", "first"), ("uint32_t count", "count")],
         }
     }
 
@@ -118,6 +123,7 @@ impl StartupKind {
             Self::ClassSpawn => "llg_model_class_spawn_args_t",
             Self::Final => "llg_model_final_args_t",
             Self::ProceduresStarted => "llg_model_procedures_started_args_t",
+            Self::CombStart => "llg_model_comb_start_args_t",
         }
     }
 
@@ -135,8 +141,87 @@ impl StartupKind {
     }
 }
 
-/// Entries of the combinational rank table on one source line.
-const RANKS_PER_LINE: usize = 16;
+/// The combinational members of a model in the order of the runtime's
+/// table (`llg_comb_members`, `llg_comb_register`): those the model spawns
+/// at startup in spawn order, then any other. A member is a function, not a
+/// process (`owned::model::member_function`).
+#[derive(Default)]
+pub(in crate::sim::emit_c) struct CombMembers {
+    /// By table row: the member's process, by index in
+    /// `ExecutionModel::processes`, and its process C name.
+    rows: Vec<(usize, String)>,
+    by_name: HashMap<String, usize>,
+}
+
+/// The C name of the runtime's member table.
+pub(in crate::sim::emit_c) const COMB_MEMBERS: &str = "llg_comb_members";
+
+impl CombMembers {
+    /// `members`: each member's process index and C name, in process order.
+    pub(in crate::sim::emit_c) fn new(model: &IrModel, members: &[(usize, String)]) -> Self {
+        let process_of = members
+            .iter()
+            .map(|(process, name)| (name.as_str(), *process))
+            .collect::<HashMap<_, _>>();
+        let mut table = Self::default();
+        let spawned = model.spawns.iter().map(String::as_str);
+        for name in spawned.chain(members.iter().map(|(_, name)| name.as_str())) {
+            let Some(&process) = process_of.get(name) else {
+                continue;
+            };
+            if !table.by_name.contains_key(name) {
+                table.by_name.insert(name.to_owned(), table.rows.len());
+                table.rows.push((process, name.to_owned()));
+            }
+        }
+        table
+    }
+
+    pub(in crate::sim::emit_c) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub(in crate::sim::emit_c) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The table row of the member whose process C name is `name`.
+    pub(in crate::sim::emit_c) fn row(&self, name: &str) -> Option<usize> {
+        self.by_name.get(name).copied()
+    }
+
+    /// The table: one row per member with its function and context (the
+    /// shared body that replaced it and its instance record, from `shared`,
+    /// else its own function and NULL), label and rank. It follows every
+    /// member function and precedes the redrive tables, which name its rows.
+    pub(in crate::sim::emit_c) fn render(
+        &self,
+        execution: &ExecutionModel,
+        shared: &HashMap<String, (String, String)>,
+        out: &mut String,
+    ) {
+        let model = execution.ir();
+        out.push_str(&format!(
+            "static const llg_comb_member_t {COMB_MEMBERS}[{}] = {{\n",
+            self.rows.len()
+        ));
+        for (process, name) in &self.rows {
+            let executable = &execution.processes()[*process];
+            let label = model.processes[executable.semantic_process].label();
+            let (function, context) = shared
+                .get(name)
+                .map_or((name.as_str(), "NULL"), |(body, record)| {
+                    (body.as_str(), record.as_str())
+                });
+            out.push_str(&format!(
+                "    {{ {function}, {context}, {}, {}u }},\n",
+                c_string_literal(label),
+                execution.combinational().rank(executable)
+            ));
+        }
+        out.push_str("};\n");
+    }
+}
 
 struct StartupCall {
     kind: StartupKind,
@@ -349,6 +434,34 @@ fn merge_class_spawns(calls: Vec<StartupCall>) -> Vec<StartupCall> {
     merged
 }
 
+/// Merges consecutive member starts whose rows follow each other into one
+/// call, keeping the spawn order.
+fn merge_member_starts(calls: Vec<StartupCall>) -> Vec<StartupCall> {
+    let mut merged: Vec<StartupCall> = Vec::with_capacity(calls.len());
+    for call in calls {
+        if call.kind == StartupKind::CombStart {
+            if let Some(last) = merged
+                .last_mut()
+                .filter(|last| last.kind == StartupKind::CombStart)
+            {
+                let first = last.args[0].parse::<usize>().unwrap_or(usize::MAX);
+                let count = last.args[1].parse::<usize>().unwrap_or(usize::MAX);
+                if first
+                    .checked_add(count)
+                    .map(|end| end.to_string())
+                    .as_deref()
+                    == Some(call.args[0].as_str())
+                {
+                    last.args[1] = (count + 1).to_string();
+                    continue;
+                }
+            }
+        }
+        merged.push(call);
+    }
+    merged
+}
+
 /// One registration per clocking history source, at the address its
 /// readers' wait sources take (`Frame::clocking_source_entries`).
 fn clocking_history_startup(model: &IrModel) -> Result<String, String> {
@@ -372,6 +485,7 @@ fn clocking_history_startup(model: &IrModel) -> Result<String, String> {
 pub(in crate::sim::emit_c) fn main(
     execution: &ExecutionModel,
     sharing: &SharedSpawns,
+    members: &CombMembers,
     redrives: bool,
 ) -> Result<String, String> {
     let model = execution.ir();
@@ -644,6 +758,14 @@ pub(in crate::sim::emit_c) fn main(
     }
     let mut spawns = Vec::new();
     for (name, fallback_label) in model.spawn_list() {
+        // A member starts in the Active event of its spawn (T0-D2).
+        if let Some(row) = members.row(name) {
+            spawns.push(StartupCall {
+                kind: StartupKind::CombStart,
+                args: vec![row.to_string(), "1".to_owned()],
+            });
+            continue;
+        }
         let process = executable_by_name.get(name).copied();
         let semantic = process.map(|item| &model.processes[item.semantic_process]);
         let region = process
@@ -736,12 +858,12 @@ pub(in crate::sim::emit_c) fn main(
         })
         .unwrap_or(model.spawns.len());
     let deferred = spawns.split_off(deferred_start);
-    let mut spawns = merge_class_spawns(spawns);
+    let mut spawns = merge_member_starts(merge_class_spawns(spawns));
     spawns.push(StartupCall {
         kind: StartupKind::ProceduresStarted,
         args: Vec::new(),
     });
-    spawns.extend(merge_class_spawns(deferred));
+    spawns.extend(merge_member_starts(merge_class_spawns(deferred)));
     let mut semantic_by_name = HashMap::new();
     for process in &model.processes {
         semantic_by_name
@@ -767,43 +889,14 @@ pub(in crate::sim::emit_c) fn main(
             args: vec![name.clone(), c_string_literal(label)],
         });
     }
-    // One rank per startup process, in the order `model.spawns` gives the
-    // spawns above (a merged class spawn keeps its members' order).
-    let combinational = execution.combinational();
-    if combinational.members() > 0 {
-        let ranks = model
-            .spawns
-            .iter()
-            .map(|name| {
-                executable_by_name
-                    .get(name.as_str())
-                    .map_or(0, |item| combinational.table_entry(item))
-            })
-            .collect::<Vec<_>>();
-        tables.source.push_str(&format!(
-            "static const uint32_t llg_comb_rank_table[{}] = {{\n",
-            ranks.len()
-        ));
-        for row in ranks.chunks(RANKS_PER_LINE) {
-            let row = row
-                .iter()
-                .map(|entry| format!("{entry}u"))
-                .collect::<Vec<_>>();
-            tables
-                .source
-                .push_str(&format!("    {},\n", row.join(", ")));
-        }
-        tables.source.push_str("};\n");
+    if !members.is_empty() {
         out.push_str(&format!(
-            "    llg_comb_ranks_begin(llg_comb_rank_table, {}u, {}u);\n",
-            ranks.len(),
-            combinational.highest_rank()
+            "    llg_comb_register({COMB_MEMBERS}, {}u, {}u);\n",
+            members.len(),
+            execution.combinational().highest_rank()
         ));
     }
     tables.render(&spawns, &mut out);
-    if combinational.members() > 0 {
-        out.push_str("    llg_comb_ranks_end();\n");
-    }
     out.push_str(
         "    return 0;\nstart_failed:\n    (void)llg_model_close();\n    return 1;\n}\n\n",
     );

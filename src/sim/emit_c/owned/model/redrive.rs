@@ -121,13 +121,25 @@ pub(in crate::sim::emit_c) fn redrive_sources<'m>(
     Ok(sources)
 }
 
-/// A continuous driver process a release through VPI wakes: the storage it
-/// assigns, its root descriptor and, for a body shared between instances,
-/// its instance record and where the root frame keeps it.
+/// A continuous driver a release through VPI wakes, and the storage it
+/// assigns.
 pub(in crate::sim::emit_c) struct ProcessRow {
     pub(in crate::sim::emit_c) target: IrRedriveTarget,
-    pub(in crate::sim::emit_c) desc: String,
-    pub(in crate::sim::emit_c) record: Option<(String, String)>,
+    pub(in crate::sim::emit_c) waker: RedriveWaker,
+}
+
+/// What evaluates a continuous driver again.
+#[derive(Clone)]
+pub(in crate::sim::emit_c) enum RedriveWaker {
+    /// Its process: the root descriptor and, for a body shared between
+    /// instances, its instance record and where the root frame keeps it.
+    Process {
+        desc: String,
+        record: Option<(String, String)>,
+    },
+    /// The combinational member in this row of the member table, which the
+    /// runtime marks (`LLG_REDRIVE_MEMBER`).
+    Member(usize),
 }
 
 /// Shape of a class of rows: `(action, cells, stride, instance offset,
@@ -249,24 +261,39 @@ pub(in crate::sim::emit_c) fn redrive_tables(
         let Some((storage, cells, stride)) = target_storage(model, row.target) else {
             continue;
         };
-        let (operand, offset) = row
-            .record
-            .clone()
-            .map_or((null(), "0".to_owned()), |(record, offset)| {
-                (record, format!("(uint32_t){offset}"))
-            });
-        push(
-            (
-                "LLG_REDRIVE_PROCESS",
-                cells,
-                stride,
-                offset,
-                null(),
-                format!("&{}", row.desc),
+        match &row.waker {
+            RedriveWaker::Process { desc, record } => {
+                let (operand, offset) = record
+                    .clone()
+                    .map_or((null(), "0".to_owned()), |(record, offset)| {
+                        (record, format!("(uint32_t){offset}"))
+                    });
+                push(
+                    (
+                        "LLG_REDRIVE_PROCESS",
+                        cells,
+                        stride,
+                        offset,
+                        null(),
+                        format!("&{desc}"),
+                    ),
+                    storage,
+                    operand,
+                );
+            }
+            RedriveWaker::Member(member) => push(
+                (
+                    "LLG_REDRIVE_MEMBER",
+                    cells,
+                    stride,
+                    "0".to_owned(),
+                    null(),
+                    null(),
+                ),
+                storage,
+                format!("&{}[{member}]", super::lifecycle::COMB_MEMBERS),
             ),
-            storage,
-            operand,
-        );
+        }
     }
     let count: usize = classes.iter().map(|(_, rows)| rows.len()).sum();
     if count == 0 {

@@ -14,7 +14,9 @@ flop cells built on a sequential UDP clock those bits through an edge path. Each
 cell's port links, gates, path stamps and UDP gates differ per instance only in
 their selected bits, nets, path sets and UDP states, which become record operands
 of one shared body per cell port and process; the suite checks that the model
-keeps one coroutine body per shared class instead of one per instance.
+keeps one body per shared class instead of one per instance: a coroutine for
+the gates, path stamps and UDP gates, and a combinational member function for
+the links (decision T1-D15).
 
 The independent oracle is the inverted input sampled by the flops, read 5 and 3
 time units after each rising clock edge, after every path delay (at most 3) has
@@ -63,7 +65,7 @@ pending change of another bit. It relies on:
 `sdf_gates.sv` with `sdf_gates.sdf` annotates eight AND2 cells on the bits of a
 bus, each with its own DEVICE delay `i + 1`. The gates differ only in their
 bits, nets and annotated delay slots, so the suite checks that they keep one
-shared gate body. The independent oracle: `b` is 1 and `a` is 0 until time 20,
+shared gate body (and one member function per port link). The independent oracle: `b` is 1 and `a` is 0 until time 20,
 so every `y[i]` is 0 by time 8. At time 20 `a` becomes all ones and `y[i]` rises
 at `20 + i + 1`: at 24.5 bits 0 to 3 have risen (`y=00001111`) and at 34.5 all
 have (`y=11111111`). It relies on IEEE 1800-2009 32.4.3, Table 32-1

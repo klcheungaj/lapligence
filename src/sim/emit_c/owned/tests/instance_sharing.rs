@@ -334,11 +334,15 @@ fn port_link_bit_selections_are_record_operands_of_one_body() {
     let source =
         render_with_sharing_threshold(&ExecutionModel::lower(bus_link_model(8, true)).unwrap(), 4)
             .unwrap();
-    assert_eq!(
-        source.matches("LLG_CO_DISPATCH_BEGIN").count(),
-        1,
+    // Port links are combinational members: one shared member function.
+    assert!(
+        source.contains(
+            "static LLG_MODEL_SHARED void llg_shared_body_0(void* context, sv4_t* _llg_t, \
+             llg_comb_describe_t* describe) {\n"
+        ),
         "{source}"
     );
+    assert!(!source.contains("llg_shared_body_1"), "{source}");
     assert!(source.contains(".lsb = I->"), "{source}");
     for index in 0..8 {
         assert!(source.contains(&format!("{index}ULL")), "{source}");
@@ -513,8 +517,10 @@ fn redrive_functions_of_one_module_share_one_body() {
     assert!(!plain.contains("llg_redrive"));
 }
 
-/// Eight evaluate-then-wait drivers of one source process, `G_v{i} = ~G_s{i}`.
-fn driver_model(count: usize, catalog: bool) -> IrModel {
+/// Eight evaluate-then-wait drivers of one source process, `G_v{i} = ~G_s{i}`;
+/// with `finish`, each also calls `$finish`, which keeps it a process rather
+/// than a combinational member.
+fn driver_model(count: usize, catalog: bool, finish: bool) -> IrModel {
     let mut model = IrModel::new("drivers".to_owned(), 1).unwrap();
     model.vpi_catalog = catalog;
     let packed = |name: String| {
@@ -545,7 +551,7 @@ fn driver_model(count: usize, catalog: bool) -> IrModel {
                 reads: vec![IrDependency::scalar(format!("G_s{index}"))],
             },
             Vec::new(),
-            vec![IrStmt::Assign {
+            std::iter::once(IrStmt::Assign {
                 lhs: IrLhs::Whole(index),
                 rhs: IrExpr::new(
                     IrExprKind::Un {
@@ -557,7 +563,9 @@ fn driver_model(count: usize, catalog: bool) -> IrModel {
                     None,
                 ),
                 nba: false,
-            }],
+            })
+            .chain(finish.then_some(IrStmt::Finish))
+            .collect(),
         )
         .into_continuous_assignment();
         process.origin = crate::sim::semantic::Origin::Synthetic {
@@ -570,8 +578,35 @@ fn driver_model(count: usize, catalog: bool) -> IrModel {
 }
 
 #[test]
+fn a_catalog_model_names_the_driver_member_of_each_variable() {
+    let execution = ExecutionModel::lower(driver_model(8, true, false)).unwrap();
+    let source = render_with_sharing_threshold(&execution, 4).unwrap();
+    // One class of member rows; each row names the member's row of the
+    // member table, whose shared body takes the instance record.
+    assert!(source.contains("static const llg_redrive_class_t llg_redrive_classes[1] = {\n"));
+    assert!(
+        source.contains(
+            "    { 0u, 1u, (uint32_t)sizeof(sv4_t), LLG_REDRIVE_MEMBER, 0, NULL, NULL },\n"
+        ),
+        "{source}"
+    );
+    for index in 0..8 {
+        assert!(source.contains(&format!("&G_v{index}")));
+        assert!(source.contains(&format!("&llg_comb_members[{index}]")));
+        assert!(source.contains(&format!(
+            "    {{ llg_shared_body_0, &llg_body_instances_0[{index}], \"tb.u{index}.assign\", 1u }},\n"
+        )));
+    }
+    assert!(source.contains("llg_redrives_register(&llg_redrives);"));
+    assert!(source.contains("llg_comb_register(llg_comb_members, 8u, 1u);"));
+    // Unshared, each member has its own function and no record.
+    let own = render_with_sharing_threshold(&execution, 16).unwrap();
+    assert!(own.contains("    { p_v3, NULL, \"tb.u3.assign\", 1u },\n"));
+}
+
+#[test]
 fn a_catalog_model_names_the_driver_process_of_each_variable() {
-    let execution = ExecutionModel::lower(driver_model(8, true)).unwrap();
+    let execution = ExecutionModel::lower(driver_model(8, true, true)).unwrap();
     let source = render_with_sharing_threshold(&execution, 4).unwrap();
     // No function: one class of process rows with the shared descriptor,
     // each row with the instance record its process holds.
@@ -596,7 +631,7 @@ fn a_catalog_model_names_the_driver_process_of_each_variable() {
         "    { 3u, 1u, (uint32_t)sizeof(sv4_t), LLG_REDRIVE_PROCESS, 0, NULL, &p_v3_desc },\n"
     ));
     // Without the catalog no VPI application can release anything.
-    let plain = ExecutionModel::lower(driver_model(8, false)).unwrap();
+    let plain = ExecutionModel::lower(driver_model(8, false, false)).unwrap();
     let plain = render_with_sharing_threshold(&plain, 4).unwrap();
     assert!(!plain.contains("llg_redrive"), "{plain}");
 }

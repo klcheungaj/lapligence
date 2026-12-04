@@ -44,13 +44,18 @@ contiguous slice of that table. Runtime queues and VPI must close before these
 loops destroy values and clear alias lists; repeated start/close rebuilds them.
 Runs of consecutive constant startup calls (spawns, finals,
 waveform registrations) use argument tables and loops in their original order;
-registrations still fail startup. A model with combinational members
-(`ExecutionModel::combinational`) brackets its startup spawns with
-`llg_comb_ranks_begin(llg_comb_rank_table, count, highest rank)` and
-`llg_comb_ranks_end()`: the table holds one entry per name of
-`IrModel::spawns`, in that order (a merged class spawn keeps its members'
-order), 0 for a process that is no member, so no spawn call, descriptor or
-process body differs between members and other processes. Generated identifiers are standard C (never
+registrations still fail startup. A combinational member
+(`ExecutionModel::combinational`, `CombinationalOrder::evaluation`) is
+rendered as a plain function in place of its process
+(`owned::model::member_function`, `llg_comb_fn_t`): a description block (its
+dependency list, the packed signals it stores through `llg_comb_store`, by
+output index, and its temporaries), then one evaluation. Its body shares like
+a condition evaluator (`sharing.rs`, the instance record through `context`).
+The member table `llg_comb_members` (rows in spawn order, then any member not
+spawned; function, context, label, rank) follows every body;
+`llg_comb_register` precedes the spawns, and each run of member spawns becomes
+one `llg_comb_start(first, count)` at its position (T0-D2). With the VPI
+catalog a release marks a member through its `LLG_REDRIVE_MEMBER` row. Generated identifiers are standard C (never
 `$`, checked by the all-fixture lint).
 
 The VPI catalog (`model/vpi.rs`) emits its object rows and expression/

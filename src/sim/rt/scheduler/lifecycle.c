@@ -495,6 +495,8 @@ void llg_rt_cleanup(void) {
     for (int32_t level = 0; level < g.proc_free_levels; level++)
         free(g.proc_free_bits[level]);
     free_value_watches();
+    // Its subscriptions leave their rows while the row index still exists.
+    comb_release();
     free(g.wait_sources);
     free(g.all_procs);
     g.all_procs = NULL;
@@ -560,7 +562,6 @@ void llg_rt_cleanup(void) {
         free(g.wait_source_free);
         g.wait_source_free = next;
     }
-    comb_release();
     memset(&g, 0, sizeof(g));
     while (llg_dependency_bindings) {
         llg_dependency_binding_t* next = llg_dependency_bindings->next;

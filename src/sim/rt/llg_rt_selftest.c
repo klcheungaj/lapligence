@@ -1120,29 +1120,27 @@ static void test_retained_dependency_waits(void) {
     sv4_destroy(&rw_v);
 }
 
-// Combinational members (decision T1-D15): a woken member runs before the
-// Active queue, lowest rank first, whatever the order of spawns and wakes.
-// x = a (rank 1) and y = x ^ b (rank 2) are spawned y first; z = y (rank 3)
-// also writes `fb` once, which the rank 1 member reads again; `w` is no
-// member and waits on a and y.
-// Members of one rank run in the order they were woken: `d` and `e`, spawned
-// in that order, follow the order of the writes that woke them, and the
-// CM_MANY members that one write wakes, two to a rank, the order they were
-// spawned in.
-// A member's wait stays registered between its evaluations: the member that
-// toggles `s`, which it is sensitive to, must not wake on its own write, also
-// when another waiter makes that write open a change record; and a member
-// that arms another list each time is woken by the list it armed last.
-// The members marked LLG_COMB_DIRECT (x, y and the two that toggle their own
-// input) mark their member readers at the write: x has member readers only,
-// y and `s` also a waiter that is no member, and `s2` nobody but its writer.
-static sv4_t cm_a, cm_b, cm_x, cm_y, cm_fb, cm_all, cm_s, cm_s2, cm_t, cm_p, cm_q;
-static sv4_t cm_d, cm_e;
-static int32_t cm_self_runs, cm_self2_runs, cm_s_seen, cm_alt_runs;
+// Combinational members (decision T1-D15): a marked member runs before the
+// Active queue, lowest rank first, whatever the order of the table and the
+// marks. x = a (rank 1) and y = x ^ b (rank 2) stand y first; z = y (rank 3)
+// also writes `fb` once through the ordinary write, which the rank 1 member
+// reads again; `w` is a process that waits on a and y, and `yw` one that
+// waits on y alone, so y's store publishes (the check must not mark z again).
+// Members of one rank run in the order they were marked: `d` and `e` follow
+// the order of the writes that marked them, and the CM_MANY members that one
+// write marks, two to a rank, the order of the table.
+// A member is not marked by its own store: the member that toggles `s`,
+// which it reads, also when a waiter makes that store publish, and the one
+// that toggles `s2`, which nothing else observes. `r` reads bits [3:2] of
+// `v`, which member `vd` copies from `u`: a change of other bits of `v`
+// does not mark it.
+static sv4_t cm_a, cm_b, cm_x, cm_y, cm_fb, cm_all, cm_s, cm_s2, cm_t;
+static sv4_t cm_d, cm_e, cm_u, cm_v;
+static int32_t cm_self_runs, cm_self2_runs, cm_s_seen, cm_y_seen, cm_r_runs;
 static char cm_log[64];
 static int32_t cm_n;
 #define CM_MANY 200
-static llg_proc_t* cm_many[CM_MANY];
+static uint32_t cm_index[CM_MANY];
 static uint32_t cm_seen[CM_MANY];
 static uint32_t cm_seen_n;
 static int32_t cm_fed;
@@ -1151,38 +1149,105 @@ static void cm_note(char c) {
     if (cm_n < (int32_t)sizeof(cm_log) - 1) cm_log[cm_n++] = c;
 }
 
-LLG_SELFTEST_PROCESS(cm_y_driver, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        llg_ba(&cm_y, test_temp(sv4_xor(cm_x, cm_b)));
-        cm_note('y');
-        LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_x}, {.sig = &cm_b}}, 2));
+// Describe a member: `deps` and `outputs` as compound literals.
+#define CM_DESCRIBE(describe, deps, n, outputs, n_outputs)                          \
+    do {                                                                            \
+        if (describe) {                                                             \
+            if (llg_comb_describe(describe, deps, n, outputs, n_outputs, 0, 0)) return; \
+            return;                                                                 \
+        }                                                                           \
+    } while (0)
+
+static void cm_y_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_x}, {.sig = &cm_b}}), 2,
+                ((sv4_t* const[]){&cm_y}), 1);
+    sv4_t value = sv4_xor(cm_x, cm_b);
+    llg_comb_store(&cm_y, &value, 0);
+    sv4_destroy(&value);
+    cm_note('y');
+}
+
+static void cm_x_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_a}, {.sig = &cm_fb}}), 2,
+                ((sv4_t* const[]){&cm_x}), 1);
+    llg_comb_store(&cm_x, &cm_a, 0);
+    cm_note('x');
+}
+
+static void cm_z_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_y}}), 1, NULL, 0);
+    cm_note('z');
+    // Once, a write that a member of lower rank reads.
+    if (cm_fed == 1) {
+        cm_fed = 2;
+        llg_ba(&cm_fb, test_temp(SV4_C(1, 1)));
     }
 }
 
-LLG_SELFTEST_PROCESS(cm_x_driver, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        llg_ba(&cm_x, cm_a);
-        cm_note('x');
-        LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_a}, {.sig = &cm_fb}}, 2));
-    }
+// One of CM_MANY members that all read one signal; `context` is its index.
+static void cm_many_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_all}}), 1, NULL, 0);
+    if (cm_seen_n < CM_MANY) cm_seen[cm_seen_n++] = *(const uint32_t*)context;
 }
 
-LLG_SELFTEST_PROCESS(cm_z_driver, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        cm_note('z');
-        // Once, a write that a member of lower rank reads.
-        if (cm_fed == 1) {
-            cm_fed = 2;
-            llg_ba(&cm_fb, test_temp(SV4_C(1, 1)));
-        }
-        LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_y}}, 1));
-    }
+static void cm_d_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_d}}), 1, NULL, 0);
+    cm_note('d');
+}
+
+static void cm_e_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_e}}), 1, NULL, 0);
+    cm_note('e');
+}
+
+static void cm_self_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_s}, {.sig = &cm_t}}), 2,
+                ((sv4_t* const[]){&cm_s}), 1);
+    cm_self_runs++;
+    sv4_t value = sv4_bitneg(cm_s);
+    llg_comb_store(&cm_s, &value, 0);
+    sv4_destroy(&value);
+}
+
+static void cm_self2_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_s2}, {.sig = &cm_t}}), 2,
+                ((sv4_t* const[]){&cm_s2}), 1);
+    cm_self2_runs++;
+    sv4_t value = sv4_bitneg(cm_s2);
+    llg_comb_store(&cm_s2, &value, 0);
+    sv4_destroy(&value);
+}
+
+static void cm_v_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_u}}), 1,
+                ((sv4_t* const[]){&cm_v}), 1);
+    llg_comb_store(&cm_v, &cm_u, 0);
+}
+
+static void cm_r_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe,
+                ((llg_wait_dependency_t[]){{.sig = &cm_v, .value = &cm_v, .lsb = 2, .width = 2}}),
+                1, NULL, 0);
+    cm_r_runs++;
 }
 
 LLG_SELFTEST_PROCESS(cm_waiter, 1) {
@@ -1195,52 +1260,12 @@ LLG_SELFTEST_PROCESS(cm_waiter, 1) {
     }
 }
 
-// One of CM_MANY members that all wait on one signal.
-LLG_SELFTEST_PROCESS(cm_member, 1) {
+LLG_SELFTEST_PROCESS(cm_y_watch, 1) {
     LLG_SELFTEST_BEGIN(1);
     for (;;) {
         LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_all}}, 1));
-        for (uint32_t i = 0; i < CM_MANY; i++)
-            if (cm_many[i] == self && cm_seen_n < CM_MANY) cm_seen[cm_seen_n++] = i;
-    }
-}
-
-LLG_SELFTEST_PROCESS(cm_d_reader, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_d}}, 1));
-        cm_note('d');
-    }
-}
-
-LLG_SELFTEST_PROCESS(cm_e_reader, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_e}}, 1));
-        cm_note('e');
-    }
-}
-
-LLG_SELFTEST_PROCESS(cm_self_driver, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        cm_self_runs++;
-        llg_ba(&cm_s, test_temp(sv4_bitneg(cm_s)));
-        LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_s}, {.sig = &cm_t}}, 2));
-    }
-}
-
-LLG_SELFTEST_PROCESS(cm_self2_driver, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        cm_self2_runs++;
-        llg_ba(&cm_s2, test_temp(sv4_bitneg(cm_s2)));
-        LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-            self, (llg_wait_dependency_t[]){{.sig = &cm_s2}, {.sig = &cm_t}}, 2));
+            self, (llg_wait_dependency_t[]){{.sig = &cm_y}}, 1));
+        cm_y_seen++;
     }
 }
 
@@ -1250,20 +1275,6 @@ LLG_SELFTEST_PROCESS(cm_s_waiter, 1) {
         LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
             self, (llg_wait_dependency_t[]){{.sig = &cm_s}}, 1));
         cm_s_seen++;
-    }
-}
-
-LLG_SELFTEST_PROCESS(cm_alternating, 2) {
-    LLG_SELFTEST_BEGIN(2);
-    for (F->index = 0;; F->index++) {
-        if (F->index % 2 == 0) {
-            LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
-                self, (llg_wait_dependency_t[]){{.sig = &cm_p}}, 1));
-        } else {
-            LLG_SELFTEST_AWAIT(2, llg_arm_event_dependencies(
-                self, (llg_wait_dependency_t[]){{.sig = &cm_p}, {.sig = &cm_q}}, 2));
-        }
-        cm_alt_runs++;
     }
 }
 
@@ -1279,19 +1290,22 @@ LLG_SELFTEST_PROCESS(cm_writer, 8) {
     cm_fed = 1;
     llg_ba(&cm_a, test_temp(SV4_C(0, 1)));
     LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    // Their starts are seen; from here only the marks.
+    CHECK(cm_seen_n == CM_MANY);
+    cm_seen_n = 0;
     llg_ba(&cm_all, test_temp(SV4_C(1, 1)));
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     llg_ba(&cm_t, test_temp(SV4_C(1, 1)));
     LLG_SELFTEST_AWAIT(5, llg_arm_time(self, 1));
-    llg_ba(&cm_p, test_temp(SV4_C(1, 1)));  // armed on p: runs, arms p and q
+    // Bit 0 of v, then bit 2.
+    llg_ba(&cm_u, test_temp(SV4_C(1, 4)));
     LLG_SELFTEST_AWAIT(6, llg_arm_time(self, 1));
-    llg_ba(&cm_q, test_temp(SV4_C(1, 1)));  // runs, arms p alone
-    // One rank: the order of the writes, whichever was spawned first.
+    llg_ba(&cm_u, test_temp(SV4_C(5, 4)));
+    // One rank: the order of the writes, whichever stands first.
     cm_note('|');
     llg_ba(&cm_e, test_temp(SV4_C(1, 1)));
     llg_ba(&cm_d, test_temp(SV4_C(1, 1)));
     LLG_SELFTEST_AWAIT(7, llg_arm_time(self, 1));
-    llg_ba(&cm_q, test_temp(SV4_C(0, 1)));  // no longer sensitive to q
     cm_note('|');
     llg_ba(&cm_d, test_temp(SV4_C(0, 1)));
     llg_ba(&cm_e, test_temp(SV4_C(0, 1)));
@@ -1301,89 +1315,75 @@ LLG_SELFTEST_PROCESS(cm_writer, 8) {
 
 static void test_combinational_members(void) {
     llg_rt_init();
-    sv4_replace(&cm_a, SV4_C(0, 1));
-    sv4_replace(&cm_b, SV4_C(0, 1));
-    sv4_replace(&cm_x, SV4_C(0, 1));
-    sv4_replace(&cm_y, SV4_C(0, 1));
-    sv4_replace(&cm_fb, SV4_C(0, 1));
-    sv4_replace(&cm_all, SV4_C(0, 1));
-    sv4_replace(&cm_s, SV4_C(0, 1));
-    sv4_replace(&cm_s2, SV4_C(0, 1));
-    sv4_replace(&cm_t, SV4_C(0, 1));
-    sv4_replace(&cm_p, SV4_C(0, 1));
-    sv4_replace(&cm_q, SV4_C(0, 1));
-    sv4_replace(&cm_d, SV4_C(0, 1));
-    sv4_replace(&cm_e, SV4_C(0, 1));
+    sv4_t* values[] = {&cm_a, &cm_b, &cm_x, &cm_y, &cm_fb, &cm_all, &cm_s,
+                       &cm_s2, &cm_t, &cm_d, &cm_e};
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
+        sv4_replace(values[i], SV4_C(0, 1));
+    sv4_replace(&cm_u, SV4_C(0, 4));
+    sv4_replace(&cm_v, SV4_C(0, 4));
     cm_n = 0;
     cm_fed = 0;
     cm_seen_n = 0;
-    cm_self_runs = cm_self2_runs = cm_s_seen = cm_alt_runs = 0;
-    // Spawn order: y, x, z, the waiter, the writer, then CM_MANY members
-    // whose ranks descend in spawn order, two to a rank, across several
-    // words of the set, the waiter on s, the three members with the highest
-    // ranks, and d and e, which share the rank of x.
-    static uint32_t ranks[11 + CM_MANY];
-    ranks[0] = 2 | LLG_COMB_DIRECT;
-    ranks[1] = 1 | LLG_COMB_DIRECT;
-    ranks[2] = 3;
-    ranks[3] = 0;
-    ranks[4] = 0;
-    for (uint32_t i = 0; i < CM_MANY; i++) ranks[5 + i] = 4 + (CM_MANY - 1 - i) / 2;
-    ranks[5 + CM_MANY] = 0;
-    ranks[6 + CM_MANY] = (4 + CM_MANY / 2) | LLG_COMB_DIRECT;
-    ranks[7 + CM_MANY] = 5 + CM_MANY / 2;
-    ranks[8 + CM_MANY] = (6 + CM_MANY / 2) | LLG_COMB_DIRECT;
-    ranks[9 + CM_MANY] = 1;
-    ranks[10 + CM_MANY] = 1;
-    llg_comb_ranks_begin(ranks, 11 + CM_MANY, 6 + CM_MANY / 2);
-    llg_spawn(&cm_y_driver_desc, "cm-y");
-    llg_spawn(&cm_x_driver_desc, "cm-x");
-    llg_spawn(&cm_z_driver_desc, "cm-z");
+    cm_self_runs = cm_self2_runs = cm_s_seen = cm_y_seen = cm_r_runs = 0;
+    // The table: y, x, z, then CM_MANY members whose ranks descend in table
+    // order, two to a rank, across several words of the set, the two members
+    // that toggle their input, v and r, and d and e, which share the rank of x.
+    enum { CM_MEMBERS = 11 + CM_MANY };
+    static llg_comb_member_t members[CM_MEMBERS];
+    members[0] = (llg_comb_member_t){cm_y_member, NULL, "cm-y", 2};
+    members[1] = (llg_comb_member_t){cm_x_member, NULL, "cm-x", 1};
+    members[2] = (llg_comb_member_t){cm_z_member, NULL, "cm-z", 3};
+    for (uint32_t i = 0; i < CM_MANY; i++) {
+        cm_index[i] = i;
+        members[3 + i] = (llg_comb_member_t){cm_many_member, &cm_index[i], "cm-member",
+                                             4 + (CM_MANY - 1 - i) / 2};
+    }
+    members[3 + CM_MANY] = (llg_comb_member_t){cm_self_member, NULL, "cm-self", 4 + CM_MANY / 2};
+    members[4 + CM_MANY] = (llg_comb_member_t){cm_self2_member, NULL, "cm-self2", 1};
+    members[5 + CM_MANY] = (llg_comb_member_t){cm_v_member, NULL, "cm-v", 1};
+    members[6 + CM_MANY] = (llg_comb_member_t){cm_r_member, NULL, "cm-r", 2};
+    members[7 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-d", 1};
+    members[8 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-e", 1};
+    members[9 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-unstarted-d", 1};
+    members[10 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-unstarted-e", 1};
+    llg_comb_register(members, CM_MEMBERS, 4 + CM_MANY / 2);
+    // Startup order: x, y, z start, the waiters and the writer spawn, then
+    // the other members start; the last two never do, so marks skip them.
+    llg_comb_start(0, 3);
     llg_spawn(&cm_waiter_desc, "cm-w");
+    llg_spawn(&cm_y_watch_desc, "cm-yw");
     llg_spawn(&cm_writer_desc, "cm-writer");
-    for (uint32_t i = 0; i < CM_MANY; i++) cm_many[i] = llg_spawn(&cm_member_desc, "cm-member");
+    llg_comb_start(3, CM_MANY);
     llg_spawn(&cm_s_waiter_desc, "cm-s-waiter");
-    llg_spawn(&cm_self_driver_desc, "cm-self");
-    llg_spawn(&cm_alternating_desc, "cm-alternating");
-    llg_spawn(&cm_self2_driver_desc, "cm-self2");
-    llg_spawn(&cm_d_reader_desc, "cm-d");
-    llg_spawn(&cm_e_reader_desc, "cm-e");
-    llg_comb_ranks_end();
+    llg_comb_start(3 + CM_MANY, 6);
     llg_rt_run();
     cm_log[cm_n] = 0;
     // First step: x, then y once with both inputs new (1 ^ 1 leaves y at 0,
     // so z does not run), then the waiter. Second step: x, y, z, whose
-    // write runs x again (no change), then the waiter. Then e and d in the
+    // write marks x again (no change), then the waiter. Then e and d in the
     // order of the writes, both ways.
     const char* expected = "xyw|xyzxw|ed|de";
     CHECK(strcmp(cm_log, expected) == 0);
     if (strcmp(cm_log, expected) != 0)
         selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__, "combinational member order: %s",
                         cm_log);
+    // y changed at time 0 (none), at time 2 only.
+    CHECK(cm_y_seen == 1);
     CHECK(cm_seen_n == CM_MANY);
-    // Ascending ranks, so the pairs from the last one spawned to the first;
-    // within a pair the one spawned first.
+    // Ascending ranks: the pairs from the last one in the table to the
+    // first, within a pair the first one in the table.
     for (uint32_t i = 0; i < cm_seen_n; i++)
         CHECK(cm_seen[i] == CM_MANY - 2u - (i & ~1u) + (i & 1u));
     // Its start and the change of t; s toggled twice.
     CHECK(cm_self_runs == 2);
     CHECK(cm_self2_runs == 2);
     CHECK(cm_s_seen == 2);
-    CHECK(cm_alt_runs == 2);
+    // Its start and the change of bit 2 of v.
+    CHECK(cm_r_runs == 2);
     llg_rt_cleanup();
-    sv4_destroy(&cm_a);
-    sv4_destroy(&cm_b);
-    sv4_destroy(&cm_x);
-    sv4_destroy(&cm_y);
-    sv4_destroy(&cm_fb);
-    sv4_destroy(&cm_all);
-    sv4_destroy(&cm_s);
-    sv4_destroy(&cm_s2);
-    sv4_destroy(&cm_t);
-    sv4_destroy(&cm_p);
-    sv4_destroy(&cm_q);
-    sv4_destroy(&cm_d);
-    sv4_destroy(&cm_e);
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) sv4_destroy(values[i]);
+    sv4_destroy(&cm_u);
+    sv4_destroy(&cm_v);
 }
 
 // Ordered dependency waits (llg_wait_changes) log their dependencies in the

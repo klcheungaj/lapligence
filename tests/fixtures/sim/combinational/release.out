@@ -1,0 +1,13 @@
+1 a=0 b=1 v=0 w=1 n=1 m=1
+1 forced v: v=1 w=0 m=0
+2 a=1 b=1 v=1 w=0 n=1 m=0
+3 a=1 b=0 v=1 w=0 n=1 m=0
+3 released v: v=0
+3 after release: v=0 w=1 m=1
+4 forced a: a=0 v=0 w=1 n=0 m=0
+5 a=0 b=1 v=0 w=1 n=1 m=1
+6 released a: a=0 v=0 w=1 n=1 m=1
+7 a=1 b=1 v=1 w=0 n=1 m=0
+8 forced n: n=0 m=1
+9 a=0 b=1 v=0 n=0 m=0
+9 released n: n=1 m=1

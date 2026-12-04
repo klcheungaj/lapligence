@@ -1253,6 +1253,63 @@ fn cli_wave_dumps_every_level_of_a_design_without_dump_tasks() {
     }
 }
 
+/// Combinational members store without publishing when nothing but members
+/// reads the target; the dump still records each settled value. The values
+/// are those a trusted simulator dumps at the end of each time step.
+#[test]
+fn cli_wave_records_the_stores_of_combinational_members() {
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    for optimized in [true, false] {
+        let dir = run_fixture_with_args("members", optimized, &["--wave", "out.vcd"]);
+        let vcd = read_text(&dir.path().join("out.vcd"));
+        let declarations = assert_vcd_names(
+            &vcd,
+            &[
+                "tb.bus",
+                "tb.chained",
+                "tb.src",
+                "tb.stage.a",
+                "tb.stage.y",
+                "tb.whole",
+            ],
+        );
+        let changes = |name: &str| vcd_changes(&vcd, &declarations[name].2);
+        let at = |rows: &[(u64, &str)]| {
+            rows.iter()
+                .map(|(time, value)| (*time, (*value).to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            changes("tb.bus"),
+            at(&[
+                (0, "00010000"),
+                (1000, "01000101"),
+                (2000, "x01xx01x"),
+                (3000, "01000101"),
+            ]),
+            "optimized={optimized}: {vcd}"
+        );
+        assert_eq!(
+            changes("tb.chained"),
+            at(&[(0, "0001"), (1000, "0110"), (2000, "xxxx"), (3000, "0110")]),
+            "optimized={optimized}: {vcd}"
+        );
+        assert_eq!(
+            changes("tb.whole"),
+            at(&[
+                (0, "00010001"),
+                (1000, "01100100"),
+                (2000, "xxxxx01x"),
+                (3000, "01100100"),
+            ]),
+            "optimized={optimized}: {vcd}"
+        );
+    }
+}
+
 #[test]
 fn cli_wave_depth_limits_levels_below_each_top() {
     if !sim::build::cmake_available() {

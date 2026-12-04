@@ -25,9 +25,9 @@ mod initialization;
 mod lifecycle;
 mod redrive;
 pub(in crate::sim::emit_c) use initialization::storage_lifecycle;
-pub(in crate::sim::emit_c) use lifecycle::{main, SharedSpawns, SpawnClass};
+pub(in crate::sim::emit_c) use lifecycle::{main, CombMembers, SharedSpawns, SpawnClass};
 pub(in crate::sim::emit_c) use redrive::{
-    redrive_function, redrive_sources, redrive_tables, ProcessRow,
+    redrive_function, redrive_sources, redrive_tables, ProcessRow, RedriveWaker,
 };
 
 /// A template definition no call reaches directly: each call selects a
@@ -1404,6 +1404,93 @@ pub(in crate::sim::emit_c) fn process<'a, 'm>(
     render_process(ctx, process, execution, frame, false)
         .map(|(source, _, _)| source)
         .map_err(|error| locate_at_origin(process.origin(), error))
+}
+
+/// The placeholder of a member's description, which names its outputs and
+/// temporaries once its body is rendered.
+const MEMBER_DESCRIPTION: &str = "__llg_member_description__";
+
+/// The plain function of combinational member `process`
+/// (`llg_comb_fn_t`, scheduler/combinational.c): one evaluation of it, or,
+/// with `describe` set, its description (and an `always @*` member's start).
+/// Its temporaries are the runtime's `_llg_t`; a body shared between
+/// instances reads its instance record through `context`.
+pub(in crate::sim::emit_c) fn member_function<'a, 'm>(
+    ctx: &'a RCtx<'m>,
+    process: &IrProcess,
+    evaluation: &crate::sim::execution::MemberEvaluation<'_>,
+    names: &'a StorageNames<'m>,
+) -> Result<(String, super::net_batches::ProcessTables), String> {
+    member_function_unlocated(ctx, process, evaluation, names)
+        .map_err(|error| locate_at_origin(process.origin(), error))
+}
+
+fn member_function_unlocated<'a, 'm>(
+    ctx: &'a RCtx<'m>,
+    process: &IrProcess,
+    evaluation: &crate::sim::execution::MemberEvaluation<'_>,
+    names: &'a StorageNames<'m>,
+) -> Result<(String, super::net_batches::ProcessTables), String> {
+    let mut frame = Frame::new(ctx);
+    frame.storage_names = Some(names);
+    frame.instance_payloads =
+        super::super::model::sharing::generate_iteration(process.label()) || process.port_link();
+    frame.comb_outputs = Some(Vec::new());
+    frame.cell_eligibility = frame_cells::CellEligibility::analyze(
+        ctx,
+        evaluation.leading.iter().chain(evaluation.body),
+    );
+    frame
+        .cell_eligibility
+        .exclude_dependencies(evaluation.reads);
+    let dependencies = evaluation
+        .reads
+        .iter()
+        .map(|dependency| frame.dependency(dependency))
+        .collect::<Result<Vec<_>, _>>()?;
+    frame.line("(void)context;");
+    frame.line("(void)_llg_t;");
+    frame.line("if (LLG_CO_UNLIKELY(describe != NULL)) {");
+    frame.line(MEMBER_DESCRIPTION);
+    frame.block(evaluation.leading)?;
+    frame.line("goto _llg_return;");
+    frame.line("}");
+    frame.block(evaluation.body)?;
+    frame.block(evaluation.leading)?;
+    frame.line("goto _llg_return;");
+    frame.line("_llg_return: ;");
+    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.line("return;");
+    let helpers = frame.outlined_helpers();
+    if !helpers.is_empty() {
+        return Err("a combinational member body was outlined".to_owned());
+    }
+    let prologue = frame.feed_prologue(true)?;
+    let outputs = frame.comb_outputs.take().unwrap_or_default();
+    let description = format!(
+        "if (llg_comb_describe(describe, (const llg_wait_dependency_t[]){{ {} }}, {}, {}, {}u, {}u, {})) goto _llg_return;",
+        dependencies.join(", "),
+        dependencies.len(),
+        if outputs.is_empty() {
+            "NULL".to_owned()
+        } else {
+            format!("(sv4_t* const[]){{ {} }}", outputs.join(", "))
+        },
+        outputs.len(),
+        frame.temp_slots(),
+        if evaluation.waits_first {
+            "LLG_COMB_WAITS_FIRST"
+        } else {
+            "0u"
+        },
+    );
+    let body = frame.body().replacen(MEMBER_DESCRIPTION, &description, 1);
+    let source = format!(
+        "static void {}(void* context, sv4_t* _llg_t, llg_comb_describe_t* describe) {{\n{prologue}{body}\n}}\n{}",
+        process.c_name,
+        frame.macro_epilogue()
+    );
+    Ok((source, std::mem::take(&mut frame.net_batches)))
 }
 
 fn render_process(
