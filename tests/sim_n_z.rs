@@ -34,6 +34,7 @@ mod sim_packed_strings;
 mod sim_param_override;
 mod sim_partial_features;
 mod sim_physical_time;
+mod sim_plain_nets;
 mod sim_plusargs;
 mod sim_port_collapse;
 mod sim_port_expressions;

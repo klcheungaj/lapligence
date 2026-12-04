@@ -362,6 +362,13 @@ fn constant_driven_bits(
 /// Append the Z flags of a constant value, least significant bit first: a
 /// literal (an unsized fill literal takes `width`) or a concatenation of
 /// them. `None` for any other expression.
+/// Whether a driver value is a constant with a Z bit, whose bits keep their
+/// Z start (decision T0-D4, [`constant_driven_bits`]).
+pub(super) fn constant_has_z_bits(expression: &IrExpr) -> bool {
+    let mut z = Vec::new();
+    constant_z_bits(expression, expression.width(), &mut z).is_some() && z.contains(&true)
+}
+
 fn constant_z_bits(expression: &IrExpr, width: u32, out: &mut Vec<bool>) -> Option<()> {
     match expression.kind() {
         IrExprKind::Const(value) if value.real_value().is_none() => {

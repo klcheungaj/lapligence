@@ -52,6 +52,17 @@ static llg_dependency_binding_t* dependency_bucket_head(const void* target) {
         ? llg_dependency_buckets[dependency_bucket(target)] : NULL;
 }
 
+// Whether `key` has a binding of `kind`. A bucket also holds the bindings
+// of other keys whose addresses hash to it. Inlined: the common write's
+// bucket is empty, and it tests that with one load instead of a call.
+LLG_CO_INLINE int32_t dependency_bound(const void* key, uint8_t kind) {
+    for (const llg_dependency_binding_t* binding = dependency_bucket_head(key); binding;
+         binding = binding->bucket_next) {
+        if (binding->key == key && binding->kind == kind) return 1;
+    }
+    return 0;
+}
+
 /* Keep the load factor at most one; growth rehashes from the owning list. */
 static void dependency_index_reserve(void) {
     if (llg_dependency_binding_count < llg_dependency_bucket_count) return;
@@ -1016,14 +1027,7 @@ static void change_save_before(llg_change_t* change, const sv4_t* before) {
 static int32_t change_bound(llg_change_t* change, const void* key) {
     if (change->bind_epoch != dependency_bind_epoch) {
         change->bind_epoch = dependency_bind_epoch;
-        change->bound = 0;
-        for (llg_dependency_binding_t* binding = dependency_bucket_head(key);
-             binding; binding = binding->bucket_next) {
-            if (binding->key == key && binding->kind == LLG_DEPENDENCY_BINDING_PACKED) {
-                change->bound = 1;
-                break;
-            }
-        }
+        change->bound = (uint8_t)dependency_bound(key, LLG_DEPENDENCY_BINDING_PACKED);
     }
     return change->bound;
 }
@@ -1640,6 +1644,17 @@ static LLG_NOINLINE int32_t change_route_markers(sv4_t* target, const sv4_t* bef
     return 1;
 }
 
+// Whether a deferred write of `target` without a record has markers to
+// route (change_route_markers): its array's contents marker or a packed
+// binding of its own. The common write has neither and makes no call. Its
+// bucket of the dependency index can hold the bindings of other storage
+// (bucket positions follow the addresses), so only the key decides: a
+// test of the bucket alone would make the calls depend on where the
+// storage lies.
+LLG_CO_INLINE int32_t publish_routes_markers(const void* target, const sv4_t* contents) {
+    return contents != NULL || dependency_bound(target, LLG_DEPENDENCY_BINDING_PACKED);
+}
+
 // `source` is the row after change_begin for a deferred write, else unused.
 // `before`, when given, is the complete value before the write: with it a
 // record can still open here for waited markers (change_route_markers).
@@ -1696,9 +1711,7 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
             if (contents && !change_marker_defer(contents, &rowless, NULL))
                 marker_toggle(contents, rowless);
         } else if (before) {
-            // Only storage with a binding in its bucket or an array contents
-            // marker has anything to route: the common write skips the call.
-            if (contents || dependency_bucket_head(target))
+            if (publish_routes_markers(target, contents))
                 (void)change_route_markers(target, before, contents, source);
         } else {
             publish_bound_markers(target, LLG_DEPENDENCY_BINDING_PACKED);

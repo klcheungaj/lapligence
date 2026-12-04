@@ -151,12 +151,13 @@ impl<'a> Codegen<'a> {
         use crate::sim::ir::IrInitStep;
         // Ungrouped nets include ordinary ports, interface members and gate
         // outputs. Their initial Z value must not inherit a variable's X. A
-        // collapsed port sink has its source's storage and start.
+        // collapsed port sink has its source's storage and start; a plain
+        // net is driven on every bit and starts X like a driven net (T0-D3).
         for &node in self.design_nodes().iter() {
             let Some(info) = self.sig_globals.get(&node) else {
                 continue;
             };
-            if self.port_alias_sinks.contains(&node) {
+            if self.port_alias_sinks.contains(&node) || self.plain_nets.contains(info.ir) {
                 continue;
             }
             if matches!(self.kind(node), NodeKind::Net { .. })

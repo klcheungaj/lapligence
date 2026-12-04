@@ -594,6 +594,9 @@ impl<'a> Codegen<'a> {
         }
         let rhs_ir = self.lower_expr(path, rhs)?;
         let rhs_ir = apply_lhs_assignment_context(&self.model, &lh, rhs_ir);
+        if self.plain_nets.any() {
+            self.note_plain_net_constant(lhs, &rhs_ir);
+        }
         let body = if let AliasTarget::Mixed(operands) = &alias_target {
             self.mixed_continuous_drivers(path, ca, &lh, operands, rhs_ir, scaled_delay.clone())?
         } else if let AliasTarget::Alias(bindings) = alias_target {

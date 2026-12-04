@@ -5,6 +5,8 @@ use super::net_collapse::NetPoint;
 use super::*;
 
 mod global_index;
+mod plain_nets;
+pub(in crate::sim::codegen::lowering) use plain_nets::PlainNets;
 mod port_merges;
 mod port_sinks;
 #[cfg(test)]
@@ -2689,8 +2691,24 @@ impl<'a> Codegen<'a> {
 
         let sinks = self.port_sink_candidates(nodes);
         let global_index = self.signal_global_index();
+        // Plain nets (`nets/plain_nets.rs`) and port sinks read one walk of
+        // the force statements, made on first use.
+        let plain = self.plain_nets.enabled && !self.reads_sdf();
+        let specify = if plain {
+            self.specify_instances()
+        } else {
+            HashSet::new()
+        };
+        let targets = || {
+            standalone
+                .iter()
+                .map(|(net, _)| *net)
+                .chain(sinks.keys().copied())
+                .collect::<HashSet<_>>()
+        };
+        let mut forced = None;
         let mut deferred = Vec::new();
-        for (net, kind) in standalone {
+        for &(net, kind) in &standalone {
             let sites = self.standalone_net_sites(net, nodes, writers)?;
             if let Some(sink) = sinks.get(&net).copied() {
                 if self.port_sink_drivers_only_port(net, sink.port, &sites) {
@@ -2698,10 +2716,21 @@ impl<'a> Codegen<'a> {
                     continue;
                 }
             }
+            if plain && matches!(kind, crate::sim::ir::IrNetKind::Wire) {
+                if let Some(target) = self.plain_net_target(net, &sites, &specify) {
+                    let forced =
+                        forced.get_or_insert_with(|| self.forced_nets(&targets(), &sinks, nodes));
+                    if !forced.reaches(net) {
+                        self.keep_plain_net(net, target);
+                        continue;
+                    }
+                }
+            }
             self.build_standalone_net_group(net, kind, sites, &global_index)?;
         }
         if !deferred.is_empty() {
-            self.collapse_net_port_sinks(deferred, nodes)?;
+            let forced = forced.unwrap_or_else(|| self.forced_nets(&targets(), &sinks, nodes));
+            self.collapse_net_port_sinks(deferred, nodes, &forced)?;
         }
         Ok(())
     }
