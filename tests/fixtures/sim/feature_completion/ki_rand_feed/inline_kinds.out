@@ -1,0 +1,16 @@
+process pl=8 fv=12 rf=33 q=9 dsz=2 del=5 dfe=6 fel=7 ffe=5 fsz=4 asz=1 ael=14 afe=15 st=47 str=4 this=0
+function pl=5 fv=17 rf=33 q=7 dsz=3 del=11 dfe=13 fel=22 ffe=24 fsz=4 asz=2 ael=31 afe=32 st=44 str=5 this=12
+function ok=1
+task pl=7 fv=19 rf=33 q=7 dsz=1 del=1 dfe=2 fel=4 ffe=5 fsz=4 asz=1 ael=9 afe=10 st=46 str=5 this=0
+method pl=6 fv=21 rf=33 q=8 dsz=4 del=9 dfe=13 fel=20 ffe=24 fsz=4 asz=1 ael=30 afe=31 st=45 str=6 this=63
+foreach i=0 j=0 idx=0 pl=8
+foreach i=0 j=1 idx=1 pl=8
+foreach i=0 j=2 idx=2 pl=8
+foreach i=1 j=0 idx=10 pl=9
+foreach i=1 j=1 idx=11 pl=9
+foreach i=1 j=2 idx=12 pl=9
+fork join cap=40 pl=8 q=9 str=4
+fork join cap=41 pl=8 q=9 str=4
+fork join_none cap=50
+fork join_none cap=51
+nested ref rf=33 idx=2

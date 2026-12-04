@@ -1,0 +1,8 @@
+process a=6 b=9 c=15 d=2
+function a=17 b=40 c=22 d=23
+task a=19 b=40 c=30 d=34
+method a=21 b=40 c=5 d=5
+foreach a=7 b=0 c=0 d=0
+foreach a=9 b=1 c=0 d=0
+foreach a=11 b=2 c=0 d=0
+fork a=7 b=6 c=1 d=2
