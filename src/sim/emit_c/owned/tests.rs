@@ -221,7 +221,9 @@ fn expressions_sequence_owners_and_reuse_slots() {
         assert!(frame.slots.iter().all(|used| !used));
     }
     assert_eq!(frame.slots.len(), 2);
-    assert!(frame.prologue().contains("llg_value_scope_begin(2)"));
+    assert!(frame
+        .prologue()
+        .contains("llg_value_scope_begin_temporaries(2)"));
     assert!(!frame.body().contains("({"));
     assert!(!frame.body().contains("sv4_add(sv4_"));
     assert!(frame.body().contains("sv4_destroy(&_llg_t[1])"));

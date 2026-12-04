@@ -272,10 +272,13 @@ static llg_value_scope_t*
     value_scope_cache[LLG_VALUE_SCOPE_CACHE_COUNTS][LLG_VALUE_SCOPE_CACHE_DEPTH];
 static uint8_t value_scope_cached[LLG_VALUE_SCOPE_CACHE_COUNTS];
 
-// Keep a released scope with separate cells; its cells are destroyed.
+// Keep a released scope with separate cells; its cells are destroyed. A
+// temporaries scope (llg_value_scope_begin_temporaries) carries the private
+// tag and no object, so it is kept like any other.
 static int32_t value_scope_cache_keep(llg_value_scope_t* scope) {
     size_t count = scope->count;
-    if (count >= LLG_VALUE_SCOPE_CACHE_COUNTS || scope->object || scope->destroy_object ||
+    if (count >= LLG_VALUE_SCOPE_CACHE_COUNTS || scope->object ||
+        (scope->destroy_object && !value_scope_is_private(scope)) ||
         value_scope_cached[count] == LLG_VALUE_SCOPE_CACHE_DEPTH)
         return 0;
     value_scope_cache[count][value_scope_cached[count]++] = scope;
@@ -352,7 +355,9 @@ static llg_value_scope_t* value_scope_register(llg_value_scope_t* scope) {
     return scope;
 }
 
-llg_value_scope_t* llg_value_scope_begin(size_t count) {
+// An unregistered heap scope of `count` empty cells, from the cache when one
+// of that count is kept.
+static llg_value_scope_t* value_scope_cells(size_t count) {
     llg_value_scope_t* scope;
     if (count && count < LLG_VALUE_SCOPE_CACHE_COUNTS && value_scope_cached[count]) {
         scope = value_scope_cache[count][--value_scope_cached[count]];
@@ -365,6 +370,22 @@ llg_value_scope_t* llg_value_scope_begin(size_t count) {
             count, sizeof(sv4_t), "scoped values") : NULL;
     }
     scope->count = count;
+    return scope;
+}
+
+llg_value_scope_t* llg_value_scope_begin(size_t count) {
+    return value_scope_register(value_scope_cells(count));
+}
+
+/* The evaluator temporaries of a generated frame are destinations and
+ * operands of value operations and read-only bindings, never a write, NBA,
+ * drive, wait, clocking or force target: nothing looks them up by address.
+ * Like private scopes they skip the address index and, at release, the
+ * clocking/change forget; unlike them they keep separate cells, so released
+ * ones are cached with the other heap scopes. Unwind still destroys them. */
+llg_value_scope_t* llg_value_scope_begin_temporaries(size_t count) {
+    llg_value_scope_t* scope = value_scope_cells(count);
+    scope->destroy_object = value_scope_private_tag;
     return value_scope_register(scope);
 }
 

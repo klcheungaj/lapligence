@@ -213,7 +213,7 @@ fn a_plain_feed_runs_on_its_callers_temporaries() {
     }
     assert_eq!(
         source
-            .matches("llg_value_scope_begin(llg_rand_feed_cover(")
+            .matches("llg_value_scope_begin_temporaries(llg_rand_feed_cover(")
             .count(),
         2,
         "{source}"
@@ -319,7 +319,7 @@ fn a_frame_calling_many_feeds_sizes_its_temporaries_linearly() {
     ));
     let prologue = source
         .lines()
-        .find(|line| line.contains("llg_value_scope_begin(llg_rand_feed_cover("))
+        .find(|line| line.contains("llg_value_scope_begin_temporaries(llg_rand_feed_cover("))
         .expect("a lending frame");
     assert_eq!(
         prologue.matches("llg_rand_feed_cover(").count(),

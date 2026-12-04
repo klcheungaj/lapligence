@@ -268,3 +268,22 @@ fn owners_across_exits_suspension_calls_and_kill() {
         );
     }
 }
+
+/// Wide temporaries live in scopes outside the address index; their payloads
+/// are released on early returns, loop exits, suspension, a killed wait,
+/// recursion, assertion and NBA evaluation and $finish.
+#[test]
+fn temporaries_across_exits_suspension_assertions_and_finish() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_scopes/temporaries.out");
+    for args in [&[][..], &["--no-opt"][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "temporaries",
+            expected,
+            "INFO: temporaries.sv:97:5: [SIM-001] (tb @ 27 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}

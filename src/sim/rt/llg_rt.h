@@ -1432,6 +1432,11 @@ typedef struct llg_value_scope {
     void (*destroy_object)(void*);
 } llg_value_scope_t;
 llg_value_scope_t* llg_value_scope_begin(size_t count);
+// The evaluator temporaries of a generated frame: as llg_value_scope_begin,
+// for cells that are never a write, NBA, drive, wait, clocking or force
+// target, so nothing looks them up by address. They skip the address index
+// and, at release, the clocking/change forget.
+llg_value_scope_t* llg_value_scope_begin_temporaries(size_t count);
 // Register caller-owned empty cells/node without allocating either. Their
 // addresses must outlive registration and must not escape lexical scope exit.
 // End destroys payloads and removes exact descriptor keys, but never frees the

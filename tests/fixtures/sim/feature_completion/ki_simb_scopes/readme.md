@@ -56,3 +56,25 @@ while the last block holds a string result.
 - 13.5.2 L19103-19104: "Arguments passed by reference are not copied into
   the subroutine area, rather, a reference to the original argument is
   passed to the subroutine."
+
+## `temporaries.sv`: wide temporaries outside the address index
+
+A frame's evaluator temporaries come from
+`llg_value_scope_begin_temporaries`
+([evaluation](../../../../../src/sim/emit_c/evaluation.md)): no index entry,
+no forget at release. Every temporary here is wider than 64 bits, so its
+payload is heap-owned. `mix` returns from inside a loop, `deep` recurses six
+levels deep, `pick` leaves a `foreach` by `break`; `stepper` takes a wide
+argument expression, suspends at every clock and returns early from a block;
+`waiter` waits on a wide condition re-evaluated at every change, while a
+second branch waiting on a condition that never holds is killed by `disable
+fork`; an always block feeds wide NBAs with and without an intra-assignment
+delay; a concurrent assertion evaluates wide sums and a `$past` of one at
+every clock; `$finish` runs right after a wide `$display` argument.
+
+- 9.4.5 L12122-12123: "An intra-assignment delay or event control shall
+  delay the assignment of the new value to the left-hand side, but the
+  right-hand expression shall be evaluated before the delay".
+- 9.4.3 L12032-12033: "The wait statement shall evaluate a condition; and, if
+  it is false, the procedural statements following the wait statement shall
+  remain blocked until that condition becomes true".
