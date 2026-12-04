@@ -331,19 +331,25 @@ code at `-O1` instead of 0.13×).
   A shared function adds a call per `randomize()`, and the generic function
   boundary (its own temporary scope, a return cell, copied formals) costs
   about 250 ns.
-- **Decision:** a call without inline constraints calls the feed of its
-  dynamic class and variable selection: one generated method per problem,
-  with a per-site record of session, name and site string
+- **Decision:** every class `randomize()` call calls a feed function. A call
+  without inline constraints calls the feed of its dynamic class and
+  variable selection: one generated method per problem, with a per-site
+  record of session, name and site string
   ([lowering](../src/sim/codegen/services.md#constrained-randomization)).
-  Its C ABI costs no more than the inline feed: the site is a `uint32_t`, the
+  A call with inline constraints calls a feed of its own per dynamic class
+  case, lowered in the caller's scope, which borrows the caller storage its
+  block names: one address parameter per variable, read in place, because
+  the feed never suspends. The feed's C ABI costs no more than the inline
+  feed: the site is a `uint32_t`, the
   status is written through the caller's address, the call site has already
   checked the receiver, the feed works on a run of its caller's
   temporaries instead of a scope of its own, and a call takes the one scope
   mark the inline feed took: the feed marks no frame without frame cells and
   a single-class call site opens no block
   ([emitter](../src/sim/emit_c/owned/readme.md)). The site argument is an
-  instance operand, so instance bodies that randomize share. Inline-constraint
-  sites stay inline.
+  instance operand, so instance bodies that randomize share. Only
+  `std::randomize` and free checker variables are fed in place: the variables
+  they randomize are the caller's own storage.
 - **Evidence:** across the fixtures, 108 randomizing models per optimizer
   mode change, 11.4 % smaller; their largest function goes from 42,829 to
   7,627 lines at most and their `-O3` compile time from 413.7 to 303.3 s
@@ -355,7 +361,18 @@ code at `-O1` instead of 0.13×).
   `dist_weights` 0.0 %, `S30-D1` -1.5 % (3 pairs each). With the generic
   boundary the same calls ran 52 % slower and `randc_wide` 20 %; with a frame
   mark and a call-site block (two scope mark/end pairs per call, counted with
-  gprof) both ran 3 % slower (0 of 11 pairs faster).
+  gprof) both ran 3 % slower (0 of 11 pairs faster). Feeding the
+  inline-constraint sites through feeds as well changes the same 104
+  randomizing models in default, `--no-opt` and `--vpi`: +0.25 % C lines (a
+  feed frame per inline site and class case; the other models change only in
+  feed parameter names), the largest function shrinks in 57 and grows in none
+  (`linked_function_receivers_inline` 6,158 to 2,973 lines), and their total
+  `-O3` compile time stays 322 s (one pass; `inline_kinds` 25.2 to 13.3 s).
+  Under clang ASan+UBSan the four-site `linked_function_receivers` model
+  compiles in 22 s against 39 s with its inline site fed in place. Output is
+  identical. Run time, 21 alternating pairs twice on one CPU: 200,000 `with`
+  calls in a process -0.1 % and +0.2 %, in a function reading a `ref` formal
+  and a queue +0.5 % and -0.3 %.
 
 ### Record storage by size
 
