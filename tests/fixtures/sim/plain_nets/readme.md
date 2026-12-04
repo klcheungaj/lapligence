@@ -45,17 +45,15 @@ This assignment shall occur whenever the value of the right-hand side changes."
 - `selected_readers.sv`: a process sensitive to some bits of a vector runs when
   one of them changes and stays asleep when only other bits change, for a net
   written whole by its continuous assignment and for a variable written whole
-  or in part, across words and for x and z bits. The runtime skips the selected
-  dependencies outside the bits a publication changed (`publish_span_t` in
-  `src/sim/rt/scheduler/dependencies.c`). 9.2.2.2.1 L11184-11185: "The implicit
+  or in part, across words and for x and z bits. 9.2.2.2.1 L11184-11185: "The implicit
   sensitivity list of an always_comb includes the expansions of the longest
   static prefix of each variable or select expression that is read within the
   block"; 9.4.2 L11807: "An implicit event shall be detected on any change in
   the value of the expression."
 - `quiet_element.sv` and `quiet_element.c`: bits stored without notification
   (`vpi_put_value_array` with `vpiPropagateOff`, decision A20-D7) make a
-  selected snapshot lag its storage, so after such a store the comparison
-  decides every selected dependency: a later ordinary write of other bits of
-  the element still runs the process that reads the stored bits. The
+  selected snapshot lag its storage: a later ordinary write of other bits of
+  the element still runs the process that reads the stored bits, as any filter
+  of selected dependencies must keep. The
   industry-standard simulator available does not implement
   `vpi_put_value_array`; the expected output follows A20-D7.

@@ -256,7 +256,6 @@ void llg_store_unpublished(sv4_t* target, sv4_t value) {
         sv4_destroy(&value);
         return;
     }
-    publish_spans_off = 1;
     if (llg_is_forced(target)) {
         if (force_covers_all(target)) {
             sv4_destroy(&value);

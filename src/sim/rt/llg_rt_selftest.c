@@ -1120,97 +1120,6 @@ static void test_retained_dependency_waits(void) {
     sv4_destroy(&rw_v);
 }
 
-// A selected dependency wakes exactly when a write changes one of its bits:
-// the check skips selections outside the bits a publication changed
-// (`publish_span_t` in dependencies.c), across limbs and for X and Z bits.
-// Step 8 changes bits 2 and 99, on both sides of three selections and inside
-// none of them; they compare and stay asleep.
-enum { SPAN_WAITERS = 6, SPAN_STEPS = 10 };
-static const uint32_t span_select[SPAN_WAITERS][2] = {
-    { 0u, 1u }, { 3u, 2u }, { 63u, 2u }, { 64u, 1u }, { 100u, 30u }, { 129u, 1u }
-};
-// Per step: the bits flipped (two at most, UINT32_MAX for none) and the bit
-// set to X or Z.
-static const uint32_t span_flips[SPAN_STEPS][2] = {
-    { UINT32_MAX, UINT32_MAX }, { 0u, UINT32_MAX }, { 2u, UINT32_MAX }, { 4u, UINT32_MAX },
-    { 63u, UINT32_MAX }, { 64u, UINT32_MAX }, { UINT32_MAX, UINT32_MAX },
-    { UINT32_MAX, UINT32_MAX }, { 2u, 99u }, { 0u, 100u }
-};
-static const uint32_t span_x[SPAN_STEPS] = {
-    UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, 70u,
-    UINT32_MAX, UINT32_MAX, UINT32_MAX
-};
-static const uint32_t span_z[SPAN_STEPS] = {
-    UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
-    129u, UINT32_MAX, UINT32_MAX
-};
-static sv4_t span_signal;
-static uint64_t span_bits[3], span_xs[3], span_zs[3];
-static int32_t span_wakes[SPAN_WAITERS];
-static int32_t span_next;
-
-static llg_co_arm_t span_arm(llg_proc_t* self, int32_t waiter) {
-    llg_wait_dependency_t dependency = {
-        .sig = &span_signal, .value = &span_signal,
-        .lsb = span_select[waiter][0], .width = span_select[waiter][1]
-    };
-    return llg_arm_any_dependencies(self, &dependency, 1);
-}
-
-static void span_apply(int32_t step) {
-    for (int32_t i = 0; i < 2; i++) {
-        uint32_t bit = span_flips[step][i];
-        if (bit != UINT32_MAX) span_bits[bit / 64u] ^= UINT64_C(1) << (bit % 64u);
-    }
-    if (span_x[step] != UINT32_MAX) span_xs[span_x[step] / 64u] |= UINT64_C(1) << (span_x[step] % 64u);
-    if (span_z[step] != UINT32_MAX) span_zs[span_z[step] / 64u] |= UINT64_C(1) << (span_z[step] % 64u);
-    sv4_t value = sv4_from_limbs(span_bits, span_xs, span_zs, 130u, 0);
-    llg_ba(&span_signal, value);
-    sv4_destroy(&value);
-}
-
-LLG_SELFTEST_PROCESS(span_waiter, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    F->index = span_next++;
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, span_arm(self, F->index));
-        span_wakes[F->index]++;
-    }
-}
-
-LLG_SELFTEST_PROCESS(span_writer, 1) {
-    LLG_SELFTEST_BEGIN(1);
-    for (F->index = 0; F->index < SPAN_STEPS; F->index++) {
-        LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
-        span_apply(F->index);
-    }
-    LLG_SELFTEST_DONE();
-}
-
-static void test_selected_dependency_spans(void) {
-    llg_rt_init();
-    memset(span_bits, 0, sizeof(span_bits));
-    memset(span_xs, 0, sizeof(span_xs));
-    memset(span_zs, 0, sizeof(span_zs));
-    memset(span_wakes, 0, sizeof(span_wakes));
-    span_next = 0;
-    sv4_replace(&span_signal, sv4_from_limbs(span_bits, span_xs, span_zs, 130u, 0));
-    for (int32_t i = 0; i < SPAN_WAITERS; i++) llg_spawn(&span_waiter_desc, "span-waiter");
-    llg_spawn(&span_writer_desc, "span-writer");
-    llg_rt_run();
-    // Expected wakes from the steps: a waiter wakes on each step that
-    // changes a bit of its selection.
-    const int32_t expected[SPAN_WAITERS] = { 2, 1, 2, 1, 2, 1 };
-    for (int32_t i = 0; i < SPAN_WAITERS; i++) {
-        CHECK(span_wakes[i] == expected[i]);
-        if (span_wakes[i] != expected[i])
-            selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__,
-                            "selection %" PRId32 " woke %" PRId32 " times", i, span_wakes[i]);
-    }
-    llg_rt_cleanup();
-    sv4_destroy(&span_signal);
-}
-
 // Combinational members (decision T1-D15): a woken member runs before the
 // Active queue, lowest rank first, whatever the order of spawns and wakes.
 // x = a (rank 1) and y = x ^ b (rank 2) are spawned y first; z = y (rank 3)
@@ -3488,7 +3397,6 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_real_dependencies();
     test_clear_temporaries();
     test_retained_dependency_waits();
-    test_selected_dependency_spans();
     test_combinational_members();
     test_ordered_dependency_waits();
     test_clear_temporaries();

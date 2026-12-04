@@ -1,11 +1,8 @@
-//! Single-driver nets as plain storage (F8) and selected readers that a
-//! publication outside their bits does not wake. A net whose only driver is
-//! one strong, undelayed continuous assignment to the whole net keeps no
-//! resolved group (`src/sim/codegen/lowering/collection/nets/plain_nets.rs`);
-//! the runtime skips the selected dependencies outside the bits a
-//! publication changed (`publish_span_t`,
-//! `src/sim/rt/scheduler/dependencies.c`). Every output is that of resolved
-//! nets and of comparing every selection. The fixtures and their expected
+//! Single-driver nets as plain storage (F8), and selected readers that wake
+//! exactly when their bits change. A net whose only driver is one strong,
+//! undelayed continuous assignment to the whole net keeps no resolved group
+//! (`src/sim/codegen/lowering/collection/nets/plain_nets.rs`). Every output
+//! is that of resolved nets and of comparing every selection. The fixtures and their expected
 //! results: `tests/fixtures/sim/plain_nets/readme.md`; each runs in both
 //! optimizer modes.
 

@@ -1461,34 +1461,24 @@ processes or clock edges, at the cost of a few bytes per object.
   `perf/values/rtl_datapath.sv` executes 19.5% (narrow) and 19.0% (wide)
   fewer instructions, `perf/designs/prio_mux.sv` 8.8% fewer.
 
-### Selected readers outside the changed bits
+### Selected readers outside the changed bits (not kept)
 
-- **Trade-off:** a publication compared every selected dependency of the
+- **Trade-off:** a publication compares every selected dependency of the
   published vector with its snapshot, also when the write changed none of its
-  bits: a vector read in slices by many processes paid one comparison per
+  bits: a vector read in slices by many processes pays one comparison per
   slice per change (4.3% of one testbench in the range comparison and 3.0% in
-  the dependency walk). Knowing which bits changed costs a scan of the old and
-  new values.
-- **Decision:** a publication carries the span of the bits it may have
-  changed (`publish_span_t` in `dependencies.c`): known for a ranged write,
-  whole for a marker, else found from the old and new values once the
-  publication reaches a second selected dependency, so a vector with one
-  selected reader scans nothing. A selected dependency of the published
-  storage outside the span keeps its snapshot without a comparison. After a
-  store that does not publish (`vpiPropagateOff`, A20-D7) snapshots can lag
-  their storage, and the comparison decides for the rest of the run.
-- **Evidence:** outputs as in the entry above; `selected_readers.sv`,
-  `quiet_element.sv` and the runtime selftest pin which readers wake. In
-  `tmac_tile` publications reach 50.1 M selected dependencies of the
-  published storage: 8.8 M (17.6%) are skipped at the cost of 6.2 M scans
-  of 7.4 M words, and 18.1 M are the first of a publication and compared
-  without a scan (11.9 M publications reach no second one);
-  `llg_gmp_sv4_range_same` falls from 68.7 M to 59.9 M calls. Its
-  per-mechanism pass stays within the spread (`tmac_tile` 1.03, `fp_add`
-  0.99 times as fast): here the filter saves about what it costs. The gain
-  is expected where a vector is read in many slices and a write changes few
-  of them; no measured design shows it. The runtime library grows by about
-  2 kB.
+  the dependency walk). Knowing which bits changed costs bookkeeping on every
+  publication and a scan of the old and new values.
+- **Decision:** every selected dependency stays compared. A publication that
+  carried the span of the bits it may have changed, skipping the selected
+  dependencies outside it, was built and measured, and is not kept.
+- **Evidence:** the span skipped 17.6% of the selected dependencies that
+  `tmac_tile` publications reach, at the cost of 6.2 M scans of 7.4 M words,
+  and no measured design ran faster (`tmac_tile` 1.03, `fp_add` 0.99 times as
+  fast, within the spread). `perf/values/mul65.sv` at 1,000,000 rounds, whose
+  model C is unchanged, ran 1.1% to 1.3% slower with it, also with 64-byte
+  function alignment, and at parity without it. `selected_readers.sv` and
+  `quiet_element.sv` stay as behaviour cases for any later filter.
 
 ### Blocking stores to unobserved frame cells
 

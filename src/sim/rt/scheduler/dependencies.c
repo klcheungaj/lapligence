@@ -28,40 +28,8 @@ static void change_forget_history(llg_clocking_edge_t* edge);
 static llg_change_t* change_find_unrowed(const void* target);
 // Set while a check settles deferred changes (change_flush).
 static int32_t change_settling;
-
-// The bits a publication may have changed. A selected dependency of the
-// published storage outside them keeps its snapshot without a comparison
-// (publish_deps_wake). `before` and `after`, when set, are the complete
-// values it is found from when needed (publish_span_ready); else `low` to
-// `high` hold it, `low` above `high` when no bit changed.
-typedef struct {
-    const sv4_t* before;
-    const sv4_t* after;
-    uint32_t low;
-    uint32_t high;
-    // The publication reached a selected dependency before the span.
-    int32_t reached;
-} publish_span_t;
-
-// Set by the first store that does not publish (llg_store_unpublished,
-// VPI vpiPropagateOff, A20-D7): from then on a selected snapshot can lag
-// its storage by bits a later publication does not change, so the
-// comparison, not the span, decides every selected dependency for the rest
-// of the run.
-static int32_t publish_spans_off;
-
-static publish_span_t publish_span_whole(void) {
-    publish_span_t span = {.before = NULL, .after = NULL, .low = 0u, .high = UINT32_MAX};
-    return span;
-}
-
-static publish_span_t publish_span_between(const sv4_t* before, const sv4_t* after) {
-    publish_span_t span = {.before = before, .after = after, .low = 0u, .high = UINT32_MAX};
-    return span;
-}
-
 static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
-                                          sv4_t* target, publish_span_t* span);
+                                          sv4_t* target);
 
 enum { LLG_DEPENDENCY_INITIAL_BUCKETS = 64u };
 
@@ -1086,12 +1054,12 @@ static inline int32_t change_observed(const llg_wait_source_t* source) {
 // member's subscription takes the publication, so a selected dependency
 // keeps its snapshot current; only an armed member wakes (the writer is not
 // armed).
-static void comb_mark_readers(llg_wait_source_t* source, sv4_t* target, publish_span_t* span) {
+static void comb_mark_readers(llg_wait_source_t* source, sv4_t* target) {
     for (llg_wait_subscription_t* node = source->head; node; node = node->next) {
         llg_wait_t* w = node->wait;
         // A publication cursor, or a subscription that is no member's.
         if (!w || !w->proc || !w->proc->comb_state) continue;
-        if (publish_deps_wake(&w->payload.expression, target, span)) comb_wake(w->proc, UINT64_MAX);
+        if (publish_deps_wake(&w->payload.expression, target)) comb_wake(w->proc, UINT64_MAX);
     }
 }
 
@@ -1374,102 +1342,15 @@ static LLG_NOINLINE int32_t publish_events_wake(llg_wait_expression_payload_t* p
     return wake;
 }
 
-// Position of the highest set bit of a nonzero word: the lowest bit of the
-// word with every lower bit cleared (comb_lowest_bit).
-static inline uint32_t bit_highest(uint64_t word) {
-    word |= word >> 1;
-    word |= word >> 2;
-    word |= word >> 4;
-    word |= word >> 8;
-    word |= word >> 16;
-    word |= word >> 32;
-    return comb_lowest_bit(word ^ (word >> 1));
-}
-
-// The bits of one 64-bit word where two values of one width differ.
-static inline uint64_t publish_word_changed(sv4_t before, sv4_t after, size_t word) {
-#if LLG_SV4_USE_GMP
-    // Compact values are canonical: two values differ in a bit exactly
-    // when their VPI words do.
-    llg_sv4_vpi_word_t old = llg_sv4_vpi_word(before, word);
-    llg_sv4_vpi_word_t now = llg_sv4_vpi_word(after, word);
-    return (old.aval ^ now.aval) | (old.bval ^ now.bval);
-#else
-    // Legacy planes need not be canonical: compare each bit's state as
-    // llg_sv4_state reads it (x, then z, then the bit).
-    uint64_t x0 = llg_sv4_word(before, word, LLG_SV4_X);
-    uint64_t x1 = llg_sv4_word(after, word, LLG_SV4_X);
-    uint64_t z0 = llg_sv4_word(before, word, LLG_SV4_Z) & ~x0;
-    uint64_t z1 = llg_sv4_word(after, word, LLG_SV4_Z) & ~x1;
-    uint64_t b0 = llg_sv4_word(before, word, LLG_SV4_BITS) & ~(x0 | z0);
-    uint64_t b1 = llg_sv4_word(after, word, LLG_SV4_BITS) & ~(x1 | z1);
-    return (x0 ^ x1) | (z0 ^ z1) | (b0 ^ b1);
-#endif
-}
-
-// Find the span from its two values: the lowest and highest bit where
-// they differ. Values of different widths (an image published by its edge
-// bits) give every bit.
-static void publish_span_find(publish_span_t* span) {
-    const sv4_t* before = span->before;
-    const sv4_t* after = span->after;
-    span->before = NULL;
-    span->low = 0u;
-    span->high = UINT32_MAX;
-    uint32_t width = llg_sv4_width(*after);
-    if (llg_sv4_width(*before) != width) return;
-    int32_t found = 0;
-    size_t words = ((size_t)width + 63u) / 64u;
-    for (size_t word = 0; word < words; word++) {
-        uint64_t changed = publish_word_changed(*before, *after, word);
-        uint32_t base = (uint32_t)word * 64u;
-        if (width - base < 64u) changed &= (UINT64_C(1) << (width - base)) - 1u;
-        if (!changed) continue;
-        if (!found) span->low = base + comb_lowest_bit(changed);
-        span->high = base + bit_highest(changed);
-        found = 1;
-    }
-    if (!found) {
-        span->low = UINT32_MAX;
-        span->high = 0u;
-    }
-}
-
-// Whether `span` can decide a selected dependency. A span found from the
-// values waits for the second selected dependency a publication reaches:
-// a publication that reaches one compares it and scans nothing, and the
-// scan pays off once it saves comparisons.
-static inline int32_t publish_span_ready(publish_span_t* span) {
-    if (!span->before) return 1;
-    if (!span->reached) {
-        span->reached = 1;
-        return 0;
-    }
-    publish_span_find(span);
-    return 1;
-}
-
 // A dependency list (`@*` and inferred sensitivity): a whole dependency
-// changes on every publication, a selected one when its bits changed. A
-// selected dependency of `target` itself whose bits lie outside `span`
-// did not change: every changing write of packed storage publishes, and a
-// wait in this publication took its snapshot at the value the span starts
-// from or saw each later publication (a woken member's selected
-// subscriptions stay live), so the comparison would find its bits equal.
+// changes on every publication, a selected one when its bits changed.
 static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
-                                          sv4_t* target, publish_span_t* span) {
+                                          sv4_t* target) {
     int32_t wake = 0;
     for (int32_t i = 0; i < payload->n; i++) {
         const llg_wait_dependency_t* dependency = &payload->dependencies[i];
         if (dependency->sig == target) {
             if (dependency->width) {
-                // A marker's dependency reads other storage: the span of the
-                // marker's own bits says nothing about it.
-                if ((!dependency->value || dependency->value == target) &&
-                    LLG_CO_LIKELY(!publish_spans_off) && publish_span_ready(span) &&
-                    (dependency->lsb > span->high ||
-                     dependency->lsb + (dependency->width - 1u) < span->low))
-                    continue;
                 const sv4_t* value = dependency->value ? dependency->value : target;
 #if LLG_SV4_USE_GMP
                 // The snapshot has the width of the selection (the arm takes
@@ -1503,8 +1384,7 @@ static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* pay
 // stays registered is in the range of a record only if it armed before the
 // record opened (comb_wake).
 static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
-                                                sv4_t* target, uint64_t serial,
-                                                publish_span_t* span) {
+                                                sv4_t* target, uint64_t serial) {
     llg_wait_t* w;
     while ((w = wait_source_next(cursor)) != NULL) {
         int32_t wake = 0;
@@ -1524,7 +1404,7 @@ static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
         } else if (w->kind == W_EVENTS) {
             wake = publish_events_wake(&w->payload.expression, target);
         } else if (w->kind == W_DEPS && LLG_CO_LIKELY(!w->proc->wait_ordered)) {
-            wake = publish_deps_wake(&w->payload.expression, target, span);
+            wake = publish_deps_wake(&w->payload.expression, target);
         } else if (w->kind == W_EXPR) {
             for (int32_t i = 0; i < w->payload.expression.n; i++) {
                 if (expression_update(w, i, target, NULL)) wake = 1;
@@ -1631,19 +1511,18 @@ enum {
 // open record's and excludes waiters armed since the write. `old` and `value`
 // need only their LSB unless the record compared them.
 // `contents` is the contents marker of the array holding the storage, or NULL.
-// `span` holds the bits that may have changed.
 LLG_CO_INLINE void sig_settle(sv4_t* target, llg_wait_source_t* source,
                               llg_wait_subscription_t* cursor, sv4_t old, sv4_t value,
-                              int32_t bound, sv4_t* contents, publish_span_t* span) {
+                              int32_t bound, sv4_t* contents) {
     if (LLG_CO_UNLIKELY(g.clocking_count != 0)) clocking_record_edge(target, old, value);
     clock_consumers_changed(target, old, value, cursor != NULL);
     if (cursor) {
-        publish_waiters_packed(cursor, target, change_cursor_serial(cursor), span);
+        publish_waiters_packed(cursor, target, change_cursor_serial(cursor));
     } else if (source) {
         llg_wait_subscription_t own = {0};
         own.source = source;
         wait_subscription_insert(&own, &source->head);
-        publish_waiters_packed(&own, target, UINT64_MAX, span);
+        publish_waiters_packed(&own, target, UINT64_MAX);
         wait_subscription_unlink(&own);
     }
     if (LLG_CO_UNLIKELY(g.deferred_triggers)) deferred_trigger_source_change(target, NULL);
@@ -1783,8 +1662,7 @@ LLG_CO_INLINE int32_t publish_routes_markers(const void* target, const sv4_t* co
 // publication then runs at once from that cursor.
 static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
                         llg_wait_source_t* source, int32_t deferred,
-                        const sv4_t* before, llg_wait_subscription_t* cursor,
-                        publish_span_t* span) {
+                        const sv4_t* before, llg_wait_subscription_t* cursor) {
     // Each per-write consumer below is predicted absent, so that a write
     // runs its tests on a few lines and the consumers sit behind them.
     if (LLG_CO_UNLIKELY(g.sampled != NULL)) sampled_record_write(target);
@@ -1816,14 +1694,14 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     if (cursor) {
         sig_settle(target, source, cursor, old, value,
                    change_bound(source->change, target) ? LLG_BOUND_SETTLE : LLG_BOUND_NONE,
-                   contents, span);
+                   contents);
     } else if (!deferred) {
-        sig_settle(target, source, NULL, old, value, LLG_BOUND_PUBLISH, contents, span);
+        sig_settle(target, source, NULL, old, value, LLG_BOUND_PUBLISH, contents);
     } else {
         int32_t noted = source && source->change;
         if (LLG_CO_UNLIKELY(source && source->write_walkers)) wait_write_walk(source, target, NULL);
         if (LLG_CO_UNLIKELY(g.comb.direct) && source && !noted)
-            comb_mark_readers(source, target, span);
+            comb_mark_readers(source, target);
         if (noted) {
             source->change->contents = contents;
             source->change->contents_known = 1;
@@ -1857,8 +1735,7 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
 static void sig_publish_changed(sv4_t* target, sv4_t old, sv4_t value) {
     int32_t deferred = change_defer_active;
     llg_wait_source_t* source = deferred ? change_begin(target, &old, 0) : NULL;
-    publish_span_t span = publish_span_between(&old, target);
-    sig_publish(target, old, value, source, deferred, &old, NULL, &span);
+    sig_publish(target, old, value, source, deferred, &old, NULL);
 }
 
 // Set while a clocking block publishes its own sampled clockvars. #0 inputs
@@ -1885,8 +1762,7 @@ static void sig_write_as(sv4_t* target, sv4_t value, int32_t deferred) {
         sv4_copy(&old, target);
         sv4_copy(target, &value);
         llg_wait_source_t* source = deferred ? change_begin(target, &old, 0) : NULL;
-        publish_span_t span = publish_span_between(&old, target);
-        sig_publish(target, old, value, source, deferred, &old, NULL, &span);
+        sig_publish(target, old, value, source, deferred, &old, NULL);
         if (target_pin) llg_value_scope_end(target_pin);
         return;
     }
@@ -1902,8 +1778,7 @@ static void sig_write_as(sv4_t* target, sv4_t value, int32_t deferred) {
     sv4_t old = owned[1];
     sv4_copy(target, &value);
     llg_wait_source_t* source = deferred ? change_begin(target, &old, 0) : NULL;
-    publish_span_t span = publish_span_between(&old, target);
-    sig_publish(target, old, value, source, deferred, &old, NULL, &span);
+    sig_publish(target, old, value, source, deferred, &old, NULL);
     llg_value_scope_end(snapshots);
     if (target_pin) llg_value_scope_end(target_pin);
 }
@@ -1937,9 +1812,8 @@ static int32_t marker_flip(sv4_t* marker, int32_t rowless) {
     }
     llg_value_scope_t* target_pin = value_target_pin(marker);
     llg_sv4_set_state(marker, 0, old ^ 1u);
-    publish_span_t span = publish_span_whole();
     sig_publish(marker, marker_values[old], marker_values[old ^ 1u],
-                rowless ? &wait_source_absent : NULL, 0, NULL, NULL, &span);
+                rowless ? &wait_source_absent : NULL, 0, NULL, NULL);
     if (target_pin) llg_value_scope_end(target_pin);
     return 1;
 }
@@ -2003,18 +1877,7 @@ static int32_t sig_write_ranges(sv4_t* target,
     if (first_changed) sig_range_copy(target, first_offset, &first);
     if (second_changed) sig_range_copy(target, second_offset, &second);
     sv4_replace(&edges[1], sv4_bit_select(*target, 0));
-    // Only the bits of the changed ranges can have changed.
-    publish_span_t span = {.before = NULL, .after = NULL, .low = UINT32_MAX, .high = 0u};
-    if (first_changed) {
-        span.low = first_offset;
-        span.high = first_offset + llg_sv4_width(first) - 1u;
-    }
-    if (second_changed) {
-        uint32_t second_high = second_offset + llg_sv4_width(second) - 1u;
-        if (second_offset < span.low) span.low = second_offset;
-        if (second_high > span.high) span.high = second_high;
-    }
-    sig_publish(target, edges[0], edges[1], source, deferred, NULL, NULL, &span);
+    sig_publish(target, edges[0], edges[1], source, deferred, NULL, NULL);
 #if !LLG_SV4_USE_GMP
     llg_value_scope_end(snapshots);
 #endif
@@ -2130,8 +1993,7 @@ static void marker_settle(sv4_t* marker, llg_wait_subscription_t* cursor) {
         marker_values[1] = sv4_from_u64(1u, 1, 0);
     }
     llg_sv4_set_state(marker, 0, old ^ 1u);
-    publish_span_t span = publish_span_whole();
-    sig_publish(marker, marker_values[old], marker_values[old ^ 1u], NULL, 0, NULL, cursor, &span);
+    sig_publish(marker, marker_values[old], marker_values[old ^ 1u], NULL, 0, NULL, cursor);
 }
 
 // The check of a rowless record that routed markers: as sig_settle, with no
@@ -2197,8 +2059,7 @@ static void change_settle(llg_change_t* change) {
         contents = change->contents_known ? change->contents
                                           : fixed_array_contents_marker(target);
     }
-    publish_span_t span = publish_span_between(&change->before, target);
-    sig_settle(target, cursor->source, cursor, change->before, *target, bound, contents, &span);
+    sig_settle(target, cursor->source, cursor, change->before, *target, bound, contents);
 }
 
 // Publishes in first-write order, with deferral off: what a walk evaluates or

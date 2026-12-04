@@ -607,12 +607,7 @@ X/Z→1 posedges (negedge mirrored); real changes compare IEEE bits, including s
 zero and changed NaN payloads. `iff` executes at trigger. Event lists register
 atomically, not as sequential waits. Wake/disable/teardown unregister every event
 and free captures. Empty-dependency waits suspend without polling. Selected-prefix
-wait masks ignore unrelated bits: a publication carries the span of bits it may
-have changed (`publish_span_t`: known for a ranged write, whole for a marker,
-else found from the old and new values once the publication reaches a second
-selected dependency), and a selected dependency of the published storage
-outside it keeps its snapshot without a comparison.
-Evaluated callbacks remain read-only/effect-free.
+wait masks ignore unrelated bits; evaluated callbacks remain read-only/effect-free.
 Postponed display evaluators run with `private_evaluation`: packed, real and
 fixed-array stores (lowering admits only helper-owned storage) apply without
 publication; any other read-only-region write still fails. Event objects keep a
