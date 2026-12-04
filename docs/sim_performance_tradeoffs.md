@@ -337,8 +337,10 @@ code at `-O1` instead of 0.13×).
   ([lowering](../src/sim/codegen/services.md#constrained-randomization)).
   Its C ABI costs no more than the inline feed: the site is a `uint32_t`, the
   status is written through the caller's address, the call site has already
-  checked the receiver, and the feed works on a run of its caller's
-  temporaries instead of a scope of its own
+  checked the receiver, the feed works on a run of its caller's
+  temporaries instead of a scope of its own, and a call takes the one scope
+  mark the inline feed took: the feed marks no frame without frame cells and
+  a single-class call site opens no block
   ([emitter](../src/sim/emit_c/owned/readme.md)). The site argument is an
   instance operand, so instance bodies that randomize share. Inline-constraint
   sites stay inline.
@@ -347,11 +349,13 @@ code at `-O1` instead of 0.13×).
   7,627 lines at most and their `-O3` compile time from 413.7 to 303.3 s
   (one pass; the slowest goes from 86.4 to 72.2 s, `wide_hierarchy_randomize`
   from 49.3 to 13.9 s). The rest are byte-identical, as are the `perf/`
-  models. Simulation output is identical. Run time, alternating pairs:
-  `solve_before_size` -1.5 %, `dist_weights` 0.0 %, `S30-D1` -1.5 %,
-  `randc_wide` +1.8 % (3 pairs each, inside the spread), and 262,144 cheap
-  `randc` calls +1.2 % (4 of 11 pairs faster). With the generic boundary the
-  same calls ran 52 % slower and `randc_wide` 20 %.
+  models. Simulation output is identical. Run time, alternating pairs on one
+  CPU: `randc_wide` +0.3 % and -0.3 % (11 pairs twice), 262,144 cheap `randc`
+  calls -0.8 % (6 of 11 pairs faster); `solve_before_size` -1.5 %,
+  `dist_weights` 0.0 %, `S30-D1` -1.5 % (3 pairs each). With the generic
+  boundary the same calls ran 52 % slower and `randc_wide` 20 %; with a frame
+  mark and a call-site block (two scope mark/end pairs per call, counted with
+  gprof) both ran 3 % slower (0 of 11 pairs faster).
 
 ### Record storage by size
 
