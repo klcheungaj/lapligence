@@ -110,6 +110,9 @@ pub(super) struct SignalDelays {
     pub(super) zeroed: Vec<usize>,
 }
 
+/// The error for a `$timeskew`/`$fullskew` flag with `x` or `z` bits.
+const UNKNOWN_FLAG: &str = "an event_based or remain_active flag must be a known value";
+
 impl Codegen<'_> {
     /// Lower the timing checks of every elaborated instance. Runs after the
     /// module paths, before any process is lowered. A design without timing
@@ -1032,12 +1035,22 @@ impl Codegen<'_> {
     }
 
     /// A `$timeskew`/`$fullskew` flag: set when its constant value is
-    /// nonzero (31.4.2, 31.4.3).
+    /// nonzero (31.4.2, 31.4.3). The frontend folds a flag as it folds a
+    /// limit (`Db::folded_constant`), constant system and function calls
+    /// included; only a literal, whose node holds its value, is evaluated
+    /// here.
     fn timing_flag(&mut self, expression: NodeId) -> Result<bool, String> {
+        match self.db.folded_constant(expression) {
+            Some(FoldedConstant::Integer(value)) => return Ok(value != 0),
+            Some(FoldedConstant::Real(value)) => return Ok(value != 0.0),
+            Some(FoldedConstant::Unknown) => return Err(UNKNOWN_FLAG.to_owned()),
+            None => {}
+        }
         match self.eval_decl_value(expression) {
-            Ok(Val::Bits(value)) => value.to_u128().map(|value| value != 0).ok_or_else(|| {
-                "an event_based or remain_active flag must be a known value".to_owned()
-            }),
+            Ok(Val::Bits(value)) => value
+                .to_u128()
+                .map(|value| value != 0)
+                .ok_or_else(|| UNKNOWN_FLAG.to_owned()),
             Ok(Val::Real(value)) => Ok(value != 0.0),
             Ok(Val::Str(_)) => {
                 Err("an event_based or remain_active flag cannot be a string".to_owned())
