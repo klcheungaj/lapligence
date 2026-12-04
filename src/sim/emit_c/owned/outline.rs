@@ -423,6 +423,24 @@ impl<'c> Check<'c, '_, '_> {
         {
             self.reject();
         }
+        // A feed lowered in its caller's scope is passed the address of every
+        // caller binding it borrows, so it names them like its arguments.
+        for capture in callee
+            .caller_frame
+            .iter()
+            .flat_map(|frame| frame.captures())
+        {
+            match (capture.storage().kind(), capture.initial().kind()) {
+                (
+                    crate::sim::ir::StorageKind::Packed
+                    | crate::sim::ir::StorageKind::Real
+                    | crate::sim::ir::StorageKind::String
+                    | crate::sim::ir::StorageKind::Opaque,
+                    IrExprKind::LocalRead(name),
+                ) => self.name(name),
+                _ => self.reject(),
+            }
+        }
         for arg in args {
             self.weight += 1;
             match arg {

@@ -324,3 +324,64 @@ fn an_inline_feed_borrows_the_callers_storage_by_address() {
     let c = generated_c(&source);
     assert!(c.contains("(void*)(uintptr_t)r0"), "{c}");
 }
+
+#[test]
+fn the_validator_rejects_a_caller_frame_that_does_not_borrow() {
+    // A caller-frame capture must borrow the caller's automatic storage in
+    // its own slot; an owned copy or a by-value formal is no borrow.
+    let source = format!(
+        "{CLASSES} module tb; wide w = new; \
+         function automatic int f(ref int r, input int a); \
+         return w.randomize() with {{ z == r + a; }}; endfunction \
+         initial begin automatic int k = 1; void'(f(k, 2)); end endmodule"
+    );
+    let model = lowered(&source);
+    model.validate().expect("the lowered model is valid");
+    let feed = model
+        .funcs
+        .iter()
+        .position(|function| function.caller_frame.is_some())
+        .expect("an inline feed");
+    let frame = model.funcs[feed].caller_frame.clone().unwrap();
+    let mutated = |change: &dyn Fn(&mut Vec<IrCapture>)| {
+        let mut captures = frame.captures().to_vec();
+        change(&mut captures);
+        let mut copy = model.clone();
+        copy.funcs[feed].caller_frame = Some(crate::sim::ir::IrCallerFrame::new(
+            frame.formals(),
+            captures,
+        ));
+        copy.validate()
+    };
+    assert!(mutated(&|_| {}).is_ok());
+    let owned = |captures: &mut Vec<IrCapture>| {
+        let first = &captures[0];
+        let storage = crate::sim::ir::StorageRef::new(
+            first.storage().frame(),
+            0,
+            crate::sim::ir::StorageLifetime::Automatic,
+            crate::sim::ir::StorageOwnership::Owned,
+        )
+        .with_kind(first.storage().kind());
+        captures[0] = IrCapture::new(storage, first.initial().clone());
+    };
+    assert!(mutated(&owned).is_err());
+    // The input formal `a` (index 1) is the activation's own copy, `a1`; a
+    // capture may not name it as the caller's address formal.
+    let by_value_formal = |captures: &mut Vec<IrCapture>| {
+        let last = captures.last().unwrap().storage();
+        captures.push(IrCapture::new(
+            crate::sim::ir::StorageRef::new(
+                last.frame(),
+                captures.len() as u32,
+                crate::sim::ir::StorageLifetime::Automatic,
+                crate::sim::ir::StorageOwnership::Borrowed,
+            )
+            .with_kind(crate::sim::ir::StorageKind::Opaque),
+            IrExpr::new(IrExprKind::FormalRead(1), 0, false, None),
+        ));
+    };
+    assert!(mutated(&by_value_formal).is_err());
+    let swapped_slots = |captures: &mut Vec<IrCapture>| captures.swap(0, 1);
+    assert!(mutated(&swapped_slots).is_err());
+}

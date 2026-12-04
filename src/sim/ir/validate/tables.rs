@@ -139,7 +139,9 @@ impl Validator<'_> {
             let storage = capture.storage();
             frames.insert(storage.frame());
             let named = match (storage.kind(), capture.initial().kind()) {
-                (StorageKind::Opaque, IrExprKind::FormalRead(index)) => *index < formals.len(),
+                (StorageKind::Opaque, IrExprKind::FormalRead(index)) => {
+                    formals.get(*index).is_some_and(IrFormal::is_address)
+                }
                 (StorageKind::Container, IrExprKind::LocalRead(name)) => self
                     .model
                     .containers
