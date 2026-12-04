@@ -233,6 +233,44 @@ through VPI marks the member of a `LLG_REDRIVE_MEMBER` row. Members never appear
 the VPI catalog keeps its procedures processes
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
+Clock domains (decision T1-D16, `domains.c`): the model arms the event
+control of each plain clocked process with `llg_domain_arm_edge`,
+`llg_domain_arm_any` or `llg_domain_arm_any_events` in place of the ordinary
+arm (the rule is in `src/sim/execution/readme.md`), and the members that arm
+one event list, by storage address, edge and order, wait as one process.
+Every other process runs the ordinary arms, unchanged, and all domain code is
+`LLG_OUTLYING`, so a model without members keeps the code and the layout of
+its hot paths. The first member of a list to arm (at its first turn: members are
+the `always @(e) s` procedures T0-D2 starts first, so before any write of the
+run) creates the domain (`domain_create`, indexed by the first signal in
+`g.domains.index`) and its carrier: an unregistered process record like a
+delayed-call carrier, whose root frame names the domain and whose wait is the
+list's ordinary `W_EVENTS_INLINE` or `W_EVENTS` wait, registered by
+`register_wait` in the carrier's name (a second registration path would take
+the subscription code out of `register_wait`, which every wait runs).
+That wait stays registered (`domain_state` `LLG_DOMAIN_ARMED`/
+`LLG_DOMAIN_WOKEN`, the serial rule, subscriptions asleep from the wake to
+the re-arm; `wake_proc_at` hands the carrier's wake to `domain_wake` on a
+branch every other process passes), and its subscriptions stand behind every
+subscriber that registers at the head and in front of the combinational
+members' subscription (`comb_subscriptions_gather`), so a member's store into
+a storage the domain waits on publishes (`comb_plain` sees another
+subscriber first). Members join in spawn order
+(`domain_join`). When the list fires, `domain_wake` queues the carrier once in
+the Active region; its turn (`domain_run`) runs the turn of each member it
+woke as `run_region_queue` runs a process turn: current process, last process
+name, one pass of the zero-delay limit per member (the carrier's counts for
+the first), the check that ends the turn, and retirement of a member that
+ended. A member's arm in that turn checks that it is the member running and
+that its list is the domain's, marks it waiting and suspends; the carrier
+takes the snapshots again and arms once every member has run. A member that
+ends leaves its domain in that turn, before it is released (`unregister_proc`
+stops with an internal error otherwise). With `LLG_CO_DEBUG` a member registers no wait of its own
+(`register_wait`; the qualification admits no statement that waits, so the
+check stays out of release builds), and a member's turn must wake no process
+and leave no change record open at the re-arm
+([trade-offs](../../../../docs/sim_performance_tradeoffs.md#clock-domains)).
+
 Waiters see a change at a check, not at each write (T1-D11, `dependencies.c`
 "Checks"). During a process turn and an NBA commit (`change_defer_active`) the
 first write of a storage something waits on opens one change record

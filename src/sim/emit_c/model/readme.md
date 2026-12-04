@@ -55,7 +55,12 @@ The member table `llg_comb_members` (rows in spawn order, then any member not
 spawned; function, context, label, rank) follows every body;
 `llg_comb_register` precedes the spawns, and each run of member spawns becomes
 one `llg_comb_start(first, count)` at its position (T0-D2). With the VPI
-catalog a release marks a member through its `LLG_REDRIVE_MEMBER` row. Generated identifiers are standard C (never
+catalog a release marks a member through its `LLG_REDRIVE_MEMBER` row. A
+clock domain member (`ExecutionModel::domains`) arms its one event control
+with `llg_domain_arm_edge`, `llg_domain_arm_any` or
+`llg_domain_arm_any_events` (`owned/event_waits.rs`), so only members' bodies
+differ, and instance sharing never merges a member's body with another
+process's. Generated identifiers are standard C (never
 `$`, checked by the all-fixture lint).
 
 The VPI catalog (`model/vpi.rs`) emits its object rows and expression/

@@ -62,6 +62,23 @@ impl Frame<'_, '_> {
     }
 
     pub(super) fn wait_events(&mut self, specs: &[(IrWaitSrc, IrEdge)]) -> Result<(), String> {
+        // A clock domain member's one event control is a list of signals
+        // (src/sim/execution/domains.rs); its arms are the domain's.
+        let arm = if self.domain_member {
+            if specs.is_empty()
+                || !specs
+                    .iter()
+                    .all(|(source, _)| matches!(source, IrWaitSrc::Sig(_)))
+            {
+                return Err(
+                    "internal error: a clock domain member waits on something other than signals"
+                        .to_owned(),
+                );
+            }
+            "llg_domain_arm"
+        } else {
+            "llg_arm"
+        };
         if specs.is_empty() {
             return self.await_arm(SuspensionOperation::EventWait, "llg_arm_time(self, 0ULL)");
         }
@@ -70,9 +87,9 @@ impl Frame<'_, '_> {
                 (IrWaitSrc::Sig(name), edge) => {
                     let signal = self.read_lookup(name)?.address;
                     let arm = match edge {
-                        IrEdge::Any => format!("llg_arm_any(self, (sv4_t*[]){{ {signal} }}, 1)"),
-                        IrEdge::Posedge => format!("llg_arm_edge(self, {signal}, 1)"),
-                        IrEdge::Negedge => format!("llg_arm_edge(self, {signal}, 0)"),
+                        IrEdge::Any => format!("{arm}_any(self, (sv4_t*[]){{ {signal} }}, 1)"),
+                        IrEdge::Posedge => format!("{arm}_edge(self, {signal}, 1)"),
+                        IrEdge::Negedge => format!("{arm}_edge(self, {signal}, 0)"),
                     };
                     return self.await_arm(SuspensionOperation::EventWait, arm);
                 }
@@ -114,7 +131,7 @@ impl Frame<'_, '_> {
             );
             return self.await_arm(
                 SuspensionOperation::EventWait,
-                format!("llg_arm_any_events(self, {array}, {})", entries.len()),
+                format!("{arm}_any_events(self, {array}, {})", entries.len()),
             );
         }
         if specs

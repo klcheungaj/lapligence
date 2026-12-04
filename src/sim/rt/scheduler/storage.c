@@ -740,10 +740,18 @@ static llg_value_scope_t* all_value_scopes;
 // Where a process waits for its turn (llg_proc_t.queued): the queue of its
 // region.
 enum { LLG_QUEUED_REGION = 1 };
+// llg_proc_t.domain_state: the kept wait of a clock domain's carrier
+// (domains.c).
+enum { LLG_DOMAIN_ARMED = 1, LLG_DOMAIN_WOKEN = 2 };
 
 struct llg_proc {
     llg_region_t wait_resume_region;
     uint8_t has_wait_resume_region;
+    // 0, or the state of a clock domain's carrier, whose wait stays
+    // registered: LLG_DOMAIN_ARMED while it waits, LLG_DOMAIN_WOKEN from its
+    // wake until it arms again (domains.c). Shares the word of the flag
+    // above, so the record keeps its size.
+    uint8_t domain_state;
     // Flags are bytes so the suspension state below fits the same padding.
     uint8_t completed;
     uint8_t killed;
@@ -778,6 +786,10 @@ struct llg_proc {
     // the registered one does.
     uint8_t next_wait_ordered;
     uint8_t wait_ordered;
+    // 1 while the process belongs to a clock domain: from its first
+    // llg_domain_arm_* until it ends (domains.c). The last byte of the flag
+    // padding.
+    uint8_t domain_member;
     llg_process_handle_t* handle;
     llg_process_local_ref_t* process_locals;
     union {
@@ -916,6 +928,7 @@ static void free_assertion_clock_events(struct llg_concurrent_assertion* asserti
 static int32_t proc_is_delayed_call(const llg_proc_t* proc);
 static void free_delayed_calls(void);
 static void wake_proc(llg_proc_t* p);
+static void wake_proc_at(llg_proc_t* p, uint64_t serial);
 // Combinational members (combinational.c).
 static void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* target,
                            const sv4_t* old, uint64_t serial);
@@ -926,6 +939,11 @@ static LLG_COLD LLG_OUTLYING void comb_release(void);
 // history, clock signals): a member's store caches their absence for one
 // epoch (comb_fanout_quiet).
 static uint64_t comb_observer_epoch = 1;
+static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial);
+static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char* what);
+static LLG_OUTLYING void domains_release(void);
+static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_subscription_t* nodes,
+                                                            size_t n);
 static int32_t wait_held_by_suspension(llg_wait_t* w);
 static void wake_assertion_waiter(uint64_t identity);
 static void semaphore_waiter_unlink(llg_wait_t* wait);

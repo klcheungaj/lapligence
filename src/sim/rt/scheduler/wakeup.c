@@ -20,8 +20,15 @@ static int32_t expression_qualifies(const llg_expr_event_spec_t* spec) {
     return qualifies;
 }
 
-// Wake a suspended process: clear its wait node and schedule it.
-static void wake_proc(llg_proc_t* p) {
+// Wake a suspended process: clear its wait node and schedule it. `serial` is
+// that of the change record whose check wakes it, UINT64_MAX for any other
+// wake: only a clock domain's carrier reads it (domain_wake).
+static void wake_proc_at(llg_proc_t* p, uint64_t serial) {
+    // A clock domain's wait stays registered.
+    if (LLG_CO_UNLIKELY(p->domain_state)) {
+        domain_wake(p, serial);
+        return;
+    }
     llg_wait_t* w = &p->wait;
     if (w->kind == W_NONE) return;
     if (p->deferred_last && wait_is_deferred_flush_point(w->kind))
@@ -52,6 +59,8 @@ static void wake_proc(llg_proc_t* p) {
         enqueue_region(p, w->resume_region);
     }
 }
+
+static void wake_proc(llg_proc_t* p) { wake_proc_at(p, UINT64_MAX); }
 
 static int32_t wait_is_event_control(llg_wait_kind_t kind) {
     return kind == W_EVENTS || kind == W_EVENTS_INLINE || kind == W_EVENT ||
@@ -93,6 +102,14 @@ static void register_wait(void) {
     // Registering any real wait is that suspension boundary.  Starting all
     // pending groups here also covers nested join_none groups and wait fork.
     start_pending_fork_children(p);
+#ifdef LLG_CO_DEBUG
+    // A clock domain member suspends only at the event control the model
+    // arms with llg_domain_arm_*: src/sim/execution/domains.rs admits no
+    // statement that can wait, since a function has no timing control
+    // (13.4) and a member calls no task. So no valid model reaches this, and
+    // the check stays out of every other process's registration.
+    if (p->domain_member) domain_misuse(p, "registers another wait");
+#endif
     llg_wait_t* w = &p->wait;
     w->proc = p;
     p->wait_control = LLG_WAIT_CONDITION;

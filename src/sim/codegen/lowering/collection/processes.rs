@@ -2526,7 +2526,7 @@ impl<'a> Codegen<'a> {
                 NodeKind::Stmt(StmtKind::EventControl { .. })
             )
         {
-            self.armed_procs.insert(fn_name.clone());
+            process.set_armed(true);
         }
         self.model.processes.push(process);
         if is_final {

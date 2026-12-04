@@ -1333,8 +1333,9 @@ fn dpi_context_shim(
     Ok((source, Some(finished.layout), 0))
 }
 
-// The renderer inputs of every other body plus the outlining decision;
-// bundling them would only rename the same tuple.
+// The renderer inputs of every other body plus the outlining decision and
+// the process's clock domain membership; bundling them would only rename the
+// same tuple.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::sim::emit_c) fn coroutine_process<'a, 'm>(
     ctx: &'a RCtx<'m>,
@@ -1345,6 +1346,7 @@ pub(in crate::sim::emit_c) fn coroutine_process<'a, 'm>(
     frame_upper_bounds: &BTreeMap<usize, usize>,
     names: &'a StorageNames<'m>,
     outline: bool,
+    domain_member: bool,
 ) -> Result<CoroutineProcessBody, String> {
     coroutine_process_unlocated(
         ctx,
@@ -1355,6 +1357,7 @@ pub(in crate::sim::emit_c) fn coroutine_process<'a, 'm>(
         frame_upper_bounds,
         names,
         outline,
+        domain_member,
     )
     .map_err(|error| locate_at_origin(process.origin(), error))
 }
@@ -1369,6 +1372,7 @@ fn coroutine_process_unlocated<'a, 'm>(
     frame_upper_bounds: &BTreeMap<usize, usize>,
     names: &'a StorageNames<'m>,
     outline: bool,
+    domain_member: bool,
 ) -> Result<CoroutineProcessBody, String> {
     let mut frame = Frame::new_coframe(
         ctx,
@@ -1383,6 +1387,7 @@ fn coroutine_process_unlocated<'a, 'm>(
     frame.batch_owner = Some(process.c_name.clone());
     frame.instance_payloads =
         super::super::model::sharing::generate_iteration(process.label()) || process.port_link();
+    frame.domain_member = domain_member;
     let (source, layout, net_batches) = render_process(ctx, process, execution, frame, true)?;
     Ok((
         source,

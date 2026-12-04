@@ -440,6 +440,24 @@ LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t out
     comb_store_published(fanout, target, *value);
 }
 
+// ── Kept waits of clock domains ─────────────────────────────────────────────
+
+// Move the `n` subscriptions of a clock domain's kept wait (domains.c), which
+// registered at the head of each source's list, behind the other
+// subscribers: in front of the members' subscription, which stands at the
+// tail of a list (comb_build_fanouts), else to the end.
+static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_subscription_t* nodes,
+                                                            size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        llg_wait_subscription_t* node = &nodes[i];
+        *node->prev_link = node->next;
+        if (node->next) node->next->prev_link = node->prev_link;
+        llg_wait_subscription_t** slot = &node->source->head;
+        while (*slot && (*slot)->wait != &g.comb.sentinel) slot = &(*slot)->next;
+        wait_subscription_insert(node, slot);
+    }
+}
+
 // ── The settle pass ─────────────────────────────────────────────────────────
 
 // Evaluate pending members until none is left, as the turn of `runner` (the

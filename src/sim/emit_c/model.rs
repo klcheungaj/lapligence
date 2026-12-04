@@ -490,13 +490,14 @@ fn render_coroutine_processes(
                     executable,
                     index,
                     execution.analysis(),
+                    execution.domains().is_member(executable),
                     tables,
                     upper_bounds,
                 )?);
             }
         }
         Cow::Owned(execution) => {
-            let (model, processes, analysis, combinational) = execution.emission_parts();
+            let (model, processes, analysis, combinational, domains) = execution.emission_parts();
             let names = super::owned::StorageNames::new(model);
             let tables = RenderTables {
                 backend,
@@ -518,11 +519,13 @@ fn render_coroutine_processes(
                     artifacts.push(None);
                     continue;
                 }
+                let domain_member = domains.is_member(executable);
                 let artifact = render_coroutine_process(
                     model,
                     executable,
                     index,
                     analysis,
+                    domain_member,
                     tables,
                     upper_bounds,
                 )?;
@@ -594,6 +597,7 @@ fn render_coroutine_process(
     executable: &ExecutionProcess,
     index: usize,
     analysis: &ExecutionAnalysis,
+    domain_member: bool,
     tables: RenderTables<'_, '_>,
     upper_bounds: &BTreeMap<usize, usize>,
 ) -> Result<Option<CoroutineArtifact>, String> {
@@ -620,6 +624,7 @@ fn render_coroutine_process(
         upper_bounds,
         tables.names,
         tables.policy.outlines(&location),
+        domain_member,
     )?;
     Ok(Some(CoroutineArtifact {
         source: retained(source),

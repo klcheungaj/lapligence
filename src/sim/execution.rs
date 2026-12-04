@@ -6,6 +6,7 @@
 
 mod analysis;
 mod combinational;
+mod domains;
 mod effects;
 mod recursion;
 
@@ -16,6 +17,7 @@ pub use analysis::{
 };
 
 pub use combinational::{CombinationalOrder, MemberEvaluation};
+pub use domains::ClockDomains;
 pub(in crate::sim) use effects::{EffectSummaries, NestedEffects};
 
 use std::collections::{BTreeSet, HashSet};
@@ -215,6 +217,8 @@ pub struct ExecutionModel {
     /// processes' wake behaviour nor their indices, so both optimizer modes
     /// run the members in one order.
     combinational: CombinationalOrder,
+    /// Taken from the lowered processes like `combinational`.
+    domains: ClockDomains,
 }
 
 impl ExecutionModel {
@@ -237,6 +241,25 @@ impl ExecutionModel {
             collect_effects(&ir, operations, &mut effects, &mut visited_calls);
             effects.into_vec()
         });
+        let domains = ClockDomains::of(&ir, &processes, |statement, reach| {
+            let mut effects = EffectSet::default();
+            let mut visited_calls = CallVisits::summarized_stateless_calls(&summaries);
+            match reach {
+                domains::Reach::Statement => collect_effects(
+                    &ir,
+                    std::slice::from_ref(statement),
+                    &mut effects,
+                    &mut visited_calls,
+                ),
+                domains::Reach::Expressions => collect_statement_expression_effects(
+                    &ir,
+                    statement,
+                    &mut effects,
+                    &mut visited_calls,
+                ),
+            }
+            effects.into_vec()
+        });
         let analysis = ExecutionAnalysis::analyze_summarized(
             &ir,
             &processes,
@@ -250,6 +273,7 @@ impl ExecutionModel {
             processes,
             analysis,
             combinational,
+            domains,
         };
         model.validate_operations()?;
         Ok(model)
@@ -270,6 +294,11 @@ impl ExecutionModel {
     /// The combinational members and their evaluation order.
     pub fn combinational(&self) -> &CombinationalOrder {
         &self.combinational
+    }
+
+    /// The members of clock domains.
+    pub fn domains(&self) -> &ClockDomains {
+        &self.domains
     }
 
     /// Recompute coroutine mechanisms after frame sizing selects arena callees.
@@ -305,12 +334,14 @@ impl ExecutionModel {
         &mut [ExecutionProcess],
         &ExecutionAnalysis,
         &CombinationalOrder,
+        &ClockDomains,
     ) {
         (
             &self.ir,
             &mut self.processes,
             &self.analysis,
             &self.combinational,
+            &self.domains,
         )
     }
 

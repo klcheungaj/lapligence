@@ -1,0 +1,29 @@
+0 clk=x pos=0 neg=0 any=0 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+1 clk=0 pos=0 neg=1 any=1 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+2 pos clk=x
+2 clk=x pos=1 neg=1 any=2 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+3 pos clk=1
+3 clk=1 pos=2 neg=1 any=3 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+4 clk=z pos=2 neg=2 any=4 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+5 clk=0 pos=2 neg=3 any=5 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+6 pos clk=z
+6 clk=z pos=3 neg=3 any=6 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+7 pos clk=1
+7 clk=1 pos=4 neg=3 any=7 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+8 clk=x pos=4 neg=4 any=8 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+9 clk=0 pos=4 neg=5 any=9 vec=xxxx vpos=0 vany=0 nclk=0 n=0
+11 clk=0 pos=4 neg=5 any=9 vec=0000 vpos=0 vany=1 nclk=0 n=0
+12 clk=0 pos=4 neg=5 any=9 vec=0010 vpos=0 vany=2 nclk=0 n=0
+13 clk=0 pos=4 neg=5 any=9 vec=0011 vpos=1 vany=3 nclk=0 n=0
+14 clk=0 pos=4 neg=5 any=9 vec=1011 vpos=1 vany=4 nclk=0 n=0
+15 clk=0 pos=4 neg=5 any=9 vec=x010 vpos=1 vany=5 nclk=0 n=0
+16 clk=0 pos=4 neg=5 any=9 vec=0001 vpos=2 vany=6 nclk=0 n=0
+17 clk=0 pos=4 neg=5 any=9 vec=000z vpos=2 vany=7 nclk=0 n=0
+19 nclk n=0
+19 nclk2 n=0
+19 clk=0 pos=4 neg=5 any=9 vec=000z vpos=2 vany=7 nclk=1 n=1
+20 clk=0 pos=4 neg=5 any=9 vec=000z vpos=2 vany=7 nclk=0 n=1
+21 nclk n=1
+21 nclk2 n=1
+21 clk=0 pos=4 neg=5 any=9 vec=000z vpos=2 vany=7 nclk=1 n=2
+22 clk=0 pos=4 neg=5 any=9 vec=000z vpos=2 vany=7 nclk=0 n=2

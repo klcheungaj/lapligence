@@ -1388,7 +1388,7 @@ static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
         } else if (w->kind != W_MIXED || w->payload.rare) {
             wake = publish_waiter_rare(w, target);
         }
-        if (wake && !wait_held_by_suspension(w)) wake_proc(w->proc);
+        if (wake && !wait_held_by_suspension(w)) wake_proc_at(w->proc, serial);
     }
 }
 
@@ -1895,7 +1895,7 @@ static void publish_waiters_real(llg_wait_subscription_t* cursor, double* target
             if (LLG_CO_UNLIKELY(w->proc->wait_ordered))
                 wait_change_note(w->proc->retained_wait->changes, target,
                                  LLG_WAIT_CHANGE_WHOLE);
-            wake_proc(w->proc);
+            wake_proc_at(w->proc, serial);
         }
     }
 }

@@ -1734,6 +1734,80 @@ processes or clock edges, at the cost of a few bytes per object.
   that edge (decision T1-D15), which changes its cover count from 2,706 to
   2,713, the count a trusted commercial simulator prints.
 
+### Clock domains
+
+- **Trade-off:** every clocked process waited on its clock by itself, so at
+  every edge each one paid a step of the row's subscriber walk, its wake
+  (unlink from the waiter list and from the row, queue), a scheduler turn
+  and the re-arm (`register_wait`: link, row lookup, subscription insert,
+  snapshot); a testbench with 612 clocked processes on 4 clocks paid that
+  612 times per edge. One generated function per clock domain (the
+  study's R4) would remove the turns too, but a domain crosses instances,
+  so it would undo the sharing of instance bodies, as it would for
+  combinational clusters (above), and with operators that are calls on value
+  descriptors the compiler could keep little in registers across members.
+- **Decision:** the members keep their processes and generated bodies; what
+  changes is who waits (`src/sim/execution/domains.rs`,
+  `src/sim/rt/scheduler/domains.c`, decision T1-D16). Lowering marks the
+  `always @(e) s` procedures whose event control lists signals with edges
+  and whose turn changes nothing another process reads before the NBA region
+  (blocking stores only into variables no other process reads or writes;
+  prints, nonblocking assignments, calls of functions that store nothing
+  outside themselves), and the model arms each member's one event control
+  with `llg_domain_arm_*` in place of the ordinary arm. At run time the
+  members that arm one event list (storage, edges, order) share a carrier
+  whose one wait stays registered (state byte, serial rule, dormant
+  subscriptions); its turn runs every
+  member it woke, in declaration order, each as a turn of its own (current
+  process, zero-delay pass, the check that ends it, retirement), and a
+  member's arm only suspends. Every rule is a compile-time fact per process
+  and no domain is undone at run time; a domain of one member still saves
+  its re-registration, so there is no threshold. Other processes run the
+  ordinary arms, registration, spawn and wake unchanged, and the domain code
+  is `LLG_OUTLYING`, so it does not move their functions; the carrier's wake
+  takes a branch of `wake_proc_at` on a byte every wake reads (the record
+  keeps its size: spare bytes hold the carrier's state and mark a member).
+  Since combinational members became functions (simb-assign) the carrier
+  keeps this protocol alone.
+- **Evidence:** members per testbench and its clocked `always` loops:
+  `head_post` 4,716 of 4,731, `vpu` 654 of 656, `attn_block` 612 of 632,
+  `tmac_tile` 402 of 402, `seq_top` 169 of 170, `fp_add` 7 of 7; the loops
+  left out use simulation control, random or file services, or statements
+  outside the admitted set. Calls in one `attn_block` run (gprof call
+  counts): `register_wait` 2,732,709 before, 162,309 after; `wake_proc_at`
+  3,091,806 and 538,814; `wait_source_find` 6,413,731 and 3,843,335; the
+  carriers re-arm 16,800 times, and the members' 2,696,703 arms remain,
+  each a call and a suspension. Against the base with value scopes only
+  where an owner registers (alternating runs on separate physical cores,
+  CPU seconds, load 6-8): `attn_block` 5.19 -> 4.41 s (1.18x) and `seq_top`
+  13.19 -> 12.31 s (1.07x), 3 pairs each; before the final placement, `vpu`
+  1.19x, `tmac_tile` 1.07x and `head_post` 1.05x, and `fp_add` 0.94x with
+  its runs spread over 13.9 to 16.8 s (an A/A pass of identical
+  executables gave it 0.91x). Outputs are identical on the six testbenches
+  and the 18 perf rows. Rows with members (10 of 18; median of 5 batched
+  samples): `many_processes` registers -13.0% and masked -12.3%,
+  `rtl_datapath` narrow -6.9% and wide -4.2%, the others within the A/A
+  spread (-5.4% to +6.1%). The first version tested every arm of an event
+  list, every registration and every startup spawn for a member, and its
+  code sat among the hot functions and moved them by 1.4 to 3.7 kB;
+  `zero_delay_churn.sv` and `prio_mux.sv`, whose models have no member and
+  did not change, ran up to 7% slower. With the member arms and the code
+  out of line (11 alternating batched pairs on one CPU, load 6):
+  `zero_delay_churn.sv` at ten times its size -0.8% (median; minimum
+  +0.5%, the tip faster in 7 of 11) and +0.6% (-1.9%) built with
+  `-falign-functions=64`; `prio_mux.sv` -2.7% (-3.5%, 10 of 11) built with
+  `-falign-functions=64`, but +1.8% (+2.2%) as built by default and +2.1%
+  (+3.3%) at ten times its size. Its hot functions are the base's
+  instruction for instruction (but for one byte test written `testb $3`
+  instead of `cmpb $0`), and five of them start 32 bytes away from their
+  base place modulo 64, because the compiler inlines differently in a
+  spawn function in front of them; aligned, the tip is faster, so the
+  default build's difference is where the functions sit, not what they do.
+  Peak RSS is within 260 kB on every row and testbench (`fp_add` 0.09%).
+  Every model's runtime grows by 5.3 KB of text (3.7 KB of code behind the
+  model's other code, 0.5 KB in `.text` from different inlining) and 64
+  bytes each of data and bss. Generation time was not measured separately.
+
 ### Narrow expressions evaluated natively
 
 - **Trade-off:** every packed operation was one out-of-line runtime call on
