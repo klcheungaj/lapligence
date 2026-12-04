@@ -196,10 +196,10 @@ comment is the design): a zero-delay continuous assignment, port link, gate or
 from what it is sensitive to is no process but a model function
 (`llg_comb_fn_t`), with a rank, its level in the logic (`llg_comb_register`).
 Registration asks each member to describe its dependency list and the packed
-signals it stores, and builds one fanout per storage address: the members
-that read it, with the bits they read, and one permanent subscription at the
-tail of the storage's wait-source row whose waiter is the shared sentinel of
-kind `W_COMB`. A publication by any other writer reaches the sentinel
+signals it stores, and builds one fanout per storage address: the members that
+read it, with the bits they read, and one permanent subscription at the tail
+of the storage's wait-source row whose waiter is the shared sentinel of kind
+`W_COMB`. A publication by any other writer reaches the sentinel
 (`publish_waiters_packed`/`_real` call `comb_published`) and marks the readers
 whose bits changed; a member's own store (`llg_comb_store`) marks them at the
 store and is a plain store, with no change record or publication, while the
@@ -212,25 +212,29 @@ invalidates the cached test per fanout. Any other store publishes
 the readers twice. A record that a member's evaluation opened (a function it
 calls writing what it reads) notes the member (`comb_writer`), and its check
 marks every reader but that one: like a process that waits again after its
-body, a member does not see its own changes. A marked member joins the queue of its rank (a bitmap and
-one summary level over the ranks); the carrier, an unregistered runtime
-process, evaluates them in its turn, the settle pass, lowest rank first and in
-marking order within a rank, and `run_region_queue(Active)` takes it before
-the Active queue whenever `g.comb.ready` is set. Each evaluation consumes one
-zero-delay pass and resets the loop budget, and the pass ends with the
-ordinary check and net deferral. Members start at their spawn position through
-start tokens (`llg_comb_start`, T0-D2); until the first Active queue of the
-run has emptied (`g.comb.hold`, ended by an Inactive callback) a mark queues
-the carrier behind the starts still queued instead of running first.
-The plain-store rule lives in one place (`comb_plain` and `comb_plain_store`,
-"Stores" in `combinational.c`): a clocked domain body or an NBA commit that
-stores into storage only members read registers its targets as outputs and
-takes the same calls instead of a rule of its own, and `comb_plain_store` is
-then the dirty mark that triggers the settle pass from any region (`g.comb.ready` makes
-`region_pending(Active)` true, so the scheduler returns to the Active region
-and runs the pass first). Statistics count members as processes; a release
-through VPI marks the member of a `LLG_REDRIVE_MEMBER` row. Members never appear as threads, so a model with
-the VPI catalog keeps its procedures processes
+body, a member does not see its own changes. A marked member joins the queue
+of its rank (a bitmap and one summary level over the ranks); the carrier, an
+unregistered runtime process, evaluates them in its turn, the settle pass,
+lowest rank first and in marking order within a rank, and
+`run_region_queue(Active)` takes it before the Active queue whenever
+`g.comb.ready` is set. Each evaluation consumes one zero-delay pass and resets
+the loop budget, and the pass ends with the ordinary check and net deferral.
+Members start at their spawn position through start tokens (`llg_comb_start`,
+T0-D2), and each start draws and drops the member's static-process seed
+(`rng_seed_static_named`; a continuous assignment is a static process, Annex
+P, 18.14.1), so the static processes created after it keep their seeds; until
+the first Active queue of the run has emptied (`g.comb.hold`, ended by an
+Inactive callback) a mark queues the carrier behind the starts still queued
+instead of running first. The plain-store rule lives in one place
+(`comb_plain` and `comb_plain_store`, "Stores" in `combinational.c`): a
+clocked domain body or an NBA commit that stores into storage only members
+read registers its targets as outputs and takes the same calls instead of a
+rule of its own, and `comb_plain_store` is then the dirty mark that triggers
+the settle pass from any region (`g.comb.ready` makes `region_pending(Active)`
+true, so the scheduler returns to the Active region and runs the pass first).
+Statistics count members as processes; a release through VPI marks the member
+of a `LLG_REDRIVE_MEMBER` row. Members never appear as threads, so a model
+with the VPI catalog keeps its procedures processes
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
 Clock domains (decision T1-D16, `domains.c`): the model arms the event

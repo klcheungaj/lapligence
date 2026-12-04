@@ -1733,6 +1733,26 @@ processes or clock edges, at the cost of a few bytes per object.
   clock edge; the write now reaches the lanes through their port links in
   that edge (decision T1-D15), which changes its cover count from 2,706 to
   2,713, the count a trusted commercial simulator prints.
+- **Evidence (current form):** CPU time of alternating base and tip runs of
+  release builds pinned to one CPU, against the first form. Testbenches of a
+  user design with 982 to 40,028 members run 1.02 to 4.1 times as fast: the
+  largest (40,028 members in 11 ranks) 3.0 times (396 s to 132 s; peak RSS
+  94 to 63 MiB), where waking and re-arming members took 6% of the time and
+  the settle pass now takes 1.6%; the others 4.1, 3.4, 1.2, 1.18, 1.14 and
+  1.02 times. Base runs of three of them spread by 1.6 to 2.7 times from run
+  to run while the tip's stayed within 10%, so these factors are ranges (one
+  of them, 1.2, is not established beyond its sign). `prio_mux.sv` runs 1.23
+  times and `rtl_datapath.sv` 1.44 (narrow) and 1.38 (wide) times as fast.
+  Rows without members are no slower than 1.6% at a scaled-up size with
+  64-byte function alignment; at the default alignment one is 3% slower
+  (`many_processes.sv`, masked).
+  Outputs are identical on the seven testbenches and 18 rows, and the model
+  sweeps differ only in the three `--vpi` orders above. Generation of the
+  largest model takes 14% less time (117 s to 100 s) and its C build about
+  the same (67 s to 64 s, 14 jobs) for 3.6% fewer lines of C, but its
+  executable grows by 9% (the member table holds 32 bytes per member, and
+  each member function carries its describe block); executables of the
+  others change by -7.8% to +7.4%.
 
 ### Clock domains
 
