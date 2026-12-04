@@ -1686,6 +1686,72 @@ processes or clock edges, at the cost of a few bytes per object.
   that edge (decision T1-D15), which changes its cover count from 2,706 to
   2,713, the count a trusted commercial simulator prints.
 
+### Clock domains
+
+- **Trade-off:** every clocked process waited on its clock by itself, so at
+  every edge each one paid a step of the row's subscriber walk, its wake
+  (unlink from the waiter list and from the row, queue), a scheduler turn
+  and the re-arm (`register_wait`: link, row lookup, subscription insert,
+  snapshot); a testbench with 612 clocked processes on 4 clocks paid that
+  612 times per edge. One generated function per clock domain (the
+  study's R4) would remove the turns too, but a domain crosses instances,
+  so it would undo the sharing of instance bodies, as it would for
+  combinational clusters (above), and with operators that are calls on value
+  descriptors the compiler could keep little in registers across members.
+- **Decision:** the members keep their processes and generated bodies; what
+  changes is who waits (`src/sim/execution/domains.rs`,
+  `src/sim/rt/scheduler/domains.c`, decision T1-D16). Lowering marks the
+  `always @(e) s` procedures whose event control lists signals with edges
+  and whose turn changes nothing another process reads before the NBA region
+  (blocking stores only into variables no other process reads or writes;
+  prints, nonblocking assignments, calls of functions that store nothing
+  outside themselves), one bit per startup process, so no spawn call,
+  descriptor or body differs. At run time the members that arm one event
+  list (storage, edges, order) share a carrier whose one wait stays
+  registered, with the combinational members' protocol (state byte, serial
+  rule, dormant subscriptions); its turn runs every member it woke, in
+  declaration order, each as a turn of its own (current process, zero-delay
+  pass, the check that ends it, retirement), and a member's arm only
+  suspends. Every rule is a compile-time fact per process and no domain is
+  undone at run time; a domain of one member still saves its re-registration,
+  so there is no threshold. What other processes pay is one byte test per arm
+  of an event list and one per registration; the process record keeps its
+  size (a spare byte holds the member state).
+- **Evidence:** members per testbench (the model's table) and its clocked
+  `always` loops: `head_post` 4,716 of 4,731, `vpu` 654 of 656,
+  `attn_block` 612 of 632, `tmac_tile` 402 of 402, `seq_top` 169 of 170,
+  `fp_add` 7 of 7; the loops left out use simulation control, random or
+  file services, or statements outside the admitted set. Calls in one
+  `attn_block` run (gprof call counts): `register_wait` 2,732,709 before,
+  162,309 after; `wake_proc_at` 3,091,806 and 538,814; `wait_source_find`
+  6,413,731 and 3,843,335; the carriers re-arm 16,800 times, and the
+  members' 2,696,703 arms remain, each a byte test and a suspension. Final
+  pass against the base (3 alternating runs per testbench on separate
+  physical cores, CPU seconds, load 3-7): `vpu` 16.57 -> 15.06 s (1.10x),
+  `attn_block` 5.38 -> 5.03 s (1.07x), `seq_top` 14.85 -> 14.06 s (1.06x),
+  each with every tip run below every base run; `head_post` ran 27 to 38 s
+  in that pass (median 0.97x) and 1.06x in a rerun of three pairs (30.52 ->
+  28.91 s, likewise disjoint); `fp_add` and `tmac_tile` 1.02x within their
+  spread. Outputs are identical on the six testbenches and the 18 perf rows.
+  Rows with members (10 of 18; median of 5 batched samples):
+  `many_processes` masked -12.0% and registers -10.3%, `rtl_datapath`
+  narrow -7.4% and wide -3.1%, the others between -1.7% and +0.7% (the A/A
+  pass of identical executables gave -5.4% to +6.1%). Of the rows whose C
+  did not change, `prio_mux.sv` ran 0.6% to 0.9% slower at ten times its
+  size and 3.4% slower built with `-falign-functions=64`, the others within
+  their spread in both checks. Its cause was what the compiler made of the
+  paths every wait takes: a second caller took the subscription code out of
+  `register_wait`, the one-edge arm stored its specification for the
+  domain hook's address, and the test for a member's kept wait took two
+  comparisons; the carrier now registers through `register_wait`, a list of
+  one signal reaches the hook by value, and the states are one bit each, so
+  `register_wait` and `llg_arm_edge` compile to the base's code plus the
+  member test (measured before this repair; not timed after it). Peak RSS
+  is within one 256 kB step on every row and testbench. Every model's
+  runtime grows by 4.5 KB of text and 64 bytes each of data and bss; a
+  model with members adds one bit per startup process (`head_post`
+  2.3 KB). Generation time was not measured separately.
+
 ### Narrow expressions evaluated natively
 
 - **Trade-off:** every packed operation was one out-of-line runtime call on

@@ -270,7 +270,8 @@ that its list is the domain's, marks it waiting and suspends; the carrier
 takes the snapshots again and arms once every member has run. A member never
 registers a wait of its own (`register_wait` and `unregister_proc` stop with
 an internal error otherwise). With `LLG_CO_DEBUG` a member's turn must wake no
-process and leave no change record open at the re-arm.
+process and leave no change record open at the re-arm
+([trade-offs](../../../../docs/sim_performance_tradeoffs.md#clock-domains)).
 
 Waiters see a change at a check, not at each write (T1-D11, `dependencies.c`
 "Checks"). During a process turn and an NBA commit (`change_defer_active`) the
