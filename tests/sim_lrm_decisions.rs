@@ -316,6 +316,14 @@ fn t1_d11_switch_control_at_check() {
 }
 
 #[test]
+fn t1_d11_overridden_update_order() {
+    run_decision(
+        "T1-D11_overridden_update_order",
+        include_str!("fixtures/sim/lrm_decisions/T1-D11_overridden_update_order.out"),
+    );
+}
+
+#[test]
 fn t1_d4_port_delay_merges() {
     run_decision(
         "T1-D4_port_delay_merges",

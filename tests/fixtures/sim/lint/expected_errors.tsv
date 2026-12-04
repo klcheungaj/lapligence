@@ -184,5 +184,6 @@ type_conformance/state-storage.sv	mixed-assignments	19:5
 lrm_decisions/S07-D6_record_event_nba.sv	mixed-assignments	15:3
 lrm_decisions/S09-D11_event_controlled_updates.sv	mixed-assignments	102:3
 lrm_decisions/S14-D7_event_nba_order.sv	mixed-assignments	17:3
+lrm_decisions/T1-D11_overridden_update_order.sv	mixed-assignments	37:3
 virtual_interfaces/member_array_forms.sv	mixed-assignments	35:3
 virtual_interfaces/member_array_order.sv	mixed-assignments	64:3

@@ -100,12 +100,14 @@ fn waiters_wake_in_the_order_of_the_first_updates() {
         include_str!("fixtures/sim/nba_shadows/order.out"),
         "INFO: order.sv:46:8: [SIM-001] (tb @ 33 ns) $finish called\n",
     );
-    // a, b and c; the array elements and `late` keep their records.
+    // a, b and c; `a`'s first update is overridden across the updates and
+    // the blocking store between (nba_merge.rs). The array elements (also
+    // written by the initial procedure) and `late` keep their records.
     assert_eq!(
         census("order", false),
         Census {
             shadows: 3,
-            shadow_sites: 4,
+            shadow_sites: 3,
             record_sites: 4,
         }
     );

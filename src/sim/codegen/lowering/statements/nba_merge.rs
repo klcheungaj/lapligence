@@ -9,23 +9,35 @@
 //!
 //! An update `L <= a` is dropped only when all of these hold:
 //!
-//! - `L` names a constant packed target: a whole packed variable, a constant
-//!   part or bit of one, or a constant packed member chain of one. Nets,
-//!   arrays, native storage and run-time selectors stay as written.
+//! - `L` names a constant packed target (a whole packed variable, a constant
+//!   part or bit of one, or a constant packed member chain of one) or an
+//!   element of an unpacked variable array, with any element select, whose
+//!   indices and selectors are pure. Nets, net arrays, real arrays, native
+//!   storage and run-time selectors of packed variables stay as written.
 //! - `a` is pure (constants, reads and operators): dropping it skips no
 //!   effect, call or run-time stop.
 //! - In the same statement list an update with the identical target `L`
-//!   follows, and every statement between them is another such pure update
-//!   of a constant packed target. Nothing between can suspend, jump, call or
-//!   stop, so whenever the dropped update is queued the overriding one is
-//!   queued later in the same process turn, and no other process runs in
-//!   between.
+//!   follows, directly or within plain blocks, and every statement between
+//!   them can only queue updates or store into other storage: untimed or
+//!   delayed nonblocking assignments with pure operands, blocking
+//!   assignments with pure operands into storage that is neither `L`'s nor
+//!   read by `L`'s selectors (so `L` still names the same bits), and `if`,
+//!   `case` (no uniqueness check, pure selection), empty statements and
+//!   plain blocks made of such statements. Nothing between can suspend,
+//!   jump, call or stop, so whenever the dropped update is queued the
+//!   overriding one is queued later in the same process turn, and no other
+//!   process runs in between. System tasks, calls, loops and event triggers
+//!   end the search: telling which of them cannot stop the process or
+//!   change what `L` names would need an analysis of their effects.
 //!
-//! The kept updates stay in their queue order: each other target is still
-//! written before the overriding update when it was before. What changes is
-//! only the value `L` holds while the updates between commit, and the write
-//! of the dropped value itself. The pass therefore does not run where a
-//! consumer sees each write instead of the change at the T1-D11 check
+//! The kept updates stay in their queue order. What changes is the write of
+//! the dropped value, the value `L` holds while the updates queued between
+//! commit, and where `L` is first written in the batch: at the overriding
+//! update, so its waiters wake there (T1-D11 settles the changes of a batch
+//! in first-write order), as a trusted commercial simulator, which removes
+//! such an update before the run, orders them (decision T1-D11). The pass
+//! therefore does not run where a consumer sees each write instead of the
+//! change at the T1-D11 check
 //! (`docs/lrm_decisions.md`): per storage, `$monitor` marking and sampled
 //! value history (`sampled_record_write`); per model, the per-delta dump
 //! mode (`--wave-deltas`, S47-D15, which records every write), timing
@@ -49,8 +61,8 @@
 use std::collections::HashSet;
 
 use crate::sim::ir::{
-    IrCaseItem, IrDependency, IrExpr, IrExprKind, IrInitStep, IrLhs, IrModel, IrSignal, IrStmt,
-    IrType, IrUniquePriorityCheck,
+    IrArray, IrCaseItem, IrDelay, IrDependency, IrExpr, IrExprKind, IrInitStep, IrLhs, IrModel,
+    IrSignal, IrStmt, IrType, IrUniquePriorityCheck,
 };
 
 /// Storage that `$monitor`/`$fmonitor` reports name, recorded where the
@@ -58,6 +70,8 @@ use crate::sim::ir::{
 #[derive(Debug, Default)]
 pub(in crate::sim::codegen) struct MonitorReads {
     names: HashSet<String>,
+    /// Fixed arrays whose cells or contents a report reads.
+    arrays: HashSet<usize>,
     /// A report reads storage chosen at run time (a `ref` formal, a class or
     /// virtual-interface handle) or re-evaluates every slot: any storage may
     /// be marked.
@@ -79,11 +93,12 @@ impl MonitorReads {
             }
             IrDependency::PackedRange { storage, .. } => self.note_one(storage),
             IrDependency::RefFormal { .. } | IrDependency::NativeAccess(_) => self.opaque = true,
-            // Array cells, containers, strings, handles, records and
-            // activation cells are never merge targets.
-            IrDependency::ArrayElement { .. }
-            | IrDependency::ArrayContents(_)
-            | IrDependency::ContainerContents(_)
+            IrDependency::ArrayElement { array, .. } | IrDependency::ArrayContents(array) => {
+                self.arrays.insert(*array);
+            }
+            // Containers, strings, handles, records and activation cells are
+            // never merge targets.
+            IrDependency::ContainerContents(_)
             | IrDependency::ContainerShape(_)
             | IrDependency::Object(_)
             | IrDependency::SharedCell { .. }
@@ -107,6 +122,7 @@ pub(in crate::sim::codegen) fn merge_overridden_nbas(
     let mut funcs = std::mem::take(&mut model.funcs);
     let rules = MergeRules {
         signals: &model.signals,
+        arrays: &model.arrays,
         observed,
     };
     let mut merged = 0;
@@ -121,10 +137,11 @@ pub(in crate::sim::codegen) fn merge_overridden_nbas(
     merged
 }
 
-/// C names of the storage a consumer sees at each write; `None` when the
-/// model has a consumer that sees each write of any storage, or reads other
-/// storage while a write publishes. Also the exclusions of the static
-/// nonblocking shadows (`nba_shadows.rs`).
+/// C names of the storage a consumer sees at each write (variables and the
+/// fixed arrays a monitor report reads); `None` when the model has a
+/// consumer that sees each write of any storage, or reads other storage
+/// while a write publishes. Also the exclusions of the static nonblocking
+/// shadows (`nba_shadows.rs`).
 ///
 /// A value-only sampled registration (`RegisterSampledValue`) has no
 /// per-write action: the runtime records each write only for a registration
@@ -170,6 +187,13 @@ pub(super) fn observed_storage(
         return None;
     }
     let mut observed = monitors.names.clone();
+    observed.extend(
+        monitors
+            .arrays
+            .iter()
+            .filter_map(|array| model.arrays.get(*array))
+            .map(|array| array.c_name.clone()),
+    );
     for step in &model.init_steps {
         match step {
             IrInitStep::RegisterSampled(sig) | IrInitStep::RegisterSampledHistory { sig, .. } => {
@@ -186,11 +210,39 @@ pub(super) fn observed_storage(
 
 struct MergeRules<'a> {
     signals: &'a [IrSignal],
+    arrays: &'a [IrArray],
     /// C names of storage a consumer sees at each write.
     observed: HashSet<String>,
 }
 
-impl MergeRules<'_> {
+/// The storage a statement names: a variable's storage (its C name, shared
+/// by the names port collapse joins) or a fixed array. A blocking store
+/// into a local goes through an address, which no search crosses, so
+/// locals need no root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Root<'a> {
+    Storage(&'a str),
+    Array(usize),
+}
+
+/// The target of an update the search may drop: its lvalue, the storage it
+/// writes and the storage its selectors read.
+struct Target<'l, 'a> {
+    lhs: &'l IrLhs,
+    root: Root<'a>,
+    reads: HashSet<Root<'a>>,
+}
+
+/// Where the search for an overriding update ended.
+enum Scan {
+    Found,
+    /// Every statement was crossed without an override.
+    Open,
+    /// A statement that cannot be crossed.
+    Blocked,
+}
+
+impl<'a> MergeRules<'a> {
     /// Merge inside nested statements first, then in `list` from its end,
     /// so a run of defaults before an `if` moves into it in source order.
     fn list(&self, list: &mut Vec<IrStmt>) -> usize {
@@ -229,22 +281,21 @@ impl MergeRules<'_> {
         }
     }
 
-    /// Whether an update with `lhs` follows the one at `index` across pure
-    /// updates only, or (`InBranch`) the next statement is a branch whose
-    /// arm begins with one.
+    /// Whether an update with `lhs` follows the one at `index` across the
+    /// statements the module docs list, or (`InBranch`) the next statement
+    /// is a branch whose arm begins with one.
     fn override_after(&self, list: &[IrStmt], index: usize, lhs: &IrLhs) -> Override {
-        for statement in &list[index + 1..] {
-            match nba(statement) {
-                Some((other, _)) if other == lhs => return Override::Found,
-                Some((other, rhs)) if constant_target(other) && pure(rhs) => continue,
-                _ => break,
-            }
+        let Some(target) = self.target(lhs) else {
+            return Override::None;
+        };
+        if matches!(self.scan(&list[index + 1..], &target), Scan::Found) {
+            return Override::Found;
         }
         let Some(next) = list.get(index + 1) else {
             return Override::None;
         };
         if branch_arms(next)
-            .is_some_and(|arms| arms.into_iter().any(|arm| self.arm_overrides(arm, lhs)))
+            .is_some_and(|arms| arms.into_iter().any(|arm| self.arm_overrides(arm, &target)))
         {
             Override::InBranch
         } else {
@@ -252,33 +303,181 @@ impl MergeRules<'_> {
         }
     }
 
-    fn arm_overrides(&self, arm: &[IrStmt], lhs: &IrLhs) -> bool {
-        for (position, statement) in arm.iter().enumerate() {
-            match nba(statement) {
-                Some((other, _)) if other == lhs => return true,
-                Some((other, rhs)) if constant_target(other) && pure(rhs) => continue,
-                _ => {}
-            }
-            return position == 0
-                && branch_arms(statement).is_some_and(|arms| {
-                    arms.into_iter().any(|inner| self.arm_overrides(inner, lhs))
-                });
+    fn arm_overrides(&self, arm: &[IrStmt], target: &Target<'_, 'a>) -> bool {
+        if matches!(self.scan(arm, target), Scan::Found) {
+            return true;
         }
-        false
+        arm.first().is_some_and(|statement| {
+            branch_arms(statement).is_some_and(|arms| {
+                arms.into_iter()
+                    .any(|inner| self.arm_overrides(inner, target))
+            })
+        })
     }
 
-    /// The target of a droppable update: pure value, constant packed target
-    /// that no per-write consumer observes.
+    /// Search `list` for an update of `target`'s lvalue, crossing what the
+    /// module docs allow; a plain block is searched in place.
+    fn scan(&self, list: &[IrStmt], target: &Target<'_, 'a>) -> Scan {
+        for statement in list {
+            if nba(statement).is_some_and(|(other, _)| other == target.lhs) {
+                return Scan::Found;
+            }
+            if let IrStmt::Block(body) = statement.unlocated() {
+                match self.scan(body, target) {
+                    Scan::Open => continue,
+                    end => return end,
+                }
+            }
+            if !self.crossable(statement, target) {
+                return Scan::Blocked;
+            }
+        }
+        Scan::Open
+    }
+
+    /// Whether `statement` can only queue updates or store into storage
+    /// that `target`'s lvalue neither names nor reads (module docs).
+    fn crossable(&self, statement: &IrStmt, target: &Target<'_, 'a>) -> bool {
+        match statement.unlocated() {
+            IrStmt::Assign {
+                lhs,
+                rhs,
+                nba: true,
+            } => pure(rhs) && pure_lhs(lhs),
+            IrStmt::DelayedAssign { lhs, rhs, ticks } => {
+                pure(rhs)
+                    && pure_lhs(lhs)
+                    && match ticks {
+                        IrDelay::Constant(_) => true,
+                        IrDelay::Runtime { value, .. } => pure(value),
+                    }
+            }
+            IrStmt::Assign {
+                lhs,
+                rhs,
+                nba: false,
+            } => {
+                pure(rhs)
+                    && pure_lhs(lhs)
+                    && self
+                        .write_root(lhs)
+                        .is_some_and(|root| root != target.root && !target.reads.contains(&root))
+            }
+            IrStmt::If {
+                cond,
+                then_,
+                els,
+                check: IrUniquePriorityCheck::None,
+            } => {
+                pure(cond)
+                    && std::iter::once(then_)
+                        .chain(els)
+                        .flatten()
+                        .all(|statement| self.crossable(statement, target))
+            }
+            IrStmt::Case {
+                sel,
+                items,
+                check: IrUniquePriorityCheck::None,
+                ..
+            } => {
+                pure(sel)
+                    && items.iter().flat_map(|item| &item.exprs).all(pure)
+                    && items
+                        .iter()
+                        .flat_map(|item| &item.body)
+                        .all(|statement| self.crossable(statement, target))
+            }
+            IrStmt::Block(body) => body
+                .iter()
+                .all(|statement| self.crossable(statement, target)),
+            IrStmt::Nop => true,
+            _ => false,
+        }
+    }
+
+    /// The storage a blocking assignment to `lhs` writes, when the lvalue
+    /// names it directly.
+    fn write_root(&self, lhs: &IrLhs) -> Option<Root<'a>> {
+        match lhs {
+            IrLhs::Whole(signal)
+            | IrLhs::Bit(signal, ..)
+            | IrLhs::Part(signal, ..)
+            | IrLhs::IdxPart(signal, ..) => Some(self.storage(*signal)),
+            IrLhs::PackedSelect { target, .. } => self.write_root(target),
+            IrLhs::ArrayElem { arr, .. } => Some(Root::Array(*arr)),
+            IrLhs::TaggedSelect { .. }
+            | IrLhs::WholeRef { .. }
+            | IrLhs::Ref { .. }
+            | IrLhs::Stream { .. } => None,
+        }
+    }
+
+    fn storage(&self, signal: usize) -> Root<'a> {
+        let storage = self.signals[signal].alias.unwrap_or(signal);
+        Root::Storage(self.signals[storage].c_name.as_str())
+    }
+
+    /// The storage `lhs` (a droppable update's target) writes, and the
+    /// storage its selectors read.
+    fn target<'l>(&self, lhs: &'l IrLhs) -> Option<Target<'l, 'a>> {
+        let root = self.write_root(lhs)?;
+        let mut reads = HashSet::new();
+        lhs.expressions(&mut |selector| {
+            visit_pure(selector, &mut |read| match &read.kind {
+                IrExprKind::SigRead(signal) => {
+                    reads.insert(self.storage(*signal));
+                }
+                IrExprKind::ArrayRead { arr, .. } => {
+                    reads.insert(Root::Array(*arr));
+                }
+                _ => {}
+            });
+        });
+        Some(Target { lhs, root, reads })
+    }
+
+    /// The target of a droppable update: pure value, and a constant packed
+    /// target or an element of a variable array (module docs) that no
+    /// per-write consumer observes.
     fn mergeable<'s>(&self, statement: &'s IrStmt) -> Option<&'s IrLhs> {
         let (lhs, rhs) = nba(statement)?;
         if !pure(rhs) {
             return None;
+        }
+        if let IrLhs::ArrayElem { arr, .. } = lhs {
+            let array = self.arrays.get(*arr)?;
+            return (array.is_model_storage()
+                && !array.is_net()
+                && !array.real
+                && pure_lhs(lhs)
+                && !self.observed.contains(&array.c_name))
+            .then_some(lhs);
         }
         let signal = target_signal(lhs)?;
         let storage = &self.signals[self.signals[signal].alias.unwrap_or(signal)];
         (plain_variable(self.signals, signal) && !self.observed.contains(&storage.c_name))
             .then_some(lhs)
     }
+}
+
+/// Whether `lhs` names packed storage directly and its selectors are pure.
+fn pure_lhs(lhs: &IrLhs) -> bool {
+    let direct = match lhs {
+        IrLhs::Whole(_)
+        | IrLhs::Bit(..)
+        | IrLhs::Part(..)
+        | IrLhs::IdxPart(..)
+        | IrLhs::ArrayElem { .. } => true,
+        IrLhs::PackedSelect { target, .. } => pure_lhs(target),
+        IrLhs::TaggedSelect { .. }
+        | IrLhs::WholeRef { .. }
+        | IrLhs::Ref { .. }
+        | IrLhs::Stream { .. } => false,
+    };
+    let mut selectors = true;
+    lhs.expressions(&mut |selector| selectors &= pure(selector));
+    direct && selectors
 }
 
 /// Whether signal `signal` and the storage it names (itself or its alias
@@ -325,10 +524,6 @@ fn target_signal(lhs: &IrLhs) -> Option<usize> {
             .flatten(),
         _ => None,
     }
-}
-
-fn constant_target(lhs: &IrLhs) -> bool {
-    target_signal(lhs).is_some()
 }
 
 /// The arms of a statement an update can move into: each always runs after
@@ -437,6 +632,15 @@ fn visit_pure(expr: &IrExpr, visit: &mut impl FnMut(&IrExpr)) -> bool {
             visit_pure(sel, visit) && visit_pure(a, visit) && visit_pure(b, visit)
         }
         IrExprKind::BitSel { base, idx } => visit_pure(base, visit) && visit_pure(idx, visit),
+        // An element read through an invalid index gives the default; no
+        // index check stops it.
+        IrExprKind::ArrayRead {
+            indices, elem_sel, ..
+        } => {
+            let mut selectors = true;
+            elem_sel.expressions(&mut |selector| selectors &= visit_pure(selector, visit));
+            selectors && indices.iter().all(|index| visit_pure(index, visit))
+        }
         IrExprKind::IdxPartSel {
             base,
             base_idx,
