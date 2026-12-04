@@ -1,0 +1,35 @@
+0 u1.n
+0 u2.n
+5 tb.first
+5 tb.last w=0
+5 u1.a d=0
+5 u1.b
+5 u2.a d=0
+5 u2.b
+10 tb.n w=8
+10 u1.n
+10 u2.n
+15 tb.first
+15 tb.last w=8
+15 u1.a d=1
+15 u1.b
+15 u2.a d=1
+15 u2.b
+20 tb.n w=9
+20 u1.n
+20 u2.n
+25 tb.first
+25 tb.last w=9
+25 u1.a d=2
+25 u1.b
+25 u2.a d=2
+25 u2.b
+30 tb.n w=10
+30 u1.n
+30 u2.n
+35 tb.first
+35 tb.last w=10
+35 u1.a d=3
+35 u1.b
+35 u2.a d=3
+35 u2.b

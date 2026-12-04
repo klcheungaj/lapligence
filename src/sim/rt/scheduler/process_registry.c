@@ -143,6 +143,9 @@ static void unregister_proc(llg_proc_t* p) {
     g.all_procs[slot] = NULL;
     proc_free_set(slot, 1);
     if (LLG_CO_UNLIKELY(p->comb_rank)) comb_forget(p);
+    // A member leaves its domain when it ends (domain_run).
+    if (LLG_CO_UNLIKELY(p->domain_member == LLG_DOMAIN_JOINED))
+        domain_misuse(p, "is released while it belongs to its domain");
     // Each trailing slot is trimmed once per registration: amortized O(1).
     while (g.n_procs > 0 && !g.all_procs[g.n_procs - 1]) {
         proc_free_set(g.n_procs - 1, 0);

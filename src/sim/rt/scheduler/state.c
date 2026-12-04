@@ -227,6 +227,22 @@ static void address_index_release(llg_address_index_t* index) {
     *index = (llg_address_index_t){0};
 }
 
+// The clock domains (domains.c).
+typedef struct {
+    // The domain whose turn runs its members, else NULL.
+    struct llg_domain* running;
+    // Every domain, newest first.
+    struct llg_domain* all;
+    // By the first signal of the list: one domain of those whose list
+    // starts with it (llg_domain_t.same_key links the others).
+    llg_address_index_t index;
+    // The model's table while its startup processes spawn: one bit per
+    // process in spawn order.
+    const uint64_t* startup_members;
+    size_t startup_count;
+    size_t startup_next;
+} llg_domains_t;
+
 typedef struct llg_sampled_value {
     struct llg_sampled_value* next;
     sv4_t* signal;
@@ -1117,6 +1133,7 @@ typedef struct {
     llg_sampled_cells_t** sampled_cell_index;
     size_t sampled_cell_index_count;
     llg_comb_t comb;
+    llg_domains_t domains;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

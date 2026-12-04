@@ -178,6 +178,16 @@ fn t1_d15_gates_woken_by_one_write() {
 }
 
 #[test]
+fn t1_d16_clocked_processes_in_declaration_order() {
+    run_decision(
+        "T1-D16_clocked_processes_in_declaration_order",
+        include_str!(
+            "fixtures/sim/lrm_decisions/T1-D16_clocked_processes_in_declaration_order.out"
+        ),
+    );
+}
+
+#[test]
 fn t1_d9_output_port_delay_merges() {
     run_decision(
         "T1-D9_output_port_delay_merges",

@@ -1,0 +1,40 @@
+0 stage1 neg q=x
+0 stage2 neg q=x
+0 stage3 neg q=x
+5 tb.p1 a=0
+5 tb.p2 q1=x
+5 stage1 pos d=0 q=x seen=1
+5 stage2 pos d=x q=x seen=x
+5 stage3 pos d=x q=x seen=x
+10 tb.n1 q2=x
+10 stage1 neg q=1
+10 stage2 neg q=x
+10 stage3 neg q=x
+15 tb.p1 a=10
+15 tb.p2 q1=x
+15 stage1 pos d=10 q=1 seen=11
+15 stage2 pos d=1 q=x seen=3
+15 stage3 pos d=x q=x seen=x
+20 tb.n1 q2=x
+20 stage1 neg q=11
+20 stage2 neg q=3
+20 stage3 neg q=x
+25 tb.p1 a=20
+25 tb.p2 q1=3
+25 stage1 pos d=20 q=11 seen=21
+25 stage2 pos d=11 q=3 seen=13
+25 stage3 pos d=3 q=x seen=6
+30 tb.n1 q2=6
+30 stage1 neg q=21
+30 stage2 neg q=13
+30 stage3 neg q=6
+35 tb.p1 a=30
+35 tb.p2 q1=13
+35 stage1 pos d=30 q=21 seen=31
+35 stage2 pos d=21 q=13 seen=23
+35 stage3 pos d=13 q=6 seen=16
+40 tb.n1 q2=16
+40 stage1 neg q=31
+40 stage2 neg q=23
+40 stage3 neg q=16
+41 end q0=31 q1=23 q2=16

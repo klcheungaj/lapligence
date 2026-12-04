@@ -241,6 +241,35 @@ their sizes: a larger row moves to the allocator's next size class and changes
 the cost of unrelated allocations
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
+Clock domains (decision T1-D16, `domains.c`): the model marks the plain
+clocked processes (`llg_domain_members_begin`: one bit per startup process in
+spawn order; the rule is in `src/sim/execution/readme.md`), and the members
+that arm one event list, by storage address, edge and order, wait as one
+process. The first member of a list to arm (at its first turn: members are
+the `always @(e) s` procedures T0-D2 starts first, so before any write of the
+run) creates the domain (`domain_create`, indexed by the first signal in
+`g.domains.index`) and its carrier: an unregistered process record like a
+delayed-call carrier, whose root frame names the domain and whose wait is the
+list's ordinary `W_EVENTS_INLINE` or `W_EVENTS` wait, never in `g.waiters`.
+That wait stays registered as a combinational member's does (`comb_state`
+`LLG_DOMAIN_ARMED`/`LLG_DOMAIN_WOKEN`, the serial rule, subscriptions asleep
+from the wake to the re-arm), and its subscriptions stand behind every
+subscriber that registers at the head and in front of the members'
+(`comb_subscriptions_gather`), so `change_observed` still meets an
+observer that is no combinational member first. Members join in spawn order
+(`domain_join`). When the list fires, `domain_wake` queues the carrier once in
+the Active region; its turn (`domain_run`) runs the turn of each member it
+woke as `run_region_queue` runs a process turn: current process, last process
+name, one pass of the zero-delay limit per member (the carrier's counts for
+the first), the check that ends the turn, and retirement of a member that
+ended. A member's arm in that turn (`llg_arm_any` and `llg_arm_any_events`,
+which `llg_arm_edge` calls, test `domain_member`) checks that it is the member running and
+that its list is the domain's, marks it waiting and suspends; the carrier
+takes the snapshots again and arms once every member has run. A member never
+registers a wait of its own (`register_wait` and `unregister_proc` stop with
+an internal error otherwise). With `LLG_CO_DEBUG` a member's turn must wake no
+process and leave no change record open at the re-arm.
+
 Waiters see a change at a check, not at each write (T1-D11, `dependencies.c`
 "Checks"). During a process turn and an NBA commit (`change_defer_active`) the
 first write of a storage something waits on opens one change record

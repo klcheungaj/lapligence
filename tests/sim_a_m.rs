@@ -39,6 +39,7 @@ mod sim_delay;
 mod sim_dense_cell_runs;
 mod sim_directive_effects;
 mod sim_disable;
+mod sim_domains;
 mod sim_dpi;
 mod sim_dynamic_ownership;
 mod sim_edition;

@@ -25,9 +25,10 @@ static int32_t expression_qualifies(const llg_expr_event_spec_t* spec) {
 // wake: only a combinational member reads it (comb_wake).
 static void wake_proc_at(llg_proc_t* p, uint64_t serial) {
     uint32_t member = p->comb_rank;
-    // A member's wait stays registered.
-    if (LLG_CO_UNLIKELY(member) && p->comb_state) {
-        comb_wake(p, serial);
+    // A member's wait stays registered, and so does a clock domain's.
+    if (LLG_CO_UNLIKELY(p->comb_state)) {
+        if (member) comb_wake(p, serial);
+        else domain_wake(p, serial);
         return;
     }
     llg_wait_t* w = &p->wait;
@@ -107,6 +108,8 @@ static void register_wait(void) {
     // Registering any real wait is that suspension boundary.  Starting all
     // pending groups here also covers nested join_none groups and wait fork.
     start_pending_fork_children(p);
+    // A clock domain member suspends only on its domain's event control.
+    if (LLG_CO_UNLIKELY(p->domain_member)) domain_misuse(p, "registers another wait");
     llg_wait_t* w = &p->wait;
     w->proc = p;
     p->wait_control = LLG_WAIT_CONDITION;

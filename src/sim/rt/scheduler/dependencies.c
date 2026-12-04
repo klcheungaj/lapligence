@@ -1044,7 +1044,7 @@ static inline int32_t change_observed(const llg_wait_source_t* source) {
     if (LLG_CO_LIKELY(!g.comb.direct) || !source) return wait_source_observed(source);
     if (source->checks) return 1;
     for (const llg_wait_subscription_t* node = source->head; node; node = node->next)
-        if (node->wait) return !node->wait->proc || !node->wait->proc->comb_state;
+        if (node->wait) return !node->wait->proc || !comb_kept(node->wait->proc);
     return 0;
 }
 
@@ -1058,7 +1058,7 @@ static void comb_mark_readers(llg_wait_source_t* source, sv4_t* target) {
     for (llg_wait_subscription_t* node = source->head; node; node = node->next) {
         llg_wait_t* w = node->wait;
         // A publication cursor, or a subscription that is no member's.
-        if (!w || !w->proc || !w->proc->comb_state) continue;
+        if (!w || !w->proc || !comb_kept(w->proc)) continue;
         if (publish_deps_wake(&w->payload.expression, target)) comb_wake(w->proc, UINT64_MAX);
     }
 }

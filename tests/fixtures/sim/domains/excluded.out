@@ -1,0 +1,19 @@
+5 member1 d=0
+5 member2 q=x q2=x
+5 div member divided=0
+10 reader t=1 count=1 gated=0 delayed=0 events=1 div=1 divided=1
+15 member1 d=3
+15 member2 q=0 q2=x
+20 reader t=4 count=2 gated=1 delayed=3 events=2 div=0 divided=1
+25 member1 d=6
+25 member2 q=3 q2=0
+25 div member divided=1
+30 reader t=7 count=3 gated=1 delayed=6 events=3 div=1 divided=2
+35 member1 d=9
+35 member2 q=6 q2=3
+40 reader t=10 count=4 gated=2 delayed=9 events=4 div=0 divided=2
+45 member1 d=12
+45 member2 q=9 q2=6
+45 div member divided=2
+50 reader t=13 count=5 gated=2 delayed=12 events=5 div=1 divided=3
+55 end q=12 q2=9

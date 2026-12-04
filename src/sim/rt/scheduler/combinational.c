@@ -191,18 +191,26 @@ static LLG_NOINLINE llg_proc_t* comb_take(void) {
 // the list from its head, so the members it wakes join their queues in the
 // order they stand in: spawn order for the members that registered when the
 // hold ended (comb_start), which is the order of their declarations; a
-// member that registers later stands in front of them.
+// member that registers later stands in front of them. The kept wait of a
+// clock domain (domains.c) stands in front of the members' subscriptions,
+// behind every subscriber that registers at the head.
 
-static int32_t comb_subscription(const llg_wait_subscription_t* node) {
-    return node->wait && node->wait->proc && node->wait->proc->comb_state;
+// Whether `p` is a combinational member whose wait stays registered.
+static inline int32_t comb_kept(const llg_proc_t* p) {
+    return p->comb_state == LLG_COMB_ARMED || p->comb_state == LLG_COMB_WOKEN;
 }
 
-// Move the subscriptions of a member that registered after the hold behind
-// the other subscribers: in front of the first member's subscription, else to
-// the end.
-static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_retained_t* retained) {
-    for (size_t i = 0; i < retained->n_subscriptions; i++) {
-        llg_wait_subscription_t* node = &retained->subscriptions[i];
+static int32_t comb_subscription(const llg_wait_subscription_t* node) {
+    return node->wait && node->wait->proc && comb_kept(node->wait->proc);
+}
+
+// Move the `n` subscriptions of a kept wait that registered at the head
+// (a member's after the hold, a clock domain's) behind the other
+// subscribers: in front of the first member's subscription, else to the end.
+static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_subscription_t* nodes,
+                                                            size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        llg_wait_subscription_t* node = &nodes[i];
         *node->prev_link = node->next;
         if (node->next) node->next->prev_link = node->prev_link;
         llg_wait_subscription_t** slot = &node->source->head;
@@ -222,7 +230,7 @@ static LLG_COLD LLG_OUTLYING void comb_keep_registered(llg_proc_t* self, int32_t
         return;
     self->comb_state = LLG_COMB_ARMED;
     retained->comb_armed_at = g.change_serial;
-    comb_subscriptions_gather(retained);
+    comb_subscriptions_gather(retained->subscriptions, retained->n_subscriptions);
 }
 
 // Whether member `p` waits on an ordinary retained dependency wait that can

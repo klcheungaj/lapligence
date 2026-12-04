@@ -1386,6 +1386,117 @@ static void test_combinational_members(void) {
     sv4_destroy(&cm_e);
 }
 
+// Clock domains (decision T1-D16): the members that arm one event list wait
+// as one process and run back to back in spawn order behind the processes
+// that wait on the signal themselves; a member that ends leaves its domain.
+static sv4_t dm_a, dm_b;
+static char dm_log[64];
+static int32_t dm_n;
+
+static void dm_note(char c) {
+    if (dm_n < (int32_t)sizeof(dm_log) - 1) dm_log[dm_n++] = c;
+}
+
+// An ordinary waiter on the posedge of a.
+LLG_SELFTEST_PROCESS(dm_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_edge(self, &dm_a, 1));
+        dm_note('o');
+    }
+}
+
+// Members of the posedge domain of a.
+LLG_SELFTEST_PROCESS(dm_first, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_edge(self, &dm_a, 1));
+        dm_note('1');
+    }
+}
+
+LLG_SELFTEST_PROCESS(dm_ending, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (F->index = 0; F->index < 2; F->index++) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_edge(self, &dm_a, 1));
+        dm_note('3');
+    }
+    LLG_SELFTEST_DONE();
+}
+
+// The only member of the domain of the list (posedge a, negedge b).
+LLG_SELFTEST_PROCESS(dm_list, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any_events(
+            self, (llg_event_spec_t[]){{&dm_a, LLG_EV_POSEDGE}, {&dm_b, LLG_EV_NEGEDGE}}, 2));
+        dm_note('2');
+    }
+}
+
+// The only member of the domain of any change of a.
+LLG_SELFTEST_PROCESS(dm_change, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&dm_a}, 1));
+        dm_note('4');
+    }
+}
+
+LLG_SELFTEST_PROCESS(dm_writer, 7) {
+    LLG_SELFTEST_BEGIN(7);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    dm_note('|');
+    llg_ba(&dm_a, test_temp(SV4_C(1, 1)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    dm_note('|');
+    llg_ba(&dm_a, test_temp(SV4_C(0, 1)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    dm_note('|');
+    llg_ba(&dm_a, test_temp(SV4_C(1, 1)));
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    dm_note('|');
+    llg_ba(&dm_b, test_temp(SV4_C(0, 1)));
+    LLG_SELFTEST_AWAIT(5, llg_arm_time(self, 1));
+    dm_note('|');
+    llg_ba(&dm_a, test_temp(SV4_C(0, 1)));
+    LLG_SELFTEST_AWAIT(6, llg_arm_time(self, 1));
+    dm_note('|');
+    llg_ba(&dm_a, test_temp(SV4_C(1, 1)));
+    LLG_SELFTEST_AWAIT(7, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_clock_domains(void) {
+    llg_rt_init();
+    sv4_replace(&dm_a, SV4_C(0, 1));
+    sv4_replace(&dm_b, SV4_C(1, 1));
+    dm_n = 0;
+    // Spawn order: the waiter, the first member, the list's member, the
+    // member that ends, the change member, the writer.
+    static const uint64_t members[1] = {UINT64_C(0x1e)};
+    llg_domain_members_begin(members, 6);
+    llg_spawn(&dm_waiter_desc, "dm-waiter");
+    llg_spawn(&dm_first_desc, "dm-first");
+    llg_spawn(&dm_list_desc, "dm-list");
+    llg_spawn(&dm_ending_desc, "dm-ending");
+    llg_spawn(&dm_change_desc, "dm-change");
+    llg_spawn(&dm_writer_desc, "dm-writer");
+    llg_domain_members_end();
+    llg_rt_run();
+    dm_log[dm_n] = 0;
+    // The waiter first, then the domains in the order their first members
+    // armed: posedge a (first, ending), the list, any change of a. The
+    // member that ends runs twice.
+    const char* expected = "|o1324|4|o1324|2|4|o124";
+    CHECK(strcmp(dm_log, expected) == 0);
+    if (strcmp(dm_log, expected) != 0)
+        selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__, "clock domain order: %s", dm_log);
+    llg_rt_cleanup();
+    sv4_destroy(&dm_a);
+    sv4_destroy(&dm_b);
+}
+
 // Ordered dependency waits (llg_wait_changes) log their dependencies in the
 // order they changed: the one that woke the waiter, then the others the first
 // time each changes before it runs. A selected dependency logs its offset and
@@ -3470,6 +3581,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_clear_temporaries();
     test_retained_dependency_waits();
     test_combinational_members();
+    test_clock_domains();
     test_ordered_dependency_waits();
     test_clear_temporaries();
     test_llg_net();

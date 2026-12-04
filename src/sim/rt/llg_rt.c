@@ -28,6 +28,7 @@
 #include "scheduler/sampling.c"
 #include "scheduler/time.c"
 #include "scheduler/process_waits.c"
+#include "scheduler/domains.c"
 #include "scheduler/event_waits.c"
 #include "scheduler/nonblocking.c"
 #include "scheduler/bound_updates.c"
