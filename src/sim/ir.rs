@@ -220,6 +220,13 @@ pub const LLG_MAX_FIXED_ARRAY_CELLS: u64 = 1 << 24;
 /// Integral variable arrays above this count use lazy, stable cell storage.
 pub const LLG_DENSE_FIXED_ARRAY_CELLS: u64 = 4096;
 
+/// Most cells of an array whose nonblocking element updates go to a static
+/// table of shadows, 48 bytes per cell on 64-bit targets
+/// (`codegen/lowering/statements/nba_shadows.rs`); a larger array keeps a
+/// queued record per update. See `docs/sim_performance_tradeoffs.md` for the
+/// census behind it.
+pub const LLG_NBA_ELEMENT_SHADOW_MAX_CELLS: u64 = 256;
+
 /// Fewest cells of a record member array that the design's selections may turn
 /// into one descriptor column below [`LLG_DENSE_FIXED_ARRAY_CELLS`]
 /// (`codegen/lowering/collection/record_columns/choice.rs`). See
@@ -784,6 +791,11 @@ pub struct IrModel {
     /// static shadow instead of queued records; signals beyond the end have
     /// none. Set by lowering (`codegen/lowering/statements/nba_shadows.rs`).
     pub(in crate::sim) nba_shadows: Vec<bool>,
+    /// Per array index, whether the nonblocking updates of the array's
+    /// cells go to a static table of shadows, one per cell, instead of
+    /// queued records; arrays beyond the end have none. Set by lowering
+    /// (`codegen/lowering/statements/nba_shadows.rs`).
+    pub(in crate::sim) nba_element_shadows: Vec<bool>,
 }
 
 /// One instantiated scope of DPI-C declarations (SV Annex H.9.2).
@@ -964,6 +976,7 @@ impl IrModel {
             dpi_scopes: Vec::new(),
             dpi_sites: Vec::new(),
             nba_shadows: Vec::new(),
+            nba_element_shadows: Vec::new(),
         };
         model.validate()?;
         Ok(model)
@@ -1146,6 +1159,12 @@ impl IrModel {
     /// ([`IrModel::nba_shadows`]).
     pub(in crate::sim) fn nba_shadowed(&self, idx: usize) -> bool {
         self.nba_shadows.get(idx).copied().unwrap_or(false)
+    }
+
+    /// Whether the cells of array `idx` keep static nonblocking shadows
+    /// ([`IrModel::nba_element_shadows`]).
+    pub(in crate::sim) fn nba_element_shadowed(&self, idx: usize) -> bool {
+        self.nba_element_shadows.get(idx).copied().unwrap_or(false)
     }
 
     pub fn array(&self, idx: usize) -> &IrArray {

@@ -732,6 +732,29 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             table_loop(table)
         ));
     }
+    // So are the tables of shadows of array cells, each by its cell count.
+    let element_shadows = super::super::super::model::nba_element_shadow_tables(model);
+    if !element_shadows.is_empty() {
+        let table = "llg_nba_element_shadows";
+        let first = element_shadows
+            .iter()
+            .map(|(name, _)| format!("{name}[0]"))
+            .collect::<Vec<_>>();
+        tables.named_pointer_table("llg_nba_shadow_t", table, &first);
+        let cells = element_shadows
+            .iter()
+            .map(|(_, cells)| cells.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        tables.source.push_str(&format!(
+            "static const uint16_t llg_nba_element_shadow_cells[{}] = {{ {cells} }};\n",
+            element_shadows.len()
+        ));
+        destroy.push_str(&format!(
+            "    {}\n        llg_nba_shadows_destroy({table}[_llg_n], llg_nba_element_shadow_cells[_llg_n]);\n",
+            table_loop(table)
+        ));
+    }
     for container in model
         .containers
         .iter()

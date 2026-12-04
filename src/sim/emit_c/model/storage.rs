@@ -77,6 +77,19 @@ pub(in crate::sim::emit_c) fn nba_shadow_storage(model: &IrModel) -> Vec<&str> {
         .collect()
 }
 
+/// The C names of the tables of shadows of array cells
+/// ([`IrModel::nba_element_shadows`], named like a variable's shadow after
+/// the array), with their cell counts, in array order.
+pub(in crate::sim::emit_c) fn nba_element_shadow_tables(model: &IrModel) -> Vec<(String, u64)> {
+    model
+        .arrays
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| model.nba_element_shadowed(*index))
+        .map(|(_, array)| (nba_shadow_name(&array.c_name), array.total))
+        .collect()
+}
+
 pub(super) fn render_signal_decls(model: &IrModel, out: &mut String) {
     let mut emitted: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for sig in &model.signals {

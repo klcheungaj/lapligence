@@ -236,6 +236,18 @@ fn registry(
             Operand::pointer("sv4_t", "dependency".to_owned(), &name),
         );
     }
+    // A table of cell shadows is an operand like its array.
+    for (name, cells) in nba_element_shadow_tables(model) {
+        registry.insert(
+            name.clone(),
+            Operand::new(
+                format!("llg_nba_shadow_t (*@)[{cells}]"),
+                "nba shadow table".to_owned(),
+                format!("&{name}"),
+                "(*I->@)",
+            ),
+        );
+    }
     for (index, function) in model.funcs.iter().enumerate() {
         if super::super::owned::model::inline_template(function) {
             continue;

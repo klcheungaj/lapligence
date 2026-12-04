@@ -731,12 +731,18 @@ processes or clock edges, at the cost of a few bytes per object.
   the dropped write, and an update that moves into a branch is repeated in
   the arms that do not override it.
 - **Decision:** lowering drops an untimed nonblocking update of a constant
-  packed target with a pure value when a later update of the same target
-  follows in the same statement list with only such updates between; an
-  update directly followed by an `if`, `case` or block moves into its arms
-  when an arm begins with its override
+  packed target or of an array element (pure indices) with a pure value
+  when a later update of the same target follows in the same statement list,
+  or within plain blocks, with only updates, blocking stores with pure
+  operands into other storage than the target and what its selectors read,
+  and `if`, `case` and blocks of such statements between; an update
+  directly followed by an `if`, `case` or block moves into its arms when an
+  arm begins with its override
   ([`nba_merge.rs`](../src/sim/codegen/lowering/statements/nba_merge.rs)).
-  Kept updates keep their queue order. The merge is skipped for storage a
+  Kept updates keep their queue order; the target's first write moves to
+  the overriding update, the order of a trusted commercial simulator
+  (decision T1-D11). Prints, calls, loops and event triggers end the search:
+  crossing them would need an analysis of their effects. The merge is skipped for storage a
   `$monitor` names or that keeps sampled history, and for whole models with
   the per-delta dump (`--wave-deltas`), timing checks, sequential UDPs,
   asynchronous `accept_on` or `reject_on`, gated sampled-value clocks, or
@@ -785,9 +791,10 @@ processes or clock edges, at the cost of a few bytes per object.
   storages are first written, and their changes settled, in the same order
   (T1-D11). A commit step per clock domain was rejected: it would move a
   shadow's write past a record issued between two of its updates and so
-  reorder wake-ups. The updates that keep a record (array elements, nets,
-  reals, native values, delayed, event-controlled, bound, held or located
-  updates, excluded storage) take a smaller one: a header and the payload of
+  reorder wake-ups. The updates that keep a record (array elements other
+  than the cells of small arrays, below, nets, reals, native values,
+  delayed, event-controlled, bound, held or located updates, excluded
+  storage) take a smaller one: a header and the payload of
   their kind in a union, 120 bytes (a 128-byte chunk) with the compact value
   backend. No per-target tunable.
 - **Evidence:** every output is unchanged: the fixture tree in the default,
@@ -821,6 +828,55 @@ processes or clock edges, at the cost of a few bytes per object.
   (`tb_head_post`: 14,262 shadows, 1.1 MB more `.data`; the 2,000-register
   row 160 kB) and saves a 272-byte allocation per pending update; the peak
   RSS of every row stays within the 256 kB steps of its samples.
+
+### Static nonblocking shadows of the cells of small arrays
+
+- **Trade-off:** after the variable shadows (above), the queued records of
+  the design testbenches were almost all element updates of unpacked
+  arrays (`mem[i] <= d`): 14.7 M per `attn_block` run, 42.9 M per
+  `head_post` run. A shadow per cell costs 48 bytes whether or not the cell
+  is written; a memory written a few cells per clock does not repay it, and
+  a 1 Mi-cell memory must not get a second copy.
+- **Decision:** an array of at most `LLG_NBA_ELEMENT_SHADOW_MAX_CELLS` = 256
+  dense packed variable cells, whose every write is an untimed nonblocking
+  assignment of an element (any index, any element select) of one module
+  `always` or `always_ff` procedure, under the exclusions of the variable
+  shadows, keeps a zeroed table of `llg_nba_shadow_t` in `.bss`, one entry
+  per cell ([`nba_shadows.rs`](../src/sim/codegen/lowering/statements/nba_shadows.rs);
+  the storage walk reports every store into a fixed array). An update sets
+  its entry's target to the cell and continues as a variable's shadow
+  (`llg_nba_element_shadow`, `llg_nba_element_shadow_selected`), so a cell is
+  committed once per batch with its last value where its first record would
+  have been written, by the same merge in `commit_nbas` (T1-D11 order
+  unchanged); an unknown or out-of-range index writes nothing, as before. A
+  larger array keeps a record per update. The threshold comes from the
+  census of the testbenches: arrays of at most 35 cells carry 99.7% of
+  `attn_block`'s element records, arrays of at most 256 cells 99.5% of
+  `vpu`'s and all of `sfu_exp2`'s and `tmac_tile`'s; the arrays above it
+  (512 to 4,096 cells) are written a few cells per clock, and a table at the
+  threshold is 12 KiB.
+- **Evidence:** executed updates, counted per site in copies of the models:
+  `attn_block` 14,742,196 records before, 43,600 records and 14,698,596 cell
+  shadow updates after; `head_post` 42,920,643 before, 2,420,616 and
+  40,500,027 after. Every output is unchanged: the fixture tree and perf
+  designs in the default, `--no-opt` and `--vpi` modes (16 models change, 2
+  outputs, both the intended order of the widened merge above), the design
+  testbenches and the perf rows. Final pass against the base (3 alternating
+  runs per testbench on separate physical cores, CPU seconds, load 3-8):
+  `head_post` 46.4 -> 39.1 s (1.19x), `sfu_exp2` 1.11x, `attn_block` 5.96
+  -> 5.43 s (1.10x, all three tip runs below all three base runs), `vpu`
+  1.07x (likewise); `fp_add`, whose model is identical, and `tmac_tile`
+  (0.19 M records) drifted from 15-17 s to 8.5 s within the pass for both
+  executables, so their medians (0.88x, 0.78x) are the host's; an earlier
+  pass against the previous base gave them 1.00x and 1.02x. Perf rows:
+  only `fifo.sv` and `cpu.sv` change their C; every row is within the
+  spread of identical executables (median of 5 batched samples between
+  -3.7% and +3.8%; the A/A pass gave -3.1% to +4.0%). Memory: `head_post`
+  gets 2,711 tables of 19,298 cells (+946 KB `.bss`, +140 KB text, +0.7%),
+  and its peak RSS rises by 452 kB (+0.8%: the pages of the written
+  cells); `vpu` +242 KB `.bss`, +512 kB peak RSS; `attn_block` +52 KB
+  `.bss`, +256 kB (one step); the rows stay within their 256 kB steps.
+  The runtime grows by 1.1 KB of text in every model.
 
 ### Waveform records: end-of-step values compared with the last record
 
@@ -1711,6 +1767,6 @@ processes or clock edges, at the cost of a few bytes per object.
 | Computed-goto resume dispatch (GNU C) | Dispatch lines take 0–0.05% of samples; adds a compiler-specific path | Rejected |
 | Split process identity from frames | Frees large finished frames early, but finished frames are 16 B each in the corpus (0.2% of peak RSS); costs an extra allocation per live process | Deferred |
 | Coroutine chain record 48 → 40 B | Saves 8 B per process, no speed gain; changes every runtime service signature and the coroutine ABI | Deferred until another ABI change |
-| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables now need no record and the record is 120 B (static nonblocking shadows, above); a pool for the remaining records was not measured again |
+| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables and of the cells of small single-writer arrays now need no record and the record is 120 B (static nonblocking shadows, above); a pool for the remaining records was not measured again |
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |

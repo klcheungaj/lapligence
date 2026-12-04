@@ -6,25 +6,7 @@ use crate::core::db::Db;
 /// shadow after lowering with `options`, sorted, and the number of storages
 /// with a shadow (a static local has no dotted name).
 fn shadows_with(source: &str, options: &CodegenOptions) -> (Vec<String>, usize) {
-    let compiled = crate::core::compile::compile_sources_checked(
-        &[crate::core::compile::OwnedSource::compilation_unit(
-            "nba_shadows.sv",
-            source,
-        )],
-        &crate::core::compile::CompileOpts {
-            top: Some("tb".to_owned()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let database = Db::from_slang(&compiled.snapshot).unwrap();
-    let mut lowered = super::super::super::lower_model(&database, options).unwrap();
-    // As generation does before it assigns the shadows.
-    if !super::super::super::keeps_vpi_catalog(options, &lowered.model) {
-        lowered.model.vpi_catalog = false;
-    }
-    let count = assign_nba_shadows(&mut lowered.model, &lowered.monitor_reads);
-    let model = &lowered.model;
+    let (model, count) = assigned(source, options);
     let mut names = model
         .signals
         .iter()
@@ -44,6 +26,49 @@ fn shadows_with(source: &str, options: &CodegenOptions) -> (Vec<String>, usize) 
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(count, storages.len(), "{names:?}");
     (names, count)
+}
+
+/// The model of `source` (top `tb`) lowered with `options`, with its
+/// shadows assigned, and the count [`assign_nba_shadows`] returned.
+fn assigned(source: &str, options: &CodegenOptions) -> (IrModel, usize) {
+    let compiled = crate::core::compile::compile_sources_checked(
+        &[crate::core::compile::OwnedSource::compilation_unit(
+            "nba_shadows.sv",
+            source,
+        )],
+        &crate::core::compile::CompileOpts {
+            top: Some("tb".to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let database = Db::from_slang(&compiled.snapshot).unwrap();
+    let mut lowered = super::super::super::lower_model(&database, options).unwrap();
+    // As generation does before it assigns the shadows.
+    if !super::super::super::keeps_vpi_catalog(options, &lowered.model) {
+        lowered.model.vpi_catalog = false;
+    }
+    let count = assign_nba_shadows(&mut lowered.model, &lowered.monitor_reads);
+    (lowered.model, count)
+}
+
+/// The dotted names of the arrays of `source` whose cells keep shadows
+/// after lowering with `options`, sorted.
+fn element_shadowed_with(source: &str, options: &CodegenOptions) -> Vec<String> {
+    let (model, _) = assigned(source, options);
+    let mut names = model
+        .arrays
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| model.nba_element_shadowed(*index))
+        .map(|(_, array)| array.hdl_name.replace('\u{1f}', "."))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+fn element_shadowed(source: &str) -> Vec<String> {
+    element_shadowed_with(source, &CodegenOptions::default())
 }
 
 /// The dotted names of the variables with a shadow (see [`shadows_with`]).
@@ -258,4 +283,109 @@ fn a_static_local_of_the_procedure_qualifies() {
          endmodule";
     let (shadowed, storages) = shadows_with(source, &CodegenOptions::default());
     assert_eq!((shadowed, storages), (names(&["tb.q"]), 2));
+}
+
+/// Every write of these arrays is an untimed nonblocking update of an
+/// element of one module procedure: by constant or run-time indices, of a
+/// two-dimensional array, with a bit or part select of the element, after a
+/// declaration initializer applied before the processes start, in an array
+/// of exactly the cell threshold, and in an array `$writememh` only reads.
+#[test]
+fn clocked_element_targets_of_one_procedure_qualify() {
+    let source = "module tb; logic clk; logic [7:0] d; int i, j;
+           logic [7:0] fixed_index [0:3]; logic [7:0] run_index [0:3];
+           logic [7:0] two_dim [0:1][0:2]; logic [7:0] selected [0:3];
+           logic [7:0] initialized [0:3] = '{default: 0};
+           logic [7:0] at_threshold [0:255]; logic [7:0] dumped [0:3];
+           always_ff @(posedge clk) begin
+             fixed_index[0] <= d; fixed_index[0] <= d + 8'd1; fixed_index[3] <= d;
+             run_index[i] <= d;
+             two_dim[1][j] <= d;
+             selected[i][3] <= d[0]; selected[j][7:4] <= d[3:0];
+             initialized[i] <= initialized[j] + 8'd1;
+             at_threshold[i] <= d;
+             dumped[i] <= d;
+           end
+           final $writememh(\"dumped.hex\", dumped);
+         endmodule";
+    assert_eq!(
+        element_shadowed(source),
+        names(&[
+            "tb.at_threshold",
+            "tb.dumped",
+            "tb.fixed_index",
+            "tb.initialized",
+            "tb.run_index",
+            "tb.selected",
+            "tb.two_dim",
+        ])
+    );
+}
+
+#[test]
+fn other_element_writers_keep_the_records() {
+    // Each array but `ctl` has its element updates and one other write or
+    // a form the table does not hold: `oversized` and the 1 Mi-cell
+    // `memory` have more cells than the threshold, so no table doubles
+    // them.
+    let source = "module tb; logic clk; logic [3:0] d; int i;
+           logic [3:0] ctl [0:3]; logic [3:0] blocking [0:3]; logic [3:0] second [0:3];
+           logic [3:0] whole [0:3]; logic [3:0] source_array [0:3];
+           logic [3:0] delayed [0:3]; logic [3:0] forced [0:3]; logic [3:0] monitored [0:3];
+           logic [3:0] loaded [0:3]; logic [3:0] passed [0:3]; logic [3:0] by_ref [0:3];
+           logic [3:0] oversized [0:256]; real reals [0:3]; logic [3:0] filled [0:3];
+           logic [7:0] memory [0:1048575];
+           task automatic put(output logic [3:0] o [0:3]); o = '{default: 0}; endtask
+           task automatic bump(ref logic [3:0] v); v = v + 4'd1; endtask
+           always @(posedge clk) begin
+             ctl[i] <= d; blocking[i] <= d; second[i] <= d; whole[i] <= d; delayed[i] <= d;
+             forced[i] <= d; monitored[i] <= d; loaded[i] <= d; passed[i] <= d;
+             by_ref[i] <= d; oversized[i] <= d; reals[i] <= 1.0; filled[i] <= d;
+             memory[i] <= {d, d};
+           end
+           initial blocking[0] = 4'd0;
+           always @(posedge clk) second[0] <= 4'd1;
+           always @(negedge clk) whole <= source_array;
+           always @(negedge clk) delayed[1] <= #1 4'd1;
+           initial begin #5 force forced[0] = 4'd1; #5 release forced[0]; end
+           initial $monitor(\"%0d\", monitored[1]);
+           initial $readmemh(\"none.hex\", loaded);
+           initial put(passed);
+           initial #3 bump(by_ref[2]);
+           initial filled = '{default: 4'd1};
+         endmodule";
+    assert_eq!(element_shadowed(source), names(&["tb.ctl"]));
+}
+
+#[test]
+fn model_wide_consumers_keep_every_element_record() {
+    let source = "module tb; logic clk; logic [3:0] d; int i; logic [3:0] m [0:3];
+           initial $dumpvars;
+           always_ff @(posedge clk) m[i] <= d;
+         endmodule";
+    // The default dump writes end-of-step values (S47-D14).
+    assert_eq!(element_shadowed(source), names(&["tb.m"]));
+    let deltas = CodegenOptions {
+        wave_deltas: true,
+        ..Default::default()
+    };
+    assert_eq!(element_shadowed_with(source, &deltas), Vec::<String>::new());
+    let vpi = CodegenOptions {
+        vpi: true,
+        ..Default::default()
+    };
+    assert_eq!(element_shadowed_with(source, &vpi), Vec::<String>::new());
+}
+
+#[test]
+fn a_virtual_interface_member_array_keeps_the_records() {
+    let source = "interface bus(input logic clk); logic [3:0] mem [0:1]; int i;
+           always_ff @(posedge clk) mem[i] <= mem[i] + 4'd1;
+         endinterface
+         module tb; logic clk; int i; logic [3:0] ctl [0:1]; bus b(clk);
+           virtual bus vb;
+           always_ff @(posedge clk) ctl[i] <= ctl[i] + 4'd1;
+           initial begin vb = b; #1 $display(\"%0d\", vb.mem[0]); end
+         endmodule";
+    assert_eq!(element_shadowed(source), names(&["tb.ctl"]));
 }

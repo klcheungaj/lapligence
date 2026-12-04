@@ -1,0 +1,12 @@
+5 sampled: m0=0 m1=0 now: m0=0
+5 stable m[0]=2
+15 sampled: m0=2 m1=0 now: m0=2
+15 rose m0[1]
+15 stable m[1]=2
+25 sampled: m0=3 m1=2 now: m0=3
+25 stable m[2]=2
+35 sampled: m0=4 m1=3 now: m0=4
+45 sampled: m0=6 m1=4 now: m0=6
+45 rose m0[1]
+45 stable m[1]=6
+55 sampled: m0=7 m1=6 now: m0=7

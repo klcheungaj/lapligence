@@ -1,0 +1,18 @@
+5 issued
+5 a=1
+5 m1=2 (second)
+5 m1=2 (first)
+5 n0=1
+15 issued
+15 a=2
+15 m1=4 (first)
+15 m1=4 (second)
+15 n0=2
+15 m0=1
+25 issued
+25 a=3
+25 b=1
+25 m1=6 (second)
+25 m1=6 (first)
+25 n0=3
+25 m0=2

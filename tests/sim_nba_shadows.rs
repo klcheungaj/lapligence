@@ -3,9 +3,11 @@
 //! a static shadow that the NBA region commits once per batch
 //! (`src/sim/codegen/lowering/statements/nba_shadows.rs`,
 //! `src/sim/rt/scheduler/nba_commit.c`) instead of queueing a record per
-//! assignment. Every output stays that of the queued records. The fixtures
-//! and their expected results: `tests/fixtures/sim/nba_shadows/readme.md`;
-//! each runs in both optimizer modes.
+//! assignment, and so does each cell of an unpacked array whose every write
+//! is such an update of an element, from a table of shadows. Every output
+//! stays that of the queued records. The fixtures and their expected
+//! results: `tests/fixtures/sim/nba_shadows/readme.md`; each runs in both
+//! optimizer modes.
 
 use llg::core::compile::{compile_checked, CompileOpts};
 use llg::core::db::Db;
@@ -19,15 +21,32 @@ use crate::{sim_cli, sim_harness, vcd};
 const SUITE: &str = "nba_shadows";
 
 /// What the model of `stem` does with its nonblocking assignments of
-/// packed variables.
+/// packed variables and array elements.
 #[derive(Debug, PartialEq, Eq)]
 struct Census {
     /// Variables with a shadow.
     shadows: usize,
     /// Assignments that update a shadow.
     shadow_sites: usize,
+    /// Arrays with a table of cell shadows.
+    element_tables: usize,
+    /// Assignments that update a cell's shadow.
+    element_sites: usize,
     /// Assignments that queue a record.
     record_sites: usize,
+}
+
+impl Census {
+    /// A model without element shadows.
+    const fn variables(shadows: usize, shadow_sites: usize, record_sites: usize) -> Self {
+        Census {
+            shadows,
+            shadow_sites,
+            element_tables: 0,
+            element_sites: 0,
+            record_sites,
+        }
+    }
 }
 
 /// The census of `stem`, generated with the VPI catalog when `vpi`; it is
@@ -60,9 +79,25 @@ fn census(stem: &str, vpi: bool) -> Census {
         )
         .expect("nba_shadows emit")
         .model_c;
+        // A variable's shadow is declared with its target, a table bare.
+        let declarations = |table: bool| {
+            source
+                .lines()
+                .filter_map(|line| line.strip_prefix("static llg_nba_shadow_t "))
+                .filter(|rest| rest.ends_with("];") == table)
+                .count()
+        };
         Census {
-            shadows: count(&source, &["static llg_nba_shadow_t "]),
+            shadows: declarations(false),
             shadow_sites: count(&source, &["llg_nba_shadow(", "llg_nba_shadow_selected("]),
+            element_tables: declarations(true),
+            element_sites: count(
+                &source,
+                &[
+                    "llg_nba_element_shadow(",
+                    "llg_nba_element_shadow_selected(",
+                ],
+            ),
             record_sites: count(&source, &["llg_nba_after(", "llg_nba_selected_after("]),
         }
     });
@@ -83,14 +118,7 @@ fn several_updates_and_selects_commit_once_per_edge() {
     );
     // q, r, s, t and p; the two whole updates of q merge (nba_merge.rs),
     // the selects stay nine updates.
-    assert_eq!(
-        census("updates", false),
-        Census {
-            shadows: 5,
-            shadow_sites: 10,
-            record_sites: 0,
-        }
-    );
+    assert_eq!(census("updates", false), Census::variables(5, 10, 0));
 }
 
 #[test]
@@ -100,15 +128,10 @@ fn waiters_wake_in_the_order_of_the_first_updates() {
         include_str!("fixtures/sim/nba_shadows/order.out"),
         "INFO: order.sv:46:8: [SIM-001] (tb @ 33 ns) $finish called\n",
     );
-    // a, b and c; the array elements and `late` keep their records.
-    assert_eq!(
-        census("order", false),
-        Census {
-            shadows: 3,
-            shadow_sites: 4,
-            record_sites: 4,
-        }
-    );
+    // a, b and c; `a`'s first update is overridden across the updates and
+    // the blocking store between (nba_merge.rs). The array elements (also
+    // written by the initial procedure) and `late` keep their records.
+    assert_eq!(census("order", false), Census::variables(3, 3, 4));
 }
 
 #[test]
@@ -118,14 +141,7 @@ fn procedures_read_each_others_targets_before_the_commit() {
         include_str!("fixtures/sim/nba_shadows/readers.out"),
         "INFO: readers.sv:31:5: [SIM-001] (tb @ 51 ns) $finish called\n",
     );
-    assert_eq!(
-        census("readers", false),
-        Census {
-            shadows: 6,
-            shadow_sites: 6,
-            record_sites: 0,
-        }
-    );
+    assert_eq!(census("readers", false), Census::variables(6, 6, 0));
 }
 
 #[test]
@@ -135,14 +151,7 @@ fn sampled_values_and_assertions_see_the_committed_values() {
         include_str!("fixtures/sim/nba_shadows/sampled.out"),
         "INFO: sampled.sv:37:5: [SIM-001] (tb @ 80 ns) $finish called\n",
     );
-    assert_eq!(
-        census("sampled", false),
-        Census {
-            shadows: 3,
-            shadow_sites: 3,
-            record_sites: 0,
-        }
-    );
+    assert_eq!(census("sampled", false), Census::variables(3, 3, 0));
 }
 
 #[test]
@@ -153,14 +162,7 @@ fn other_writers_and_consumers_of_each_write_keep_the_records() {
         "INFO: excluded.sv:72:8: [SIM-001] (tb @ 43 ns) $finish called\n",
     );
     // Only `plain` has a shadow.
-    assert_eq!(
-        census("excluded", false),
-        Census {
-            shadows: 1,
-            shadow_sites: 1,
-            record_sites: 16,
-        }
-    );
+    assert_eq!(census("excluded", false), Census::variables(1, 1, 16));
 }
 
 /// The VPI catalog lets an application write, delay-write or force any
@@ -177,14 +179,7 @@ fn a_model_with_the_vpi_catalog_keeps_the_records() {
     );
     // A model with the catalog counts statements, so the two whole updates
     // of `q` do not merge either.
-    assert_eq!(
-        census("updates", true),
-        Census {
-            shadows: 0,
-            shadow_sites: 0,
-            record_sites: 11,
-        }
-    );
+    assert_eq!(census("updates", true), Census::variables(0, 0, 11));
 }
 
 /// The default dump records a variable's value at the end of a time step
@@ -225,6 +220,147 @@ fn waveforms_record_the_committed_values() {
                     (5, "00010011"),
                     (15, "10110101"),
                     (25, "01010111")
+                ]
+                .map(|(time, value)| (time, value.to_owned())),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn element_updates_commit_once_per_cell_and_edge() {
+    run(
+        "elements",
+        include_str!("fixtures/sim/nba_shadows/elements.out"),
+        "INFO: elements.sv:75:5: [SIM-001] (tb @ 40 ns) $finish called\n",
+    );
+    // m, s, w, big and two; every element update updates a cell's shadow.
+    assert_eq!(
+        census("elements", false),
+        Census {
+            shadows: 0,
+            shadow_sites: 0,
+            element_tables: 5,
+            element_sites: 13,
+            record_sites: 0,
+        }
+    );
+}
+
+#[test]
+fn element_waiters_wake_in_the_order_of_the_first_updates() {
+    run(
+        "element_order",
+        include_str!("fixtures/sim/nba_shadows/element_order.out"),
+        "INFO: element_order.sv:47:8: [SIM-001] (tb @ 33 ns) $finish called\n",
+    );
+    // a, b and m; n (also written by the initial procedure) keeps its
+    // records.
+    assert_eq!(
+        census("element_order", false),
+        Census {
+            shadows: 2,
+            shadow_sites: 2,
+            element_tables: 1,
+            element_sites: 4,
+            record_sites: 2,
+        }
+    );
+}
+
+#[test]
+fn sampled_element_values_see_the_committed_cells() {
+    run(
+        "element_sampled",
+        include_str!("fixtures/sim/nba_shadows/element_sampled.out"),
+        "INFO: element_sampled.sv:33:5: [SIM-001] (tb @ 60 ns) $finish called\n",
+    );
+    assert_eq!(
+        census("element_sampled", false),
+        Census {
+            shadows: 0,
+            shadow_sites: 0,
+            element_tables: 1,
+            element_sites: 3,
+            record_sites: 0,
+        }
+    );
+}
+
+#[test]
+fn other_element_writers_and_consumers_keep_the_records() {
+    run(
+        "element_excluded",
+        include_str!("fixtures/sim/nba_shadows/element_excluded.out"),
+        "INFO: element_excluded.sv:66:8: [SIM-001] (tb @ 33 ns) $finish called\n",
+    );
+    // Only `plain` has a table.
+    assert_eq!(
+        census("element_excluded", false),
+        Census {
+            shadows: 0,
+            shadow_sites: 0,
+            element_tables: 1,
+            element_sites: 1,
+            record_sites: 13,
+        }
+    );
+}
+
+/// With the VPI catalog every element update queues its record and the
+/// model prints the same.
+#[test]
+fn a_model_with_the_vpi_catalog_keeps_the_element_records() {
+    sim_cli::run_case_with_args(
+        SUITE,
+        "elements",
+        include_str!("fixtures/sim/nba_shadows/elements.out"),
+        "INFO: elements.sv:75:5: [SIM-001] (tb @ 40 ns) $finish called\n",
+        &[],
+        &["--vpi"],
+    );
+    assert_eq!(census("elements", true), Census::variables(0, 0, 13));
+}
+
+/// The default dump records a cell's committed value once per edge; the
+/// per-delta dump keeps the records and records each write of the cell.
+#[test]
+fn waveforms_record_the_committed_cells() {
+    for &optimized in sim_harness::optimizer_modes() {
+        for (deltas, at_five) in [
+            (false, vec!["00010011"]),
+            (true, vec!["00010010", "00010011"]),
+        ] {
+            let mut args = vec!["--wave", "w.vcd"];
+            if deltas {
+                args.push("--wave-deltas");
+            }
+            let (directory, output) =
+                sim_cli::run_case_keeping_dir(SUITE, "elements", optimized, &args, &[]);
+            let label = format!("elements, optimized={optimized}, deltas={deltas}");
+            assert!(output.status.success(), "{label}: {output:?}");
+            let text = std::fs::read_to_string(directory.path().join("w.vcd"))
+                .unwrap_or_else(|error| panic!("{label}: w.vcd: {error}"));
+            let dump = vcd::parse(&text).unwrap_or_else(|error| panic!("{label}: {error}"));
+            // The dump spells the element name's brackets as `$5B` and `$5D`.
+            let changes = dump.changes_of("tb.m$5B0$5D");
+            let at = |time: u64| {
+                changes
+                    .iter()
+                    .filter(|(at, _)| *at == time)
+                    .map(|(_, value)| value.as_str())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(at(5), at_five, "{label}: {changes:?}");
+            assert_eq!(
+                dump.step_values("tb.m$5B0$5D"),
+                [
+                    (0, "00000000"),
+                    (5, "00010011"),
+                    (15, "10110100"),
+                    (25, "01010110"),
+                    (35, "10101001")
                 ]
                 .map(|(time, value)| (time, value.to_owned())),
                 "{label}"

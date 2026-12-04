@@ -2,11 +2,13 @@
 
 `sim_nba_shadows` runs these tracked inputs through the CLI in both optimizer
 modes and counts, in the generated model, the variables with a static
-nonblocking shadow (`llg_nba_shadow_t`), the assignments that update one and
-the assignments that still queue a record. A variable whose every write is an
-untimed nonblocking assignment of one module `always` procedure updates its
-shadow; the NBA region writes the shadow's value to the variable once, where
-the batch's first queued update of it would have been written
+nonblocking shadow (`llg_nba_shadow_t`), the arrays with a table of them, the
+assignments that update one and the assignments that still queue a record. A
+variable whose every write is an untimed nonblocking assignment of one module
+`always` procedure updates its shadow, and so does each cell of an array of
+at most 256 cells whose every write is such an assignment of an element; the
+NBA region writes the shadow's value to the variable or cell once, where the
+batch's first queued update of it would have been written
 (`src/sim/codegen/lowering/statements/nba_shadows.rs`,
 `src/sim/rt/scheduler/nba_commit.c`). Every output is that of the queued
 updates: each fixture prints the same with the base llg, whose every
@@ -47,18 +49,20 @@ keeps every record (an application may write or force any variable) and
 prints the same.
 
 `order.sv`: one procedure updates `a` twice, `b` and `c` once, and the array
-elements `m[0]` and `m[1]` and the variable `late` (which another procedure
-updates with a delay) in between; `b`'s update reads the blocking temporary
-`tmp` (listed in `fixtures/sim/lint/expected_errors.tsv`). Six waiters,
-declared against the order of the writes, print the changes. llg wakes the
-waiters of the variables of one batch in the order the batch first wrote
-them (decision T1-D11 settles the changes at the end of the batch), `a`, `b`,
-`late`, `c`, and those of the array elements after them; `a`'s shadow is
-committed at its first update, ahead of `b`, where its first record was. The reference simulator prints the same
-values and wakes `a`'s waiter after `b`'s (at the last of `a`'s updates):
-lines 3-4, 8-9 and 15-16 of `order.out` are llg's order. 4.7 L3465-3466: "One
-source of nondeterminism is the fact that active events can be taken off the
-Active or Reactive event region and processed in any order."
+elements `m[0]` and `m[1]` (which the initial procedure also writes) and the
+variable `late` (which another procedure updates with a delay) in between;
+`b`'s update reads the blocking temporary `tmp` (listed in
+`fixtures/sim/lint/expected_errors.tsv`). Six waiters, declared against the
+order of the writes, print the changes. llg wakes the waiters of the
+variables of one batch in the order the batch first wrote them (decision
+T1-D11 settles the changes at the end of the batch), and those of the array
+elements after them. `a`'s second update overrides its first across the
+updates and the blocking store between, so lowering drops the first
+(`nba_merge.rs`, T1-D11) and the batch first writes `a` after `b`: the
+waiters wake in the order `b`, `a`, `late`, `c`, as the reference simulator
+orders them. 4.7 L3465-3466: "One source of nondeterminism is the fact that
+active events can be taken off the Active or Reactive event region and
+processed in any order."
 
 `readers.sv`: two procedures swap `x` and `y` through nonblocking updates, a
 third shifts `x ^ y` through `p0`, `p1` and `p2`, and a fourth accumulates
@@ -85,3 +89,47 @@ sampled history is recorded at each write), and the others have one more
 writer: a blocking assignment, a nonblocking assignment of a second
 procedure, of a fork branch or of a task, a delayed or an event-controlled
 nonblocking assignment, a `force`, and a `ref` actual of a task.
+
+`elements.sv`: arrays whose cells keep shadows: `m[0]` updated by constant
+and run-time indices in one edge (the last update wins), an element read
+before the commit, run-time indices out of range or unknown, which write
+nothing, bit, part and indexed part selects of elements (one partly out of
+range), a two-dimensional array, wide elements (72 bits) and a two-state
+array from index 1. The `$display` reads the cells before the edge; the
+`$strobe` reads the committed ones. 7.4.6 L8235-8237: "If an index expression
+is out of the address bounds or if any bit in the address is X or Z, then the
+index shall be invalid. The result of reading from an array with an invalid
+index shall return the default uninitialized value for the array element
+type. Writing to an array with an invalid index shall perform no operation."
+`sim_nba_shadows` also dumps this fixture: the default dump
+records `m[0]`'s committed value once per edge, and the per-delta dump keeps
+the records and records both of its values at 5 ns. With `--vpi` every
+element update queues its record and the model prints the same.
+
+`element_order.sv`: one procedure updates the cells of `m` (shadows), of `n`
+(which the initial procedure also writes, so its updates queue records) and
+the variables `a` and `b`; `m[1]` is updated first and again through a
+run-time index after `m[0]`. Eight waiters, declared against the order of the
+writes, two of them on `m[1]`, print the changes. llg wakes the waiters of
+the variables in the order the batch first wrote them, then those of the
+array cells in that order, the cell shadows committed where their first
+records were; the two waiters of `m[1]` change places at each wake
+(decision T1-D15, which leaves two waiters of one signal that are no
+combinational members unordered). The reference simulator prints the same
+values in another order: lines 3-4, 8-11 and 15-18 of `element_order.out`
+are llg's order (4.7 L3465-3466 above).
+
+`element_sampled.sv`: a cover on `$rose` of an element bit, an assertion with
+`$past` of an element, a cover on `$stable` of an element selected by a
+run-time index, and procedural `$sampled` reads of elements. Assertions read
+the cells sampled before the edge's commit (16.5.1 L21447 above); the array
+keeps its Preponed image of the cells, which follows the writes of the
+shadows.
+
+`element_excluded.sv`: arrays that keep their records, each updated by the
+same clocked procedure as the shadowed control `plain`: one `$monitor`
+reports, one has 257 cells, more than a table holds, and the others have one
+more writer: a blocking element assignment, a nonblocking element
+assignment of a second procedure, a whole-array nonblocking assignment, a
+delayed nonblocking element assignment, a `force` of an element, a
+whole-array `output` actual of a task and an element `ref` actual of a task.

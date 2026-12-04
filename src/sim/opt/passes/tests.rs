@@ -238,6 +238,7 @@ fn model_with(body: Vec<IrStmt>, signals: Vec<IrSignal>) -> IrModel {
         dpi_scopes: Vec::new(),
         dpi_sites: Vec::new(),
         nba_shadows: Vec::new(),
+        nba_element_shadows: Vec::new(),
     }
 }
 

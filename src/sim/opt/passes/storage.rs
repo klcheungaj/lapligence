@@ -13,7 +13,8 @@
 //! The walk also tells writes from reads ([`StorageRefs`]): lowering's static
 //! nonblocking shadows (`codegen/lowering/statements/nba_shadows.rs`) need
 //! every write of a signal, so every reference that can store into one is
-//! reported as a write.
+//! reported as a write, and every store into a fixed array (an element
+//! lvalue, a whole-array store or a whole-array actual) as an array write.
 
 use std::collections::HashMap;
 
@@ -59,6 +60,19 @@ pub(in crate::sim) trait StorageRefs {
     /// starts (`before_processes`) or as an Active-region process.
     fn initializer(&mut self, signal: usize, _before_processes: bool) {
         self.write(signal);
+    }
+    /// A store into fixed array `array` (an index of `IrModel::arrays`): an
+    /// element as an lvalue (outside a shadow update), a whole-array store,
+    /// or a whole-array actual a callee can store through. Fixed arrays are
+    /// not signal storage: the storage pass ignores this.
+    fn array_write(&mut self, _array: usize) {}
+    /// A declaration initializer stores into the cells of `array`, before
+    /// every process starts (`before_processes`) or as an Active-region
+    /// process.
+    fn array_initializer(&mut self, array: usize, before_processes: bool) {
+        if !before_processes {
+            self.array_write(array);
+        }
     }
 }
 
@@ -335,6 +349,7 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
         dpi_sites: _,
         // A shadowed signal's updates are writes here, which keep it.
         nba_shadows: _,
+        nba_element_shadows: _,
     } = model;
     for access in native_accesses {
         access
@@ -551,6 +566,12 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
                 rw.read(*signal);
                 rw.write(*signal);
             }
+            // So do bound views of its unpacked members.
+            for storage in instance.storage.iter().flatten() {
+                if let crate::sim::ir::IrInterfaceStorage::Array(array) = storage {
+                    rw.array_write(*array);
+                }
+            }
         }
     }
     // Declaration initializers count as writes and their RHSs count as reads.
@@ -564,7 +585,12 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
                         *sig,
                         initialization.phase() == crate::sim::ir::IrInitPhase::BeforeProcesses,
                     ),
-                    crate::sim::ir::IrInitTarget::Fixed(lhs) => collect_lhs_rw(lhs, model, rw),
+                    crate::sim::ir::IrInitTarget::Fixed(lhs) => collect_initializer_lhs(
+                        lhs,
+                        initialization.phase() == crate::sim::ir::IrInitPhase::BeforeProcesses,
+                        model,
+                        rw,
+                    ),
                     crate::sim::ir::IrInitTarget::StaticLocal { .. } => {}
                 }
             }
@@ -575,12 +601,15 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
             crate::sim::ir::IrInitStep::RegisterSampled(sig)
             | crate::sim::ir::IrInitStep::RegisterSampledHistory { sig, .. }
             | crate::sim::ir::IrInitStep::RegisterSampledValue(sig) => rw.read(*sig),
-            // Arrays and net groups are not signal storage.
+            // Array start values are applied before every process starts.
+            crate::sim::ir::IrInitStep::FillArrayX(array)
+            | crate::sim::ir::IrInitStep::FillArrayZ(array)
+            | crate::sim::ir::IrInitStep::SetArrayElem { arr: array, .. } => {
+                rw.array_initializer(*array, true)
+            }
+            // Net groups are not signal storage.
             crate::sim::ir::IrInitStep::StaticScopeEnter { .. }
             | crate::sim::ir::IrInitStep::StaticScopeLeave
-            | crate::sim::ir::IrInitStep::FillArrayX(_)
-            | crate::sim::ir::IrInitStep::FillArrayZ(_)
-            | crate::sim::ir::IrInitStep::SetArrayElem { .. }
             | crate::sim::ir::IrInitStep::WriteNet { .. } => {}
         }
     }
@@ -675,6 +704,7 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
             task.expressions(&mut |child| collect_expr_reads(child, model, rw));
         }
         IrStmt::Memory {
+            write,
             path,
             text,
             view,
@@ -682,6 +712,10 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
             finish,
             ..
         } => {
+            // `$readmem*` stores the cells; `$writemem*` (`write`) reads them.
+            if !*write {
+                rw.array_write(view.array);
+            }
             path.expressions(&mut |child| collect_expr_reads(child, model, rw));
             for selector in &view.selectors {
                 collect_expr_reads(&selector.value, model, rw);
@@ -697,6 +731,11 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
             }
         }
         IrStmt::Container(operation) => {
+            if let crate::sim::ir::IrContainerStmt::RealColumnAssign { array, .. } =
+                operation.as_ref()
+            {
+                rw.array_write(*array);
+            }
             operation.expressions(&mut |child| collect_expr_reads(child, model, rw))
         }
         IrStmt::StreamAssign {
@@ -711,7 +750,8 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
                             collect_stream_selector_reads(selector, model, rw);
                         }
                     }
-                    IrStreamTarget::FixedSelector { selector, .. } => {
+                    IrStreamTarget::FixedSelector { array, selector } => {
+                        rw.array_write(*array);
                         collect_stream_selector_reads(selector, model, rw);
                     }
                     IrStreamTarget::FixedImageSelector {
@@ -1078,12 +1118,15 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
             state.expressions(&mut |child| collect_expr_reads(child, model, rw))
         }
         IrStmt::FixedArrayOrder(order) => {
+            rw.array_write(order.cells.array);
             order.expressions(&mut |child| collect_expr_reads(child, model, rw))
         }
         IrStmt::RealArrayOrder(order) => {
+            rw.array_write(order.cells.array);
             order.expressions(&mut |child| collect_expr_reads(child, model, rw))
         }
         IrStmt::FixedValueAssign { dst, src, .. } => {
+            rw.array_write(dst.array);
             src.expressions(&mut |child| collect_expr_reads(child, model, rw));
             // Descriptor operand calls can write through address formals.
             src.calls(&mut |call| collect_call_rw(call, model, rw));
@@ -1106,7 +1149,11 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
                 }
             }
         }
-        IrStmt::FixedArrayFill { value, .. } => collect_expr_reads(value, model, rw),
+        IrStmt::FixedArrayFill { array, value, .. } => {
+            rw.array_write(*array);
+            collect_expr_reads(value, model, rw);
+        }
+        IrStmt::FixedArrayCopy { dst, .. } => rw.array_write(*dst),
         // The pulse writes its clock signal, which assertions read.
         IrStmt::AssertionClockPulse { signal } => {
             rw.read(*signal);
@@ -1119,7 +1166,6 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
         // visited as their own processes and functions.
         IrStmt::Located { .. }
         | IrStmt::System(None)
-        | IrStmt::FixedArrayCopy { .. }
         | IrStmt::FixedArrayDeclare(_)
         | IrStmt::FixedArraySharedDeclare(_)
         | IrStmt::NativeValueDeclare(_)
@@ -1321,7 +1367,10 @@ fn collect_call_args_rw<R: StorageRefs>(
                     leaf.expressions(&mut |expression| collect_expr_reads(expression, model, rw));
                 }
             }
-            IrCallArg::NativeCall { call, .. } | IrCallArg::RealArrayCall { call, .. } => {
+            IrCallArg::NativeCall { call, .. } => collect_call_rw(call, model, rw),
+            // The inner call stores its result into the lexical `array`.
+            IrCallArg::RealArrayCall { array, call } => {
+                rw.array_write(*array);
                 collect_call_rw(call, model, rw)
             }
             IrCallArg::OutAddr(addr) => rw.address(addr, true),
@@ -1399,14 +1448,38 @@ fn collect_call_args_rw<R: StorageRefs>(
             IrCallArg::ChandleVal(value) => {
                 value.expressions(&mut |child| collect_expr_reads(child, model, rw))
             }
-            IrCallArg::FixedArray(_)
-            | IrCallArg::RealArray(_)
-            | IrCallArg::NativeValue(_)
+            // A whole-array actual of any direction: an output, inout or `ref`
+            // formal stores into it.
+            IrCallArg::FixedArray(array) | IrCallArg::RealArray(array) => rw.array_write(*array),
+            IrCallArg::NativeValue(_)
             | IrCallArg::NativeRefBound
             | IrCallArg::Container(_)
             | IrCallArg::ChandleAddr(_)
             | IrCallArg::ChandleRefAddr(_) => {}
         }
+    }
+}
+
+/// The references of a fixed declaration initializer's target: its array
+/// cells, alone or as the parts of a stream, are initializer stores; the
+/// rest is an ordinary target.
+fn collect_initializer_lhs<R: StorageRefs>(
+    l: &IrLhs,
+    before_processes: bool,
+    model: &IrModel,
+    rw: &mut R,
+) {
+    match l {
+        IrLhs::ArrayElem { arr, .. } => {
+            collect_lhs_read(l, model, rw);
+            rw.array_initializer(*arr, before_processes);
+        }
+        IrLhs::Stream { parts, .. } => {
+            for (part, _) in parts {
+                collect_initializer_lhs(part, before_processes, model, rw);
+            }
+        }
+        _ => collect_lhs_rw(l, model, rw),
     }
 }
 
@@ -1444,8 +1517,11 @@ fn collect_lhs_rw<R: StorageRefs>(l: &IrLhs, model: &IrModel, rw: &mut R) {
             collect_expr_reads(width, model, rw);
         }
         IrLhs::ArrayElem {
-            indices, elem_sel, ..
+            arr,
+            indices,
+            elem_sel,
         } => {
+            rw.array_write(*arr);
             for idx in indices {
                 collect_expr_reads(idx, model, rw);
             }

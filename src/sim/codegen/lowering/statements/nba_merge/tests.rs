@@ -157,15 +157,109 @@ fn nested_branches_and_case_items_take_the_default() {
 #[test]
 fn nothing_merges_across_other_statements() {
     let (model, count) = merged(
-        "module tb; logic clk, c; logic [3:0] q, x;
-           always @(posedge clk) begin q <= 4'd1; x = 4'd2; q <= 4'd2; end
+        "module tb; logic clk, c; logic [3:0] q, x; event e;
+           function automatic logic [3:0] f(); return 4'd1; endfunction
            always @(posedge clk) begin q <= 4'd1; $display(\"%0d\", q); q <= 4'd2; end
            always @(posedge clk) begin q <= 4'd1; #1 q <= 4'd2; end
            always @(posedge clk) begin q <= #1 4'd1; q <= 4'd2; end
            always @(posedge clk) begin q <= 4'd1; unique if (c) q <= 4'd2; end
+           always @(posedge clk) begin q <= 4'd1; x <= f(); q <= 4'd2; end
+           always @(posedge clk) begin q <= 4'd1; for (int i = 0; i < 2; i++) x <= 4'd1; q <= 4'd2; end
+           always @(posedge clk) begin q <= 4'd1; -> e; q <= 4'd2; end
          endmodule",
     );
     assert_eq!(count, 0, "{:?}", updates(&model));
+}
+
+/// Blocking stores into other storage, delayed updates, and `if`, `case`
+/// and plain blocks of such statements queue nothing between the two
+/// updates' turns that could see the dropped value.
+#[test]
+fn queueing_statements_and_other_stores_are_crossed() {
+    let (model, count) = merged(
+        "module tb; logic clk, c; logic [1:0] s; logic [3:0] q, r, t, x;
+           always @(posedge clk) begin
+             q <= 4'd1; x = 4'd2; r <= x; t <= #1 4'd3;
+             if (c) r <= 4'd4; else x = 4'd5;
+             case (s) 2'd0: t <= 4'd6; default: begin x = 4'd7; end endcase
+             begin q <= 4'd8; end
+           end
+         endmodule",
+    );
+    assert_eq!(count, 1, "{:?}", updates(&model));
+    assert_eq!(
+        updates(&model),
+        pairs(&[("tb.r", ""), ("tb.r", "T"), ("tb.t", "0"), ("tb.q", ""),])
+    );
+}
+
+/// A blocking store into the target's own storage or into storage its
+/// selectors read ends the search: the later update may name other bits.
+#[test]
+fn a_store_into_the_target_or_its_selectors_ends_the_search() {
+    let (model, count) = merged(
+        "module tb; logic clk; logic [3:0] q, r; logic [3:0] m [0:3]; int i;
+           always @(posedge clk) begin q <= 4'd1; q = 4'd3; q <= 4'd2; end
+           always @(posedge clk) begin m[i] <= 4'd1; i = 0; m[i] <= 4'd2; end
+           always @(posedge clk) begin m[1] <= 4'd1; m[2] = 4'd3; m[1] <= 4'd2; end
+           always @(posedge clk) begin r <= 4'd1; r[0] = 1'b1; r <= 4'd2; end
+         endmodule",
+    );
+    assert_eq!(count, 0, "{:?}", updates(&model));
+}
+
+/// The nonblocking element updates of every process, as the C name of the
+/// array of each, in statement order.
+fn element_updates(model: &IrModel) -> Vec<String> {
+    fn walk(model: &IrModel, list: &[IrStmt], out: &mut Vec<String>) {
+        for statement in list {
+            if let Some((IrLhs::ArrayElem { arr, .. }, _)) = nba(statement) {
+                out.push(model.arrays[*arr].c_name.clone());
+                continue;
+            }
+            let mut other = statement.unlocated().clone();
+            for child in child_lists(&mut other) {
+                walk(model, child, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for process in &model.processes {
+        walk(model, &process.body, &mut out);
+    }
+    out
+}
+
+/// An element of an unpacked variable array, by constant or run-time
+/// indices and with any element select, merges like a packed target.
+#[test]
+fn identical_element_updates_merge() {
+    let (model, count) = merged(
+        "module tb; logic clk; logic [3:0] r; int i, j;
+           logic [3:0] m [0:3]; logic [3:0] w [0:1][0:2]; logic [3:0] p [0:3];
+           always @(posedge clk) begin m[0] <= 4'd1; r <= 4'd1; m[0] <= 4'd2; end
+           always @(posedge clk) begin m[i] <= 4'd1; m[i] <= r; end
+           always @(posedge clk) begin w[1][0] <= 4'd1; w[0][2] <= 4'd1; w[1][0] <= 4'd2; end
+           always @(posedge clk) begin p[j][1:0] <= 2'd1; p[j][1:0] <= 2'd2; end
+         endmodule",
+    );
+    assert_eq!(count, 4);
+    assert_eq!(element_updates(&model).len(), 5);
+}
+
+#[test]
+fn different_or_observed_elements_stay() {
+    let (_, count) = merged(
+        "module tb; logic clk; int i, j;
+           logic [3:0] m [0:3]; logic [3:0] o [0:3];
+           initial $monitor(\"%0d\", o[1]);
+           always @(posedge clk) begin m[0] <= 4'd1; m[1] <= 4'd2; end
+           always @(posedge clk) begin m[i] <= 4'd1; m[j] <= 4'd2; end
+           always @(posedge clk) begin m[2] <= 4'd1; m[2][0] <= 1'b0; end
+           always @(posedge clk) begin o[1] <= 4'd1; o[1] <= 4'd2; end
+         endmodule",
+    );
+    assert_eq!(count, 0);
 }
 
 #[test]
