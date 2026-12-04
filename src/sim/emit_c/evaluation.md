@@ -176,6 +176,13 @@ Emit ordered setup, calls and cleanup, not nested allocating C expressions.
 Non-addressable real results are scalar temporaries; addressable real locals use registered stable cells selected by the escape
 proof below.
 Packed locals have separate lexical cells from expression temporaries.
+A frame's temporaries (`_llg_t`) live in one scope from
+`llg_value_scope_begin_temporaries`: a temporary is only ever a destination
+or operand of a value operation or a read-only binding (an iterator, a call
+argument a later default reads, a mutation's current value, a stream index),
+never a write, NBA, drive, wait, clocking or force target, so it takes no
+address-index entry and no clocking/change forget at release. A value that
+must be such a target gets a local cell instead.
 No compiler cleanup attributes, statement expressions, VLAs, alloca, C++
 destructors or simulation-lifetime temporary arena.
 
@@ -383,3 +390,41 @@ are exactly such a run. The runtime writes cells in order through
 `llg_ba`/`llg_nba_after` after the same cast and two-state conversion as
 `store`, so publication, force and NBA behaviour are per cell as before.
 Shorter runs and any other shape keep per-element code.
+
+## Value-scope regions
+
+A lexical block (`Frame::begin_block`) and a call with arguments
+(`call_target`) are value-scope regions. A region takes a mark
+(`llg_value_scope_mark`) and ends the scopes since it
+(`llg_value_scopes_end_since`) only when code emitted directly in it calls
+one of the registering entry points of `llg_rt.h` (`regions::REGISTERING_CALLS`);
+`Frame::line` sees every such call. The region names its mark when it opens
+and declares it, when it closes with owners, at the token it left where it
+opened (a C local or, with a resume point in the block, a frame field, as any
+declaration). A jump out of open regions (disable, break, continue, jump
+states, cancellation to an activation's exit) leaves a token too: it becomes
+the end of the scopes since the mark of the outermost region it leaves that
+has owners, or nothing. `Frame::body` and `Frame::into_coframe` resolve both
+before any other pass. A false positive (a name in a comment or literal) keeps
+a mark; a registration the scan cannot see does not exist, because generated
+code reaches the scope chain only through those entry points.
+
+Retention, path by path. Every owner still registered when a region exits was
+registered directly in it or in one of its open descendants, after its mark:
+- normal exit: a region without owners has nothing left (each nested region
+  ended its own); one with owners ends since its mark, as before;
+- a jump: the outermost left region with owners has the oldest mark of all
+  left owners, so ending since it ends exactly what ending since the first
+  left region's mark ended before;
+- `return`, run exits and a callee's cancellation (`goto _llg_return`): the
+  frame base mark, unchanged;
+- suspension: owners stay on the process chain and marks in frame fields;
+  regions without owners keep nothing;
+- `$finish`, `$fatal`, kill and `disable fork`: the runtime unwinds the
+  process chain before its frames are reclaimed; the DPI guard ends since its
+  thunk's own mark;
+- calls: a callee ends what it registers on every return; a plain randomize
+  feed without a frame mark leaves owners only on a run exit, ended by its
+  caller's frame base or the unwind;
+- fork: a branch has its own chain; storage it shares lives in an owned frame
+  object that the declaring region registers, so that region keeps its mark.

@@ -16,6 +16,15 @@ on every packed descriptor at final release.
 Coroutine nodes/cells must reside in the frame even without resume sites:
 termination can return from the C entry before the runtime drains its owners.
 Only frame-less functions with common-return cleanup may use C-stack cells.
+A cell that owns nothing (a compact packed cell of at most 64 bits or a real,
+outside a VPI catalog model) registers no node at all: the emitter's proof
+excludes every retainer below, so neither the index nor a release would ever
+see it ([storage](../../emit_c/storage.md#storage-references-and-publication)).
+A frame's evaluator temporaries (`llg_value_scope_begin_temporaries`) are a
+heap scope outside the index that is not forgotten at release either: no
+retainer below ever receives a temporary's address
+([evaluation](../../emit_c/evaluation.md)). The released scope joins the
+same cache as indexed scopes of its count.
 
 The emitter's [typed proof](../../emit_c/storage.md#storage-references-and-publication)
 excludes the following retainers or supplies the indicated cleanup:

@@ -3,13 +3,16 @@
 `sim_frame_cells` runs these tracked inputs through the CLI in both optimizer
 modes. `reuse.sv` checks packed, real and string locals across suspension, early
 return, named-block disable and repeated calls to one frame. `finish.sv` checks
-zero-resume packed/real cells retained until runtime unwind after `$finish`.
+zero-resume packed/real cells kept in the frame after `$finish`. Packed cells of
+at most 64 bits and real cells own nothing and register no scope node; wide
+cells keep theirs (`feature_completion/ki_simb_scopes`).
 `ref_wait_fork.sv`
 checks a local passed by ref to a timing task, joined captures and a detached
 capture after task return. `local_event.sv` checks `@(local)` descriptor identity
 and cancellation in an initial process; local event controls inside a task are
 not currently admitted by lowering. Generated-source
-assertions verify intrusive registration and the conservative heap fallback.
+assertions verify unregistered narrow cells, intrusive registration of string
+cells and the conservative heap fallback.
 
 IEEE 1800-2009 forbids NBA writes and monitor/strobe deferred tracing of
 automatic variables. `nba_return_rejected.sv` and `deferred_rejected.sv` preserve

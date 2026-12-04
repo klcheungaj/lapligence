@@ -62,8 +62,40 @@ static void exercise_index(void) {
     CHECK(value_test_live() == 0);
 }
 
+/* Temporaries scopes take no index entry, release their (wide) payloads on
+ * end and on unwind, and share the cache with indexed scopes both ways. */
+static void exercise_temporaries(void) {
+    sv4_t wide = sv4_from_u64(9, 130, 0);
+    llg_rt_init();
+    llg_value_scope_t* temps = llg_value_scope_begin_temporaries(3);
+    CHECK(temps->count == 3 && value_scope_count == 0);
+    for (size_t j = 0; j < temps->count; ++j) {
+        sv4_copy(&temps->values[j], &wide);
+        CHECK(value_scope_index_find(&temps->values[j]) == NULL);
+        CHECK(value_scope_retain_target(&temps->values[j]) == NULL);
+    }
+    llg_value_scope_end(temps);
+    llg_value_scope_t* reused = llg_value_scope_begin(3);
+    CHECK(reused == temps && value_scope_count == 3);
+    CHECK(value_scope_index_find(&reused->values[1]) == reused);
+    llg_value_scope_end(reused);
+    CHECK(value_scope_count == 0);
+    llg_value_scope_t* again = llg_value_scope_begin_temporaries(3);
+    CHECK(again == reused && value_scope_count == 0);
+    static const sv4_t empty_cell;
+    for (size_t j = 0; j < again->count; ++j)
+        CHECK(memcmp(&again->values[j], &empty_cell, sizeof(empty_cell)) == 0);
+    sv4_copy(&again->values[2], &wide);
+    /* Left registered: runtime cleanup unwinds it and destroys the payload. */
+    llg_rt_cleanup();
+    CHECK(all_value_scopes == NULL && root_value_scopes == NULL);
+    sv4_destroy(&wide);
+    CHECK(value_test_live() == 0);
+}
+
 int main(void) {
     for (unsigned cycle = 0; cycle < 4; ++cycle) exercise_index();
+    for (unsigned cycle = 0; cycle < 2; ++cycle) exercise_temporaries();
     puts("scope address index: OK");
     return 0;
 }

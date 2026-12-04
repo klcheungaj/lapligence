@@ -16,10 +16,26 @@ fn container_model(element: IrContainerElement) -> IrModel {
     model
 }
 
+/// The native result slot is reserved in the caller's region, before the
+/// call's own region, whose mark ends the owners of the arguments: cleaning
+/// them up must not release the result. A call whose arguments own nothing
+/// takes no mark (value-scope regions).
 #[test]
 fn native_return_slot_precedes_argument_cleanup_mark() {
     let mut model = IrModel::new("native_call".to_owned(), 1).unwrap();
     let mut function = IrFunc::new("f_text".to_owned(), None, vec![], vec![], vec![], vec![]);
+    function.ret_string = true;
+    model.funcs.push(function);
+    let mut formal = IrFormal::new(false, 1, false).unwrap();
+    formal.string = true;
+    let mut function = IrFunc::new(
+        "f_copy".to_owned(),
+        None,
+        vec![formal],
+        vec![],
+        vec![],
+        vec![],
+    );
     function.ret_string = true;
     model.funcs.push(function);
     let ctx = RCtx {
@@ -38,12 +54,25 @@ fn native_return_slot_precedes_argument_cleanup_mark() {
     let address = result.address.clone();
     frame.native_discard(result);
     let source = frame.body();
-    assert!(
-        source.find("llg_value_scope_begin_object").unwrap()
-            < source.find("llg_value_scope_mark()").unwrap()
-    );
     assert!(source.contains(&format!("*({address}) = f_text(")));
-    assert!(source.find("f_text(").unwrap() < source.find("llg_value_scopes_end_since(").unwrap());
+    assert!(!source.contains("llg_value_scope_mark()"), "{source}");
+    assert!(!source.contains("llg_value_scopes_end_since("), "{source}");
+
+    let mut frame = Frame::new(&ctx);
+    let argument = IrCallArg::StringVal(IrStringExpr::Literal(b"text".to_vec()));
+    let result = frame
+        .native_call(1, &[argument], IrDepth::PROC, NativeKind::String)
+        .unwrap();
+    let address = result.address.clone();
+    frame.native_discard(result);
+    let source = frame.body();
+    let mark = source.find("llg_value_scope_mark()").unwrap();
+    assert!(
+        source.find("llg_value_scope_begin_object").unwrap() < mark,
+        "{source}"
+    );
+    assert!(source.contains(&format!("*({address}) = f_copy(")));
+    assert!(source.find("f_copy(").unwrap() < source.find("llg_value_scopes_end_since(").unwrap());
 }
 
 #[test]

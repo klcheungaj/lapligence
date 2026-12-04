@@ -1014,12 +1014,13 @@ fn render_function<'m>(
     // locals, before that scope releases them (`Frame::vpi_frame_end`).
     frame.vpi_frame_serial = vpi_frame.clone();
     frame.block(&function.body)?;
-    // A plain-form randomize feed without frame cells marks no frame, as the
-    // inline feed it replaces marked none: its body block ends its scopes,
-    // and on a run exit the caller's marks end what is left, as they end the
-    // caller's own. Frame cells live on this C stack, so with any of them the
-    // feed ends its scopes itself.
-    let feed_mark = coroutine || function.rand_feed.is_none() || frame.has_stack_cells();
+    // A plain-form randomize feed without registered frame cells marks no
+    // frame, as the inline feed it replaces marked none: its body block ends
+    // its scopes, and on a run exit the caller's marks end what is left, as
+    // they end the caller's own. Registered frame cells live on this C stack,
+    // so with any of them the feed ends its scopes itself; a cell that owns
+    // nothing (`Frame::cell_owns_nothing`) registers no node.
+    let feed_mark = coroutine || function.rand_feed.is_none() || frame.has_stack_cell_owners();
     frame.vpi_frame_serial = None;
     frame.line("goto _llg_return;");
     frame.line("_llg_return: ;");

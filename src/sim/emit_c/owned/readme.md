@@ -17,6 +17,7 @@ and payloads; escaping or unproven cells retain stable heap owners. Feature guar
 | `stores.rs`, `statements.rs` | Captured lvalues/masks, writes and lexical/loop cleanup; activation fixed arrays, lexical (`FixedArrayDeclare`) or, when a detached fork branch names them, one object of an owned one-slot frame (`FixedArraySharedDeclare`, `shared_fixed_array`) that branches capture with `llg_frame_capture_object` and address with `llg_frame_object_address`; a fork-join branch borrows the array's address (`captures.rs`). An array formal a detached branch names is copied into such an object at entry and, for outputs, back at return (`model.rs`). |
 | `updates.rs` | The brackets around the one call that queues a nonblocking update. |
 | `scopes.rs` | Names bound in nested lexical scopes; a lookup does not depend on the depth. |
+| `regions.rs` | Value-scope regions: a block or call takes a mark only when code emitted in it registers an owner ([evaluation](../evaluation.md#value-scope-regions)). |
 | `outline.rs` | Long statement runs of a body moved into helper functions (C compile time). |
 | `calls.rs`, `pure_calls.rs`, `events.rs`, `formatting.rs` | Call/result/address ownership, callback inlining, events and output. |
 | `cached_fields.rs` | C-local mirrors of resume-stable frame fields, reloaded after every suspension. |

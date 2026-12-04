@@ -63,6 +63,7 @@ mod pure_calls;
 mod qualifiers;
 pub(super) mod randomize;
 mod references;
+mod regions;
 mod repeated_values;
 mod runtime_tasks;
 mod scopes;
@@ -232,7 +233,12 @@ pub(super) struct Frame<'a, 'm> {
     /// variable: the callback writes its private `_ret` cell instead, so an
     /// evaluation changes nothing a wait, dump or foreign reader can see.
     callback_results: Vec<Option<usize>>,
-    marks: Vec<String>,
+    /// Value-scope regions: open blocks and calls, and the marks they take
+    /// (`regions.rs`).
+    regions: regions::Regions,
+    /// Per open lexical block, the outermost first: its position among the
+    /// open regions and its region id.
+    block_regions: Vec<(usize, usize)>,
     mark_blocks: Vec<usize>,
     labels: Vec<HashMap<String, bool>>,
     temp_roots: Vec<Vec<bool>>,
@@ -324,6 +330,9 @@ pub(super) struct Frame<'a, 'm> {
     /// (`store_unobserved`).
     unobserved_cells: BTreeSet<String>,
     stack_cells: String,
+    /// A cell on the C stack is registered in a value scope
+    /// (`Frame::frame_cell`): the frame must end it before it returns.
+    stack_cell_owners: bool,
     /// Calls of a recursive subprogram's coroutine that enter the chain
     /// arena (see `execution::recursion`); empty for every other frame.
     recursive_targets: BTreeSet<crate::sim::execution::CallTarget>,
@@ -628,7 +637,8 @@ impl<'a, 'm> Frame<'a, 'm> {
             formal_overrides: Vec::new(),
             callback_signal_overrides: Vec::new(),
             callback_results: Vec::new(),
-            marks: Vec::new(),
+            regions: regions::Regions::default(),
+            block_regions: Vec::new(),
             mark_blocks: Vec::new(),
             labels: Vec::new(),
             temp_roots: Vec::new(),
@@ -681,6 +691,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             cell_eligibility: frame_cells::CellEligibility::default(),
             unobserved_cells: BTreeSet::new(),
             stack_cells: String::new(),
+            stack_cell_owners: false,
             recursive_targets: BTreeSet::new(),
             suspendable_slots: &NO_FUNCTIONS,
             suspendable_interface_methods: &NO_INTERFACE_METHODS,
@@ -710,6 +721,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             self.require_container_receivers();
         }
         let text = text.as_ref();
+        self.note_owners(text);
         if self.resume_probe {
             self.mark_continuation_fields(text);
             if has_statement_boundary(text) {
@@ -1022,6 +1034,21 @@ impl<'a, 'm> Frame<'a, 'm> {
         self.declare_named_with(ty, name, init, true)
     }
     fn declare_named_with(&mut self, ty: &str, name: &str, init: String, cache: bool) -> String {
+        let (text, access) = self.declaration_line(ty, name, init, cache);
+        self.line(text);
+        access
+    }
+    /// The C line that declares `name` of type `ty` as `init` in the current
+    /// layout block, and the expression that names it afterwards. The caller
+    /// places the line: `declare_named_with` emits it at once, a value-scope
+    /// region (`regions.rs`) at its start once it knows it needs it.
+    fn declaration_line(
+        &mut self,
+        ty: &str,
+        name: &str,
+        init: String,
+        cache: bool,
+    ) -> (String, String) {
         let registered = match self.layout.declare(ty, name) {
             Ok(access) => {
                 if cache && self.layout.storage() == FrameStorage::CoFrame {
@@ -1042,13 +1069,12 @@ impl<'a, 'm> Frame<'a, 'm> {
             };
             let declaration_index = self.declarations.len();
             let target = self.defer_declaration(ty, name, false);
-            self.line(format!(
-                "{target} = {init}; /*__llg_local_use_{declaration_index}__*/"
-            ));
-            name.to_owned()
+            (
+                format!("{target} = {init}; /*__llg_local_use_{declaration_index}__*/"),
+                name.to_owned(),
+            )
         } else {
-            self.line(format!("{} = {init};", declaration(ty, name)));
-            registered
+            (format!("{} = {init};", declaration(ty, name)), registered)
         }
     }
     fn declare(&mut self, ty: &str, purpose: &str, init: String) -> String {
@@ -1313,7 +1339,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 "{slots}[{}] = (void*)({address});",
                 index + model::VPI_AUTOS_FIRST
             ));
-            let depth = self.marks.len();
+            let depth = self.block_regions.len();
             if block {
                 self.vpi_block_bound.push((depth, index));
             } else {
@@ -1422,10 +1448,12 @@ impl<'a, 'm> Frame<'a, 'm> {
     ) -> Result<(), String> {
         let pointer = self.name("local");
         let address = if self.cell_eligibility.permits(name) {
-            let cell = self.frame_cell(
-                if width == 0 { "double" } else { "sv4_t" },
-                (width == 0).then_some("NULL"),
-            );
+            let ty = if width == 0 { "double" } else { "sv4_t" };
+            let cell = if self.cell_owns_nothing(width) {
+                self.plain_frame_cell(ty)
+            } else {
+                self.frame_cell(ty, (width == 0).then_some("NULL"))
+            };
             let address = self.declare_named_cached(
                 if width == 0 { "double*" } else { "sv4_t*" },
                 &pointer,
@@ -1545,9 +1573,9 @@ impl<'a, 'm> Frame<'a, 'm> {
     }
     pub(super) fn prologue(&self) -> String {
         if self.layout.storage() == FrameStorage::CoFrame && self.scope_fields {
-            format!("    F->_llg_frame_base = llg_value_scope_mark();\n    F->_llg_temp_scope = llg_value_scope_begin({});\n    F->_llg_t = llg_value_scope_values(F->_llg_temp_scope);\n    (void)F->_llg_t;\n", self.temp_count())
+            format!("    F->_llg_frame_base = llg_value_scope_mark();\n    F->_llg_temp_scope = llg_value_scope_begin_temporaries({});\n    F->_llg_t = llg_value_scope_values(F->_llg_temp_scope);\n    (void)F->_llg_t;\n", self.temp_count())
         } else {
-            format!("{}{}    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n    llg_value_scope_t* _llg_temp_scope = llg_value_scope_begin({});\n    sv4_t* _llg_t = llg_value_scope_values(_llg_temp_scope);\n    (void)_llg_t;\n", self.stack_cells, if self.layout.storage() == FrameStorage::CoFrame { "    (void)F;\n    (void)ch;\n" } else { "" }, self.temp_count())
+            format!("{}{}    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n    llg_value_scope_t* _llg_temp_scope = llg_value_scope_begin_temporaries({});\n    sv4_t* _llg_t = llg_value_scope_values(_llg_temp_scope);\n    (void)_llg_t;\n", self.stack_cells, if self.layout.storage() == FrameStorage::CoFrame { "    (void)F;\n    (void)ch;\n" } else { "" }, self.temp_count())
         }
     }
     /// The prologue of a randomize feed function in plain form: its
@@ -1568,9 +1596,10 @@ impl<'a, 'm> Frame<'a, 'm> {
         Ok(format!("{}{mark}", self.stack_cells))
     }
 
-    /// Whether the frame keeps value cells on the C stack (`frame_cells`).
-    pub(super) fn has_stack_cells(&self) -> bool {
-        !self.stack_cells.is_empty()
+    /// Whether the frame registers value cells on the C stack
+    /// (`frame_cells`); cells that own nothing register no node.
+    pub(super) fn has_stack_cell_owners(&self) -> bool {
+        self.stack_cell_owners
     }
     /// The number of slots this frame's temporaries use.
     pub(super) fn temp_slots(&self) -> usize {
@@ -1614,10 +1643,11 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// its declaration gets a `(void)sizeof` use there (compilers diagnose an
     /// unused variable); a body without such locals is the buffer itself.
     pub(super) fn body(&self) -> Cow<'_, str> {
+        let code = self.resolve_regions(&self.code);
         if self.native_use_checks == 0 {
-            Cow::Borrowed(&self.code)
+            code
         } else {
-            Cow::Owned(resolve_native_uses(&self.code))
+            Cow::Owned(resolve_native_uses(&code))
         }
     }
     /// Mark the C-stack native local `name`, declared on the line just
@@ -1650,6 +1680,11 @@ impl<'a, 'm> Frame<'a, 'm> {
                 )
             });
         }
+        if self.regions_open() {
+            self.structural_error.get_or_insert_with(|| {
+                "generated coroutine body has an open value-scope region".to_owned()
+            });
+        }
         self.layout.finish_blocks()?;
         if let Some(error) = self
             .declaration_error
@@ -1658,6 +1693,12 @@ impl<'a, 'm> Frame<'a, 'm> {
         {
             Err(error)
         } else {
+            // Region marks first: a mark's declaration is a deferred
+            // declaration and its name a frame field, which the passes below
+            // resolve and rewrite like any other.
+            if let Cow::Owned(resolved) = self.resolve_regions(&self.code) {
+                self.code = resolved;
+            }
             let flattened = self.layout.finalize_paths()?;
             if !flattened.is_empty() {
                 self.code = rewrite_call_paths(&self.code, &flattened);

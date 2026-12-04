@@ -281,13 +281,7 @@ impl Frame<'_, '_> {
             && !self
                 .recursive_targets
                 .contains(&crate::sim::execution::CallTarget::Static(f));
-        let marker = (!lean_feed).then(|| {
-            self.declare(
-                "llg_value_scope_t*",
-                "call_mark",
-                "llg_value_scope_mark()".to_owned(),
-            )
-        });
+        let region = (!lean_feed).then(|| self.open_region("call_mark"));
         self.bindings.push();
         self.native_bindings.push();
         let mut parameters = Vec::new();
@@ -1086,8 +1080,8 @@ impl Frame<'_, '_> {
         }
         self.native_bindings.pop();
         self.bindings.pop();
-        if let Some(marker) = marker {
-            self.line(format!("llg_value_scopes_end_since({marker});"));
+        if let Some(region) = region {
+            self.close_region(region);
         }
         Ok(result)
     }

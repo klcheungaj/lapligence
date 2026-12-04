@@ -582,6 +582,8 @@ processes or clock edges, at the cost of a few bytes per object.
   the rest were within noise. Each eligible local adds 112 B to its frame (a
   task root frame grows from 1,640 to 2,760 B). Designs without eligible
   locals are unchanged.
+- **Later:** a cell that owns nothing keeps no node
+  ([value scopes only where an owner registers](#value-scopes-only-where-an-owner-registers)).
 
 ### Value changes settled at checks
 
@@ -1610,6 +1612,49 @@ processes or clock edges, at the cost of a few bytes per object.
   instructions and one start-up row of 0.7 million executes 0.3% more
   (2,100 instructions: the release of the new tables at cleanup and changed
   inlining in the write path).
+
+### Value scopes only where an owner registers
+
+- **Trade-off:** the emitter opened value-scope bookkeeping wherever an owner
+  might register: every lexical block and every call with arguments took a
+  mark and ended the scopes since it on each exit, every proven frame cell
+  registered a scope node, and every frame's evaluator temporaries entered
+  the exact-pointer address index (a hash insert and remove per cell, and a
+  clocking/change forget at release). Deciding per region needs the emitter
+  to recognize the runtime calls that leave an owner registered, a list it
+  shares with the runtime's contract (`llg_rt.h`, `regions.rs`); a region's
+  owners are known only once its code is emitted, so marks and jump ends are
+  placed from tokens when the body is taken.
+- **Decision:** a cell that owns nothing (a compact packed local of at most
+  64 bits or a real, outside a VPI catalog model) registers no node; a block
+  or call takes a mark only when code emitted in it registers an owner, and a
+  jump ends the scopes since the outermost owning region it leaves
+  ([evaluation](../src/sim/emit_c/evaluation.md#value-scope-regions)); a
+  frame's temporaries open with `llg_value_scope_begin_temporaries`, outside
+  the index and the forget, still cached and unwound. A frame that owns
+  nothing at all still takes its base mark and a temporaries scope: neither
+  is on a hot path of the measured rows.
+- **Evidence:** the six design testbench models declare 12,452 marks instead
+  of 36,478 and 46 frame-cell registrations instead of 511; their model C
+  fell from 57.9 to 55.4 MB and every testbench image's text shrank.
+  Profiled runs: `seq_top` took 48 million marks instead of 235 million,
+  ended scopes 48 million times instead of 232 million and opened 4.2 million
+  indexed scopes instead of 48 million (44 million temporaries scopes went
+  outside the index); `tmac_tile` took 4.9 million marks instead of 135
+  million and registered 0.4 million frame cells instead of 22 million. CPU
+  time against the base (median of three pinned pairs): `seq_top` 1.33x,
+  `vpu` 1.18x, `attn_block` 1.13x, `head_post` 1.04x, `fp_add`
+  1.02x, `tmac_tile` 0.96x; identical binaries differed by up to 1.22x on
+  this host, and with every function 64-byte aligned `tmac_tile` ran
+  0.98x by median and 7% faster by minimum. Of 18 perf rows, 12 ran faster
+  (`c_tasks` 17.7%, `c_many_masked` 9.3%, `c_many_registers` 8.6%,
+  `v_assertions` 5.6%) and one equal; five ran up to 2.6% slower in that
+  pass: four 1.4 ms rows dominated by process start-up and `v_mul65`, whose
+  models only lose marks and nodes. Aligned rebuilds turned three of them
+  faster; the other two have equal or lower minima over repeated pairs.
+  Outputs are identical over every fixture in default, `--no-opt` and
+  `--vpi` modes; peak RSS stayed within one 256 KiB heap step, lower for
+  eight rows.
 
 ### Combinational members
 

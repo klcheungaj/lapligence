@@ -4,12 +4,9 @@ use super::*;
 impl Frame<'_, '_> {
     pub(super) fn begin_block(&mut self, body: &[IrStmt]) {
         self.line("{");
-        let marker = self.declare(
-            "llg_value_scope_t*",
-            "mark",
-            "llg_value_scope_mark()".to_owned(),
-        );
-        self.marks.push(marker);
+        let position = self.regions.depth();
+        let region = self.open_region("mark");
+        self.block_regions.push((position, region));
         self.mark_blocks.push(self.layout.current_block());
         self.bindings.push();
         self.event_bindings.push();
@@ -25,15 +22,15 @@ impl Frame<'_, '_> {
         );
     }
     pub(super) fn end_block(&mut self) {
-        let first = self.marks.len().saturating_sub(1);
+        let first = self.block_regions.len().saturating_sub(1);
         self.vpi_block_end(first, true);
         self.vpi_frame_end(first);
-        if self.vpi_auto_depth == Some(self.marks.len()) {
+        if self.vpi_auto_depth == Some(self.block_regions.len()) {
             self.vpi_auto_depth = None;
         }
-        let marker = self.marks.pop().expect("matched lexical scope");
+        let (_, region) = self.block_regions.pop().expect("matched lexical scope");
         self.mark_blocks.pop();
-        self.line(format!("llg_value_scopes_end_since({marker});"));
+        self.close_region(region);
         self.bindings.pop();
         self.event_bindings.pop();
         self.native_bindings.pop();
@@ -90,14 +87,13 @@ impl Frame<'_, '_> {
                 self.line(format!("sv4_destroy(&_llg_t[{slot}]);"));
             }
         }
-        if target + 1 < self.marks.len() {
+        if target + 1 < self.block_regions.len() {
             self.vpi_block_end(target + 1, false);
             self.vpi_frame_end(target + 1);
-            self.line(format!(
-                "llg_value_scopes_end_since({});",
-                self.marks[target + 1]
-            ));
         }
+        // Every region opened inside the target block: its nested blocks and
+        // the calls whose arguments the jump abandons.
+        self.exit_regions(self.block_regions[target].0 + 1);
         for block in self.layout.exited_blocks(self.mark_blocks[target]) {
             self.poison_block(block);
         }
