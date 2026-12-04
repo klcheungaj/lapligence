@@ -466,6 +466,11 @@ impl Codegen<'_> {
             return Vec::new();
         };
         if cases.len() == 1 {
+            // A lone call (a shared randomize feed) declares nothing, so it
+            // takes no block, whose scope mark it would pay on every call.
+            if matches!(statements.as_slice(), [IrStmt::Call(_)]) {
+                return statements;
+            }
             return vec![IrStmt::Block(statements)];
         }
         let target = format!("{local}_c");

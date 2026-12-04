@@ -1549,17 +1549,25 @@ impl<'a, 'm> Frame<'a, 'm> {
     }
     /// The prologue of a randomize feed function in plain form: its
     /// temporaries are the caller's `_llg_t` parameter, so it begins no
-    /// temporary scope (see `model::rand_feed_temps`).
-    pub(super) fn feed_prologue(&self) -> Result<String, String> {
+    /// temporary scope (see `model::rand_feed_temps`), and it marks its
+    /// frame only when `mark`.
+    pub(super) fn feed_prologue(&self, mark: bool) -> Result<String, String> {
         if !self.feed_temps.is_empty() {
             return Err(
                 "a randomize feed function cannot lend temporaries to another feed".to_owned(),
             );
         }
-        Ok(format!(
-            "{}    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n",
-            self.stack_cells
-        ))
+        let mark = if mark {
+            "    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n"
+        } else {
+            ""
+        };
+        Ok(format!("{}{mark}", self.stack_cells))
+    }
+
+    /// Whether the frame keeps value cells on the C stack (`frame_cells`).
+    pub(super) fn has_stack_cells(&self) -> bool {
+        !self.stack_cells.is_empty()
     }
     /// The number of slots this frame's temporaries use.
     pub(super) fn temp_slots(&self) -> usize {

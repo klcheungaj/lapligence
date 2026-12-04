@@ -126,6 +126,10 @@ fn a_plain_feed_runs_on_its_callers_temporaries() {
     let body = c_function(&source, signature);
     assert!(!body.contains("_llg_temp_scope"), "{body}");
     assert!(!body.contains("llg_class_require(_this"), "{body}");
+    // The inline feed took one scope mark, its block's: the feed's body
+    // block takes it now, so neither the feed's frame nor the call site
+    // marks another.
+    assert!(!body.contains("_llg_frame_base"), "{body}");
     let temps = source
         .split("enum { llg_rand_feed_0_temps = ")
         .nth(1)
@@ -141,6 +145,26 @@ fn a_plain_feed_runs_on_its_callers_temporaries() {
     assert_eq!(calls.len(), 3, "{source}");
     for call in calls {
         assert!(call.contains("u, &_llg_t["), "{call}");
+    }
+    let lines = source.lines().collect::<Vec<_>>();
+    for (index, line) in lines.iter().enumerate() {
+        if !line.contains("llg_rand_feed_0(_llg_") {
+            continue;
+        }
+        // Above the call only its receiver is read (and the VPI call
+        // origin reset), outside any new block.
+        let above = lines[..index]
+            .iter()
+            .rev()
+            .find(|line| {
+                let line = line.trim_start();
+                !line.starts_with("void* _llg_scalar_") && !line.starts_with("llg_vpi_next_origin")
+            })
+            .expect("a line above the call");
+        assert!(
+            !above.contains("llg_value_scope_mark()"),
+            "{above}\n{line}\n{source}"
+        );
     }
     assert_eq!(
         source

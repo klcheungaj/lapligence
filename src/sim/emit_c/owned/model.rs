@@ -970,6 +970,12 @@ fn render_function(
     // locals, before that scope releases them (`Frame::vpi_frame_end`).
     frame.vpi_frame_serial = vpi_frame.clone();
     frame.block(&function.body)?;
+    // A plain-form randomize feed without frame cells marks no frame, as the
+    // inline feed it replaces marked none: its body block ends its scopes,
+    // and on a run exit the caller's marks end what is left, as they end the
+    // caller's own. Frame cells live on this C stack, so with any of them the
+    // feed ends its scopes itself.
+    let feed_mark = coroutine || function.rand_feed.is_none() || frame.has_stack_cells();
     frame.vpi_frame_serial = None;
     frame.line("goto _llg_return;");
     frame.line("_llg_return: ;");
@@ -1157,7 +1163,9 @@ fn render_function(
             frame.line("return;");
         }
     } else {
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        if feed_mark {
+            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        }
         frame.line("return;");
     }
     let guard = if synchronous && super::super::model::owned_packed_result(function) {
@@ -1195,7 +1203,7 @@ fn render_function(
     let helpers = frame.outlined_helpers();
     let feed_temps = (!coroutine && function.rand_feed.is_some()).then(|| frame.temp_slots());
     let prologue = if feed_temps.is_some() {
-        frame.feed_prologue()?
+        frame.feed_prologue(feed_mark)?
     } else {
         frame.prologue()
     };
