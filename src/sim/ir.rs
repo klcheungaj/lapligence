@@ -23,7 +23,7 @@
 //!   post-simulation phase).
 
 mod containers;
-pub(in crate::sim) use containers::shared_container_capture_name;
+pub(in crate::sim) use containers::{fixed_array_capture_name, shared_container_capture_name};
 pub(in crate::sim) use native_values::{shared_native_capture_index, shared_native_capture_name};
 mod checkers;
 pub use checkers::IrFreeSet;
@@ -166,7 +166,8 @@ pub use processes::{
 };
 mod functions;
 pub(in crate::sim) use functions::{
-    dimension_size, CALLBACK_CALL_DEPTH, CALLBACK_INLINED_CALLS, RAND_FEED_SITE, RAND_FEED_STATUS,
+    dimension_size, CALLBACK_CALL_DEPTH, CALLBACK_INLINED_CALLS, RAND_FEED_SITE,
+    RAND_FEED_SITE_PARAM, RAND_FEED_STATUS, RAND_FEED_STATUS_PARAM,
 };
 mod callback_inline;
 pub(in crate::sim) use callback_inline::{
@@ -175,8 +176,8 @@ pub(in crate::sim) use callback_inline::{
 };
 mod virtual_dispatch;
 pub use functions::{
-    IrDpiExport, IrDpiImport, IrDpiType, IrFormal, IrFormalMode, IrFunc, IrLocal, IrVpiAutoStorage,
-    IrVpiAutomatic,
+    IrCallerFrame, IrDpiExport, IrDpiImport, IrDpiType, IrFormal, IrFormalMode, IrFunc, IrLocal,
+    IrVpiAutoStorage, IrVpiAutomatic,
 };
 pub(in crate::sim) use virtual_dispatch::VirtualDispatch;
 mod initialization;
@@ -332,6 +333,10 @@ pub enum StorageKind {
     /// An activation native value (`llg_native_root_t`) in slot 0 of a shared
     /// frame whose later slots hold its companion containers.
     Native,
+    /// An activation fixed-size unpacked array kept as array storage
+    /// (`llg_fixed_array_t`, or `double` cells for a real array), borrowed by
+    /// a feed lowered in its caller's scope ([`IrCallerFrame`]).
+    Array,
 }
 
 /// A typed reference to one slot in an activation frame.

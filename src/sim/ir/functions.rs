@@ -391,6 +391,49 @@ pub(in crate::sim) const RAND_FEED_SITE: usize = 0;
 /// Formal of a randomize feed function receiving the randomize status, a
 /// 32-bit signed two-state output written through the caller's address.
 pub(in crate::sim) const RAND_FEED_STATUS: usize = 1;
+/// C parameter of a randomize feed function holding [`RAND_FEED_SITE`]. A
+/// feed lowered in its caller's context ([`IrFunc::caller_frame`]) also
+/// takes the caller's own formal parameters (`a0`, `o1`, `r2`, ...), so its
+/// own parameters have names no formal has.
+pub(in crate::sim) const RAND_FEED_SITE_PARAM: &str = "_llg_site";
+/// C parameter of a randomize feed function holding the address of the
+/// status ([`RAND_FEED_STATUS`]); the feed body writes it as a local of this
+/// name, which the emitter binds to the parameter.
+pub(in crate::sim) const RAND_FEED_STATUS_PARAM: &str = "_llg_status";
+
+/// The caller context of a randomize feed function lowered in its caller's
+/// lexical scope: the feed of an inline-constraint call (IEEE 1800-2009
+/// 18.7), whose constraints name the caller's variables. Its body names
+/// storage exactly as the caller's code at the call would, and its only
+/// call site passes that storage.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IrCallerFrame {
+    /// The subroutine whose formals the body names (formal reads resolve
+    /// through its formal table, as in a fork branch); `None` when the call
+    /// is in a process or a branch without formals.
+    pub(in crate::sim) formals: Option<usize>,
+    /// The caller's automatic storage the body names, in parameter order,
+    /// each [`StorageOwnership::Borrowed`]: the call passes its address (a
+    /// `ref` formal's descriptor, the caller's handle cell, a container or
+    /// record) and the feed reads it in place. The feed never suspends, so
+    /// the caller's activation outlives every use, and a read sees exactly
+    /// what the caller's code reads at that point.
+    pub(in crate::sim) captures: Vec<IrCapture>,
+}
+
+impl IrCallerFrame {
+    pub fn new(formals: Option<usize>, captures: Vec<IrCapture>) -> Self {
+        Self { formals, captures }
+    }
+
+    pub fn formals(&self) -> Option<usize> {
+        self.formals
+    }
+
+    pub fn captures(&self) -> &[IrCapture] {
+        &self.captures
+    }
+}
 
 impl IrFormal {
     /// The formals of a randomize feed function, in order: the site index
@@ -661,6 +704,10 @@ pub struct IrFunc {
     /// calling site in [`super::IrModel::rand_sites`], whose record holds
     /// the site's solver session and message text, and the status output.
     pub(in crate::sim) rand_feed: Option<usize>,
+    /// The caller context of a feed lowered in its caller's scope (an
+    /// inline-constraint call); `None` for a feed shared by the calls of a
+    /// class and selection, which is a method of the randomized class.
+    pub(in crate::sim) caller_frame: Option<IrCallerFrame>,
 }
 
 impl IrFunc {
@@ -702,6 +749,7 @@ impl IrFunc {
             body,
             vpi_automatics: Vec::new(),
             rand_feed: None,
+            caller_frame: None,
         }
     }
 

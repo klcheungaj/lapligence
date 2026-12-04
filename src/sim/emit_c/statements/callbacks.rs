@@ -45,7 +45,8 @@ pub(in super::super) fn render_pre_fn_impl(
                     StorageKind::Event
                     | StorageKind::String
                     | StorageKind::Container
-                    | StorageKind::Native => {
+                    | StorageKind::Native
+                    | StorageKind::Array => {
                         return Err(
                             "event captures require whole-model ownership emission".to_owned()
                         )
@@ -124,7 +125,8 @@ pub(in super::super) fn render_pre_fn_impl(
                     StorageKind::Event
                     | StorageKind::String
                     | StorageKind::Container
-                    | StorageKind::Native => {
+                    | StorageKind::Native
+                    | StorageKind::Array => {
                         return Err(
                             "event captures require whole-model ownership emission".to_owned()
                         )
@@ -169,7 +171,8 @@ pub(in super::super) fn render_pre_fn_impl(
                     StorageKind::Event
                     | StorageKind::String
                     | StorageKind::Container
-                    | StorageKind::Native => {
+                    | StorageKind::Native
+                    | StorageKind::Array => {
                         return Err(
                             "event captures require whole-model ownership emission".to_owned()
                         )

@@ -279,7 +279,8 @@ pub(super) fn event_capture_code(
             StorageKind::Event
             | StorageKind::String
             | StorageKind::Container
-            | StorageKind::Native => {
+            | StorageKind::Native
+            | StorageKind::Array => {
                 return Err("event captures require whole-model ownership emission".to_owned())
             }
             StorageKind::Real => format!(
@@ -302,7 +303,11 @@ pub(super) fn format_frame_capture(
     initial: &str,
 ) -> Result<String, String> {
     let call = match storage.kind() {
-        StorageKind::Event | StorageKind::String | StorageKind::Container | StorageKind::Native => {
+        StorageKind::Event
+        | StorageKind::String
+        | StorageKind::Container
+        | StorageKind::Native
+        | StorageKind::Array => {
             return Err("event captures require whole-model ownership emission".to_owned())
         }
         StorageKind::Packed => format!(

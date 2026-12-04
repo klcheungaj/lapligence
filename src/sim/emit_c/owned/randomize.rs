@@ -335,7 +335,7 @@ impl Frame<'_, '_> {
         if self.ctx.func.and_then(|function| function.rand_feed) != Some(problem) {
             return Ok(None);
         }
-        Ok(Some(format!("a{}", crate::sim::ir::RAND_FEED_SITE)))
+        Ok(Some(crate::sim::ir::RAND_FEED_SITE_PARAM.to_owned()))
     }
 
     /// The session of `problem`: the calling site's in its feed function.

@@ -18,6 +18,7 @@ use crate::sim::ir::{
     IrObjectStmt, IrRandOp, IrRandStmt,
 };
 
+mod caller_frame;
 #[cfg(test)]
 mod feed_tests;
 mod free_variables;

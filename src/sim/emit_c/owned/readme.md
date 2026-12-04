@@ -20,7 +20,7 @@ and payloads; escaping or unproven cells retain stable heap owners. Feature guar
 | `outline.rs` | Long statement runs of a body moved into helper functions (C compile time). |
 | `calls.rs`, `pure_calls.rs`, `events.rs`, `formatting.rs` | Call/result/address ownership, callback inlining, events and output. |
 | `cached_fields.rs` | C-local mirrors of resume-stable frame fields, reloaded after every suspension. |
-| `captures.rs`, `event_waits.rs`, `model/callbacks.rs` | Activation frames, wait contexts and evaluator callbacks. |
+| `captures.rs`, `event_waits.rs`, `model/callbacks.rs` | Activation frames, wait contexts and evaluator callbacks; the caller frame of an inline-constraint feed (`IrFunc::caller_frame`): the call passes one `_llg_c<slot>` address per borrowed capture (`caller_frame_arguments`) and the feed binds each to the caller's binding name before its body (`bind_caller_frame`), so the body, lowered in the caller's scope, reads the caller's storage in place; caller formals resolve through `Frame::formal_function`. |
 | `model.rs`, `model/` | Storage, zero-time initialization, procedures and host lifecycle API. |
 | `assertions/`, `assertions.rs`, `assertion_tasks.rs`, `clocking.rs`, `qualifiers.rs` | Sampled/local assertion values, controls, clocking operands and branch diagnostics. |
 | `native.rs`, `strings.rs`, `objects.rs` | Native payloads, byte strings and typed handles. |

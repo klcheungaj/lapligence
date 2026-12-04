@@ -44,6 +44,7 @@ pub(in crate::sim::emit_c) use storage::{
 pub(in crate::sim::emit_c) mod vpi;
 use vpi::{render_vpi_builtin_calls, render_vpi_compile_calls, render_vpi_metadata};
 mod functions;
+pub(super) use functions::caller_capture_param;
 pub(super) use functions::handle_marker_param;
 pub(super) use functions::native_companion_param;
 pub(super) use functions::rand_feed_temps;

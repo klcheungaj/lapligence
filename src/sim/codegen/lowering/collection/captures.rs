@@ -369,7 +369,7 @@ impl<'a> Codegen<'a> {
         format!("_fc{}_{}", storage.frame().index(), storage.slot())
     }
 
-    pub(super) fn node_is_within(&self, node: NodeId, scope: NodeId) -> bool {
+    pub(in super::super) fn node_is_within(&self, node: NodeId, scope: NodeId) -> bool {
         self.nesting().contains(scope, node)
     }
 

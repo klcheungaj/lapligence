@@ -734,3 +734,173 @@ impl Frame<'_, '_> {
         Ok(())
     }
 }
+
+/// A caller-frame capture's storage index, for a container or record bound
+/// by index (`IrCallerFrame::captures`).
+fn caller_capture_index(capture: &IrCapture, model: &IrModel) -> Result<usize, String> {
+    let IrExprKind::LocalRead(name) = capture.initial().kind() else {
+        return Err("a borrowed container or record capture names its storage".to_owned());
+    };
+    match capture.storage().kind() {
+        StorageKind::Container => (0..model.containers.len())
+            .find(|index| crate::sim::ir::shared_container_capture_name(*index) == *name)
+            .ok_or_else(|| "borrowed container capture names no container".to_owned()),
+        StorageKind::Native => crate::sim::ir::shared_native_capture_index(name)
+            .ok_or_else(|| "borrowed record capture names no record".to_owned()),
+        StorageKind::Array => (0..model.arrays.len())
+            .find(|index| crate::sim::ir::fixed_array_capture_name(*index) == *name)
+            .ok_or_else(|| "borrowed array capture names no array".to_owned()),
+        _ => Err("only containers, records and arrays are bound by index".to_owned()),
+    }
+}
+
+impl Frame<'_, '_> {
+    /// The arguments a call of a feed lowered in its caller's scope passes
+    /// for `frame` (`IrCallerFrame::captures`), after its ordinary ones: the
+    /// address of each storage the feed borrows, exactly as this frame's
+    /// code names it. The feed never suspends, so every address stays valid
+    /// for the whole call.
+    pub(super) fn caller_frame_arguments(
+        &mut self,
+        frame: &crate::sim::ir::IrCallerFrame,
+    ) -> Result<Vec<String>, String> {
+        let mut arguments = Vec::with_capacity(frame.captures().len());
+        for capture in frame.captures() {
+            let storage = capture.storage();
+            let argument = match (storage.kind(), capture.initial().kind()) {
+                (StorageKind::Packed | StorageKind::Real, IrExprKind::LocalRead(name)) => {
+                    let binding = self.read_lookup(name)?;
+                    if (binding.width == 0) != (storage.kind() == StorageKind::Real) {
+                        return Err(format!(
+                            "borrowed capture `{name}` disagrees with its storage kind"
+                        ));
+                    }
+                    binding.address
+                }
+                (StorageKind::String, IrExprKind::LocalRead(name)) => {
+                    self.native_read(name, NativeKind::String)?.address
+                }
+                (StorageKind::Opaque, IrExprKind::LocalRead(name)) => {
+                    self.native_read(name, NativeKind::Chandle)?.address
+                }
+                (StorageKind::Opaque, IrExprKind::FormalRead(index)) => {
+                    if !self.formal_overrides.is_empty() {
+                        return Err("a randomize feed call in an inlined body".to_owned());
+                    }
+                    format!("(void*)(uintptr_t){}", self.caller_formal_param(*index)?.1)
+                }
+                (StorageKind::Container, _) => {
+                    let index = caller_capture_index(capture, self.ctx.model)?;
+                    format!("(void*)&{}", self.container_name(index)?)
+                }
+                (StorageKind::Native, _) => {
+                    let index = caller_capture_index(capture, self.ctx.model)?;
+                    self.native_value_read(index)?
+                }
+                (StorageKind::Array, _) => {
+                    let index = caller_capture_index(capture, self.ctx.model)?;
+                    format!("(void*){}", self.fixed_array_address(index)?)
+                }
+                _ => return Err("unsupported borrowed caller capture".to_owned()),
+            };
+            arguments.push(argument);
+        }
+        Ok(arguments)
+    }
+
+    /// The C type and name of the parameter through which the subroutine
+    /// whose formals this frame names (`formal_function`) reaches address
+    /// formal `index`: its descriptor (`r<index>`) or output (`o<index>`).
+    fn caller_formal_param(&self, index: usize) -> Result<(String, String), String> {
+        let function = self
+            .formal_function()
+            .ok_or("a borrowed formal outside its subroutine")?;
+        let formal = function
+            .formals
+            .get(index)
+            .filter(|formal| formal.is_address())
+            .ok_or("a borrowed formal is not a `ref` or output formal")?;
+        let name = format!("{}{index}", if formal.is_ref() { "r" } else { "o" });
+        super::super::model::owned_frame_param_fields(function)
+            .into_iter()
+            .find(|(_, field)| *field == name)
+            .ok_or_else(|| format!("borrowed formal has no parameter `{name}`"))
+    }
+
+    /// Bind, in the body of a feed lowered in its caller's scope, every
+    /// storage of `frame` to the parameter holding its address, under the
+    /// name the caller's code uses (see [`Self::caller_frame_arguments`]).
+    pub(super) fn bind_caller_frame(
+        &mut self,
+        frame: &crate::sim::ir::IrCallerFrame,
+    ) -> Result<(), String> {
+        for capture in frame.captures() {
+            let storage = capture.storage();
+            let parameter = super::super::model::caller_capture_param(storage.slot());
+            // A capture the body happens not to read stays a valid parameter.
+            self.line(format!("(void){parameter};"));
+            match (storage.kind(), capture.initial().kind()) {
+                (StorageKind::Packed | StorageKind::Real, IrExprKind::LocalRead(name)) => {
+                    // A feed only reads the caller's cells (constraint
+                    // functions take no output or `ref` formal, 18.5.11), so
+                    // the store-only two-state and shortreal flags stay off.
+                    self.bindings.insert(
+                        name,
+                        Binding {
+                            address: parameter,
+                            width: capture.initial().width,
+                            signed: capture.initial().signed,
+                            two_state: false,
+                            shortreal: false,
+                            automatic: true,
+                        },
+                    );
+                }
+                (StorageKind::String, IrExprKind::LocalRead(name)) => {
+                    self.bind_native(name, parameter, NativeKind::String)
+                }
+                (StorageKind::Opaque, IrExprKind::LocalRead(name)) => {
+                    self.bind_native(name, parameter, NativeKind::Chandle)
+                }
+                (StorageKind::Opaque, IrExprKind::FormalRead(index)) => {
+                    // The caller's own parameter, under its own name, so formal
+                    // reads render exactly as in the caller.
+                    let (ty, name) = self.caller_formal_param(*index)?;
+                    let load = format!("({ty})(uintptr_t){parameter}");
+                    if self.layout.storage() == FrameStorage::CoFrame {
+                        self.frame_field(&ty, &name)?;
+                        self.line(format!("{name} = {load};"));
+                    } else {
+                        self.line(format!("{ty} {name} = {load};"));
+                    }
+                    self.line(format!("(void){name};"));
+                }
+                (StorageKind::Container, _) => {
+                    let index = caller_capture_index(capture, self.ctx.model)?;
+                    let (ty, _, _) = super::super::containers::activation_storage(
+                        &self.ctx.model.containers[index],
+                        "",
+                    )?;
+                    self.containers
+                        .insert(index, format!("(*({ty}*){parameter})"));
+                }
+                (StorageKind::Native, _) => {
+                    let index = caller_capture_index(capture, self.ctx.model)?;
+                    self.native_values.insert(index, parameter);
+                }
+                (StorageKind::Array, _) => {
+                    let index = caller_capture_index(capture, self.ctx.model)?;
+                    let ty = if self.ctx.model.array(index).real {
+                        "double*"
+                    } else {
+                        "llg_fixed_array_t*"
+                    };
+                    self.fixed_arrays
+                        .insert(index, format!("(({ty}){parameter})"));
+                }
+                _ => return Err("unsupported borrowed caller capture".to_owned()),
+            }
+        }
+        Ok(())
+    }
+}

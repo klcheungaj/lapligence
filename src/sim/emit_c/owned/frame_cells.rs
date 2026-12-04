@@ -148,6 +148,17 @@ impl CellEligibility {
         {
             self.proven = false;
         }
+        // A feed lowered in the caller's scope borrows the caller's cells by
+        // address for the duration of the call.
+        for capture in callee
+            .caller_frame
+            .iter()
+            .flat_map(|frame| frame.captures())
+        {
+            if let IrExprKind::LocalRead(name) = capture.initial().kind() {
+                self.retained.insert(name.clone());
+            }
+        }
         for argument in args {
             match argument {
                 IrCallArg::Val(value) => self.expression(ctx, value),

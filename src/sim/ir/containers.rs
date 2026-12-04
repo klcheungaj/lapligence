@@ -693,6 +693,12 @@ pub(in crate::sim) fn shared_container_capture_name(index: usize) -> String {
     format!("_llg_shared_container_{index}")
 }
 
+/// The name under which a caller-scope feed's capture names activation
+/// fixed array `index` ([`super::StorageKind::Array`]).
+pub(in crate::sim) fn fixed_array_capture_name(index: usize) -> String {
+    format!("_llg_array_{index}")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum IrContainerStmt {
     /// Create one empty activation container ([`IrContainer::activation`])

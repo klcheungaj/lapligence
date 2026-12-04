@@ -565,10 +565,10 @@ fn vpi_automatics(frame: &mut Frame<'_, '_>, function: &IrFunc) -> (String, Stri
 /// The source of `function`, its frame layout in coroutine form, its
 /// resume points, and the caller temporaries a plain-form randomize feed
 /// uses (0 otherwise).
-fn render_function(
-    ctx: &RCtx<'_>,
+fn render_function<'m>(
+    ctx: &RCtx<'m>,
     function: &IrFunc,
-    mut frame: Frame<'_, '_>,
+    mut frame: Frame<'_, 'm>,
     coroutine: bool,
 ) -> Result<
     (
@@ -694,10 +694,31 @@ fn render_function(
         frame.return_address = Some("&_ret".to_owned());
         frame.return_publishes = ctx.model.waveform && function.return_signal.is_some();
     }
+    if let Some(caller) = &function.caller_frame {
+        // A feed lowered in its caller's scope names the caller's formals and
+        // borrowed storage as the caller's code does.
+        frame.branch_formals = caller.formals().map(|index| ctx.model.func(index));
+        frame.bind_caller_frame(caller)?;
+    }
     for (index, formal) in function.formals.iter().enumerate() {
         if function.rand_feed.is_some() && index == crate::sim::ir::RAND_FEED_SITE {
             // A `uint32_t` read only by the problem's statements
             // (`Frame::rand_feed_index`).
+            continue;
+        }
+        if function.rand_feed.is_some() && index == crate::sim::ir::RAND_FEED_STATUS {
+            // The body writes the status as a local of the parameter's name.
+            frame.bindings.insert_outermost(
+                crate::sim::ir::RAND_FEED_STATUS_PARAM,
+                Binding {
+                    address: crate::sim::ir::RAND_FEED_STATUS_PARAM.to_owned(),
+                    width: formal.width,
+                    signed: formal.signed,
+                    two_state: formal.two_state,
+                    shortreal: false,
+                    automatic: true,
+                },
+            );
             continue;
         }
         if let Some(container) = formal.container {
