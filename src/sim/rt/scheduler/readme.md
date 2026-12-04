@@ -133,7 +133,12 @@ same order. A selected update copies the variable into the shadow when it
 opens it: the single writer leaves nothing else to change it before the
 commit. Shadows hold updates of the issuing slot only, so they follow the
 matured batch, and a run that ends with one held commits nothing
-(`free_all_nbas` unlinks it; the model releases the value).
+(`free_all_nbas` unlinks it; the model releases the value). The cells of a
+small array whose every write is such an update of an element keep a table
+of shadows the model leaves zeroed: `llg_nba_element_shadow` and
+`llg_nba_element_shadow_selected` set the entry's target to its cell and
+continue as above, so a cell commits like a variable and an entry no update
+reached costs only its untouched bytes (`llg_nba_shadows_destroy` skips it).
 Fork children are freed with their zombie groups; finals never retire.
 Creators release frame references after spawn; children release on completion,
 cancellation and teardown. Joined children may borrow live parent cells; cancel

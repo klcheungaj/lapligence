@@ -22,7 +22,14 @@ declared with one `llg_nba_shadow_t` named after it
 untimed nonblocking updates are `llg_nba_shadow` and
 `llg_nba_shadow_selected` (`owned/stores.rs`, `Target::shadow`); any other
 store into it fails generation, because lowering gives a variable a shadow
-only when every write of it is such an update.
+only when every write of it is such an update. An array whose cells keep
+shadows (`IrModel::nba_element_shadows`) is declared with a zeroed table of
+`llg_nba_shadow_t`, one per cell, under the same name, released by count
+after the runtime cleanup; an update of a cell is
+`llg_nba_element_shadow`/`llg_nba_element_shadow_selected` with the cell's
+entry, indexed by the cell's offset in the array, and the cell, inside the
+index guard. A run of consecutive cell stores (`owned/dense_cells.rs`) does
+not take such an array's nonblocking updates.
 
 NBA destinations, all address/ref/output call actuals and local wait dependencies
 keep heap cells. Typed binding names identify cells; never infer eligibility from

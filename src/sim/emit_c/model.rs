@@ -39,7 +39,7 @@ use assertions::{assertion_predicate_name, assertion_sequence_name};
 pub(super) mod storage;
 use storage::{event_array_tables, render_signal_decls, render_static_local_decls};
 pub(in crate::sim::emit_c) use storage::{
-    nba_shadow_name, nba_shadow_storage, path_source_storage,
+    nba_element_shadow_tables, nba_shadow_name, nba_shadow_storage, path_source_storage,
 };
 pub(in crate::sim::emit_c) mod vpi;
 use vpi::{render_vpi_builtin_calls, render_vpi_compile_calls, render_vpi_metadata};
@@ -1644,6 +1644,13 @@ fn render_model(
     classes::render_gc_roots(model, &mut out);
     // Arrays start all-X; elements are filled in `main()` (a function call
     // is not a valid static initializer).
+    let element_shadows = model
+        .arrays
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| model.nba_element_shadowed(*index))
+        .map(|(_, array)| array.c_name.as_str())
+        .collect::<std::collections::HashSet<_>>();
     for a in model.arrays.iter().filter(|array| array.is_model_storage()) {
         if a.sparse() {
             out.push_str(&format!(
@@ -1663,6 +1670,14 @@ fn render_model(
              static sv4_t {}_llg_element_deps[{}];\n",
             a.c_name, a.c_name, a.total
         ));
+        if element_shadows.contains(&a.c_name.as_str()) {
+            // All zero: an entry takes its target at its cell's first update.
+            out.push_str(&format!(
+                "static llg_nba_shadow_t {}[{}];\n",
+                storage::nba_shadow_name(&a.c_name),
+                a.total
+            ));
+        }
         if a.sampled_image {
             // Runtime-owned Preponed cells, set by llg_model_assertions_init.
             out.push_str(&format!(

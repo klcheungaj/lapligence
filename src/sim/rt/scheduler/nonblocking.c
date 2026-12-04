@@ -529,6 +529,26 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
     sv4_destroy(&shadow->value);
 }
 
+// A cell's shadow is one of a table the model leaves zeroed: the update names
+// its cell, which never changes for one entry.
+void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value) {
+    shadow->target = cell;
+    llg_nba_shadow(shadow, value);
+}
+
+void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
+                                     sv4_select_plan_t plan, int32_t reverse) {
+    shadow->target = cell;
+    llg_nba_shadow_selected(shadow, value, plan, reverse);
+}
+
+// An entry no update reached has no target and owns nothing; skipping it
+// leaves its page of the table untouched.
+void llg_nba_shadows_destroy(llg_nba_shadow_t* shadows, size_t count) {
+    for (size_t index = 0; index < count; ++index)
+        if (shadows[index].target) llg_nba_shadow_destroy(&shadows[index]);
+}
+
 void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,
                                    sv4_select_plan_t plan, int32_t reverse,
                                    uint64_t ticks,

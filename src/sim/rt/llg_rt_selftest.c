@@ -2378,6 +2378,78 @@ LLG_SELFTEST_PROCESS(sh_finisher, 0) {
     LLG_SELFTEST_FINISH();
 }
 
+// The shadows of an array's cells are scalar shadows on the same list: each
+// cell is written once, at its first update's position among the queued
+// updates and the other shadows, with its last value; a selected update
+// copies the cell first; a cell no update reaches keeps an untouched entry.
+static sv4_t es_cells[4] = {SV4_EMPTY, SV4_EMPTY, SV4_EMPTY, SV4_EMPTY};
+static llg_nba_shadow_t es_shadows[4];
+static sv4_t es_sig_a = SV4_EMPTY, es_sig_p = SV4_EMPTY;
+static llg_nba_shadow_t es_a = {.target = &es_sig_a};
+static char es_log[8];
+static int32_t es_log_n;
+static int32_t es_issue_ok, es_commit_ok;
+
+#define ES_WAITER(name, signal, mark)                                          \
+    LLG_SELFTEST_PROCESS(name, 1) {                                            \
+        LLG_SELFTEST_BEGIN(1);                                                 \
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&signal}, 1));      \
+        if (es_log_n < (int32_t)sizeof es_log) es_log[es_log_n++] = mark;      \
+        LLG_SELFTEST_DONE();                                                   \
+    }
+ES_WAITER(es_wait_0, es_cells[0], '0')
+ES_WAITER(es_wait_1, es_cells[1], '1')
+ES_WAITER(es_wait_2, es_cells[2], '2')
+ES_WAITER(es_wait_a, es_sig_a, 'a')
+ES_WAITER(es_wait_p, es_sig_p, 'p')
+#undef ES_WAITER
+
+LLG_SELFTEST_PROCESS(es_producer, 2) {
+    LLG_SELFTEST_BEGIN(2);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    llg_nba_after(&es_sig_p, test_temp(SV4_C(1, 8)), 0);
+    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp(SV4_C(5, 8)));
+    llg_nba_shadow(&es_a, test_temp(SV4_C(1, 8)));
+    llg_nba_element_shadow(&es_shadows[0], &es_cells[0], test_temp(SV4_C(7, 8)));
+    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp(SV4_C(6, 8)));
+    llg_nba_element_shadow_selected(&es_shadows[1], &es_cells[1], test_temp(SV4_C(1, 1)),
+                                    sv4_select_plan_bit(8, 3), 0);
+    // Reads before the commit see the old values.
+    es_issue_ok = u(es_cells[0]) == 0 && u(es_cells[1]) == 0xf0 && u(es_cells[2]) == 0 &&
+                  es_shadows[2].next != NULL && es_shadows[3].target == NULL;
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    es_commit_ok = u(es_cells[0]) == 7 && u(es_cells[1]) == 0xf8 && u(es_cells[2]) == 6 &&
+                   u(es_cells[3]) == 0 && u(es_sig_a) == 1 && u(es_sig_p) == 1 &&
+                   es_shadows[0].next == NULL && es_shadows[1].next == NULL &&
+                   es_shadows[2].next == NULL && es_shadows[3].target == NULL;
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_nba_element_shadows(void) {
+    llg_rt_init();
+    for (int32_t cell = 0; cell < 4; ++cell)
+        sv4_replace(&es_cells[cell], SV4_C(cell == 1 ? 0xf0 : 0, 8));
+    sv4_replace(&es_sig_a, SV4_C(0, 8));
+    sv4_replace(&es_sig_p, SV4_C(0, 8));
+    es_log_n = 0;
+    es_issue_ok = es_commit_ok = 0;
+    llg_spawn(&es_wait_0_desc, "es0");
+    llg_spawn(&es_wait_1_desc, "es1");
+    llg_spawn(&es_wait_2_desc, "es2");
+    llg_spawn(&es_wait_a_desc, "esa");
+    llg_spawn(&es_wait_p_desc, "esp");
+    llg_spawn(&es_producer_desc, "esw");
+    llg_rt_run();
+    CHECK(es_issue_ok);
+    CHECK(es_commit_ok);
+    CHECK(es_log_n == 5 && memcmp(es_log, "p2a01", 5) == 0);
+    llg_nba_shadows_destroy(es_shadows, 4);
+    llg_nba_shadow_destroy(&es_a);
+    for (int32_t cell = 0; cell < 4; ++cell) sv4_destroy(&es_cells[cell]);
+    sv4_destroy(&es_sig_a);
+    sv4_destroy(&es_sig_p);
+}
+
 static void test_nba_shadows(void) {
     llg_rt_init();
     sv4_replace(&sh_sig_a, SV4_C(0, 8));
@@ -3418,6 +3490,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_force_nba_dropped();
     test_clear_temporaries();
     test_nba_shadows();
+    test_nba_element_shadows();
     test_clear_temporaries();
     test_force_wakes_waiters();
     test_clear_temporaries();

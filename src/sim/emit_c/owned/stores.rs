@@ -21,10 +21,20 @@ pub(super) struct Target {
     pub reference: Option<String>,
     /// Active-tag checks a nonblocking tagged-member write repeats at commit.
     pub tagged_commit: Option<TaggedCommit>,
-    /// The address of the variable's static nonblocking shadow
-    /// ([`crate::sim::ir::IrModel::nba_shadows`]): its untimed nonblocking
-    /// updates go there, and nothing else may write it.
-    pub shadow: Option<String>,
+    /// The static nonblocking shadow of the variable or array cell
+    /// ([`crate::sim::ir::IrModel::nba_shadows`],
+    /// [`crate::sim::ir::IrModel::nba_element_shadows`]): its untimed
+    /// nonblocking updates go there, and nothing else may write it.
+    pub shadow: Option<ShadowTarget>,
+}
+
+/// Where a shadowed target's updates go.
+pub(super) struct ShadowTarget {
+    /// The address of the shadow.
+    pub address: String,
+    /// For a cell of an array, the cell, which its table entry takes as its
+    /// target at the update.
+    pub cell: Option<String>,
 }
 
 /// Issue-time receiver plans for each tagged-member guard of one lvalue.
@@ -459,6 +469,23 @@ impl<'a, 'm> Frame<'a, 'm> {
             } => {
                 let (binding, valid) = self.array_cell(*arr, indices, true)?;
                 let selection = self.selection(elem_sel, binding.width)?;
+                // The table entry of the cell: the cell's offset in the array
+                // indexes the array's table of shadows.
+                if self.ctx.model.nba_element_shadowed(*arr) {
+                    let array = self.ctx.model.array(*arr);
+                    let address = format!(
+                        "&{}[({}) - {}]",
+                        super::super::model::nba_shadow_name(&array.c_name),
+                        binding.address,
+                        self.dense_array_base(*arr)?
+                    );
+                    let mut target = self.target_with(binding, valid, selection, None, lhs);
+                    target.shadow = Some(ShadowTarget {
+                        address,
+                        cell: Some(target.binding.address.clone()),
+                    });
+                    return Ok(target);
+                }
                 (binding, valid, selection, None)
             }
             IrLhs::Ref {
@@ -559,6 +586,38 @@ impl<'a, 'm> Frame<'a, 'm> {
                 });
             }
         };
+        let mut target = self.target_with(binding, valid, selection, net, lhs);
+        target.shadow = match lhs {
+            IrLhs::Whole(index)
+            | IrLhs::Bit(index, ..)
+            | IrLhs::Part(index, ..)
+            | IrLhs::IdxPart(index, ..)
+                if self.ctx.model.nba_shadowed(*index)
+                    && self.callback_results.last() != Some(&Some(*index)) =>
+            {
+                Some(ShadowTarget {
+                    address: format!(
+                        "&{}",
+                        super::super::model::nba_shadow_name(&self.ctx.model.signal(*index).c_name)
+                    ),
+                    cell: None,
+                })
+            }
+            _ => None,
+        };
+        Ok(target)
+    }
+
+    /// The target of a packed lvalue `lhs` with its storage, guard and
+    /// selection found, and no shadow.
+    fn target_with(
+        &self,
+        binding: Binding,
+        valid: String,
+        selection: Option<Selection>,
+        net: Option<(String, usize)>,
+        lhs: &IrLhs,
+    ) -> Target {
         let (width, signed) = match &selection {
             None => (binding.width, binding.signed),
             Some(Selection::Bit(_)) => (1, false),
@@ -568,22 +627,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
         };
         let sequence_local = matches!(lhs, IrLhs::WholeRef { addr, .. } if self.sequence_addresses.contains_key(addr));
-        let shadow = match lhs {
-            IrLhs::Whole(index)
-            | IrLhs::Bit(index, ..)
-            | IrLhs::Part(index, ..)
-            | IrLhs::IdxPart(index, ..)
-                if self.ctx.model.nba_shadowed(*index)
-                    && self.callback_results.last() != Some(&Some(*index)) =>
-            {
-                Some(format!(
-                    "&{}",
-                    super::super::model::nba_shadow_name(&self.ctx.model.signal(*index).c_name)
-                ))
-            }
-            _ => None,
-        };
-        Ok(Target {
+        Target {
             reference_scopes: Vec::new(),
             binding,
             valid,
@@ -594,8 +638,8 @@ impl<'a, 'm> Frame<'a, 'm> {
             sequence_local,
             reference: None,
             tagged_commit: None,
-            shadow,
-        })
+            shadow: None,
+        }
     }
 
     pub(super) fn release_target(&mut self, target: Target) {
@@ -909,8 +953,9 @@ impl<'a, 'm> Frame<'a, 'm> {
             self.discard(value);
             return Ok(());
         }
-        // Lowering gives a variable a shadow only when every write of it is
-        // such an update; a declaration initializer runs before them.
+        // Lowering gives a variable or an array's cells a shadow only when
+        // every write of them is such an update; a declaration initializer
+        // runs before them.
         if target.shadow.is_some() {
             let update = nba
                 && ticks == "0"
@@ -919,7 +964,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 && target.net.is_none();
             if !update && !(!nba && self.static_initialization) {
                 return Err(
-                    "a variable with a nonblocking shadow is written other than by an untimed nonblocking update"
+                    "a variable or array with nonblocking shadows is written other than by an untimed nonblocking update"
                         .to_owned(),
                 );
             }
@@ -1065,11 +1110,19 @@ impl<'a, 'm> Frame<'a, 'm> {
                 ));
             } else if let (true, Some(shadow)) = (nba, &target.shadow) {
                 let (plan, reverse) = self.selection_plan(selection, binding.width);
-                self.line(format!(
-                    "llg_nba_shadow_selected({shadow}, {}, {plan}, {});",
-                    value.code,
-                    u8::from(reverse)
-                ));
+                let address = &shadow.address;
+                self.line(match &shadow.cell {
+                    None => format!(
+                        "llg_nba_shadow_selected({address}, {}, {plan}, {});",
+                        value.code,
+                        u8::from(reverse)
+                    ),
+                    Some(cell) => format!(
+                        "llg_nba_element_shadow_selected({address}, {cell}, {}, {plan}, {});",
+                        value.code,
+                        u8::from(reverse)
+                    ),
+                });
             } else if nba {
                 let (plan, reverse) = self.selection_plan(selection, binding.width);
                 self.line(if let Some((name, slot)) = &target.net {
@@ -1117,7 +1170,14 @@ impl<'a, 'm> Frame<'a, 'm> {
                 ),
                 (None, false) => self.blocking_store(&binding.address, &value.address()),
                 (None, true) => match &target.shadow {
-                    Some(shadow) => format!("llg_nba_shadow({shadow}, {});", value.code),
+                    Some(ShadowTarget {
+                        address,
+                        cell: None,
+                    }) => format!("llg_nba_shadow({address}, {});", value.code),
+                    Some(ShadowTarget {
+                        address,
+                        cell: Some(cell),
+                    }) => format!("llg_nba_element_shadow({address}, {cell}, {});", value.code),
                     None => format!(
                         "llg_nba_after({}, {}, {ticks});",
                         binding.address, value.code

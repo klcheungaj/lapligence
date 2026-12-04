@@ -144,8 +144,8 @@ a payload a body spells more than once (a literal in both renderings of a
 narrow tree, a select bound in a test and in the value) costs each instance
 one field. Module
 path sets, sequential UDP state records and static nonblocking shadows
-(`llg_nba_shadow_t`, one per shadowed variable, `storage.rs`) are pointer
-operands, so path-stamp processes, UDP gates and clocked procedures of one
+(`llg_nba_shadow_t`, one per shadowed variable and a table per array whose
+cells keep shadows, `storage.rs`) are pointer operands, so path-stamp processes, UDP gates and clocked procedures of one
 definition share a body. A body belongs to a
 generate iteration when its label or diagnostic name spells an indexed scope
 (`tb.g[3].always`: labels keep the written name, only C identifiers encode

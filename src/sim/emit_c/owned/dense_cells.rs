@@ -294,7 +294,9 @@ impl Frame<'_, '_> {
             return None;
         };
         let info = self.ctx.model.array(*arr);
-        if info.is_net() {
+        // Each update of a cell with a shadow goes to its shadow (`store`),
+        // which a run's queued updates would bypass.
+        if info.is_net() || (*nba && self.ctx.model.nba_element_shadowed(*arr)) {
             return None;
         }
         let cell = self.dense_cell(*arr, indices, elem_sel)?;

@@ -1,0 +1,10 @@
+0 monitored=0 0
+5 monitored=1 0
+5 forced=1 passed=1 by_ref=1
+5 plain=1 oversized=1 blocking=1 second=1 whole=1 delayed=1
+15 monitored=2 0
+15 forced=6 passed=10 by_ref=6
+15 plain=2 oversized=2 blocking=6 second=2 whole=8 delayed=2
+25 monitored=3 0
+25 forced=7 passed=11 by_ref=7
+25 plain=3 oversized=3 blocking=7 second=3 whole=9 delayed=3

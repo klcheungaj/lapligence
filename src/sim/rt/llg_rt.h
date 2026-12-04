@@ -3788,6 +3788,15 @@ void llg_nba_shadow(llg_nba_shadow_t* shadow, sv4_t value);
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
                              sv4_select_plan_t plan, int32_t reverse);
 void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow);
+// The same for a cell of an unpacked array whose every write is such an
+// update: the model owns one zero-initialized shadow per cell, `shadow` is
+// the one of `cell`, and the update sets its target, so a cell no update
+// reaches costs only its untouched table entry. llg_nba_shadows_destroy
+// releases `count` shadows of one table after llg_rt_cleanup.
+void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value);
+void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
+                                     sv4_select_plan_t plan, int32_t reverse);
+void llg_nba_shadows_destroy(llg_nba_shadow_t* shadows, size_t count);
 // A tagged-member NBA (SV 11.9): the target and value are fixed at issue,
 // and the commit repeats each borrowed active-tag check against the target's
 // storage at that time. A failed check reports a source-addressed runtime
