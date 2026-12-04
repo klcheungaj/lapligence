@@ -344,7 +344,13 @@ static int32_t comb_rearm(llg_proc_t* self, const llg_wait_dependency_t* deps, i
 // is that of the change record being checked, UINT64_MAX outside a record.
 static void comb_wake(llg_proc_t* p, uint64_t serial) {
     llg_wait_retained_t* retained = p->retained_wait;
-    if (p->comb_state != LLG_COMB_ARMED || retained->comb_armed_at >= serial) return;
+    if (p->comb_state != LLG_COMB_ARMED || retained->comb_armed_at >= serial) {
+        // A clock domain's carrier (domains.c) keeps its wait as a member
+        // does and has a rank, so its wake arrives here; the test stands on
+        // the branch a member's wake rarely takes.
+        if (LLG_CO_UNLIKELY(p->comb_state == LLG_DOMAIN_ARMED)) domain_wake(p, serial);
+        return;
+    }
     p->comb_state = LLG_COMB_WOKEN;
     if (!retained->comb_selected) comb_subscriptions_set(retained, NULL);
     g.wait_count -= p->deadlock_counted;

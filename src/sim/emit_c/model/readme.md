@@ -50,11 +50,12 @@ registrations still fail startup. A model with combinational members
 `llg_comb_ranks_end()`: the table holds one entry per name of
 `IrModel::spawns`, in that order (a merged class spawn keeps its members'
 order), 0 for a process that is no member, so no spawn call, descriptor or
-process body differs between members and other processes. A model with clock
-domain members (`ExecutionModel::domains`) brackets the same spawns with
-`llg_domain_members_begin(llg_domain_member_table, count)` and
-`llg_domain_members_end()`: one bit per name of `IrModel::spawns` (bit i of
-word i / 64), set for a member, for the same reason. Generated identifiers are standard C (never
+process body differs between members and other processes. A clock domain
+member (`ExecutionModel::domains`) arms its one event control with
+`llg_domain_arm_edge`, `llg_domain_arm_any` or `llg_domain_arm_any_events`
+(`owned/event_waits.rs`), so only members' bodies differ, and instance
+sharing never merges a member's body with another process's. Generated
+identifiers are standard C (never
 `$`, checked by the all-fixture lint).
 
 The VPI catalog (`model/vpi.rs`) emits its object rows and expression/

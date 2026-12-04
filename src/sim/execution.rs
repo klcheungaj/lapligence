@@ -334,8 +334,13 @@ impl ExecutionModel {
     /// can keep indexes of the IR while it releases each rendered body.
     pub(crate) fn emission_parts(
         &mut self,
-    ) -> (&IrModel, &mut [ExecutionProcess], &ExecutionAnalysis) {
-        (&self.ir, &mut self.processes, &self.analysis)
+    ) -> (
+        &IrModel,
+        &mut [ExecutionProcess],
+        &ExecutionAnalysis,
+        &ClockDomains,
+    ) {
+        (&self.ir, &mut self.processes, &self.analysis, &self.domains)
     }
 
     pub fn packed_capacity(&self) -> Result<u128, IrValidationError> {

@@ -1,9 +1,8 @@
 # Clock domains
 
 `sim_domains` runs these tracked inputs through the CLI in both optimizer
-modes and checks the member table of the generated model
-(`llg_domain_member_table`, one bit per startup process), which a model with
-the VPI catalog does not have. Decision T1-D16: the plain clocked processes
+modes and counts the members of the generated model by their event controls
+(`llg_domain_arm_*`), which a model with the VPI catalog does not have. Decision T1-D16: the plain clocked processes
 whose event controls arm one list of signals and edges wait as one process
 and run back to back, in declaration order, when the list fires; the
 processes of a module come before those of its instances.

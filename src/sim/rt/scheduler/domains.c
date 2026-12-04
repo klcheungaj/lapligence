@@ -1,6 +1,7 @@
 // Clock domains (decision T1-D16).
 //
-// The model marks the plain clocked processes (src/sim/execution/domains.rs):
+// The model finds the plain clocked processes (src/sim/execution/domains.rs)
+// and arms their event controls with llg_domain_arm_*:
 // an `always @(e) s` procedure whose only suspension is that event control,
 // a list of signals with their edges, whose blocking stores reach only
 // storage that no other process reads or writes, and which does nothing else
@@ -34,14 +35,20 @@
 // A member starts before any process stores anything at time 0 (T0-D2), so
 // its first arm joins a domain that has not woken yet; the first member of
 // a list to arm creates the domain.
+//
+// Only designs with members reach this code, so every function here is
+// LLG_OUTLYING (or inlined into one): the other processes run the code and
+// the layout they run without domains.
 
 typedef struct llg_domain {
-    // The first signal of the list: the key of g.domains.index.
+    // Every domain, newest first (domains_release).
+    struct llg_domain* next;
+    // The first signal of the list: the key of g.domains.index. At offset 8,
+    // where every other address index keeps its key (state.c), so the index
+    // functions keep the one specialization the compiler makes of them.
     const sv4_t* key;
     // The other domains whose list starts with `key`.
     struct llg_domain* same_key;
-    // Every domain, newest first (domains_release).
-    struct llg_domain* next;
     llg_event_spec_t* specs;
     int32_t n;
     // The members in the order they joined. A turn runs the first `woken`
@@ -62,13 +69,13 @@ typedef struct {
 } llg_domain_frame_t;
 LLG_CO_ROOT_FRAME_OK(llg_domain_frame_t);
 
-static llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch);
+static LLG_OUTLYING llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch);
 static const llg_co_desc_t domain_desc = {
     domain_turn, "clock domain", sizeof(llg_domain_frame_t), NULL, 0, 0};
 
 static void report_zero_delay_loop(void); // scheduler.c
 
-static llg_domain_t* domain_of(llg_proc_t* carrier) {
+LLG_CO_INLINE llg_domain_t* domain_of(llg_proc_t* carrier) {
     return ((llg_domain_frame_t*)LLG_CO_ROOT(&carrier->chain))->domain;
 }
 
@@ -78,48 +85,10 @@ static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char*
     abort();
 }
 
-LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_domain_members_begin(const uint64_t* members,
-                                                                 size_t count) {
-    llg_domains_t* domains = &g.domains;
-    if (domains->startup_members || !members) {
-        llg_msg(LLG_MSG_INTERNAL, NULL, "clock domain members registered twice or empty");
-        abort();
-    }
-    domains->startup_members = members;
-    domains->startup_count = count;
-    domains->startup_next = 0;
-}
-
-LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_domain_members_end(void) {
-    llg_domains_t* domains = &g.domains;
-    // A startup spawn the table does not describe would shift every entry
-    // after it onto another process.
-    if (domains->startup_members && domains->startup_next != domains->startup_count) {
-        llg_msg(LLG_MSG_INTERNAL, NULL,
-                "clock domain members describe %zu startup processes, %zu were spawned",
-                domains->startup_count, domains->startup_next);
-        abort();
-    }
-    domains->startup_members = NULL;
-}
-
-// The next startup process was spawned (NULL when the spawn failed): it takes
-// the next bit of the model's table.
-static LLG_COLD LLG_OUTLYING void domain_startup_spawned(llg_proc_t* p) {
-    llg_domains_t* domains = &g.domains;
-    if (domains->startup_next >= domains->startup_count) {
-        llg_msg(LLG_MSG_INTERNAL, NULL, "more startup processes than clock domain entries");
-        abort();
-    }
-    size_t index = domains->startup_next++;
-    if (p && ((domains->startup_members[index / 64u] >> (index % 64u)) & 1u))
-        p->domain_member = LLG_DOMAIN_QUALIFIED;
-}
-
 // Whether a member arms the list of `d`: `specs`, or with `sigs` a list of
 // any changes (llg_arm_any).
-static int32_t domain_list_is(const llg_domain_t* d, const llg_event_spec_t* specs,
-                              sv4_t* const* sigs, int32_t n) {
+LLG_CO_INLINE int32_t domain_list_is(const llg_domain_t* d, const llg_event_spec_t* specs,
+                                     sv4_t* const* sigs, int32_t n) {
     if (d->n != n) return 0;
     for (int32_t i = 0; i < n; i++) {
         const sv4_t* sig = specs ? specs[i].sig : sigs[i];
@@ -129,7 +98,8 @@ static int32_t domain_list_is(const llg_domain_t* d, const llg_event_spec_t* spe
     return 1;
 }
 
-static llg_domain_t* domain_find(const llg_event_spec_t* specs, sv4_t* const* sigs, int32_t n) {
+LLG_CO_INLINE llg_domain_t* domain_find(const llg_event_spec_t* specs, sv4_t* const* sigs,
+                                        int32_t n) {
     const sv4_t* key = specs ? specs[0].sig : sigs[0];
     llg_domain_t* d = (llg_domain_t*)address_index_find(&g.domains.index, key,
                                                        offsetof(llg_domain_t, key));
@@ -137,13 +107,13 @@ static llg_domain_t* domain_find(const llg_event_spec_t* specs, sv4_t* const* si
     return d;
 }
 
-static void domain_subscriptions_set(llg_domain_t* d, llg_wait_t* wait) {
+LLG_CO_INLINE void domain_subscriptions_set(llg_domain_t* d, llg_wait_t* wait) {
     llg_wait_t* w = &d->carrier->wait;
     for (size_t i = 0; i < w->n_subscriptions; i++) w->subscriptions[i].wait = wait;
 }
 
 // The carrier's snapshots take the values its list has now, as an arm does.
-static void domain_snapshot(llg_domain_t* d) {
+LLG_CO_INLINE void domain_snapshot(llg_domain_t* d) {
     llg_wait_t* w = &d->carrier->wait;
     if (w->kind == W_EVENTS_INLINE) {
         wait_inline_copy(w, w->payload.single.specs[0].sig);
@@ -154,7 +124,7 @@ static void domain_snapshot(llg_domain_t* d) {
 }
 
 // The carrier waits on its list again.
-static void domain_arm_carrier(llg_domain_t* d) {
+static LLG_OUTLYING void domain_arm_carrier(llg_domain_t* d) {
     llg_proc_t* carrier = d->carrier;
 #ifdef LLG_CO_DEBUG
     // No record that opened before the arm is left to be checked, so the
@@ -261,37 +231,52 @@ static LLG_COLD LLG_OUTLYING llg_co_arm_t domain_join(llg_proc_t* self,
         d->capacity = capacity;
     }
     d->members[d->count++] = self;
-    self->domain_member = LLG_DOMAIN_JOINED;
+    self->domain_member = 1;
     process_status_set(self, LLG_PROCESS_WAITING);
     return LLG_CO_ARM_SUSPEND;
 }
 
 // A member arms its event control: in its domain's turn it suspends, since
 // the carrier arms the list again for every member; its first arm joins.
-static LLG_NOINLINE llg_co_arm_t domain_arm(llg_proc_t* self, const llg_event_spec_t* specs,
-                                            sv4_t* const* sigs, int32_t n) {
+LLG_CO_INLINE llg_co_arm_t domain_arm(llg_proc_t* self, const llg_event_spec_t* specs,
+                                      sv4_t* const* sigs, int32_t n) {
     llg_domain_t* d = g.domains.running;
     if (LLG_CO_LIKELY(d && d->members[d->current] == self && domain_list_is(d, specs, sigs, n))) {
         process_status_set(self, LLG_PROCESS_WAITING);
         return LLG_CO_ARM_SUSPEND;
     }
-    if (!d && self->domain_member == LLG_DOMAIN_QUALIFIED) return domain_join(self, specs, sigs, n);
+    if (!d && !self->domain_member) return domain_join(self, specs, sigs, n);
     domain_misuse(self, "arms another event control than its domain's");
     return LLG_CO_ARM_READY;
 }
 
-// The arm of a list of one signal (llg_arm_any_events with n == 1, which
-// llg_arm_edge inlines): the specification by value, so that the ordinary
-// arm keeps it in registers instead of storing it for its address.
-static LLG_NOINLINE llg_co_arm_t domain_arm_one(llg_proc_t* self, sv4_t* sig, int32_t kind) {
-    llg_event_spec_t spec = {sig, kind};
+// The entry checks of the ordinary arms (llg_arm_any, llg_arm_any_events).
+LLG_CO_INLINE int32_t domain_arm_allowed(llg_proc_t* self, int32_t n, const char* what) {
+    llg_runtime_service_enter(self, what);
+    return self && n >= 0 && region_can_mutate("wait scheduling");
+}
+
+LLG_OUTLYING llg_co_arm_t llg_domain_arm_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge) {
+    if (!domain_arm_allowed(self, 1, "edge wait")) return LLG_CO_ARM_READY;
+    llg_event_spec_t spec = {sig, posedge ? LLG_EV_POSEDGE : LLG_EV_NEGEDGE};
     return domain_arm(self, &spec, NULL, 1);
 }
 
+LLG_OUTLYING llg_co_arm_t llg_domain_arm_any(llg_proc_t* self, sv4_t** sigs, int32_t n) {
+    if (!domain_arm_allowed(self, n, "signal wait")) return LLG_CO_ARM_READY;
+    return domain_arm(self, NULL, sigs, n);
+}
+
+LLG_OUTLYING llg_co_arm_t llg_domain_arm_any_events(llg_proc_t* self,
+                                                    const llg_event_spec_t* specs, int32_t n) {
+    if (!domain_arm_allowed(self, n, "edge wait")) return LLG_CO_ARM_READY;
+    return domain_arm(self, specs, NULL, n);
+}
+
 // A publication that changed what an armed domain waits on. `serial` is that
-// of the change record being checked, UINT64_MAX outside a record. Out of
-// line, so that wake_proc_at keeps the code of an ordinary wake.
-static LLG_NOINLINE void domain_wake(llg_proc_t* carrier, uint64_t serial) {
+// of the change record being checked, UINT64_MAX outside a record
+// (comb_wake).
+static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial) {
     llg_domain_t* d = domain_of(carrier);
     if (carrier->comb_state != LLG_DOMAIN_ARMED || d->armed_at >= serial) return;
     carrier->comb_state = LLG_DOMAIN_WOKEN;
@@ -302,7 +287,7 @@ static LLG_NOINLINE void domain_wake(llg_proc_t* carrier, uint64_t serial) {
 }
 
 // Member `index` ended: it leaves the domain.
-static void domain_leave(llg_domain_t* d, uint32_t index) {
+LLG_CO_INLINE void domain_leave(llg_domain_t* d, uint32_t index) {
     llg_proc_t* p = d->members[index];
     memmove(&d->members[index], &d->members[index + 1],
             (size_t)(d->count - index - 1u) * sizeof(*d->members));
@@ -315,7 +300,7 @@ static void domain_leave(llg_domain_t* d, uint32_t index) {
 // run_region_queue runs one, which has taken the carrier's pass of the
 // zero-delay limit, made the carrier current and opened the deferral of the
 // turn. A member's turn leaves both as that loop leaves a turn's.
-static void domain_run(llg_domain_t* d) {
+LLG_CO_INLINE void domain_run(llg_domain_t* d) {
     g.domains.running = d;
     d->current = 0;
     while (d->current < d->woken && !g.finish) {
@@ -373,14 +358,16 @@ static void domain_run(llg_domain_t* d) {
     if (d->count) domain_arm_carrier(d);
 }
 
-static llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch) {
+static LLG_OUTLYING llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch) {
     (void)ch;
     domain_run(((llg_domain_frame_t*)co)->domain);
     return LLG_CO_PENDING;
 }
 
 // Runtime cleanup: before the process records and the subscription rows.
-static LLG_COLD LLG_OUTLYING void domains_release(void) {
+// Not LLG_COLD: llg_rt_cleanup calls it unconditionally, and a call of a cold
+// function would move the rest of that function into its cold part.
+static LLG_OUTLYING void domains_release(void) {
     while (g.domains.all) {
         llg_domain_t* d = g.domains.all;
         g.domains.all = d->next;

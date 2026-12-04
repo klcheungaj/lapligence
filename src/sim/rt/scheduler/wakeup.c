@@ -25,12 +25,10 @@ static int32_t expression_qualifies(const llg_expr_event_spec_t* spec) {
 // wake: only a combinational member reads it (comb_wake).
 static void wake_proc_at(llg_proc_t* p, uint64_t serial) {
     uint32_t member = p->comb_rank;
-    // A member's wait stays registered, and so does a clock domain's. The
-    // rank is tested first, so the wake of any other process reads only the
-    // tail of its record.
+    // A member's wait stays registered, and so does a clock domain's
+    // (comb_wake).
     if (LLG_CO_UNLIKELY(member) && p->comb_state) {
-        if (LLG_CO_LIKELY(member != LLG_DOMAIN_RANK)) comb_wake(p, serial);
-        else domain_wake(p, serial);
+        comb_wake(p, serial);
         return;
     }
     llg_wait_t* w = &p->wait;
@@ -110,8 +108,14 @@ static void register_wait(void) {
     // Registering any real wait is that suspension boundary.  Starting all
     // pending groups here also covers nested join_none groups and wait fork.
     start_pending_fork_children(p);
-    // A clock domain member suspends only on its domain's event control.
-    if (LLG_CO_UNLIKELY(p->domain_member)) domain_misuse(p, "registers another wait");
+#ifdef LLG_CO_DEBUG
+    // A clock domain member suspends only at the event control the model
+    // arms with llg_domain_arm_*: src/sim/execution/domains.rs admits no
+    // statement that can wait, since a function has no timing control
+    // (13.4) and a member calls no task. So no valid model reaches this, and
+    // the check stays out of every other process's registration.
+    if (p->domain_member) domain_misuse(p, "registers another wait");
+#endif
     llg_wait_t* w = &p->wait;
     w->proc = p;
     p->wait_control = LLG_WAIT_CONDITION;

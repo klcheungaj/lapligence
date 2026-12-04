@@ -1410,7 +1410,7 @@ LLG_SELFTEST_PROCESS(dm_waiter, 1) {
 LLG_SELFTEST_PROCESS(dm_first, 1) {
     LLG_SELFTEST_BEGIN(1);
     for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_arm_edge(self, &dm_a, 1));
+        LLG_SELFTEST_AWAIT(1, llg_domain_arm_edge(self, &dm_a, 1));
         dm_note('1');
     }
 }
@@ -1418,7 +1418,7 @@ LLG_SELFTEST_PROCESS(dm_first, 1) {
 LLG_SELFTEST_PROCESS(dm_ending, 1) {
     LLG_SELFTEST_BEGIN(1);
     for (F->index = 0; F->index < 2; F->index++) {
-        LLG_SELFTEST_AWAIT(1, llg_arm_edge(self, &dm_a, 1));
+        LLG_SELFTEST_AWAIT(1, llg_domain_arm_edge(self, &dm_a, 1));
         dm_note('3');
     }
     LLG_SELFTEST_DONE();
@@ -1428,7 +1428,7 @@ LLG_SELFTEST_PROCESS(dm_ending, 1) {
 LLG_SELFTEST_PROCESS(dm_list, 1) {
     LLG_SELFTEST_BEGIN(1);
     for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_arm_any_events(
+        LLG_SELFTEST_AWAIT(1, llg_domain_arm_any_events(
             self, (llg_event_spec_t[]){{&dm_a, LLG_EV_POSEDGE}, {&dm_b, LLG_EV_NEGEDGE}}, 2));
         dm_note('2');
     }
@@ -1438,7 +1438,7 @@ LLG_SELFTEST_PROCESS(dm_list, 1) {
 LLG_SELFTEST_PROCESS(dm_change, 1) {
     LLG_SELFTEST_BEGIN(1);
     for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&dm_a}, 1));
+        LLG_SELFTEST_AWAIT(1, llg_domain_arm_any(self, (sv4_t*[]){&dm_a}, 1));
         dm_note('4');
     }
 }
@@ -1474,15 +1474,12 @@ static void test_clock_domains(void) {
     dm_n = 0;
     // Spawn order: the waiter, the first member, the list's member, the
     // member that ends, the change member, the writer.
-    static const uint64_t members[1] = {UINT64_C(0x1e)};
-    llg_domain_members_begin(members, 6);
     llg_spawn(&dm_waiter_desc, "dm-waiter");
     llg_spawn(&dm_first_desc, "dm-first");
     llg_spawn(&dm_list_desc, "dm-list");
     llg_spawn(&dm_ending_desc, "dm-ending");
     llg_spawn(&dm_change_desc, "dm-change");
     llg_spawn(&dm_writer_desc, "dm-writer");
-    llg_domain_members_end();
     llg_rt_run();
     dm_log[dm_n] = 0;
     // The waiter first, then the domains in the order their first members

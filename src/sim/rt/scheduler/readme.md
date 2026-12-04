@@ -250,11 +250,14 @@ their sizes: a larger row moves to the allocator's next size class and changes
 the cost of unrelated allocations
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
-Clock domains (decision T1-D16, `domains.c`): the model marks the plain
-clocked processes (`llg_domain_members_begin`: one bit per startup process in
-spawn order; the rule is in `src/sim/execution/readme.md`), and the members
-that arm one event list, by storage address, edge and order, wait as one
-process. The first member of a list to arm (at its first turn: members are
+Clock domains (decision T1-D16, `domains.c`): the model arms the event
+control of each plain clocked process with `llg_domain_arm_edge`,
+`llg_domain_arm_any` or `llg_domain_arm_any_events` in place of the ordinary
+arm (the rule is in `src/sim/execution/readme.md`), and the members that arm
+one event list, by storage address, edge and order, wait as one process.
+Every other process runs the ordinary arms, unchanged, and all domain code is
+`LLG_OUTLYING`, so a model without members keeps the code and the layout of
+its hot paths. The first member of a list to arm (at its first turn: members are
 the `always @(e) s` procedures T0-D2 starts first, so before any write of the
 run) creates the domain (`domain_create`, indexed by the first signal in
 `g.domains.index`) and its carrier: an unregistered process record like a
@@ -264,9 +267,9 @@ list's ordinary `W_EVENTS_INLINE` or `W_EVENTS` wait, registered by
 the subscription code out of `register_wait`, which every wait runs).
 That wait stays registered as a combinational member's does (`comb_state`
 `LLG_DOMAIN_ARMED`/`LLG_DOMAIN_WOKEN`, the serial rule, subscriptions asleep
-from the wake to the re-arm; the carrier's rank is `LLG_DOMAIN_RANK`, so
-`wake_proc_at` still skips every other process on its rank alone, without
-reading the head of its record), and its subscriptions stand behind every
+from the wake to the re-arm; the carrier's rank is `LLG_DOMAIN_RANK`, so its
+wake reaches `comb_wake`, which hands it to `domain_wake` on the branch a
+member's wake rarely takes), and its subscriptions stand behind every
 subscriber that registers at the head and in front of the members'
 (`comb_subscriptions_gather`), so `change_observed` still meets an
 observer that is no combinational member first. Members join in spawn order
@@ -275,13 +278,14 @@ the Active region; its turn (`domain_run`) runs the turn of each member it
 woke as `run_region_queue` runs a process turn: current process, last process
 name, one pass of the zero-delay limit per member (the carrier's counts for
 the first), the check that ends the turn, and retirement of a member that
-ended. A member's arm in that turn (`llg_arm_any` and `llg_arm_any_events`,
-which `llg_arm_edge` calls, test `domain_member`) checks that it is the member running and
+ended. A member's arm in that turn checks that it is the member running and
 that its list is the domain's, marks it waiting and suspends; the carrier
-takes the snapshots again and arms once every member has run. A member never
-registers a wait of its own (`register_wait` and `unregister_proc` stop with
-an internal error otherwise). With `LLG_CO_DEBUG` a member's turn must wake no
-process and leave no change record open at the re-arm
+takes the snapshots again and arms once every member has run. A member that
+ends leaves its domain in that turn, before it is released (`unregister_proc`
+stops with an internal error otherwise). With `LLG_CO_DEBUG` a member registers no wait of its own
+(`register_wait`; the qualification admits no statement that waits, so the
+check stays out of release builds), and a member's turn must wake no process
+and leave no change record open at the re-arm
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#clock-domains)).
 
 Waiters see a change at a check, not at each write (T1-D11, `dependencies.c`

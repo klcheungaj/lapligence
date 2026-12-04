@@ -2781,16 +2781,6 @@ llg_proc_t* llg_spawn_program_instance_in_region(const llg_co_desc_t* desc,
 #define LLG_COMB_DIRECT UINT32_C(0x80000000)
 LLG_INTERNAL void llg_comb_ranks_begin(const uint32_t* ranks, size_t count, uint32_t highest);
 LLG_INTERNAL void llg_comb_ranks_end(void);
-// Clock domains (scheduler/domains.c, decision T1-D16). `members` holds one
-// bit per process the model spawns at startup, in spawn order (bit i % 64 of
-// word i / 64): set for a member of a clock domain, an `always @(e) s`
-// procedure that the model found to run as its domain's turn. The members
-// whose event controls arm one list of signals and edges wait as one process
-// and run back to back in spawn order when the list fires.
-// Call llg_domain_members_begin before the first startup spawn and
-// llg_domain_members_end after the last; the table is read only between them.
-LLG_INTERNAL void llg_domain_members_begin(const uint64_t* members, size_t count);
-LLG_INTERNAL void llg_domain_members_end(void);
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
 // callbacks without a process. The scheduler sets and clears this around
@@ -3145,6 +3135,18 @@ llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
                                       int32_t n);
 llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
                                 const llg_event_spec_t* specs, int32_t n);
+// Clock domains (scheduler/domains.c, decision T1-D16): the arms of
+// llg_arm_edge, llg_arm_any and llg_arm_any_events for the one event control
+// of a clock domain member, an `always @(e) s` procedure the model found to
+// run as its domain's turn (src/sim/execution/domains.rs); the model emits
+// them at that event control only, and no other process calls them. The
+// members whose controls arm one list of signals and edges wait as one
+// process and run back to back in spawn order when the list fires. The copy
+// contract above holds for them too.
+llg_co_arm_t llg_domain_arm_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge);
+llg_co_arm_t llg_domain_arm_any(llg_proc_t* self, sv4_t** sigs, int32_t n);
+llg_co_arm_t llg_domain_arm_any_events(llg_proc_t* self, const llg_event_spec_t* specs,
+                                       int32_t n);
 // An implicit or process-evaluated event control's dependency wait: unlike
 // llg_arm_any_dependencies (a wait condition's), an occurrence while the
 // process is suspended is withheld and resume() resensitizes it (SV 9.7).

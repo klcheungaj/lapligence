@@ -50,7 +50,6 @@ static llg_proc_t* spawn_in_region(const llg_co_desc_t* desc,
                                    llg_program_t* program, int32_t is_initial) {
     llg_proc_t* p = spawn_process(desc, name, region, program, is_initial, 0, 1);
     if (LLG_CO_UNLIKELY(g.comb.startup_ranks != NULL)) comb_startup_spawned(p);
-    if (LLG_CO_UNLIKELY(g.domains.startup_members != NULL)) domain_startup_spawned(p);
     return p;
 }
 
@@ -385,7 +384,6 @@ llg_co_arm_t llg_arm_any(llg_proc_t* self, sv4_t** sigs, int32_t n) {
     llg_runtime_service_enter(self, "signal wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
-    if (LLG_CO_UNLIKELY(self->domain_member)) return domain_arm(self, NULL, sigs, n);
     llg_wait_t* w = &self->wait;
     w->kind = W_EVENTS;
     w->resume_region = take_wait_resume_region(self);
@@ -544,9 +542,6 @@ llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
     llg_runtime_service_enter(self, "edge wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
-    if (LLG_CO_UNLIKELY(self->domain_member))
-        return n == 1 ? domain_arm_one(self, specs[0].sig, specs[0].kind)
-                      : domain_arm(self, specs, NULL, n);
     llg_wait_t* w = &self->wait;
     w->kind = W_EVENTS;
     w->resume_region = region_is_reactive(self->region)

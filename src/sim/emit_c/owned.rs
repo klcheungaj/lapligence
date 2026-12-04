@@ -380,6 +380,9 @@ pub(super) struct Frame<'a, 'm> {
     /// one-limb constant then stays a literal at its use; as a model
     /// constant every sibling would add a descriptor and a relocated pointer.
     pub(super) instance_payloads: bool,
+    /// The body is a clock domain member's (`ExecutionModel::domains`): its
+    /// one event control arms with `llg_domain_arm_*`.
+    pub(super) domain_member: bool,
     /// Rendering the exact branch of a narrow tree (`narrow.rs`): nothing
     /// inside it is lowered again.
     narrow_exact: u32,
@@ -651,6 +654,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             instance_payloads: ctx.func.is_some_and(|function| {
                 super::model::sharing::generate_iteration(function.diagnostic_name())
             }),
+            domain_member: false,
             narrow_exact: 0,
             narrow_leaves: Vec::new(),
             postponed_reader: false,

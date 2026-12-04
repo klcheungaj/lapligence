@@ -38,56 +38,23 @@ fn render(stem: &str, options: &OptConfig, vpi: bool) -> String {
     .model_c
 }
 
-/// The startup processes the model marks as members (bit i of the table is
-/// spawn i), and the number of startup processes the table describes; `None`
-/// when the model has no table.
-fn member_table(source: &str) -> Option<(Vec<usize>, usize)> {
-    let start = source.find("llg_domain_member_table[")?;
-    let body = &source[start..];
-    let open = body.find('{').expect("member table initializer");
-    let close = body.find("};").expect("member table end");
-    let members = body[open + 1..close]
-        .split(',')
-        .map(str::trim)
-        .filter(|word| !word.is_empty())
-        .map(|word| {
-            let hex = word
-                .strip_prefix("UINT64_C(0x")
-                .and_then(|word| word.strip_suffix(')'))
-                .expect("a 64-bit table word");
-            u64::from_str_radix(hex, 16).expect("a hexadecimal word")
-        })
-        .enumerate()
-        .flat_map(|(index, word)| {
-            (0..64)
-                .filter(move |bit| (word >> bit) & 1 == 1)
-                .map(move |bit| index * 64 + bit)
-        })
-        .collect();
-    let call = "llg_domain_members_begin(llg_domain_member_table, ";
-    let at = source.find(call).expect("the model registers its members") + call.len();
-    let count = source[at..]
-        .split(['u', ')'])
-        .next()
-        .and_then(|count| count.parse().ok())
-        .expect("the startup process count");
-    Some((members, count))
+/// How many event controls of the model arm as a clock domain member's: one
+/// per member, since each member's body is its own here (no module of these
+/// fixtures has the four instances that would share one body) and holds one
+/// event control, and no other body calls a member arm.
+fn member_arms(source: &str) -> usize {
+    source.matches("llg_domain_arm_").count()
 }
 
-/// How many startup processes of `stem` are members, the same in both
-/// optimizer modes; a model with the VPI catalog has none.
+/// How many processes of `stem` are members, the same in both optimizer
+/// modes; a model with the VPI catalog has none.
 fn members(stem: &str) -> usize {
-    let mut counts = Vec::new();
-    for options in [OptConfig::default(), OptConfig::none()] {
-        let (members, spawns) =
-            member_table(&render(stem, &options, false)).expect("the model has members");
-        assert!(members.iter().all(|&member| member < spawns), "{stem}");
-        counts.push(members.len());
-    }
+    let counts = [OptConfig::default(), OptConfig::none()]
+        .map(|options| member_arms(&render(stem, &options, false)));
     assert_eq!(counts[0], counts[1], "{stem}: both optimizer modes");
     assert_eq!(
-        member_table(&render(stem, &OptConfig::default(), true)),
-        None,
+        member_arms(&render(stem, &OptConfig::default(), true)),
+        0,
         "{stem}: no members with the VPI catalog"
     );
     counts[0]

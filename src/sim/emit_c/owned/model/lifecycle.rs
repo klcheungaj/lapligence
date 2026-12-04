@@ -137,8 +137,6 @@ impl StartupKind {
 
 /// Entries of the combinational rank table on one source line.
 const RANKS_PER_LINE: usize = 16;
-/// Words of the clock domain member table on one source line.
-const DOMAIN_WORDS_PER_LINE: usize = 4;
 
 struct StartupCall {
     kind: StartupKind,
@@ -802,44 +800,9 @@ pub(in crate::sim::emit_c) fn main(
             combinational.highest_rank()
         ));
     }
-    // One bit per startup process, in the same order: set for a member of a
-    // clock domain.
-    let domains = execution.domains();
-    if domains.members() > 0 {
-        let mut words = vec![0u64; model.spawns.len().div_ceil(64)];
-        for (index, name) in model.spawns.iter().enumerate() {
-            if executable_by_name
-                .get(name.as_str())
-                .is_some_and(|item| domains.is_member(item))
-            {
-                words[index / 64] |= 1u64 << (index % 64);
-            }
-        }
-        tables.source.push_str(&format!(
-            "static const uint64_t llg_domain_member_table[{}] = {{\n",
-            words.len()
-        ));
-        for row in words.chunks(DOMAIN_WORDS_PER_LINE) {
-            let row = row
-                .iter()
-                .map(|word| format!("UINT64_C(0x{word:016x})"))
-                .collect::<Vec<_>>();
-            tables
-                .source
-                .push_str(&format!("    {},\n", row.join(", ")));
-        }
-        tables.source.push_str("};\n");
-        out.push_str(&format!(
-            "    llg_domain_members_begin(llg_domain_member_table, {}u);\n",
-            model.spawns.len()
-        ));
-    }
     tables.render(&spawns, &mut out);
     if combinational.members() > 0 {
         out.push_str("    llg_comb_ranks_end();\n");
-    }
-    if domains.members() > 0 {
-        out.push_str("    llg_domain_members_end();\n");
     }
     out.push_str(
         "    return 0;\nstart_failed:\n    (void)llg_model_close();\n    return 1;\n}\n\n",
