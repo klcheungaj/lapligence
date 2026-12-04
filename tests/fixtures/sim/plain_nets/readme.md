@@ -34,7 +34,8 @@ This assignment shall occur whenever the value of the right-hand side changes."
 - `kinds.sv`: a continuous assignment delay, a net delay, a drive strength, a
   driver of some bits only (the others are z), a concatenation target, and the
   `tri0`, `tri1`, `supply0` and `wand` kinds keep their groups and show
-  their effect; the `uwire` beside them is plain.
+  their effect; the `tri` beside them is plain (the industry-standard
+  simulator available rejects `uwire`; the lowering unit test covers it).
 - `vpi_net.sv` and `vpi_net.c`: in a model that keeps the VPI catalog (`--vpi`,
   or a call of a user system task) a single-driver net stays a `vpiNet` with its
   driver and loads, and a value put on it holds until its driver changes.
