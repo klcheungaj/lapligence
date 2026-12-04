@@ -1,0 +1,10 @@
+detached k=1 ra=2.500000 2.500000 9.250000 sr=0.100000
+detached k=2 ra=3.500000 2.500000 9.250000 sr=0.100000
+any first rt=10000
+any late rt=10000 20000
+nested na[0]=1.000000 size=2
+nested na[1]=2.000000 size=2
+after 7.000000 8.000000
+formal 4.000000 5.000000
+branch local 0.750000 pa=-1.000000
+done 2 3

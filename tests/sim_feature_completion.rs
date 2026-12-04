@@ -428,6 +428,8 @@ mod ki_simb_defects;
 mod ki_simb_defects_2;
 #[path = "sim_feature_completion/ki_simb_defects_3.rs"]
 mod ki_simb_defects_3;
+#[path = "sim_feature_completion/ki_simb_defects_4.rs"]
+mod ki_simb_defects_4;
 
 #[test]
 fn component_fixture_integrity() {
