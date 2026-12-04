@@ -65,6 +65,25 @@ the runtime wakes members from their real subscriptions and always takes the
 lowest pending rank, so a false or missing edge costs a repeated evaluation,
 never a result.
 
+`execution/domains.rs` marks the members of clock domains
+(`ExecutionModel::domains`, decision T1-D16), computed with the ranks and for
+the same reasons once before optimization. A member is an `always @(e) s`
+procedure (`IrProcess::armed`, the processes T0-D2 starts first) of the Active
+region whose loop body begins with an edge or change list over signals (after
+statement coverage hits only), not refreshed and not gated at the write, and
+whose remaining statements pass a whitelist: control flow, assignments
+(one root each), prints, non-fatal severity tasks, immediate assertions and
+calls of functions that keep nothing between calls, each with store and
+nonblocking-update effects only. Every storage the member stores into with a
+blocking store must be a variable that no other process reads or writes and
+nothing outside a process body reads (the storage walk
+`opt::walk_storage_references`, which tells the target of a nonblocking
+assignment from a blocking store), and every storage of its
+`IrProcess::writes` one its own body stores into, so no callee stores for it.
+A model with the VPI object catalog has no members. The runtime groups the
+members by the list they arm (`rt/scheduler/domains.c`); the order argument is
+in the decision.
+
 `execution/analysis.rs` derives the stackless coroutine set and suspendable call
 graph after each effect refresh. Processes and fork branches are depth-zero
 anchors. Static call-site depth uses the maximum incoming path; sites deeper

@@ -213,6 +213,7 @@ fn model_with(body: Vec<IrStmt>, signals: Vec<IrSignal>) -> IrModel {
                 reason: "optimizer fixture".to_owned(),
             },
             callback_host: false,
+            armed: false,
             continuous: None,
         }],
         redrives: Vec::new(),

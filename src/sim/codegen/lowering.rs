@@ -1034,7 +1034,7 @@ fn lower_model_with(
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    let armed = |process: &&crate::sim::ir::IrProcess| cg.armed_procs.contains(&process.c_name);
+    let armed = |process: &&crate::sim::ir::IrProcess| process.armed();
     let (before_init, declaration_inits) = model.processes.split_at(first_declaration_init);
     model.spawns = startup_spawns(
         sampled_clock_processes.iter().map(String::as_str).chain(
@@ -2498,10 +2498,6 @@ struct Codegen<'a> {
     /// names, in emission order; `collection/final_order.rs` orders them into
     /// [`IrModel::final_spawns`] instead of the t=0 spawn list.
     final_procs: Vec<(NodeId, String)>,
-    /// `always` procedures whose statement is an event control
-    /// (`always @(e) s`), in emission order. They start before every other
-    /// time-zero process so they already wait when time-zero values settle.
-    armed_procs: HashSet<String>,
     /// `$dumpvars` arguments naming a variable, net or array element, checked
     /// against the finished storage catalog.
     wave_variable_targets: Vec<WaveVariableTarget>,
@@ -3008,7 +3004,6 @@ impl<'a> Codegen<'a> {
             sdf: None,
             sdf_logs: Vec::new(),
             final_procs: Vec::new(),
-            armed_procs: HashSet::new(),
             wave_variable_targets: Vec::new(),
             wave_subroutine_statics: Vec::new(),
             wave_block_records: Vec::new(),

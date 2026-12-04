@@ -228,6 +228,12 @@ pub struct IrProcess {
     /// runtime calls directly (sequence match-item calls), so its coroutine
     /// descriptor is unreferenced.
     pub(in crate::sim) callback_host: bool,
+    /// An `always` or `always_ff` procedure whose statement is an event
+    /// control (`always @(e) s`): it starts before every other time-zero
+    /// process, so it already waits when time-zero values settle (decision
+    /// T0-D2), and only such a procedure joins a clock domain
+    /// (`execution/domains.rs`).
+    pub(in crate::sim) armed: bool,
     /// The continuous driver this process is, if it is one: the driver a
     /// release re-establishes (IEEE 1800-2009 10.6.2). A port connection
     /// link's constants come from the instance's connection (selected
@@ -332,6 +338,7 @@ impl IrProcess {
             checker: false,
             origin,
             callback_host: false,
+            armed: false,
             continuous: None,
         }
     }
@@ -424,6 +431,15 @@ impl IrProcess {
 
     pub(in crate::sim) fn set_checker(&mut self, checker: bool) {
         self.checker = checker;
+    }
+
+    /// Whether this is an `always @(e) s` procedure ([`IrProcess::armed`]).
+    pub fn armed(&self) -> bool {
+        self.armed
+    }
+
+    pub(in crate::sim) fn set_armed(&mut self, armed: bool) {
+        self.armed = armed;
     }
 
     pub fn origin(&self) -> &crate::sim::semantic::Origin {
