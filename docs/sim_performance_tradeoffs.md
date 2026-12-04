@@ -1771,27 +1771,30 @@ processes or clock edges, at the cost of a few bytes per object.
   162,309 after; `wake_proc_at` 3,091,806 and 538,814; `wait_source_find`
   6,413,731 and 3,843,335; the carriers re-arm 16,800 times, and the
   members' 2,696,703 arms remain, each a byte test and a suspension. Final
-  pass against the base (3 alternating runs per testbench on separate
-  physical cores, CPU seconds, load 3-7): `vpu` 16.57 -> 15.06 s (1.10x),
-  `attn_block` 5.38 -> 5.03 s (1.07x), `seq_top` 14.85 -> 14.06 s (1.06x),
-  each with every tip run below every base run; `head_post` ran 27 to 38 s
-  in that pass (median 0.97x) and 1.06x in a rerun of three pairs (30.52 ->
-  28.91 s, likewise disjoint); `fp_add` and `tmac_tile` 1.02x within their
-  spread. Outputs are identical on the six testbenches and the 18 perf rows.
-  Rows with members (10 of 18; median of 5 batched samples):
-  `many_processes` masked -12.0% and registers -10.3%, `rtl_datapath`
-  narrow -7.4% and wide -3.1%, the others between -1.7% and +0.7% (the A/A
-  pass of identical executables gave -5.4% to +6.1%). Of the rows whose C
-  did not change, `prio_mux.sv` ran 0.6% to 0.9% slower at ten times its
-  size and 3.4% slower built with `-falign-functions=64`, the others within
-  their spread in both checks. Its cause was what the compiler made of the
-  paths every wait takes: a second caller took the subscription code out of
-  `register_wait`, the one-edge arm stored its specification for the
-  domain hook's address, and the test for a member's kept wait took two
-  comparisons; the carrier now registers through `register_wait`, a list of
-  one signal reaches the hook by value, and the states are one bit each, so
-  `register_wait` and `llg_arm_edge` compile to the base's code plus the
-  member test (measured before this repair; not timed after it). Peak RSS
+  pass against the base with value scopes only where an owner registers (3
+  alternating runs per testbench on separate physical cores, CPU seconds,
+  load 7-8): `vpu` 16.71 -> 14.05 s (1.19x) and `attn_block` 6.20 -> 5.58 s
+  (1.11x), every tip run below every base run; `seq_top` 1.09x,
+  `tmac_tile` 1.07x and `head_post` 1.05x with overlapping runs; `fp_add`
+  0.94x and 0.93x in a rerun, its runs spread over 13.9 to 16.8 s (an A/A
+  pass of identical executables gave it 0.91x). Outputs are identical on
+  the six testbenches and the 18 perf rows. Rows with members (10 of 18;
+  median of 5 batched samples): `many_processes` registers -13.0% and
+  masked -12.3%, `rtl_datapath` narrow -6.9% and wide -4.2%, the others
+  between -3.6% and +1.6% except `gen64_proto.sv` +7.7% (-3.0% built with
+  `-falign-functions=64`; the A/A pass gave -5.4% to +6.1%). Of the rows
+  whose C did not change, two were slower at ten times their size and with
+  `-falign-functions=64`. `zero_delay_churn.sv` (+5.4% and +8.6%) woke each
+  of its thousand processes reading the head of the process record, which
+  the base did not touch there; the rank test comes first again, so the wake
+  of a process that is no carrier compiles to the base's code (not timed
+  after this repair). `prio_mux.sv` remains 0.7% to 0.8% slower at ten
+  times its size and 2.7% to 4.5% with aligned functions; the paths it
+  runs compile to the base's code plus one byte test per arm and per
+  registration, and the rest is not explained. An earlier pass found
+  three more such changes in that code (the subscription code taken out of
+  `register_wait`, the one-edge arm's specification stored for an address,
+  two comparisons for a member's kept wait); they are repaired. Peak RSS
   is within one 256 kB step on every row and testbench. Every model's
   runtime grows by 4.5 KB of text and 64 bytes each of data and bss; a
   model with members adds one bit per startup process (`head_post`
