@@ -77,7 +77,9 @@ values are no longer available to the caller after end/cancellation, even when
 a runtime record still retains the underlying cell. Do not manually end a canceled scope,
 move descriptors out without clearing them, or link owners to another process.
 `llg_value_scope_mark` and `llg_value_scopes_end_since` delimit generated
-lexical regions without requiring C stack unwinding; a non-null mark must remain
+lexical regions without requiring C stack unwinding (only a region that
+registers an owner takes a mark:
+[value-scope regions](../../emit_c/evaluation.md#value-scope-regions)); a non-null mark must remain
 an active ancestor in the same process/root scope chain. Do not manually end a
 scope serving as a live mark. Temporary payloads must be destroyed during long
 loops, not only on process termination; their empty descriptor slots may be reused. Root scopes are unwound at runtime teardown/reinitialization.

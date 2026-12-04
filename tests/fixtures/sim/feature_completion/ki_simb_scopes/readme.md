@@ -2,7 +2,9 @@
 
 Generated code registers a value owner (a heap cell, a native object, a frame
 cell's scope node) only where something has to be released
-([storage](../../../../../src/sim/emit_c/storage.md#storage-references-and-publication)).
+([storage](../../../../../src/sim/emit_c/storage.md#storage-references-and-publication)),
+and takes a value-scope mark only in a region that registers one
+([evaluation](../../../../../src/sim/emit_c/evaluation.md#value-scope-regions)).
 These sources run every exit path around such owners and around the cells
 that no longer register. Every `.out` file is the output of an
 industry-standard simulator on the same source. Positive sources run through
@@ -29,3 +31,28 @@ block holds a 128-bit local when `$finish` runs.
   the block or following the task-enabling statement."
 - 9.6.3 L12548: "The disable fork statement terminates all active
   descendants (subprocesses) of the calling process."
+
+## `region_exits.sv`: owners in regions left early
+
+Strings, wide locals, class handles, string arguments and results and a
+queue element passed by `ref` are owners; the regions that hold them keep
+their marks and every other region takes none. `join_upto` leaves a loop
+body holding a string and a 100-bit local by `break`, `continue` and an early
+`return`; `find_first` returns from a loop body that owns nothing inside a
+function whose outer region owns a string; `waits` suspends in nested blocks
+owning a string and a 128-bit local and leaves them by disabling the outer
+named block; a loop calls functions with string arguments and string results
+in its conditions and leaves by `break` and `continue`; `bump` takes queue
+elements by `ref` in a loop left by `break`; `build` keeps class handles
+across delays in a loop left by `break`; a fork branch holding a string and
+an 81-bit local is killed by `disable fork` while suspended; `$finish` runs
+while the last block holds a string result.
+
+- 12.8 L18313-18316: "break // break out of loop, as in C", "continue //
+  skip to end of loop, as in C", "return expression // exit from a
+  function"; L18328-18329: "The continue statement jumps to the end of the
+  loop and executes the loop control if present. The break statement jumps
+  out of the loop."
+- 13.5.2 L19103-19104: "Arguments passed by reference are not copied into
+  the subroutine area, rather, a reference to the original argument is
+  passed to the subroutine."

@@ -1408,6 +1408,13 @@ int32_t llg_net_path_event(const llg_net_t* net, uint32_t bit, uint32_t index,
 // can escape lexical exit; caller-owned cells must not. Completion/cancellation
 // drains scopes before coroutine frame/arena storage is reclaimed. End scopes normally
 // as soon as their values die, not only during runtime teardown.
+// Registering entry points: llg_value_scope_begin*, llg_value_scope_register*,
+// llg_ref_scope_begin_owned and llg_native_ref_detached_* are the only calls
+// that return with an owner registered on the caller's chain; every other
+// runtime call ends what it registers before it returns. The emitter marks a
+// lexical region only when it calls one of them (emit_c owned/regions.rs keeps
+// the list): a new entry point that leaves an owner registered must be added
+// there.
 typedef struct llg_proc llg_proc_t;
 // Runtime-owned links and payload ownership. Caller-owned nodes are initialized
 // by registration, never copied while active, and remain live until scope end.
