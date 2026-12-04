@@ -104,8 +104,8 @@ those scripts. Differences within the observed spread are reported as noise.
   what a merge would give: an input variable formal of a whole variable of
   the identical type (decision A21-D1), an output variable actual that only
   the port writes (A21-D3), and a `wire`/`tri`/`logic` net sink that only
-  its port drives, merged with a variable or whole resolved net source of the
-  same type (A21-D2). A net sink with other drivers or a dominating net type
+  its port drives, merged with a variable, plain net (below) or whole resolved net
+  source of the same type (A21-D2). A net sink with other drivers or a dominating net type
   merges with its source into one resolved net instead (A21-D4), which costs
   one group and no process. Every other case where sharing would be
   observable keeps the copy (force/release on a variable sink, conversions,
@@ -1475,25 +1475,72 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Trade-off:** every net write went through the driver interval tree and
   the strength resolver, also when the net has one driver, as nearly every
   net of an RTL design does: about 2,360 instructions per changing write of
-  a narrow wire, 14-26% of four testbenches. A second representation of such
-  nets (plain variables) would remove more, but changes net lowering, the VPI
-  net objects and force/release.
-- **Decision:** the representation stays. On the compact backend
-  `llg_net_compute_range` copies the driver's bits when the net has one
-  driver that can drive both values and resolves as wire, wand or wor
-  (`llg_net_single_driver`): such a net is its driver, bit for bit, X and Z
-  included. Pull and supply nets, a highz strength, several drivers and the
-  legacy backend (whose planes its resolver normalizes) resolve as before,
-  and force, delays, switch networks and the start X keep their paths.
-  Resolved bits of at most 64 and the one-bit edge snapshots of a ranged
-  write need no registered owner on that backend, as in `sig_write_as`, and
-  the driven-extent scan of a narrow value starts at its width instead of
-  bit 63.
-- **Evidence:** a changing write of a one-driver wire costs about 1,140
-  instructions instead of 2,360 (resolution 579 to 67, registered owners 523
-  to 0, extent scan 199 to 75). `perf/values/rtl_datapath.sv` executes
-  19.5% (narrow) and 19.0% (wide) fewer instructions with all changes of
-  these sections, `perf/designs/prio_mux.sv` 8.8% fewer.
+  a narrow wire, 14-26% of four testbenches, and a resolved group record per
+  net. Plain storage removes both, but must not change what any observer
+  sees: z values, strengths, forces, delays, the VPI net objects and their
+  drivers, and per-delta waveforms.
+- **Decision:** a `wire`, `tri`, `uwire` or `logic` net whose one driver site
+  is a strong, undelayed continuous assignment (or net declaration
+  assignment) to the whole net is plain storage that the assignment writes
+  like a variable, and a port sink that merges with it aliases that storage
+  ([`nets/plain_nets.rs`](../src/sim/codegen/lowering/collection/nets/plain_nets.rs)).
+  A single driver resolves to its own value, z included. Whatever tells the
+  two apart keeps the group: a model with the VPI catalog or `--wave-deltas`,
+  a force or release that can reach the net, module paths, timing checks and
+  SDF, a delay, a drive strength, a select or concatenation target, a second
+  driver of any kind, and three facts found while the bodies lower (a
+  strength reader, a constant driver with z bits, a second writer), which
+  lower the model again with those nets resolved. A resolved net with one
+  driver keeps the compact-backend shortcut: `llg_net_compute_range` copies
+  the driver's bits when the net has one driver that can drive both values
+  and resolves as wire, wand or wor (`llg_net_single_driver`), and resolved
+  bits of at most 64 and the one-bit edge snapshots of a ranged write need
+  no registered owner, as in `sig_write_as`.
+- **Evidence:** every output is unchanged: the fixture tree in the default,
+  `--no-opt` and `--vpi` modes (base and tip models built and run whenever
+  their C differs: 245, 245 and 105 models; the four differing outputs are
+  two link failures without their DPI library, which differ in the
+  runtime's cache path, and two randomize diagnostics of unrelated work
+  merged at the same time), the six design testbenches and the 18 perf rows;
+  the reduced fixtures of `tests/fixtures/sim/plain_nets` match the
+  reference (`quiet_element.sv` follows A20-D7, see its readme). Resolved groups of the design testbenches fall from 5,624 to
+  514 (`tmac_tile`), 7,664 to 716 (`tmac_slice`), 2,120 to 328
+  (`attn_block`), 2,546 to 660 (`vpu`), 987 to 479 (`seq_top`) and 27 to 0
+  (`fp_add`), and `.bss` by 0.15 to 2.0 MB. The function text of
+  `tmac_tile` shrinks by 2.5%; the file gains the dynamic symbols of the
+  new globals (406 kB). Per-mechanism pass, CPU seconds, medians of three
+  alternating runs on separate cores: `tmac_tile` 1.53 and `fp_add` 1.21
+  times as fast. Final pass with this and the next section: `tmac_slice`
+  1.22, `attn_block` 1.07, `vpu` 1.07, `fp_add` 1.03, `seq_top` 1.02 and
+  `tmac_tile` 0.95 times as fast, with spreads of up to 66% within a pass
+  under the load of unrelated jobs (an A/A pass of one executable spread
+  from 37 to 106 s). Perf rows, batched on one CPU: `prio_mux.sv` 14.6% and
+  `rtl_datapath.sv` 14.7% (narrow) and 11.1% (wide) less CPU time; the rows
+  whose C is unchanged move within their spreads. Peak RSS of every row
+  stays within its 256 kB steps (`tmac_slice` 34.6 to 32.9 MB). The
+  earlier compact-backend shortcut: a changing write of a one-driver wire
+  costs about 1,140 instructions instead of 2,360;
+  `perf/values/rtl_datapath.sv` executes 19.5% (narrow) and 19.0% (wide)
+  fewer instructions, `perf/designs/prio_mux.sv` 8.8% fewer.
+
+### Selected readers outside the changed bits (not kept)
+
+- **Trade-off:** a publication compares every selected dependency of the
+  published vector with its snapshot, also when the write changed none of its
+  bits: a vector read in slices by many processes pays one comparison per
+  slice per change (4.3% of one testbench in the range comparison and 3.0% in
+  the dependency walk). Knowing which bits changed costs bookkeeping on every
+  publication and a scan of the old and new values.
+- **Decision:** every selected dependency stays compared. A publication that
+  carried the span of the bits it may have changed, skipping the selected
+  dependencies outside it, was built and measured, and is not kept.
+- **Evidence:** the span skipped 17.6% of the selected dependencies that
+  `tmac_tile` publications reach, at the cost of 6.2 M scans of 7.4 M words,
+  and no measured design ran faster (`tmac_tile` 1.03, `fp_add` 0.99 times as
+  fast, within the spread). `perf/values/mul65.sv` at 1,000,000 rounds, whose
+  model C is unchanged, ran 1.1% to 1.3% slower with it, also with 64-byte
+  function alignment, and at parity without it. `selected_readers.sv` and
+  `quiet_element.sv` stay as behaviour cases for any later filter.
 
 ### Blocking stores to unobserved frame cells
 

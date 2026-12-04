@@ -203,8 +203,9 @@ endmodule
     // variable sink is no net merge.
     assert_eq!(links_named(&model, ".link\""), 1, "{model}");
     assert_eq!(links_named(&model, "\"tb.u.l2.link\""), 1, "{model}");
-    // One resolved net per leaf output; every sink is a second name.
-    assert_eq!(net_groups(&model), 4, "{model}");
+    // Each leaf output has one continuous driver and is plain storage
+    // (`collection/nets/plain_nets.rs`); every sink is a second name.
+    assert_eq!(net_groups(&model), 0, "{model}");
 }
 
 /// Resolved nets declared by the model.

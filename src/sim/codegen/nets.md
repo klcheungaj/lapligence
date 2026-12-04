@@ -4,7 +4,12 @@ Inout collapse: `lowering.rs` module docs. A standalone `wire`/`tri`/`logic`
 net that only an input or output port drives is deferred by
 `build_wired_net_groups` and, when it can merge with its source, gets no group:
 it aliases the source's storage (`nets/port_sinks.rs`, A21-D2; links contract
-in [processes](processes.md)). A whole input/output connection between two
+in [processes](processes.md)). A standalone `wire`/`tri`/`uwire`/`logic` net
+whose one driver site is a strong, undelayed continuous assignment to the whole
+net gets no group either: it stays plain storage that its assignment writes like
+a variable, and a port sink of it aliases that storage (`nets/plain_nets.rs`:
+guards, and the nets a lowering finds and lowers again as resolved, in its
+module docs). A whole input/output connection between two
 nets whose sink has another driver or a type of its own joins the inout union
 before the type plan (`nets/port_merges.rs`, A21-D4): it is a port edge of
 `port_batch` (without the codegen dissimilar-type warning, which the frontend

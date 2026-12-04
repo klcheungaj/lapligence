@@ -556,7 +556,8 @@ pub(in crate::sim) fn continuous_writes(
     }
 }
 
-fn lhs_signals(lhs: &IrLhs, out: &mut Vec<usize>, arrays: &mut Vec<usize>) {
+/// Whole persistent signals, and arrays, that an lvalue writes.
+pub(in crate::sim) fn lhs_signals(lhs: &IrLhs, out: &mut Vec<usize>, arrays: &mut Vec<usize>) {
     match lhs {
         IrLhs::Whole(index)
         | IrLhs::Bit(index, ..)

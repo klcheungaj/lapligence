@@ -604,6 +604,12 @@ struct LoweredModel {
     /// again with their bits joined (`collection/nets/port_merges.rs`,
     /// decision T1-D13).
     strength_link_ports: Vec<NodeId>,
+    /// Some net is plain storage, which a model that keeps the VPI catalog
+    /// does not allow.
+    plain_nets: bool,
+    /// Plain nets that this lowering showed must keep their group: lowered
+    /// again with them resolved (`collection/nets/plain_nets.rs`).
+    plain_net_retries: Vec<NodeId>,
 }
 
 /// The semantic model of a design that passed the simulation checks.
@@ -729,7 +735,9 @@ fn lower_model_with_ports(
     let lowered = lower_model_retrying(db, options, first, columns)?;
     if first == PortSharing::All
         && !lowered.model.vpi_compile_calls.is_empty()
-        && (lowered.shared_variable_ports || vpi_sharing == PortSharing::Separate)
+        && (lowered.shared_variable_ports
+            || lowered.plain_nets
+            || vpi_sharing == PortSharing::Separate)
     {
         drop(lowered);
         return lower_model_retrying(db, options, vpi_sharing, columns);
@@ -741,7 +749,9 @@ fn lower_model_with_ports(
 /// start the lowered model shows to differ from the link's is kept as a
 /// link in a further lowering; keeping a link only makes its sink a driven
 /// net that starts at X, so a second retry does not occur in practice, and
-/// storage sharing is switched off after it as a bound.
+/// storage sharing is switched off after it as a bound. A plain net that
+/// the lowering shows must stay resolved is resolved in the further
+/// lowering; resolving a net gives no other net a reason to be resolved.
 fn lower_model_retrying(
     db: &Db,
     options: &CodegenOptions,
@@ -750,6 +760,7 @@ fn lower_model_retrying(
 ) -> Result<LoweredModel, String> {
     let mut excluded = HashSet::new();
     let mut strength = HashSet::new();
+    let mut resolved = HashSet::new();
     for _ in 0..MAX_PORT_COLLAPSE_RETRIES {
         let lowered = lower_model_with(
             db,
@@ -758,15 +769,21 @@ fn lower_model_retrying(
             &PortPlan {
                 excluded: &excluded,
                 strength: &strength,
+                resolved: &resolved,
             },
             record_columns,
         )?;
-        if lowered.retry_ports.is_empty() && lowered.strength_link_ports.is_empty() {
+        if lowered.retry_ports.is_empty()
+            && lowered.strength_link_ports.is_empty()
+            && lowered.plain_net_retries.is_empty()
+        {
             return Ok(lowered);
         }
         excluded.extend(lowered.retry_ports.iter().copied());
         strength.extend(lowered.strength_link_ports.iter().copied());
+        resolved.extend(lowered.plain_net_retries.iter().copied());
     }
+    // The bound shares no variable storage, so no net is plain storage.
     let bound = if sharing == PortSharing::Separate {
         PortSharing::Separate
     } else {
@@ -779,16 +796,19 @@ fn lower_model_retrying(
         &PortPlan {
             excluded: &HashSet::new(),
             strength: &strength,
+            resolved: &HashSet::new(),
         },
         record_columns,
     )
 }
 
-/// The ports a lowering treats apart from the sharing rule: collapsed
-/// sinks kept as links, and converting ports joined for a strength reader.
+/// The ports and nets a lowering treats apart from the sharing rule:
+/// collapsed sinks kept as links, converting ports joined for a strength
+/// reader, and single-driver nets kept resolved instead of plain storage.
 struct PortPlan<'a> {
     excluded: &'a HashSet<NodeId>,
     strength: &'a HashSet<NodeId>,
+    resolved: &'a HashSet<NodeId>,
 }
 
 /// Which ports a lowering lets share storage or merge their nets.
@@ -805,8 +825,9 @@ enum PortSharing {
     Separate,
 }
 
-/// Lowerings that may keep further net ports as links before every port
-/// keeps its link ([`lower_model`]).
+/// Lowerings that may keep further net ports as links or nets resolved
+/// before every port keeps its link and every net is resolved
+/// ([`lower_model`]).
 const MAX_PORT_COLLAPSE_RETRIES: usize = 3;
 
 fn lower_model_with(
@@ -828,6 +849,11 @@ fn lower_model_with(
     cg.merge_ports = sharing != PortSharing::Separate;
     cg.port_collapse_exclusions = ports.excluded.clone();
     cg.strength_links.requested = ports.strength.clone();
+    // A net is plain storage only where nothing can tell it from its
+    // driver: no VPI catalog (its sharing keeps variable ports apart) and
+    // no per-delta waveform (`collection/nets/plain_nets.rs`).
+    cg.plain_nets.enabled = sharing == PortSharing::All && !options.wave_deltas;
+    cg.plain_nets.excluded = ports.resolved.clone();
     cg.record_column_types = record_columns.clone();
     cg.check_fsm_pragmas()?;
     let tops = collect_tops(&mut cg)?;
@@ -949,6 +975,7 @@ fn lower_model_with(
     net_delay_layout::assign_net_delay_layouts(&mut model);
     let retry_ports = cg.port_collapse_retries(&model);
     let strength_link_ports = cg.strength_link_retries();
+    let plain_net_retries = cg.plain_net_retries();
     if model.waveform {
         cg.collect_wave_variables(&mut model);
     }
@@ -1038,6 +1065,7 @@ fn lower_model_with(
     let coverage_api_used = cg.coverage_api_used;
     let monitor_reads = std::mem::take(&mut cg.monitor_reads);
     let shared_variable_ports = cg.shared_variable_ports;
+    let plain_nets = cg.plain_nets.any();
     drop(cg);
     drop(semantic);
     drop(lowering_stage);
@@ -1051,6 +1079,8 @@ fn lower_model_with(
         shared_variable_ports,
         retry_ports,
         strength_link_ports,
+        plain_nets,
+        plain_net_retries,
     })
 }
 
@@ -1849,6 +1879,9 @@ struct Codegen<'a> {
     /// Converting net ports and the strength readers of their sinks
     /// (`collection/nets/port_merges.rs`, T1-D13).
     strength_links: collection::StrengthLinks,
+    /// Single-driver nets kept as plain storage
+    /// (`collection/nets/plain_nets.rs`).
+    plain_nets: collection::PlainNets,
     /// Record types stored as columns by the design's selections, beyond
     /// those their shape puts in column layout.
     record_column_types: HashSet<TypeId>,
@@ -2768,6 +2801,7 @@ impl<'a> Codegen<'a> {
             outside_targets: std::cell::OnceCell::new(),
             virtual_interface_write_paths: std::cell::OnceCell::new(),
             strength_links: Default::default(),
+            plain_nets: Default::default(),
             record_column_types: HashSet::new(),
             pattern_stops: Vec::new(),
             port_start_checks: Vec::new(),

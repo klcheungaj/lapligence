@@ -62,6 +62,7 @@ mod net_collapse;
 mod net_partition;
 pub(super) use net_partition::MAX_SHARED_RUN_SLOT_BITS;
 mod nets;
+pub(super) use nets::PlainNets;
 mod packed_elements;
 pub(super) mod packed_formals;
 mod sdf_annotations;

@@ -24,8 +24,14 @@ impl<'a> Codegen<'a> {
                 .target_after_bindings(target, bindings)
                 .map_err(|error| self.locate_error(lhs, error));
         }
-        self.with_interface_select(lhs, |this| this.lower_lhs_node(path, lhs))
-            .map_err(|error| self.locate_error(lhs, error))
+        let lowered = self
+            .with_interface_select(lhs, |this| this.lower_lhs_node(path, lhs))
+            .map_err(|error| self.locate_error(lhs, error))?;
+        // A plain net has no writer besides its continuous assignment.
+        if self.plain_nets.any() {
+            self.note_plain_net_lvalue(lhs, &lowered);
+        }
+        Ok(lowered)
     }
 
     /// [`Self::lower_lhs`] before its failure is located at `lhs`.

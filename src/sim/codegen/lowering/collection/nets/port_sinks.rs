@@ -7,7 +7,8 @@
 //! internal type dominated (Table 23-1: an internal `wire` takes the
 //! external type, an external `wire` the internal one), so the merged net
 //! is exactly the source with the sink as a second name: the sink aliases
-//! the source's storage, a variable or a whole resolved net, and the port
+//! the source's storage, a variable, a whole resolved net or a plain net
+//! (`plain_nets.rs`, which starts X and no force reaches), and the port
 //! has no link process and no net group of its own. The sink then shows
 //! the source's value, strength and forced value in the same time step.
 //!
@@ -28,18 +29,19 @@
 //! ([`Codegen::port_collapse_retries`]).
 
 use super::global_index::SignalGlobalIndex;
+use super::plain_nets::ForcedNets;
 use super::*;
 
 /// A port whose sink net may share its source's storage.
 #[derive(Clone, Copy)]
 pub(super) struct PortSink {
     pub(super) port: NodeId,
-    source: NodeId,
+    pub(super) source: NodeId,
 }
 
 /// One deferred standalone sink net: the net, its group kind, its driver
 /// sites (only the port) and the port.
-type DeferredSink = (NodeId, crate::sim::ir::IrNetKind, DriverSites, PortSink);
+pub(super) type DeferredSink = (NodeId, crate::sim::ir::IrNetKind, DriverSites, PortSink);
 
 impl Codegen<'_> {
     /// Sink nets of whole port connections that may collapse, each named by
@@ -106,25 +108,10 @@ impl Codegen<'_> {
         &mut self,
         deferred: Vec<DeferredSink>,
         nodes: &[NodeId],
+        forced: &ForcedNets,
     ) -> Result<(), String> {
-        // A force names the sink: with a variable source it must not reach
-        // the variable (10.6.2 forces the named object only).
-        let sink_nodes = deferred
-            .iter()
-            .map(|(net, ..)| *net)
-            .collect::<HashSet<_>>();
-        let mut forced = HashSet::new();
-        let mut all_forced = false;
-        for id in nodes {
-            let lhs = match self.kind(*id) {
-                NodeKind::Stmt(StmtKind::Force { lhs, .. } | StmtKind::Release { lhs }) => *lhs,
-                _ => continue,
-            };
-            if !self.names_targets(lhs, &sink_nodes, &mut forced) {
-                all_forced = true;
-            }
-        }
-
+        // A force names the sink (`forced`): with a variable source it must
+        // not reach the variable (10.6.2 forces the named object only).
         // Decide in dependency order: a sink whose source is another pending
         // sink waits until that one is decided. `sources` is each sink's own
         // source storage; a collapsed sink resolves through its source.
@@ -157,7 +144,7 @@ impl Codegen<'_> {
                         *net,
                         root,
                         &pending_ir,
-                        all_forced || forced.contains(net),
+                        forced.all || forced.named.contains(net),
                     )
                     .then_some(root);
                 decided.insert(*net, decision);
@@ -238,7 +225,7 @@ impl Codegen<'_> {
                     self.display_name(*net)
                 ));
             }
-            if self.model.signals[*root].net_driver.is_none() {
+            if self.model.signals[*root].net_driver.is_none() && !self.plain_nets.contains(*root) {
                 self.shared_variable_ports = true;
             }
             let c_name = self.model.signals[*root].c_name.clone();
@@ -319,6 +306,11 @@ impl Codegen<'_> {
         }
         if root_signal.net_driver.is_some() || pending_ir.contains_key(&root) {
             return true;
+        }
+        // A plain net is a net source; a force that would reach it through
+        // the sink kept it a resolved net (`ForcedNets::reaches`).
+        if self.plain_nets.contains(root) {
+            return !forced;
         }
         // A model that keeps the VPI catalog keeps the link: a put on the
         // sink must not reach the variable.
