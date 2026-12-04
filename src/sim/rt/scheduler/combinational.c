@@ -197,7 +197,7 @@ static LLG_NOINLINE llg_proc_t* comb_take(void) {
 
 // Whether `p` is a combinational member whose wait stays registered.
 static inline int32_t comb_kept(const llg_proc_t* p) {
-    return p->comb_state == LLG_COMB_ARMED || p->comb_state == LLG_COMB_WOKEN;
+    return (p->comb_state & (LLG_COMB_ARMED | LLG_COMB_WOKEN)) != 0;
 }
 
 static int32_t comb_subscription(const llg_wait_subscription_t* node) {

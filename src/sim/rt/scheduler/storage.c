@@ -739,8 +739,9 @@ static llg_value_scope_t* all_value_scopes;
 // region, or the pending set of the combinational members.
 enum { LLG_QUEUED_REGION = 1, LLG_QUEUED_COMB = 2 };
 // llg_proc_t.comb_state: a combinational member's kept wait, or the kept wait
-// of a clock domain's carrier (domains.c).
-enum { LLG_COMB_ARMED = 1, LLG_COMB_WOKEN = 2, LLG_DOMAIN_ARMED = 3, LLG_DOMAIN_WOKEN = 4 };
+// of a clock domain's carrier (domains.c). One bit per state, so that the
+// test for a member's (comb_kept) is one test of the byte, as `!= 0` was.
+enum { LLG_COMB_ARMED = 1, LLG_COMB_WOKEN = 2, LLG_DOMAIN_ARMED = 4, LLG_DOMAIN_WOKEN = 8 };
 // llg_proc_t.domain_member.
 enum { LLG_DOMAIN_QUALIFIED = 1, LLG_DOMAIN_JOINED = 2 };
 
@@ -946,9 +947,10 @@ static LLG_COLD LLG_OUTLYING void comb_forget(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void comb_startup_spawned(llg_proc_t* p);
 static LLG_NOINLINE llg_proc_t* comb_take(void);
 static LLG_COLD LLG_OUTLYING void comb_release(void);
-static void domain_wake(llg_proc_t* carrier, uint64_t serial);
+static LLG_NOINLINE void domain_wake(llg_proc_t* carrier, uint64_t serial);
 static LLG_NOINLINE llg_co_arm_t domain_arm(llg_proc_t* self, const llg_event_spec_t* specs,
                                             sv4_t* const* sigs, int32_t n);
+static LLG_NOINLINE llg_co_arm_t domain_arm_one(llg_proc_t* self, sv4_t* sig, int32_t kind);
 static LLG_COLD LLG_OUTLYING void domain_startup_spawned(llg_proc_t* p);
 static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char* what);
 static LLG_COLD LLG_OUTLYING void domains_release(void);

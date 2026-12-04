@@ -210,10 +210,8 @@ static LLG_COLD LLG_OUTLYING llg_domain_t* domain_create(const llg_event_spec_t*
     carrier->region = LLG_REGION_ACTIVE;
     d->carrier = carrier;
 
-    // The wait an arm of the list registers (llg_arm_any_events), never in
-    // g.waiters: nothing else but a publication reaches it.
+    // The wait an arm of the list registers (llg_arm_any_events).
     llg_wait_t* w = &carrier->wait;
-    w->proc = carrier;
     w->resume_region = LLG_REGION_ACTIVE;
     if (n == 1 && wait_inline_fits(d->specs[0].sig)) {
         w->kind = W_EVENTS_INLINE;
@@ -227,8 +225,14 @@ static LLG_COLD LLG_OUTLYING llg_domain_t* domain_create(const llg_event_spec_t*
         payload->last = (sv4_t*)llg_checked_calloc((size_t)n, sizeof(sv4_t), "edge wait snapshots");
         memcpy(payload->specs, d->specs, (size_t)n * sizeof(*d->specs));
     }
-    carrier->wait_control = LLG_WAIT_EVENT;
-    wait_subscriptions_register(w);
+    // Registered by the path every wait takes, in the carrier's name: a
+    // second caller of the subscription code would take that code out of
+    // line in register_wait. The one scan of g.waiters
+    // (wake_assertion_waiter) looks only for assertion waits.
+    llg_proc_t* member = g.current;
+    g.current = carrier;
+    register_wait();
+    g.current = member;
     comb_subscriptions_gather(w->subscriptions, w->n_subscriptions);
     domain_arm_carrier(d);
     return d;
@@ -275,9 +279,18 @@ static LLG_NOINLINE llg_co_arm_t domain_arm(llg_proc_t* self, const llg_event_sp
     return LLG_CO_ARM_READY;
 }
 
+// The arm of a list of one signal (llg_arm_any_events with n == 1, which
+// llg_arm_edge inlines): the specification by value, so that the ordinary
+// arm keeps it in registers instead of storing it for its address.
+static LLG_NOINLINE llg_co_arm_t domain_arm_one(llg_proc_t* self, sv4_t* sig, int32_t kind) {
+    llg_event_spec_t spec = {sig, kind};
+    return domain_arm(self, &spec, NULL, 1);
+}
+
 // A publication that changed what an armed domain waits on. `serial` is that
-// of the change record being checked, UINT64_MAX outside a record.
-static void domain_wake(llg_proc_t* carrier, uint64_t serial) {
+// of the change record being checked, UINT64_MAX outside a record. Out of
+// line, so that wake_proc_at keeps the code of an ordinary wake.
+static LLG_NOINLINE void domain_wake(llg_proc_t* carrier, uint64_t serial) {
     llg_domain_t* d = domain_of(carrier);
     if (carrier->comb_state != LLG_DOMAIN_ARMED || d->armed_at >= serial) return;
     carrier->comb_state = LLG_DOMAIN_WOKEN;

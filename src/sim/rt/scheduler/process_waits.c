@@ -544,7 +544,9 @@ llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
     llg_runtime_service_enter(self, "edge wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
-    if (LLG_CO_UNLIKELY(self->domain_member)) return domain_arm(self, specs, NULL, n);
+    if (LLG_CO_UNLIKELY(self->domain_member))
+        return n == 1 ? domain_arm_one(self, specs[0].sig, specs[0].kind)
+                      : domain_arm(self, specs, NULL, n);
     llg_wait_t* w = &self->wait;
     w->kind = W_EVENTS;
     w->resume_region = region_is_reactive(self->region)

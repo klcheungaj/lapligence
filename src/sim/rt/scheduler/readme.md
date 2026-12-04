@@ -250,7 +250,9 @@ the `always @(e) s` procedures T0-D2 starts first, so before any write of the
 run) creates the domain (`domain_create`, indexed by the first signal in
 `g.domains.index`) and its carrier: an unregistered process record like a
 delayed-call carrier, whose root frame names the domain and whose wait is the
-list's ordinary `W_EVENTS_INLINE` or `W_EVENTS` wait, never in `g.waiters`.
+list's ordinary `W_EVENTS_INLINE` or `W_EVENTS` wait, registered by
+`register_wait` in the carrier's name (a second registration path would take
+the subscription code out of `register_wait`, which every wait runs).
 That wait stays registered as a combinational member's does (`comb_state`
 `LLG_DOMAIN_ARMED`/`LLG_DOMAIN_WOKEN`, the serial rule, subscriptions asleep
 from the wake to the re-arm), and its subscriptions stand behind every
