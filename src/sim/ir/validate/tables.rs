@@ -70,8 +70,10 @@ impl Validator<'_> {
             let Some(problem) = function.rand_feed else {
                 continue;
             };
+            // A shared feed is a method of the randomized class; a feed
+            // lowered in its caller's scope takes the caller's `this`, if any.
             if problem >= self.model.rand_problems.len()
-                || function.receiver_class.is_none()
+                || function.receiver_class.is_none() && function.caller_frame.is_none()
                 || function.ret.is_some()
                 || function.formals != IrFormal::rand_feed_formals()
                 || !fed.insert(problem)
@@ -81,6 +83,17 @@ impl Validator<'_> {
                     "a randomize feed function must be a void method with the site index and status formals that feeds a problem of its own",
                 );
             }
+            if let Some(frame) = &function.caller_frame {
+                self.validate_caller_frame(idx, frame)?;
+            }
+        }
+        for (idx, function) in self.model.funcs.iter().enumerate() {
+            if function.caller_frame.is_some() && function.rand_feed.is_none() {
+                return self.fail(
+                    format_args!("funcs[{idx}].caller_frame"),
+                    "only a randomize feed function is lowered in its caller's scope",
+                );
+            }
         }
         for (idx, site) in self.model.rand_sites.iter().enumerate() {
             if !fed.contains(&site.problem) || site.name.contains('\0') || site.site.contains('\0')
@@ -88,6 +101,87 @@ impl Validator<'_> {
                 return self.fail(
                     format_args!("rand_sites[{idx}]"),
                     "a randomize site must name a problem that a feed function feeds",
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The captures of a feed lowered in its caller's scope: borrowed
+    /// automatic storage in dense slots, each named as the caller's code
+    /// names it (see [`crate::sim::ir::IrCallerFrame`]).
+    fn validate_caller_frame(
+        &self,
+        idx: usize,
+        frame: &crate::sim::ir::IrCallerFrame,
+    ) -> ValidationResult {
+        let formals = match frame.formals() {
+            Some(caller) if caller == idx => {
+                return self.fail(
+                    format_args!("funcs[{idx}].caller_frame.formals"),
+                    "a feed does not name its own formals as its caller's",
+                )
+            }
+            Some(caller) => match self.model.funcs.get(caller) {
+                Some(function) => function.formals.as_slice(),
+                None => {
+                    return self.fail(
+                        format_args!("funcs[{idx}].caller_frame.formals"),
+                        "caller function is out of bounds",
+                    )
+                }
+            },
+            None => &[],
+        };
+        let mut frames = HashSet::new();
+        for (slot, capture) in frame.captures().iter().enumerate() {
+            let path = format_args!("funcs[{idx}].caller_frame.captures[{slot}]");
+            let storage = capture.storage();
+            frames.insert(storage.frame());
+            let named = match (storage.kind(), capture.initial().kind()) {
+                (StorageKind::Opaque, IrExprKind::FormalRead(index)) => *index < formals.len(),
+                (StorageKind::Container, IrExprKind::LocalRead(name)) => self
+                    .model
+                    .containers
+                    .iter()
+                    .enumerate()
+                    .any(|(index, container)| {
+                        container.activation
+                            && crate::sim::ir::shared_container_capture_name(index) == *name
+                    }),
+                (StorageKind::Array, IrExprKind::LocalRead(name)) => {
+                    self.model.arrays.iter().enumerate().any(|(index, array)| {
+                        array.activation && crate::sim::ir::fixed_array_capture_name(index) == *name
+                    })
+                }
+                (StorageKind::Native, IrExprKind::LocalRead(name)) => {
+                    crate::sim::ir::shared_native_capture_index(name).is_some_and(|value| {
+                        self.model
+                            .native_values
+                            .get(value)
+                            .is_some_and(|value| value.activation)
+                    })
+                }
+                (
+                    StorageKind::Packed
+                    | StorageKind::Real
+                    | StorageKind::String
+                    | StorageKind::Opaque,
+                    IrExprKind::LocalRead(name),
+                ) => !name.is_empty(),
+                _ => false,
+            };
+            if !named
+                || storage.ownership() != StorageOwnership::Borrowed
+                || storage.lifetime() != StorageLifetime::Automatic
+                || storage.slot() as usize != slot
+                || frames.len() != 1
+                || matches!(storage.kind(), StorageKind::Packed | StorageKind::Real)
+                    && (storage.kind() == StorageKind::Real) != (capture.initial().width == 0)
+            {
+                return self.fail(
+                    path,
+                    "a caller-frame capture borrows automatic caller storage, in its own slot of one frame, named as the caller names it",
                 );
             }
         }
@@ -1542,8 +1636,37 @@ impl Validator<'_> {
                     }
                 }
             }
-            self.validate_pre_fns(&func.pre_fns, &func.formals, path)?;
-            self.validate_stmts(&func.body, &func.formals, format_args!("{path}.body"))?;
+            // A feed lowered in its caller's scope names the caller's formals
+            // and the records it borrows, as the caller's code would.
+            let body_formals = match &func.caller_frame {
+                Some(frame) => frame
+                    .formals()
+                    .and_then(|caller| self.model.funcs.get(caller))
+                    .map_or(&[][..], |caller| caller.formals.as_slice()),
+                None => func.formals.as_slice(),
+            };
+            let captures = func
+                .caller_frame
+                .as_ref()
+                .map_or(&[][..], |frame| frame.captures());
+            // The caller's arrays it borrows are in scope like its records.
+            let arrays = captures
+                .iter()
+                .filter(|capture| capture.storage().kind() == StorageKind::Array)
+                .filter_map(|capture| match capture.initial().kind() {
+                    IrExprKind::LocalRead(name) => (0..self.model.arrays.len())
+                        .find(|index| crate::sim::ir::fixed_array_capture_name(*index) == *name),
+                    _ => None,
+                })
+                .collect::<HashSet<_>>();
+            self.fixed_activations.borrow_mut().push(arrays);
+            let result =
+                self.with_captured_native_values(captures, Some(func.receiver_class), path, || {
+                    self.validate_pre_fns(&func.pre_fns, body_formals, path)?;
+                    self.validate_stmts(&func.body, body_formals, format_args!("{path}.body"))
+                });
+            self.fixed_activations.borrow_mut().pop();
+            result?;
         }
 
         self.chandle_return.set(None);

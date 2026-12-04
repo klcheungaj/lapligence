@@ -956,6 +956,10 @@ impl Frame<'_, '_> {
                 }
             }
         }
+        if let Some(frame) = &function.caller_frame {
+            // The caller storage a feed lowered in this scope borrows.
+            parameters.extend(self.caller_frame_arguments(frame)?);
+        }
         parameters.push(depth.code().to_owned());
         if let Some(site) = dpi_site {
             // The import thunk takes its caller position from here at entry

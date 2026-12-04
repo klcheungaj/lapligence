@@ -422,8 +422,11 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// The subroutine whose formals this frame names: the function being
     /// rendered, or the subroutine of a fork-join branch that names its
     /// `ref` formals.
+    /// The subroutine whose formal table formal reads resolve through: a
+    /// fork branch's or caller-scope feed's enclosing subroutine
+    /// (`branch_formals`), else the function being rendered.
     fn formal_function(&self) -> Option<&'m IrFunc> {
-        self.ctx.func.or(self.branch_formals)
+        self.branch_formals.or(self.ctx.func)
     }
 
     pub(super) fn new(ctx: &'a RCtx<'m>) -> Self {

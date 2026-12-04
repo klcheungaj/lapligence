@@ -119,6 +119,14 @@ impl RandFeedContext {
     }
 }
 
+/// How the constraints of an inline-constraint call name the randomized
+/// object (see `class_case_problem`).
+#[derive(Clone, Copy)]
+struct InlineCase<'r> {
+    explicit_object: bool,
+    receiver_path: &'r [NodeId],
+}
+
 /// One dynamic-class case of a class randomize call, ready to be fed: the
 /// object's `pre_randomize`/`post_randomize` calls around its problem.
 struct ClassCase {
@@ -303,7 +311,7 @@ impl Codegen<'_> {
         let object_name = format!("{local}_h");
         let object = IrChandleExpr::LocalRead(object_name.clone());
         let mut statements = vec![IrStmt::Object(Box::new(IrObjectStmt::ChandleDeclareLocal(
-            object_name,
+            object_name.clone(),
             Some(IrChandleExpr::Required {
                 handle: Box::new(handle),
                 site: self.required_site("randomize()", path, node),
@@ -317,19 +325,32 @@ impl Codegen<'_> {
         let receiver_path = receiver
             .map(|receiver| self.receiver_path(receiver))
             .unwrap_or_default();
+        // An inline block names caller storage, which every case's feed
+        // borrows alike.
+        let caller_frame = inline
+            .map(|inline| self.rand_caller_frame(path, node, inline, &object_name))
+            .transpose()?;
         for class in &cases {
-            bodies.push(self.class_randomize_case(
-                path,
-                node,
-                *class,
-                &object,
-                &selection,
-                inline,
-                result,
-                &site,
+            let case = InlineCase {
                 explicit_object,
-                &receiver_path,
-            )?);
+                receiver_path: &receiver_path,
+            };
+            bodies.push(match (inline, &caller_frame) {
+                (Some(inline), Some(frame)) => self.inline_randomize_case(
+                    path,
+                    node,
+                    *class,
+                    &object,
+                    &selection,
+                    (inline, frame),
+                    result,
+                    &site,
+                    case,
+                )?,
+                _ => self.shared_randomize_case(
+                    path, node, *class, &object, &selection, result, &site,
+                )?,
+            });
         }
         statements.extend(self.class_case_chain(&local, &object, &cases, bodies));
         Ok(statements)
@@ -387,55 +408,115 @@ impl Codegen<'_> {
         })))
     }
 
-    /// One dynamic-class case of a class randomize call: a call without
-    /// inline constraints calls the feed function its class and variables
-    /// share; a call with inline constraints feeds its own problem in place.
+    /// The call of the feed of one dynamic-class case of an inline-constraint
+    /// call: a feed of its own, lowered in the caller's lexical context so
+    /// that the inline block names caller storage as in place, which it
+    /// borrows through `frame` (`IrFunc::caller_frame`). The feed has the
+    /// shared feed's ABI: the call passes its own site record and binds the
+    /// status by address.
     #[allow(clippy::too_many_arguments)]
-    fn class_randomize_case(
+    fn inline_randomize_case(
         &mut self,
         path: &str,
         node: NodeId,
         class: NodeId,
         object: &IrChandleExpr,
         selection: &RandSelection,
-        inline: Option<NodeId>,
+        (inline, frame): (NodeId, &crate::sim::ir::IrCallerFrame),
         result: &str,
         site: &str,
-        explicit_object: bool,
-        receiver_path: &[NodeId],
+        case: InlineCase<'_>,
     ) -> Result<Vec<IrStmt>, String> {
-        if inline.is_none() {
-            return self.shared_randomize_case(path, node, class, object, selection, result, site);
-        }
         let class_name = self.node(class).name.clone();
+        let name = format!("{site} ({class_name})");
+        // The caller's `this`, which the inline block reads its properties
+        // through, is the feed's receiver.
+        let caller_receiver = self.method_receiver();
+        let receiver_class = match &caller_receiver {
+            Some(_) => Some(
+                self.class_method_owner(node)
+                    .and_then(|owner| self.class_nodes.get(&owner).copied())
+                    .ok_or_else(|| {
+                        self.rand_error(node, path, "the calling method's class has no layout")
+                    })?,
+            ),
+            None => None,
+        };
+        let function = self.model.funcs.len();
+        let mut feed = crate::sim::ir::IrFunc::new(
+            format!("llg_rand_feed_{}", self.rand_feed_count),
+            None,
+            IrFormal::rand_feed_formals(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        self.rand_feed_count += 1;
+        feed.is_task = false;
+        feed.receiver_class = receiver_class;
+        feed.diagnostic_name = Some(format!("{class_name}::randomize"));
+        feed.origin = crate::sim::semantic::Origin::Synthetic {
+            reason: format!("randomize feed of the inline constraints of {name}"),
+        };
+        feed.caller_frame = Some(frame.clone());
+        self.model.funcs.push(feed);
+        // Everything but the recursion depth stays the caller's: the body
+        // resolves every name as the caller's code at the call does.
+        let depth_arg = std::mem::replace(&mut self.depth_arg, "depth + 1".to_owned());
+        let pending = std::mem::take(&mut self.pending_container_pre_fns);
+        let problem = self.model.rand_problems.len();
         let tag = format!(
             "_llg_rand_{}_{}",
             node.index(),
             self.class_nodes.get(&class).copied().unwrap_or(0)
         );
-        let case = self.class_case_problem(
-            path,
-            node,
-            class,
-            object,
-            selection,
-            inline,
-            explicit_object,
-            receiver_path,
-            format!("{site} ({class_name})"),
-            tag,
-        )?;
-        let mut statements = Vec::new();
-        statements.extend(case.pre);
-        statements.extend(self.feed_problem(
-            node,
-            case.plan,
-            Some(object.clone()),
+        let lowered = self
+            .class_case_problem(
+                path,
+                node,
+                class,
+                object,
+                selection,
+                Some(inline),
+                case.explicit_object,
+                case.receiver_path,
+                name.clone(),
+                tag,
+            )
+            .and_then(|case| {
+                let mut body: Vec<IrStmt> = case.pre.into_iter().collect();
+                body.extend(self.feed_problem_tagged(
+                    &format!("_llg_rand_{}", node.index()),
+                    case.plan,
+                    Some(object.clone()),
+                    status_local(crate::sim::ir::RAND_FEED_STATUS_PARAM),
+                    None,
+                    case.post.into_iter().collect(),
+                )?);
+                Ok(body)
+            });
+        let pre_fns = std::mem::replace(&mut self.pending_container_pre_fns, pending);
+        self.depth_arg = depth_arg;
+        let body = lowered?;
+        if self.model.rand_problems.len() != problem + 1 {
+            return Err(self.rand_error(
+                node,
+                path,
+                "a randomize feed function must feed exactly one problem",
+            ));
+        }
+        let entry = &mut self.model.funcs[function];
+        entry.body = body;
+        entry.pre_fns = pre_fns;
+        entry.rand_feed = Some(problem);
+        Ok(vec![self.feed_call(
+            function,
+            problem,
+            name,
+            site,
             result,
-            Some(site),
-            case.post.into_iter().collect(),
-        )?);
-        Ok(statements)
+            caller_receiver,
+        )])
     }
 
     /// The call of the shared feed function of `class` and `selection`
@@ -474,10 +555,35 @@ impl Codegen<'_> {
         let problem = self.model.funcs[function]
             .rand_feed
             .ok_or_else(|| "randomize feed function without a problem".to_owned())?;
+        let name = format!("{site} ({})", self.node(class).name);
+        Ok(vec![self.feed_call(
+            function,
+            problem,
+            name,
+            site,
+            result,
+            Some(object.clone()),
+        )])
+    }
+
+    /// The call of feed `function` (of `problem`) from a new site record
+    /// named `name` at `site`, with receiver `receiver`: `result` receives
+    /// the status through the feed's output formal, by address, since the
+    /// feed never suspends. The site record keeps a solver session and
+    /// message text per call site.
+    fn feed_call(
+        &mut self,
+        function: usize,
+        problem: usize,
+        name: String,
+        site: &str,
+        result: &str,
+        receiver: Option<IrChandleExpr>,
+    ) -> IrStmt {
         let index = self.model.rand_sites.len();
         self.model.rand_sites.push(crate::sim::ir::IrRandSite {
             problem,
-            name: format!("{site} ({})", self.node(class).name),
+            name,
             site: site.to_owned(),
         });
         // Arguments in C ABI order: the status address, then the site.
@@ -485,16 +591,17 @@ impl Codegen<'_> {
             IrCallArg::OutAddr(format!("&{result}")),
             IrCallArg::Val(packed_const(index as u64, 32, false)),
         ];
-        Ok(vec![IrStmt::Call(Box::new(
-            IrCall::new(
-                function,
-                args,
-                parse_depth(&self.depth_arg),
-                Vec::new(),
-                Vec::new(),
-            )
-            .with_receiver(object.clone()),
-        ))])
+        let call = IrCall::new(
+            function,
+            args,
+            parse_depth(&self.depth_arg),
+            Vec::new(),
+            Vec::new(),
+        );
+        IrStmt::Call(Box::new(match receiver {
+            Some(receiver) => call.with_receiver(receiver),
+            None => call,
+        }))
     }
 
     /// Create the feed function of `key` and lower its body: a method of the
@@ -515,7 +622,7 @@ impl Codegen<'_> {
         let class_name = self.node(class).name.clone();
         let function = self.model.funcs.len();
         let mut feed = crate::sim::ir::IrFunc::new(
-            format!("llg_rand_feed_{}", self.rand_feeds.len()),
+            format!("llg_rand_feed_{}", self.rand_feed_count),
             None,
             IrFormal::rand_feed_formals(),
             Vec::new(),
@@ -528,6 +635,7 @@ impl Codegen<'_> {
         feed.origin = crate::sim::semantic::Origin::Synthetic {
             reason: format!("randomize feed of class {}", self.node(class).full_name),
         };
+        self.rand_feed_count += 1;
         self.model.funcs.push(feed);
         self.rand_feeds.insert(key.clone(), function);
         let path = self.scope_path_of(class);
@@ -575,13 +683,7 @@ impl Codegen<'_> {
             self.node(class).name.clone(),
             "_llg_rand_t".to_owned(),
         )?;
-        let status = IrLhs::WholeRef {
-            addr: format!("o{}", crate::sim::ir::RAND_FEED_STATUS),
-            width: 32,
-            signed: true,
-            two_state: true,
-            shortreal: false,
-        };
+        let status = status_local(crate::sim::ir::RAND_FEED_STATUS_PARAM);
         let mut body: Vec<IrStmt> = case.pre.into_iter().collect();
         body.extend(self.feed_problem_tagged(
             "_llg_rand",

@@ -12,9 +12,21 @@ scope, whose formals are the call's index into `IrModel::rand_sites` and the
 status output, which the call binds to its result variable by address. Each
 site record keeps the call site's own solver session, problem name and site
 string, so caches, warnings, messages and the object's stream are per call
-site as if the feed were inline. Inline-constraint calls, `std::randomize` and free
-checker variables are fed in place, one problem per site and dynamic class
-case, because their constraints read the caller's storage. Constraint expressions are
+site as if the feed were inline. A call with inline constraints calls, per
+dynamic class case, a feed of its own (`inline_randomize_case`): its block is
+part of the problem, so the feed is lowered in the caller's lexical context and
+names caller storage exactly as the caller's code would (18.7). Its
+`IrFunc::caller_frame` lists the caller's automatic storage the block names
+(`randomization/caller_frame.rs`): the object's handle cell, then each
+packed, real, string or handle local, container, record, activation array,
+input formal and `ref`/output formal descriptor, every one a
+`StorageOwnership::Borrowed` capture that the call passes by address and the
+feed reads in place. A feed never suspends between its call and its return, so
+reading by reference is exact, including after `pre_randomize()` writes a
+variable the block reads (18.6.2). Static storage and class properties need no
+capture. Only `std::randomize` and free checker variables are fed in place,
+one problem per site, because the variables they randomize are the caller's own
+storage. Constraint expressions are
 lowered by the ordinary expression path while `RandLowering` maps every random
 variable to a `_llg_randvar_<k>` placeholder (`lower_expr`, `class_field_cell`,
 receiver and `this` hooks), and `ProblemBuilder` turns the placeholder-bearing

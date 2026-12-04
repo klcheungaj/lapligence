@@ -114,6 +114,15 @@ pub(super) fn frame_param_fields(f: &IrFunc) -> Vec<(String, String)> {
         params.push(("void *".to_owned(), "_this".to_owned()));
     }
     for (idx, form) in f.formals.iter().enumerate() {
+        if f.rand_feed.is_some() && idx == crate::sim::ir::RAND_FEED_STATUS {
+            // A feed names its own parameters apart from its caller's
+            // formals (`crate::sim::ir::RAND_FEED_STATUS_PARAM`).
+            params.push((
+                "sv4_t*".to_owned(),
+                crate::sim::ir::RAND_FEED_STATUS_PARAM.to_owned(),
+            ));
+            continue;
+        }
         if form.container.is_some() && form.is_address() {
             params.push(("void*".to_owned(), format!("o{idx}")));
         } else if form.native_value.is_some() && form.is_address() {
@@ -185,7 +194,10 @@ pub(super) fn frame_param_fields(f: &IrFunc) -> Vec<(String, String)> {
     }
     for (idx, form) in f.formals.iter().enumerate() {
         if f.rand_feed.is_some() && idx == crate::sim::ir::RAND_FEED_SITE {
-            params.push(("uint32_t".to_owned(), format!("a{idx}")));
+            params.push((
+                "uint32_t".to_owned(),
+                crate::sim::ir::RAND_FEED_SITE_PARAM.to_owned(),
+            ));
             continue;
         }
         if !form.is_address() {
@@ -216,8 +228,47 @@ pub(super) fn frame_param_fields(f: &IrFunc) -> Vec<(String, String)> {
             params.extend(companions);
         }
     }
+    // The caller storage a feed lowered in its caller's scope borrows, in
+    // capture order (`IrCallerFrame::captures`).
+    for capture in f.caller_frame.iter().flat_map(|frame| frame.captures()) {
+        params.push((
+            caller_capture_type(capture).to_owned(),
+            caller_capture_param(capture.storage().slot()),
+        ));
+    }
     params.push(("int".to_owned(), "depth".to_owned()));
     params
+}
+
+/// C parameter of a feed lowered in its caller's scope that holds the
+/// caller storage borrowed in capture slot `slot`.
+pub(in crate::sim::emit_c) fn caller_capture_param(slot: u32) -> String {
+    format!("_llg_c{slot}")
+}
+
+/// C type of the parameter of borrowed caller capture `capture`: the
+/// address of the caller's packed or real cell, string or handle cell, or
+/// record; a container's, an array's or a `ref`/output formal's parameter
+/// travels as `void*`, cast back where the feed binds it.
+fn caller_capture_type(capture: &crate::sim::ir::IrCapture) -> &'static str {
+    match capture.storage().kind() {
+        crate::sim::ir::StorageKind::Packed => "sv4_t*",
+        crate::sim::ir::StorageKind::Real => "double*",
+        crate::sim::ir::StorageKind::String => "llg_string_t*",
+        crate::sim::ir::StorageKind::Native => "llg_value_t*",
+        crate::sim::ir::StorageKind::Opaque
+            if matches!(
+                capture.initial().kind(),
+                crate::sim::ir::IrExprKind::LocalRead(_)
+            ) =>
+        {
+            "void**"
+        }
+        crate::sim::ir::StorageKind::Opaque
+        | crate::sim::ir::StorageKind::Container
+        | crate::sim::ir::StorageKind::Array
+        | crate::sim::ir::StorageKind::Event => "void*",
+    }
 }
 
 pub(super) fn func_prototype(f: &IrFunc) -> Result<String, String> {

@@ -2664,6 +2664,9 @@ struct Codegen<'a> {
     /// The feed function of each shared randomize problem (an object's
     /// class and the variables a call randomizes), by that key.
     rand_feeds: HashMap<randomization::RandFeedKey, usize>,
+    /// Randomize feed functions created so far, shared or inline (their C
+    /// names are numbered in creation order).
+    rand_feed_count: usize,
 }
 
 /// Runtime-visible bindings for one array-method `with` expression. A zero
@@ -3037,6 +3040,7 @@ impl<'a> Codegen<'a> {
             constraint_mode_bits: HashMap::new(),
             rand_lowering: None,
             rand_feeds: HashMap::new(),
+            rand_feed_count: 0,
         }
     }
 

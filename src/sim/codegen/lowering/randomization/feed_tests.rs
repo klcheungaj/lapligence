@@ -69,13 +69,59 @@ fn a_feed_follows_the_dynamic_class_and_the_selection() {
 }
 
 #[test]
-fn inline_constraints_keep_their_own_problem() {
+fn inline_constraints_have_feeds_of_their_own() {
+    // An inline block is part of its call's problem, so each inline call
+    // has its own feed, lowered in the caller's scope; the plain call shares
+    // the class's feed.
     let model = lowered(&format!(
         "{CLASSES} module tb; wide h = new; int k = 3; initial begin \
          void'(h.randomize() with {{ x == k; }}); void'(h.randomize() with {{ x == k; }}); \
          void'(h.randomize()); end endmodule"
     ));
-    assert_eq!(counts(&model), (1, 3, 1));
+    assert_eq!(counts(&model), (3, 3, 3));
+    let inline = model
+        .funcs
+        .iter()
+        .filter(|function| function.caller_frame.is_some())
+        .count();
+    assert_eq!(inline, 2);
+}
+
+/// How many problems `source` feeds in place: such a feed begins with its
+/// site's own session, a feed function with its caller's site record.
+fn in_place_feeds(source: &str) -> usize {
+    source.matches("llg_cr_begin(llg_rand_session_").count()
+}
+
+#[test]
+fn every_class_randomize_site_calls_a_feed() {
+    // Class randomize calls in every caller context, with and without inline
+    // constraints, all call a feed; only `std::randomize`, whose variables
+    // are the caller's own storage, is fed in place.
+    let source = generated_c(&format!(
+        "{METHOD_CLASSES} class owner; item h = new; int m = 2; \
+         function int go(int a); return h.randomize() with {{ x == a + m; }}; endfunction \
+         endclass \
+         module tb; item h = new; wide w = new; owner o = new; int n; bit [3:0] v; \
+         function automatic int f(ref int r); return w.randomize() with {{ z == r; }}; endfunction \
+         task automatic t(int b); int q[$] = '{{b}}; #1; void'(h.randomize() with {{ x inside {{q}}; }}); endtask \
+         initial begin automatic int k = 1; automatic int q[$] = '{{1, 2}}; \
+           void'(h.randomize()); void'(w.randomize(x)); void'(h.randomize(null)); \
+           void'(w.again()); void'(h.randomize() with {{ x == k; }}); n = f(k); n = o.go(k); \
+           t(k); foreach (q[i]) void'(w.randomize() with {{ y == i; }}); \
+           fork void'(h.randomize() with {{ x < k; }}); join \
+           void'(std::randomize(v) with {{ v < k; }}); end endmodule"
+    ));
+    assert_eq!(in_place_feeds(&source), 1, "{source}");
+    let feeds = source
+        .matches("llg_cr_begin(llg_rand_feed_session(_llg_site))")
+        .count();
+    let functions = source
+        .lines()
+        .filter(|line| line.starts_with("static void llg_rand_feed_") && line.ends_with(") {"))
+        .count();
+    assert!(functions >= 10, "{source}");
+    assert_eq!(feeds, functions, "{source}");
 }
 
 #[test]
@@ -117,8 +163,7 @@ fn a_plain_feed_runs_on_its_callers_temporaries() {
          module tb; wide w = new; user u = new; int n; \
          initial begin void'(w.randomize()); n = u.twice(); end endmodule"
     ));
-    let signature =
-        "void llg_rand_feed_0(void * _this, sv4_t* o1, uint32_t a0, sv4_t* _llg_t, int depth";
+    let signature = "void llg_rand_feed_0(void * _this, sv4_t* _llg_status, uint32_t _llg_site, sv4_t* _llg_t, int depth";
     assert!(
         source.contains(&format!("static {signature});")),
         "{source}"
@@ -236,4 +281,46 @@ fn a_frame_calling_many_feeds_sizes_its_temporaries_linearly() {
         40,
         "{prologue}"
     );
+}
+
+#[test]
+fn an_inline_feed_borrows_the_callers_storage_by_address() {
+    // The feed reads the caller's variables in place (18.7): the call passes
+    // the address of each automatic it names, a `ref` formal's descriptor
+    // and the object's handle cell; static storage needs no capture.
+    let source = format!(
+        "{CLASSES} module tb; wide w = new; int g = 4; \
+         function automatic int f(ref int r, input int a); int l = 1; string s = \"ab\"; \
+         return w.randomize() with {{ z == r + a + l + s.len() + g; }}; endfunction \
+         initial begin automatic int k = 1; void'(f(k, 2)); end endmodule"
+    );
+    let model = lowered(&source);
+    let feed = model
+        .funcs
+        .iter()
+        .find(|function| function.caller_frame.is_some())
+        .expect("an inline feed");
+    let frame = feed.caller_frame.as_ref().unwrap();
+    let kinds = frame
+        .captures()
+        .iter()
+        .map(|capture| {
+            assert_eq!(
+                capture.storage().ownership(),
+                crate::sim::ir::StorageOwnership::Borrowed
+            );
+            (capture.storage().kind(), capture.initial().kind().clone())
+        })
+        .collect::<Vec<_>>();
+    use crate::sim::ir::StorageKind::{Opaque, Packed, String};
+    assert!(
+        matches!(kinds.as_slice(), [(Opaque, IrExprKind::LocalRead(_)), rest @ ..]
+            if rest.iter().any(|(kind, read)| *kind == Opaque && matches!(read, IrExprKind::FormalRead(0)))
+                && rest.iter().any(|(kind, read)| *kind == Packed && matches!(read, IrExprKind::LocalRead(name) if name == "a1"))
+                && rest.iter().any(|(kind, _)| *kind == String)
+                && rest.iter().filter(|(kind, _)| *kind == Packed).count() == 2),
+        "{kinds:?}"
+    );
+    let c = generated_c(&source);
+    assert!(c.contains("(void*)(uintptr_t)r0"), "{c}");
 }
