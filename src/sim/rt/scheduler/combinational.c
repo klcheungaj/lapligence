@@ -658,6 +658,13 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_start(uint32_t first, uint32_t 
         comb->tokens = grown;
         comb->token_capacity = capacity;
     }
+    // Each member is a static process created here, in spawn order: its
+    // creation draws from its instance's initialization stream as a spawn
+    // does (18.14.1), which keeps the seeds of the processes created after.
+    for (uint32_t member = first; member < first + count; member++) {
+        llg_rng_state_t seed;
+        rng_seed_static_named(comb->members[member].label, &seed);
+    }
     llg_proc_t* token = comb_runner(&comb_token_desc);
     llg_comb_token_frame_t* F = (llg_comb_token_frame_t*)LLG_CO_ROOT(&token->chain);
     F->first = first;

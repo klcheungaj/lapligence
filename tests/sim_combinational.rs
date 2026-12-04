@@ -322,6 +322,20 @@ fn a_member_does_not_see_what_its_own_evaluation_wrote() {
 }
 
 #[test]
+fn a_member_takes_its_static_process_seed_at_its_start() {
+    sim_cli::run_case(
+        SUITE,
+        "random_seeds",
+        include_str!("fixtures/sim/combinational/random_seeds.out"),
+        "INFO: random_seeds.sv:25:5: [SIM-001] (tb @ 1 ns) $finish called\n",
+        &[],
+    );
+    // The assignment of `with_member` is a member; the delayed one of
+    // `with_process` is a process.
+    assert_eq!(members("random_seeds").0, 1);
+}
+
+#[test]
 fn a_release_reestablishes_a_member_target_at_once() {
     sim_cli::run_case(
         SUITE,

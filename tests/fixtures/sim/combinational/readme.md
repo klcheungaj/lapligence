@@ -128,6 +128,18 @@ calls since the previous line, so whether an assignment runs at time 0 does
 not show. 4.9.1 L3507-3509 (quoted above). The lines are those of a trusted
 simulator.
 
+`random_seeds.sv`: a continuous assignment is a static process (Annex P
+L77739-77741: "Each elaborated instance of an initial procedure, always,
+always_comb, always_latch, always_ff procedure, or continuous assignment
+statement in SystemVerilog is a separate process. These are static
+processes"), so its creation takes a value from its instance's
+initialization RNG (18.14.1 L31154-31156: "When a static process is
+created, its RNG is seeded with the next value from the initialization RNG
+of the module instance"). The `initial` behind a member assignment and the
+`initial` behind a delayed assignment (a process) of an identical instance
+therefore draw the same value (decision S28-D7). The line is that of a
+trusted simulator.
+
 `release.sv`: force and release of a variable a continuous assignment drives
 (`v = a & b`), of an input of members (`a`) and of a net a member drives
 (`n = a | b`), each with readers behind it. While `v` is forced its readers

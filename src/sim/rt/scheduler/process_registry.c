@@ -328,13 +328,19 @@ static void rng_scopes_free(void) {
 /* Model-spawned processes are static processes of their instance. Forked
  * and detached children derive from their parent thread instead (forks.c).
  * A model that never observes a random stream keeps the cheaper root-order
- * seeding: no label hashing or instance table on its spawns. */
-static void rng_seed_static(llg_proc_t* p) {
+ * seeding: no label hashing or instance table on its spawns. A static
+ * process `name` takes its seed into `rng` from the stream its creation
+ * draws from; a combinational member, which is a static process (Annex P)
+ * with no process record, takes it and drops it (llg_comb_start), so every
+ * later process keeps its seed. */
+static void rng_seed_static_named(const char* name, llg_rng_state_t* rng) {
     llg_rng_state_t* parent = g.rng_instance_streams
-        ? &rng_instance_stream(p->name)->rng
+        ? &rng_instance_stream(name)->rng
         : &g.rng_root;
-    llg_rng_state_child(parent, &p->rng);
+    llg_rng_state_child(parent, rng);
 }
+
+static void rng_seed_static(llg_proc_t* p) { rng_seed_static_named(p->name, &p->rng); }
 
 void llg_rt_use_instance_random_streams(void) {
     g.rng_instance_streams = 1;
