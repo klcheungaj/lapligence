@@ -696,7 +696,19 @@ pub(in crate::sim) fn shared_container_capture_name(index: usize) -> String {
 /// The name under which a caller-scope feed's capture names activation
 /// fixed array `index` ([`super::StorageKind::Array`]).
 pub(in crate::sim) fn fixed_array_capture_name(index: usize) -> String {
-    format!("_llg_array_{index}")
+    format!("{FIXED_ARRAY_CAPTURE_PREFIX}{index}")
+}
+
+const FIXED_ARRAY_CAPTURE_PREFIX: &str = "_llg_array_";
+
+/// The fixed array index that capture name `name` names, the inverse of
+/// [`fixed_array_capture_name`].
+pub(in crate::sim) fn fixed_array_capture_index(name: &str) -> Option<usize> {
+    let index = name
+        .strip_prefix(FIXED_ARRAY_CAPTURE_PREFIX)?
+        .parse()
+        .ok()?;
+    (fixed_array_capture_name(index) == name).then_some(index)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -3577,4 +3589,27 @@ pub(super) fn container_kind<'a>(
         ));
     }
     Ok(container)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_array_capture_names_round_trip() {
+        for index in [0, 7, 40_000] {
+            assert_eq!(
+                fixed_array_capture_index(&fixed_array_capture_name(index)),
+                Some(index)
+            );
+        }
+        for name in [
+            "_llg_array_",
+            "_llg_array_07",
+            "_llg_array_+7",
+            "_llg_arrays_7",
+        ] {
+            assert_eq!(fixed_array_capture_index(name), None, "{name}");
+        }
+    }
 }

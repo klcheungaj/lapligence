@@ -30,9 +30,13 @@ fn check_capture(storage: StorageRef) -> Result<(), String> {
                     | StorageKind::Container
                     | StorageKind::Native
                     | StorageKind::Opaque
+                    | StorageKind::Array
             ))
     {
         return Err("shared fork capture requires automatic numeric or string storage".to_owned());
+    }
+    if storage.kind() == StorageKind::Array && storage.ownership() == StorageOwnership::Owned {
+        return Err("array fork captures are borrowed or shared".to_owned());
     }
     if storage.kind() == StorageKind::String && storage.ownership() == StorageOwnership::Borrowed {
         return Err("string fork captures are copied or shared".to_owned());
@@ -113,6 +117,16 @@ impl Frame<'_, '_> {
                         format!("shared fork capture of `{name}` has no shared cell")
                     })?;
                 values.push((storage, CapturedValue::Shared(frame, slot)));
+                continue;
+            }
+            // A joined branch borrows the suspended parent's array cells.
+            if storage.kind() == StorageKind::Array
+                && storage.ownership() == StorageOwnership::Borrowed
+            {
+                let index = captured_array_index(initial, self.ctx.model)?;
+                let address = self.fixed_array_address(index)?;
+                let handle = self.scalar("void*", format!("(void*){address}"));
+                values.push((storage, CapturedValue::Handle(handle)));
                 continue;
             }
             if storage.ownership() == StorageOwnership::Borrowed {
@@ -293,6 +307,35 @@ impl Frame<'_, '_> {
         source: &str,
     ) -> Result<(), String> {
         check_capture(storage)?;
+        if storage.kind() == StorageKind::Array {
+            // The branch names the array by its index, as the declaring
+            // code does: a borrowed slot holds the parent's cells, a shared
+            // one the frame object that holds them.
+            let index = captured_array_index(initial, self.ctx.model)?;
+            let ty = if self.ctx.model.array(index).real {
+                "double*"
+            } else {
+                "llg_fixed_array_t*"
+            };
+            let read = if storage.ownership() == StorageOwnership::Shared {
+                "llg_frame_object_address"
+            } else {
+                "llg_frame_read_opaque"
+            };
+            let pointer = self.declare(
+                ty,
+                "capture_array",
+                format!("({ty}){read}({source}, {}u)", storage.slot()),
+            );
+            self.fixed_arrays.insert(index, pointer);
+            if storage.ownership() == StorageOwnership::Shared {
+                if let IrExprKind::LocalRead(local) = initial.kind() {
+                    self.shared_cells
+                        .insert(local.clone(), (source.to_owned(), storage.slot()));
+                }
+            }
+            return Ok(());
+        }
         if storage.kind() == StorageKind::Native {
             let IrExprKind::LocalRead(local) = initial.kind() else {
                 return Err("native record fork capture requires its capture name".to_owned());
@@ -735,6 +778,17 @@ impl Frame<'_, '_> {
     }
 }
 
+/// The array a fork capture of [`StorageKind::Array`] names
+/// (`fixed_array_capture_name`).
+fn captured_array_index(initial: &IrExpr, model: &IrModel) -> Result<usize, String> {
+    match initial.kind() {
+        IrExprKind::LocalRead(name) => crate::sim::ir::fixed_array_capture_index(name)
+            .filter(|index| *index < model.arrays.len())
+            .ok_or_else(|| "array fork capture names no array".to_owned()),
+        _ => Err("array fork capture requires its capture name".to_owned()),
+    }
+}
+
 /// A caller-frame capture's storage index, for a container or record bound
 /// by index (`IrCallerFrame::captures`).
 fn caller_capture_index(capture: &IrCapture, model: &IrModel) -> Result<usize, String> {
@@ -747,9 +801,7 @@ fn caller_capture_index(capture: &IrCapture, model: &IrModel) -> Result<usize, S
             .ok_or_else(|| "borrowed container capture names no container".to_owned()),
         StorageKind::Native => crate::sim::ir::shared_native_capture_index(name)
             .ok_or_else(|| "borrowed record capture names no record".to_owned()),
-        StorageKind::Array => (0..model.arrays.len())
-            .find(|index| crate::sim::ir::fixed_array_capture_name(*index) == *name)
-            .ok_or_else(|| "borrowed array capture names no array".to_owned()),
+        StorageKind::Array => captured_array_index(capture.initial(), model),
         _ => Err("only containers, records and arrays are bound by index".to_owned()),
     }
 }

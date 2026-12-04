@@ -1043,6 +1043,7 @@ fn collect_effects(
             | IrStmt::FixedArrayOrder(_)
             | IrStmt::RealArrayOrder(_)
             | IrStmt::FixedArrayDeclare(_)
+            | IrStmt::FixedArraySharedDeclare(_)
             | IrStmt::FixedArrayFill { nba: false, .. }
             | IrStmt::FixedArrayCopy { nba: false, .. }
             | IrStmt::Assign { nba: false, .. }

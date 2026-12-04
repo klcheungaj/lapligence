@@ -85,7 +85,12 @@ impl Validator<'_> {
                     let ref_formals = captures.iter().any(|capture| {
                         matches!(capture.initial().kind(), IrExprKind::FormalRead(_))
                     });
-                    self.with_captured_native_values(
+                    // The arrays it borrows or shares are in scope in the
+                    // branch, as they are in the declaring code.
+                    let arrays =
+                        self.captured_arrays(captures, format_args!("{path}.pre_fns[{idx}]"))?;
+                    self.fixed_activations.borrow_mut().push(arrays);
+                    let result = self.with_captured_native_values(
                         captures,
                         this,
                         format_args!("{path}.pre_fns[{idx}]"),
@@ -96,7 +101,9 @@ impl Validator<'_> {
                                 format_args!("{path}.pre_fns[{idx}].body"),
                             )
                         },
-                    )?;
+                    );
+                    self.fixed_activations.borrow_mut().pop();
+                    result?;
                 }
                 IrPreFn::MonEval { args, context, .. } => {
                     // An evaluator is a lexical scope of its own: an operand
@@ -515,5 +522,37 @@ impl Validator<'_> {
         detail: impl Into<String>,
     ) -> Result<T, IrValidationError> {
         Err(IrValidationError::new(path, detail))
+    }
+
+    /// The activation arrays a fork branch captures: each a borrowed or
+    /// shared [`StorageKind::Array`] slot naming one array.
+    fn captured_arrays(
+        &self,
+        captures: &[IrCapture],
+        path: IrPath<'_>,
+    ) -> Result<HashSet<usize>, IrValidationError> {
+        let mut arrays = HashSet::new();
+        for capture in captures
+            .iter()
+            .filter(|capture| capture.storage().kind() == StorageKind::Array)
+        {
+            let index = match capture.initial().kind() {
+                IrExprKind::LocalRead(name) => crate::sim::ir::fixed_array_capture_index(name),
+                _ => None,
+            };
+            let Some(index) = index.filter(|index| {
+                self.model
+                    .arrays
+                    .get(*index)
+                    .is_some_and(|array| array.activation)
+            }) else {
+                return self.fail(path, "an array capture names no activation array");
+            };
+            if capture.storage().ownership() == StorageOwnership::Owned {
+                return self.fail(path, "an array capture is borrowed or shared");
+            }
+            arrays.insert(index);
+        }
+        Ok(arrays)
     }
 }

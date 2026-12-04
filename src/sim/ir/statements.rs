@@ -497,6 +497,10 @@ pub enum IrStmt {
     },
     /// Create lexical non-flattened fixed storage with registered cleanup.
     FixedArrayDeclare(usize),
+    /// Create activation fixed or real-array storage in a shared frame that
+    /// detached fork branches alias; the frame is released with the
+    /// declaring scope and every branch (SV 6.21, 9.3.2).
+    FixedArraySharedDeclare(usize),
     /// Bind a view of an unpacked interface member through a virtual
     /// interface handle for the statements after it in its block.
     InterfaceBind(Box<super::IrInterfaceBinding>),

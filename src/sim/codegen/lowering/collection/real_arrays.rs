@@ -157,19 +157,49 @@ impl Codegen<'_> {
             self.real_array_locals(body, &mut locals);
         }
         for local in locals {
-            let automatic = match self.db.variable_lifetime(local) {
-                VariableLifetime::Automatic => true,
-                VariableLifetime::Static => false,
-                VariableLifetime::Unavailable => {
-                    return Err(format!(
-                        "resolved lifetime is unavailable for real array local `{}`",
-                        self.node(local).name
-                    ))
-                }
-            };
-            self.real_subroutine_array(local, automatic)?;
+            self.prepare_real_array_local(local)?;
         }
         Ok(())
+    }
+
+    /// Allocate the storage of real-array local `local` of a subroutine or
+    /// procedural block, once: automatic storage is a lexical activation that
+    /// its declaration statement declares and initializes at each entry;
+    /// static storage is a model global whose initializer runs once in the
+    /// static schedule (SV 6.21, 10.5), never at the declaration statement.
+    /// Returns whether `local` is a real-array declaration.
+    pub(in super::super) fn prepare_real_array_local(
+        &mut self,
+        local: NodeId,
+    ) -> Result<bool, String> {
+        if self.array_globals.contains_key(&local) {
+            return Ok(self.model.arrays[self.array_globals[&local].ir].real);
+        }
+        if self.real_array_shape(local).is_none() {
+            return Ok(false);
+        }
+        let automatic = match self.db.variable_lifetime(local) {
+            VariableLifetime::Automatic => true,
+            VariableLifetime::Static => false,
+            VariableLifetime::Unavailable => {
+                return Err(format!(
+                    "resolved lifetime is unavailable for real array local `{}`",
+                    self.node(local).name
+                ))
+            }
+        };
+        self.real_subroutine_array(local, automatic)?;
+        if !automatic {
+            if let Some(initializer) = self
+                .db
+                .var_initializer(local)
+                .or_else(|| self.db.array_meta(local).and_then(|array| array.init))
+            {
+                self.reserve_initializer_order(local);
+                self.array_initializers.push((local, initializer));
+            }
+        }
+        Ok(true)
     }
 
     /// Operand for a real-array formal. Whole real storage is passed as

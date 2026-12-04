@@ -19,6 +19,10 @@ impl<'a> Codegen<'a> {
                     .container_globals
                     .get(&target)
                     .map(|container| shared_container_capture_name(container.ir)),
+                StorageKind::Array => self
+                    .array_globals
+                    .get(&target)
+                    .map(|array| fixed_array_capture_name(array.ir)),
                 _ => None,
             }
             .unwrap_or_else(|| Self::capture_local_name(binding.storage));
@@ -326,6 +330,31 @@ impl<'a> Codegen<'a> {
         None
     }
 
+    /// The capture of activation fixed or real array `target` that a fork
+    /// branch names: the array itself, by index. A `join` branch borrows the
+    /// suspended parent's cells; a detached branch shares the frame its
+    /// declaration allocated (`IrStmt::FixedArraySharedDeclare`).
+    pub(in super::super) fn fork_array_source(&self, target: NodeId) -> Option<CaptureSource> {
+        let array = self.array_globals.get(&target).map(|array| array.ir)?;
+        let storage = &self.model.arrays[array];
+        if !storage.activation || storage.bound {
+            return None;
+        }
+        let name = fixed_array_capture_name(array);
+        Some(CaptureSource {
+            info: ProcLocalInfo {
+                c_name: name.clone(),
+                width: 0,
+                signed: false,
+                two_state: true,
+                static_signal: None,
+            },
+            initial: IrExpr::new(IrExprKind::LocalRead(name), 0, false, None),
+            lifetime: StorageLifetime::Automatic,
+            kind: StorageKind::Array,
+        })
+    }
+
     pub(super) fn function_is_automatic(&self, function: &FuncCtx) -> bool {
         function.def_node.is_some_and(|definition| {
             matches!(
@@ -536,6 +565,8 @@ impl<'a> Codegen<'a> {
             .filter(|target| {
                 self.capture_source(*target)
                     .is_some_and(|source| source.info.static_signal.is_none())
+                    || !self.node_is_within(*target, branch)
+                        && self.fork_array_source(*target).is_some()
                     || self.proc_string_local_name(*target).is_some()
                     // A `ref` formal of the enclosing subroutine reaches
                     // a branch by reference.

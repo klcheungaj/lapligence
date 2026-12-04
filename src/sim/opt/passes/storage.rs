@@ -1121,6 +1121,7 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
         | IrStmt::System(None)
         | IrStmt::FixedArrayCopy { .. }
         | IrStmt::FixedArrayDeclare(_)
+        | IrStmt::FixedArraySharedDeclare(_)
         | IrStmt::NativeValueDeclare(_)
         | IrStmt::NativeValueSharedDeclare(_)
         | IrStmt::NativeValueCopy { .. }

@@ -3,7 +3,7 @@
 // dynamic and queue real arrays, a fork-captured real and a foreach over a
 // real array, from a process, a function, a task, a class method and a fork
 // branch. Every constraint has a single solution. (A process keeps its real
-// array dynamic: llg rejects an automatic real fixed array in a process.)
+// array dynamic; ki_simb_defects_4 covers fixed real arrays in processes.)
 class pick_c;
   rand bit [7:0] a, b, c, d;
   function void show(string tag);

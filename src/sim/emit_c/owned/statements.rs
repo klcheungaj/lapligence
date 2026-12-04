@@ -303,6 +303,10 @@ impl Frame<'_, '_> {
                 self.fixed_arrays.insert(*index, pointer);
                 self.vpi_auto_bind(VpiAutoKey::Array(*index));
             }
+            IrStmt::FixedArraySharedDeclare(index) => {
+                self.shared_fixed_array(*index)?;
+                self.vpi_auto_bind(VpiAutoKey::Array(*index));
+            }
             IrStmt::InterfaceBind(binding) => self.interface_bind(binding)?,
             IrStmt::NativeValueDeclare(index) => {
                 let pointer = self.new_native_value(self.ctx.model.native_values[*index].ty);

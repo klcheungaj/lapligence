@@ -909,7 +909,7 @@ impl<'a> Codegen<'a> {
                 Ok(())
             }
             IrStmt::DeclLocal { .. } => Ok(()),
-            IrStmt::FixedArrayDeclare(array) => {
+            IrStmt::FixedArrayDeclare(array) | IrStmt::FixedArraySharedDeclare(array) => {
                 remap.local_arrays.insert(*array);
                 Ok(())
             }

@@ -1868,6 +1868,7 @@ impl Validator<'_> {
 fn sequence_statement(statement: &IrStmt) -> bool {
     match statement.unlocated() {
         IrStmt::FixedArrayDeclare(_)
+        | IrStmt::FixedArraySharedDeclare(_)
         | IrStmt::InterfaceBind(_)
         | IrStmt::NativeValueDeclare(_)
         | IrStmt::NativeValueCopy { .. }

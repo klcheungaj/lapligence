@@ -568,7 +568,7 @@ impl Validator<'_> {
                     return self.fail(path, "native value copy between different types");
                 }
             }
-            IrStmt::FixedArrayDeclare(index) => {
+            IrStmt::FixedArrayDeclare(index) | IrStmt::FixedArraySharedDeclare(index) => {
                 if self
                     .model
                     .arrays

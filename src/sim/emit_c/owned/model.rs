@@ -498,7 +498,11 @@ fn vpi_formal_address(frame: &Frame<'_, '_>, function: &IrFunc, position: usize)
             .get(&container)
             .map(|bound| format!("&{bound}"));
     }
-    if let Some(shared) = formal.shared_local.as_ref() {
+    if let Some(shared) = formal
+        .shared_local
+        .as_ref()
+        .filter(|_| formal.fixed_array.is_none())
+    {
         return frame.vpi_binding_address(shared);
     }
     if formal.is_ref() {
@@ -803,7 +807,16 @@ fn render_function<'m>(
                     "a"
                 }
             );
-            if formal.is_ref() || ctx.model.array(array).activation {
+            if formal.shared_local.is_some() && !formal.is_ref() {
+                // Shared with detached fork branches: a copy in a frame of
+                // its own, copied back to an output at return.
+                frame.shared_fixed_array(array)?;
+                let total = ctx.model.array(array).total;
+                let target = frame.fixed_array_address(array)?;
+                frame.line(format!(
+                    "memcpy({target}, {parameter}, sizeof(double) * {total}ULL);"
+                ));
+            } else if formal.is_ref() || ctx.model.array(array).activation {
                 frame.fixed_arrays.insert(array, parameter);
             } else if matches!(formal.mode, IrFormalMode::Input | IrFormalMode::Inout) {
                 // Static subroutine storage keeps its own cells; the caller's
@@ -827,7 +840,16 @@ fn render_function<'m>(
                     "a"
                 }
             );
-            if formal.is_ref() || ctx.model.array(array).activation {
+            if formal.shared_local.is_some() && !formal.is_ref() {
+                // Shared with detached fork branches: a copy in a frame of
+                // its own, copied back to an output at return.
+                frame.shared_fixed_array(array)?;
+                let address = frame.fixed_array_address(array)?;
+                frame.line(format!(
+                    "llg_fixed_array_copy({address}, {parameter}, {}, 0);",
+                    u8::from(ctx.model.array(array).two_state)
+                ));
+            } else if formal.is_ref() || ctx.model.array(array).activation {
                 frame.fixed_arrays.insert(array, parameter);
             } else if matches!(formal.mode, IrFormalMode::Input | IrFormalMode::Inout) {
                 let address = frame.fixed_array_address(array)?;
@@ -943,11 +965,12 @@ fn render_function<'m>(
             )))?;
             continue;
         }
-        if let Some(local) = formal
-            .shared_local
-            .as_ref()
-            .filter(|_| formal.container.is_none() && formal.native_value.is_none())
-        {
+        if let Some(local) = formal.shared_local.as_ref().filter(|_| {
+            formal.container.is_none()
+                && formal.native_value.is_none()
+                && formal.real_array.is_none()
+                && formal.fixed_array.is_none()
+        }) {
             let width = if formal.real { 0 } else { formal.width };
             let initial = IrExpr::new(IrExprKind::FormalRead(index), width, formal.signed, None);
             frame.shared_local(
@@ -1004,6 +1027,21 @@ fn render_function<'m>(
         frame.line(format!("if ({serial}) llg_vpi_frame_exit({serial});"));
     }
     for (index, formal) in function.formals.iter().enumerate() {
+        let shared_out = formal.shared_local.is_some() && formal.is_out && !formal.is_ref();
+        if let Some(array) = formal.real_array.filter(|_| shared_out) {
+            let total = ctx.model.array(array).total;
+            let source = frame.fixed_array_address(array)?;
+            frame.line(format!(
+                "memcpy(o{index}, {source}, sizeof(double) * {total}ULL);"
+            ));
+        }
+        if let Some(array) = formal.fixed_array.filter(|_| shared_out) {
+            let source = frame.fixed_array_address(array)?;
+            frame.line(format!(
+                "llg_fixed_array_copy(o{index}, {source}, {}, 0);",
+                u8::from(ctx.model.array(array).two_state)
+            ));
+        }
         if let Some(container) = formal
             .container
             .filter(|_| formal.shared_local.is_some() && formal.is_out)

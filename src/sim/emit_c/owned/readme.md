@@ -14,7 +14,7 @@ and payloads; escaping or unproven cells retain stable heap owners. Feature guar
 | `expressions.rs`, `control.rs`, `system.rs` | Expressions, branches and system operations. |
 | `narrow.rs` | Narrow trees: pure operators on operands of at most 64 bits, rendered once as one native C expression on the value words and once with the exact calls, behind a test of the leaves' unknown planes (module docs; macros in `rt/value/narrow.h`). |
 | `repeated_values.rs` | Typed repeated concatenation appends with per-iteration evaluation and cleanup. |
-| `stores.rs`, `statements.rs` | Captured lvalues/masks, writes and lexical/loop cleanup. |
+| `stores.rs`, `statements.rs` | Captured lvalues/masks, writes and lexical/loop cleanup; activation fixed arrays, lexical (`FixedArrayDeclare`) or, when a detached fork branch names them, one object of an owned one-slot frame (`FixedArraySharedDeclare`, `shared_fixed_array`) that branches capture with `llg_frame_capture_object` and address with `llg_frame_object_address`; a fork-join branch borrows the array's address (`captures.rs`). An array formal a detached branch names is copied into such an object at entry and, for outputs, back at return (`model.rs`). |
 | `updates.rs` | The brackets around the one call that queues a nonblocking update. |
 | `scopes.rs` | Names bound in nested lexical scopes; a lookup does not depend on the depth. |
 | `outline.rs` | Long statement runs of a body moved into helper functions (C compile time). |
