@@ -1750,58 +1750,58 @@ processes or clock edges, at the cost of a few bytes per object.
   and whose turn changes nothing another process reads before the NBA region
   (blocking stores only into variables no other process reads or writes;
   prints, nonblocking assignments, calls of functions that store nothing
-  outside themselves), one bit per startup process, so no spawn call,
-  descriptor or body differs. At run time the members that arm one event
-  list (storage, edges, order) share a carrier whose one wait stays
-  registered, with the combinational members' protocol (state byte, serial
-  rule, dormant subscriptions); its turn runs every member it woke, in
-  declaration order, each as a turn of its own (current process, zero-delay
-  pass, the check that ends it, retirement), and a member's arm only
-  suspends. Every rule is a compile-time fact per process and no domain is
-  undone at run time; a domain of one member still saves its re-registration,
-  so there is no threshold. What other processes pay is one byte test per arm
-  of an event list and one per registration; the process record keeps its
-  size (a spare byte holds the member state).
-- **Evidence:** members per testbench (the model's table) and its clocked
-  `always` loops: `head_post` 4,716 of 4,731, `vpu` 654 of 656,
-  `attn_block` 612 of 632, `tmac_tile` 402 of 402, `seq_top` 169 of 170,
-  `fp_add` 7 of 7; the loops left out use simulation control, random or
-  file services, or statements outside the admitted set. Calls in one
-  `attn_block` run (gprof call counts): `register_wait` 2,732,709 before,
-  162,309 after; `wake_proc_at` 3,091,806 and 538,814; `wait_source_find`
-  6,413,731 and 3,843,335; the carriers re-arm 16,800 times, and the
-  members' 2,696,703 arms remain, each a byte test and a suspension. Final
-  pass against the base with value scopes only where an owner registers (3
-  alternating runs per testbench on separate physical cores, CPU seconds,
-  load 7-8): `vpu` 16.71 -> 14.05 s (1.19x) and `attn_block` 6.20 -> 5.58 s
-  (1.11x), every tip run below every base run; `seq_top` 1.09x,
-  `tmac_tile` 1.07x and `head_post` 1.05x with overlapping runs; `fp_add`
-  0.94x and 0.93x in a rerun, its runs spread over 13.9 to 16.8 s (an A/A
-  pass of identical executables gave it 0.91x). Outputs are identical on
-  the six testbenches and the 18 perf rows. Rows with members (10 of 18;
-  median of 5 batched samples): `many_processes` registers -13.0% and
-  masked -12.3%, `rtl_datapath` narrow -6.9% and wide -4.2%, the others
-  between -3.6% and +1.6% except `gen64_proto.sv` +7.7% (-3.0% built with
-  `-falign-functions=64`; the A/A pass gave -5.4% to +6.1%). Of the rows
-  whose C did not change, three were slower at ten times their size and
-  with `-falign-functions=64`. `zero_delay_churn.sv` (+5.4% and +8.6%) woke each
-  of its thousand processes reading the head of the process record, which
-  the base did not touch there; the rank test comes first again, so the wake
-  of a process that is no carrier compiles to the base's code (not timed
-  after this repair). `prio_mux.sv` remains 0.7% to 0.8% slower at ten
-  times its size and 2.7% to 4.5% with aligned functions; the paths it
-  runs compile to the base's code plus one byte test per arm and per
-  registration, and the rest is not explained. `wide_values.sv`, whose
-  workers wait on an edge and on `#0` as those two do, was 0.5% to 2.5%
-  slower by minima (its medians changed sign between passes); it is not
-  explained either. An earlier pass found
-  three more such changes in that code (the subscription code taken out of
-  `register_wait`, the one-edge arm's specification stored for an address,
-  two comparisons for a member's kept wait); they are repaired. Peak RSS
-  is within 260 kB on every row and testbench (`fp_add` 0.09%). Every model's
-  runtime grows by 4.5 KB of text and 64 bytes each of data and bss; a
-  model with members adds one bit per startup process (`head_post`
-  2.3 KB). Generation time was not measured separately.
+  outside themselves), and the model arms each member's one event control
+  with `llg_domain_arm_*` in place of the ordinary arm. At run time the
+  members that arm one event list (storage, edges, order) share a carrier
+  whose one wait stays registered, with the combinational members' protocol
+  (state byte, serial rule, dormant subscriptions); its turn runs every
+  member it woke, in declaration order, each as a turn of its own (current
+  process, zero-delay pass, the check that ends it, retirement), and a
+  member's arm only suspends. Every rule is a compile-time fact per process
+  and no domain is undone at run time; a domain of one member still saves
+  its re-registration, so there is no threshold. Other processes run the
+  ordinary arms, registration, spawn and wake unchanged, and the domain code
+  is `LLG_OUTLYING`, so it does not move their functions; the carrier's wake
+  takes the branch of `comb_wake` that a member's wake rarely takes, and the
+  process record keeps its size (a spare byte marks a member).
+- **Evidence:** members per testbench and its clocked `always` loops:
+  `head_post` 4,716 of 4,731, `vpu` 654 of 656, `attn_block` 612 of 632,
+  `tmac_tile` 402 of 402, `seq_top` 169 of 170, `fp_add` 7 of 7; the loops
+  left out use simulation control, random or file services, or statements
+  outside the admitted set. Calls in one `attn_block` run (gprof call
+  counts): `register_wait` 2,732,709 before, 162,309 after; `wake_proc_at`
+  3,091,806 and 538,814; `wait_source_find` 6,413,731 and 3,843,335; the
+  carriers re-arm 16,800 times, and the members' 2,696,703 arms remain,
+  each a call and a suspension. Against the base with value scopes only
+  where an owner registers (alternating runs on separate physical cores,
+  CPU seconds, load 6-8): `attn_block` 5.19 -> 4.41 s (1.18x) and `seq_top`
+  13.19 -> 12.31 s (1.07x), 3 pairs each; before the final placement, `vpu`
+  1.19x, `tmac_tile` 1.07x and `head_post` 1.05x, and `fp_add` 0.94x with
+  its runs spread over 13.9 to 16.8 s (an A/A pass of identical
+  executables gave it 0.91x). Outputs are identical on the six testbenches
+  and the 18 perf rows. Rows with members (10 of 18; median of 5 batched
+  samples): `many_processes` registers -13.0% and masked -12.3%,
+  `rtl_datapath` narrow -6.9% and wide -4.2%, the others within the A/A
+  spread (-5.4% to +6.1%). The first version tested every arm of an event
+  list, every registration and every startup spawn for a member, and its
+  code sat among the hot functions and moved them by 1.4 to 3.7 kB;
+  `zero_delay_churn.sv` and `prio_mux.sv`, whose models have no member and
+  did not change, ran up to 7% slower. With the member arms and the code
+  out of line (11 alternating batched pairs on one CPU, load 6):
+  `zero_delay_churn.sv` at ten times its size -0.8% (median; minimum
+  +0.5%, the tip faster in 7 of 11) and +0.6% (-1.9%) built with
+  `-falign-functions=64`; `prio_mux.sv` -2.7% (-3.5%, 10 of 11) built with
+  `-falign-functions=64`, but +1.8% (+2.2%) as built by default and +2.1%
+  (+3.3%) at ten times its size. Its hot functions are the base's
+  instruction for instruction (but for one byte test written `testb $3`
+  instead of `cmpb $0`), and five of them start 32 bytes away from their
+  base place modulo 64, because the compiler inlines differently in a
+  spawn function in front of them; aligned, the tip is faster, so the
+  default build's difference is where the functions sit, not what they do.
+  Peak RSS is within 260 kB on every row and testbench (`fp_add` 0.09%).
+  Every model's runtime grows by 5.3 KB of text (3.7 KB of code behind the
+  model's other code, 0.5 KB in `.text` from different inlining) and 64
+  bytes each of data and bss. Generation time was not measured separately.
 
 ### Narrow expressions evaluated natively
 
