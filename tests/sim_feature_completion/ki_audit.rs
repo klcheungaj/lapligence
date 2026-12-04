@@ -417,7 +417,9 @@ fn randomization_forms_are_located_limits() {
         "neg_rand_inside_row",
         "CODEGEN-001",
         Some("7:30"),
-        "this use of a row of a multidimensional class property in `tb` is not supported",
+        // The class's feed function is lowered in the class scope, which
+        // owns the constraint.
+        "this use of a row of a multidimensional class property in `c` is not supported",
     );
     sim_cli::reject_case_with_id(
         SUITE,

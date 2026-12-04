@@ -211,6 +211,10 @@ pub(super) struct Frame<'a, 'm> {
     /// expressions, such as `(*ptr)`).
     containers: HashMap<usize, String>,
     slots: Vec<bool>,
+    /// Temporaries lent to randomize feed functions: for each feed's
+    /// temporary count (`model::rand_feed_temps`), the highest first slot a
+    /// call here passed. The temporary scope covers each such run.
+    feed_temps: BTreeMap<String, usize>,
     next_name: usize,
     bindings: Scopes<Binding>,
     event_bindings: Scopes<String>,
@@ -610,6 +614,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             native_values: HashMap::new(),
             containers: HashMap::new(),
             slots: Vec::new(),
+            feed_temps: BTreeMap::new(),
             next_name: 0,
             bindings: Scopes::new(),
             event_bindings: Scopes::new(),
@@ -1537,9 +1542,66 @@ impl<'a, 'm> Frame<'a, 'm> {
     }
     pub(super) fn prologue(&self) -> String {
         if self.layout.storage() == FrameStorage::CoFrame && self.scope_fields {
-            format!("    F->_llg_frame_base = llg_value_scope_mark();\n    F->_llg_temp_scope = llg_value_scope_begin({});\n    F->_llg_t = llg_value_scope_values(F->_llg_temp_scope);\n    (void)F->_llg_t;\n", self.slots.len())
+            format!("    F->_llg_frame_base = llg_value_scope_mark();\n    F->_llg_temp_scope = llg_value_scope_begin({});\n    F->_llg_t = llg_value_scope_values(F->_llg_temp_scope);\n    (void)F->_llg_t;\n", self.temp_count())
         } else {
-            format!("{}{}    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n    llg_value_scope_t* _llg_temp_scope = llg_value_scope_begin({});\n    sv4_t* _llg_t = llg_value_scope_values(_llg_temp_scope);\n    (void)_llg_t;\n", self.stack_cells, if self.layout.storage() == FrameStorage::CoFrame { "    (void)F;\n    (void)ch;\n" } else { "" }, self.slots.len())
+            format!("{}{}    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n    llg_value_scope_t* _llg_temp_scope = llg_value_scope_begin({});\n    sv4_t* _llg_t = llg_value_scope_values(_llg_temp_scope);\n    (void)_llg_t;\n", self.stack_cells, if self.layout.storage() == FrameStorage::CoFrame { "    (void)F;\n    (void)ch;\n" } else { "" }, self.temp_count())
+        }
+    }
+    /// The prologue of a randomize feed function in plain form: its
+    /// temporaries are the caller's `_llg_t` parameter, so it begins no
+    /// temporary scope (see `model::rand_feed_temps`), and it marks its
+    /// frame only when `mark`.
+    pub(super) fn feed_prologue(&self, mark: bool) -> Result<String, String> {
+        if !self.feed_temps.is_empty() {
+            return Err(
+                "a randomize feed function cannot lend temporaries to another feed".to_owned(),
+            );
+        }
+        let mark = if mark {
+            "    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n"
+        } else {
+            ""
+        };
+        Ok(format!("{}{mark}", self.stack_cells))
+    }
+
+    /// Whether the frame keeps value cells on the C stack (`frame_cells`).
+    pub(super) fn has_stack_cells(&self) -> bool {
+        !self.stack_cells.is_empty()
+    }
+    /// The number of slots this frame's temporaries use.
+    pub(super) fn temp_slots(&self) -> usize {
+        self.slots.len()
+    }
+    /// The size of this frame's temporary scope as a C expression: its own
+    /// slots, and every run it lends to a feed
+    /// (`model::RAND_FEED_COVER`), one nested call per feed.
+    fn temp_count(&self) -> String {
+        let mut count = self.slots.len().to_string();
+        for (temps, first) in &self.feed_temps {
+            count = format!("llg_rand_feed_cover({count}, {first}u, {temps})");
+        }
+        count
+    }
+    /// Lend a run of free temporaries to a call of feed function `temps`
+    /// (`model::rand_feed_temps`): it starts after the last slot in use,
+    /// and the temporary scope covers it. Returns its address.
+    pub(super) fn lend_feed_temps(&mut self, temps: String) -> String {
+        let first = self
+            .slots
+            .iter()
+            .rposition(|used| *used)
+            .map_or(0, |last| last + 1);
+        let highest = self.feed_temps.entry(temps).or_insert(first);
+        *highest = (*highest).max(first);
+        format!("&_llg_t[{first}]")
+    }
+    /// Take over the runs an outlined helper rendered on this frame's
+    /// temporaries lent to feeds.
+    pub(super) fn adopt_feed_temps(&mut self, helper: &mut Self) {
+        for (temps, first) in std::mem::take(&mut helper.feed_temps) {
+            let highest = self.feed_temps.entry(temps).or_insert(first);
+            *highest = (*highest).max(first);
         }
     }
     pub(super) fn macro_epilogue(&self) -> &'static str {

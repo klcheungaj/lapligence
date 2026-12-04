@@ -35,6 +35,12 @@ pub(super) fn func_param_fields(f: &IrFunc) -> Vec<(String, String)> {
             }
         })
         .collect::<Vec<_>>();
+    if f.rand_feed.is_some() {
+        // A feed's temporaries are its caller's (see `rand_feed_temps`),
+        // passed before the recursion depth.
+        let depth = params.len() - 1;
+        params.insert(depth, ("sv4_t*".to_owned(), "_llg_t".to_owned()));
+    }
     if packed_result(f) {
         params.push(("sv4_t*".to_owned(), "_llg_result".to_owned()));
     }
@@ -76,8 +82,32 @@ pub(in crate::sim::emit_c) fn handle_marker_param(index: usize) -> String {
     format!("d{index}")
 }
 
+/// The C constant naming how many of its caller's temporaries randomize
+/// feed function `f` uses (`IrFunc::rand_feed`). A plain-form feed has no
+/// temporary scope of its own: every caller passes the address of that many
+/// free slots of its own temporaries (`_llg_t`), as an outlined run does,
+/// and sizes its temporary scope to cover them. A feed in coroutine form
+/// (recursive) keeps its own scope, so its constant is 0.
+pub(in crate::sim::emit_c) fn rand_feed_temps(f: &IrFunc) -> String {
+    format!("{}_temps", f.c_name)
+}
+
+/// The C helper a frame that lends temporaries to feeds sizes its temporary
+/// scope with: `count` slots, raised to cover the run of a feed's `temps`
+/// slots from `first`. A run covers at least one slot, so `_llg_t` is never
+/// null where a call offsets it (a feed in coroutine form uses no slots).
+pub(in crate::sim::emit_c) const RAND_FEED_COVER: &str = "static size_t llg_rand_feed_cover(size_t count, size_t first, size_t temps) {\n    size_t end = first + (temps ? temps : 1u);\n    return count > end ? count : end;\n}\n";
+
+/// Position of the site index among the C arguments of a plain-form feed
+/// call (`_this`, the status address, the site; see [`frame_param_fields`]).
+/// The site is the call's own identity, so instance-body sharing makes it a
+/// per-instance operand.
+pub(in crate::sim::emit_c) const RAND_FEED_SITE_ARGUMENT: usize = 2;
+
 /// Coroutine argument fields stored in the callee frame by the caller. Packed
 /// inputs are descriptor borrows copied into the callee's own owners at entry.
+/// A randomize feed's site index is a constant at every call, so it travels
+/// as a `uint32_t` (`crate::sim::ir::RAND_FEED_SITE`).
 pub(super) fn frame_param_fields(f: &IrFunc) -> Vec<(String, String)> {
     let mut params = Vec::new();
     if f.receiver_class.is_some() {
@@ -154,6 +184,10 @@ pub(super) fn frame_param_fields(f: &IrFunc) -> Vec<(String, String)> {
         }
     }
     for (idx, form) in f.formals.iter().enumerate() {
+        if f.rand_feed.is_some() && idx == crate::sim::ir::RAND_FEED_SITE {
+            params.push(("uint32_t".to_owned(), format!("a{idx}")));
+            continue;
+        }
         if !form.is_address() {
             let companions = native_companion_params(form, &format!("a{idx}"));
             params.push((

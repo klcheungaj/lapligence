@@ -1,0 +1,12 @@
+p: bad=0 pre=6 post=6
+lp: bad=0 pre=6 post=6
+cfg: ok=1 a=17 b=20
+cfg list: ok=0 a=5 b=20
+cfg both: ok=1 a=17 b=20
+cfg null: ok=1
+cfg null after change: ok=0
+bag: bad=0
+rand_mode: bad=0 len=3
+constraint_mode: bad=0 pre=12 post=12
+seq: bad=0 pre=4/8 post=4/8
+agents: bad=0 0 0 pre=3 3 3

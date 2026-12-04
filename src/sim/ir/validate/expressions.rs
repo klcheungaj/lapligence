@@ -1326,7 +1326,9 @@ impl Validator<'_> {
                 stream,
                 site,
             } => {
-                if *problem >= self.model.rand_problems.len() || site.contains('\0') {
+                if *problem >= self.model.rand_problems.len()
+                    || site.as_ref().is_some_and(|site| site.contains('\0'))
+                {
                     return self.fail(path, "randomize step names no problem");
                 }
                 if (expr.width, expr.signed) != (32, true) {

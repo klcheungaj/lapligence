@@ -2694,6 +2694,9 @@ struct Codegen<'a> {
     constraint_mode_bits: HashMap<NodeId, randomization::ModeBit>,
     /// Set while lowering the constraints of one randomize problem.
     rand_lowering: Option<randomization::RandLowering>,
+    /// The feed function of each shared randomize problem (an object's
+    /// class and the variables a call randomizes), by that key.
+    rand_feeds: HashMap<randomization::RandFeedKey, usize>,
 }
 
 /// Runtime-visible bindings for one array-method `with` expression. A zero
@@ -3067,6 +3070,7 @@ impl<'a> Codegen<'a> {
             randc_states: HashMap::new(),
             constraint_mode_bits: HashMap::new(),
             rand_lowering: None,
+            rand_feeds: HashMap::new(),
         }
     }
 

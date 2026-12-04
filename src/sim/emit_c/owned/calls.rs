@@ -272,11 +272,22 @@ impl Frame<'_, '_> {
         } else {
             None
         };
-        let marker = self.declare(
-            "llg_value_scope_t*",
-            "call_mark",
-            "llg_value_scope_mark()".to_owned(),
-        );
+        // A plain-form randomize feed (`IrFunc::rand_feed`) runs on a run of
+        // this frame's temporaries. Its arguments own nothing (the receiver,
+        // the status address and a constant site) and it ends its own scopes,
+        // so its call needs no value-scope mark.
+        let lean_feed = function.rand_feed.is_some()
+            && !self.coroutine_functions.contains(&f)
+            && !self
+                .recursive_targets
+                .contains(&crate::sim::execution::CallTarget::Static(f));
+        let marker = (!lean_feed).then(|| {
+            self.declare(
+                "llg_value_scope_t*",
+                "call_mark",
+                "llg_value_scope_mark()".to_owned(),
+            )
+        });
         self.bindings.push();
         self.native_bindings.push();
         let mut parameters = Vec::new();
@@ -656,6 +667,21 @@ impl Frame<'_, '_> {
                     }
                 }
 
+                IrCallArg::Val(expr)
+                    if function.rand_feed.is_some() && index == crate::sim::ir::RAND_FEED_SITE =>
+                {
+                    // A feed's site index is a constant `uint32_t`
+                    // (`model::functions::frame_param_fields`).
+                    let site = match expr.kind() {
+                        IrExprKind::Const(value) if value.bits.len() == 1 => value.bits[0],
+                        _ => {
+                            return Err(
+                                "a randomize feed call needs a constant site index".to_owned()
+                            )
+                        }
+                    };
+                    parameters.push(format!("{site}u"));
+                }
                 IrCallArg::Val(expr) => {
                     let value = self.expression(expr)?;
                     let value = self.convert(
@@ -958,6 +984,12 @@ impl Frame<'_, '_> {
         } else if recursive {
             self.recursive_call(function, recursive_target, parameters, native_result)?
         } else {
+            if lean_feed {
+                // Its run of temporaries goes before the recursion depth.
+                let temps = self.lend_feed_temps(super::super::model::rand_feed_temps(function));
+                let depth = parameters.len() - 1;
+                parameters.insert(depth, temps);
+            }
             let invocation = format!("{callee}({})", parameters.join(", "));
             let result = if let Some(value) = native_result {
                 self.line(format!("{} = {invocation};", value.code()));
@@ -1050,7 +1082,9 @@ impl Frame<'_, '_> {
         }
         self.native_bindings.pop();
         self.bindings.pop();
-        self.line(format!("llg_value_scopes_end_since({marker});"));
+        if let Some(marker) = marker {
+            self.line(format!("llg_value_scopes_end_since({marker});"));
+        }
         Ok(result)
     }
 
@@ -1542,8 +1576,14 @@ impl Frame<'_, '_> {
     }
 
     pub(super) fn call_statement(&mut self, call: &IrCall) -> Result<(), String> {
-        self.begin_block(&[]);
         let function = self.ctx.model.func(call.f);
+        // The block owns the call's temporaries and copy-outs; a randomize
+        // feed call has neither (its status goes out by address).
+        let block =
+            function.rand_feed.is_none() || !call.temps.is_empty() || !call.copyouts.is_empty();
+        if block {
+            self.begin_block(&[]);
+        }
         for (name, index, initial) in &call.temps {
             let formal = &function.formals[*index];
             let default = formal.fixed_default.as_ref().map(|value| {
@@ -1591,7 +1631,9 @@ impl Frame<'_, '_> {
             self.copy_out(target, value)?;
             self.cancellation_check_since(mark)?;
         }
-        self.end_block();
+        if block {
+            self.end_block();
+        }
         Ok(())
     }
 }

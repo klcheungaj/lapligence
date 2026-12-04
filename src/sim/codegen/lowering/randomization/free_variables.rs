@@ -110,8 +110,8 @@ impl Codegen<'_> {
             tag,
             plan,
             None,
-            &result,
-            site,
+            super::sites::status_local(&result),
+            Some(site),
             Vec::new(),
         )?));
         Ok((vec![IrStmt::Block(statements)], enforced))

@@ -322,6 +322,7 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
         random: _,
         clocking_history,
         rand_problems: _,
+        rand_sites: _,
         // Free variables are signals the solve callbacks write and the
         // assertions read; both are walked with their owners.
         free_variables: _,

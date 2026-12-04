@@ -586,6 +586,7 @@ impl<'a> Codegen<'a> {
             pre_fns: Vec::new(),
             body: Vec::new(),
             vpi_automatics: Vec::new(),
+            rand_feed: None,
         });
         self.func_meta.insert(
             c,

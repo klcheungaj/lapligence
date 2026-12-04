@@ -61,19 +61,21 @@ pub(in crate::sim::emit_c) fn persistent_returns(model: &IrModel, out: &mut Stri
     }
 }
 
+/// A plain subprogram's C source, and for a randomize feed function the
+/// number of its callers' temporaries it uses (`model::rand_feed_temps`).
 pub(in crate::sim::emit_c) fn function<'a, 'm>(
     ctx: &'a RCtx<'m>,
     function: &IrFunc,
     names: &'a StorageNames<'m>,
     outline: bool,
-) -> Result<String, String> {
+) -> Result<(String, usize), String> {
     let mut frame = Frame::new(ctx);
     frame.storage_names = Some(names);
     if outline {
         frame.enable_outlining(&function.c_name, true);
     }
     render_function(ctx, function, frame, false)
-        .map(|(source, _, _)| source)
+        .map(|(source, _, _, temps)| (source, temps))
         .map_err(|error| locate_at_origin(function.origin(), error))
 }
 
@@ -106,7 +108,7 @@ fn recursive_function_unlocated<'a, 'm>(
     if let Some((ty, name)) = super::super::model::recursive_result_field(function) {
         frame.frame_field(&ty, &name)?;
     }
-    let (mut source, layout, sites) = render_function(ctx, function, frame, true)?;
+    let (mut source, layout, sites, _) = render_function(ctx, function, frame, true)?;
     source.push_str(&recursive_entry(function));
     Ok((
         source,
@@ -127,6 +129,11 @@ fn recursive_entry(function: &IrFunc) -> String {
         "static {return_type} {name}({}) {{\n    llg_co_sync_t _llg_sync;\n    {frame_type}* _llg_callee = ({frame_type}*)llg_co_sync_begin(&_llg_sync, &{name}_co_desc, NULL);\n",
         super::super::model::owned_func_params(function)
     );
+    if function.rand_feed.is_some() {
+        // The coroutine keeps its own temporaries; the run its caller lent
+        // (`model::rand_feed_temps`, 0 slots here) goes unused.
+        out.push_str("    (void)_llg_t;\n");
+    }
     for (ty, field) in super::super::model::owned_frame_param_fields(function) {
         let value = if ty == "sv4_t" {
             format!("*{field}")
@@ -206,7 +213,7 @@ fn coroutine_function_unlocated<'a, 'm>(
     for (ty, name) in super::super::model::owned_frame_param_fields(function) {
         frame.frame_field(&ty, &name)?;
     }
-    let (source, layout, _) = render_function(ctx, function, frame, true)?;
+    let (source, layout, _, _) = render_function(ctx, function, frame, true)?;
     Ok((
         source,
         layout.ok_or_else(|| "coroutine function has no frame layout".to_owned())?,
@@ -555,6 +562,9 @@ fn vpi_automatics(frame: &mut Frame<'_, '_>, function: &IrFunc) -> (String, Stri
     (table, slots)
 }
 
+/// The source of `function`, its frame layout in coroutine form, its
+/// resume points, and the caller temporaries a plain-form randomize feed
+/// uses (0 otherwise).
 fn render_function(
     ctx: &RCtx<'_>,
     function: &IrFunc,
@@ -565,6 +575,7 @@ fn render_function(
         String,
         Option<super::super::frame_layout::FrameLayout>,
         usize,
+        usize,
     ),
     String,
 > {
@@ -574,11 +585,13 @@ fn render_function(
     frame.cell_eligibility = frame_cells::CellEligibility::analyze(ctx, &function.body);
     if function.dpi.is_some() {
         if coroutine {
-            return dpi_context_shim(ctx, function, frame);
+            return dpi_context_shim(ctx, function, frame)
+                .map(|(source, layout, sites)| (source, layout, sites, 0));
         }
         return Ok((
             super::super::model::owned_dpi_thunk(ctx.model, function)?,
             None,
+            0,
             0,
         ));
     }
@@ -597,7 +610,11 @@ fn render_function(
         }
     };
     frame.cancellation_return = true;
-    if function.receiver_class.is_some() {
+    // Every call of a randomize feed passes the object it has checked
+    // (`IrChandleExpr::Required` at the randomize call), so a feed checks
+    // no receiver of its own.
+    let checks_receiver = function.receiver_class.is_some() && function.rand_feed.is_none();
+    if checks_receiver {
         frame.line(format!(
             "(void)llg_class_require(_this, {});",
             c_string_literal(&super::super::model::subroutine_null_site(
@@ -678,6 +695,11 @@ fn render_function(
         frame.return_publishes = ctx.model.waveform && function.return_signal.is_some();
     }
     for (index, formal) in function.formals.iter().enumerate() {
+        if function.rand_feed.is_some() && index == crate::sim::ir::RAND_FEED_SITE {
+            // A `uint32_t` read only by the problem's statements
+            // (`Frame::rand_feed_index`).
+            continue;
+        }
         if let Some(container) = formal.container {
             let parameter = format!("{}{index}", if formal.is_address() { "o" } else { "a" });
             let storage = &ctx.model.containers[container];
@@ -939,7 +961,7 @@ fn render_function(
         };
         frame.scalar("uint64_t", format!("llg_vpi_frames_on ? {enter} : 0u"))
     });
-    if function.receiver_class.is_some() {
+    if checks_receiver {
         // A method entered with a null receiver (reported above) returns at
         // once, like a `return`, rather than run on a null object.
         frame.line("if (!_this) goto _llg_return;");
@@ -948,6 +970,12 @@ fn render_function(
     // locals, before that scope releases them (`Frame::vpi_frame_end`).
     frame.vpi_frame_serial = vpi_frame.clone();
     frame.block(&function.body)?;
+    // A plain-form randomize feed without frame cells marks no frame, as the
+    // inline feed it replaces marked none: its body block ends its scopes,
+    // and on a run exit the caller's marks end what is left, as they end the
+    // caller's own. Frame cells live on this C stack, so with any of them the
+    // feed ends its scopes itself.
+    let feed_mark = coroutine || function.rand_feed.is_none() || frame.has_stack_cells();
     frame.vpi_frame_serial = None;
     frame.line("goto _llg_return;");
     frame.line("_llg_return: ;");
@@ -1135,7 +1163,9 @@ fn render_function(
             frame.line("return;");
         }
     } else {
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        if feed_mark {
+            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        }
         frame.line("return;");
     }
     let guard = if synchronous && super::super::model::owned_packed_result(function) {
@@ -1171,7 +1201,12 @@ fn render_function(
         super::super::model::owned_func_params(function)
     };
     let helpers = frame.outlined_helpers();
-    let prologue = frame.prologue();
+    let feed_temps = (!coroutine && function.rand_feed.is_some()).then(|| frame.temp_slots());
+    let prologue = if feed_temps.is_some() {
+        frame.feed_prologue(feed_mark)?
+    } else {
+        frame.prologue()
+    };
     let dispatch = frame.dispatch();
     let macro_epilogue = frame.macro_epilogue();
     let sites = frame.recursive_sites();
@@ -1193,7 +1228,7 @@ fn render_function(
         String::new()
     };
     let source = format!("{helpers}static {return_type} {name}({signature}) {{\n{coroutine_prologue}    if ({depth} >= 256) {{ llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, \"recursion limit exceeded\"); {guard} }}\n{prologue}{body}\n}}\n{macro_epilogue}");
-    Ok((source, layout, sites))
+    Ok((source, layout, sites, feed_temps.unwrap_or(0)))
 }
 
 /// The coroutine of a suspendable context import (ADV-018): its one resume

@@ -62,6 +62,38 @@ impl Validator<'_> {
         }
     }
 
+    /// Every randomize feed function is a method with the site formal and
+    /// feeds a problem of its own; every site names a fed problem.
+    fn validate_rand_feeds(&self) -> ValidationResult {
+        let mut fed = HashSet::new();
+        for (idx, function) in self.model.funcs.iter().enumerate() {
+            let Some(problem) = function.rand_feed else {
+                continue;
+            };
+            if problem >= self.model.rand_problems.len()
+                || function.receiver_class.is_none()
+                || function.ret.is_some()
+                || function.formals != IrFormal::rand_feed_formals()
+                || !fed.insert(problem)
+            {
+                return self.fail(
+                    format_args!("funcs[{idx}].rand_feed"),
+                    "a randomize feed function must be a void method with the site index and status formals that feeds a problem of its own",
+                );
+            }
+        }
+        for (idx, site) in self.model.rand_sites.iter().enumerate() {
+            if !fed.contains(&site.problem) || site.name.contains('\0') || site.site.contains('\0')
+            {
+                return self.fail(
+                    format_args!("rand_sites[{idx}]"),
+                    "a randomize site must name a problem that a feed function feeds",
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn validate_tables(&self) -> ValidationResult {
         if self.model.precision_fs == 0 {
             return self.fail("precision_fs", "scheduler precision must be non-zero");
@@ -80,6 +112,7 @@ impl Validator<'_> {
         for (idx, problem) in self.model.rand_problems.iter().enumerate() {
             problem.validate(format_args!("rand_problems[{idx}]"))?;
         }
+        self.validate_rand_feeds()?;
 
         self.validate_free_variables()?;
         self.validate_clocking_history()?;

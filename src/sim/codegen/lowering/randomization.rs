@@ -18,6 +18,8 @@ use crate::sim::ir::{
     IrObjectStmt, IrRandOp, IrRandStmt,
 };
 
+#[cfg(test)]
+mod feed_tests;
 mod free_variables;
 mod modes;
 mod problems;
@@ -34,6 +36,16 @@ use modes::ModeCall;
 /// compilers cap nesting (clang 256 brackets, MSVC 128 blocks), which a class
 /// with hundreds of derived classes exceeds.
 const RAND_DISPATCH_CHAIN_MAX: usize = 32;
+
+/// What a shared randomize feed function depends on besides its call
+/// site: the class of the randomized object and the variables the call
+/// randomizes (18.11). Calls without inline constraints that agree on both
+/// feed the same problem, so they share one feed function.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct RandFeedKey {
+    class: NodeId,
+    selection: sites::RandSelection,
+}
 
 /// One hidden off bit of a random variable or constraint block.
 #[derive(Clone)]
@@ -454,6 +466,11 @@ impl Codegen<'_> {
             return Vec::new();
         };
         if cases.len() == 1 {
+            // A lone call (a shared randomize feed) declares nothing, so it
+            // takes no block, whose scope mark it would pay on every call.
+            if matches!(statements.as_slice(), [IrStmt::Call(_)]) {
+                return statements;
+            }
             return vec![IrStmt::Block(statements)];
         }
         let target = format!("{local}_c");

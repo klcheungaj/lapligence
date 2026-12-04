@@ -305,6 +305,18 @@ pub struct IrRandProblem {
     pub class_units: Vec<u32>,
 }
 
+/// One call site of a randomize problem fed by a shared feed function
+/// ([`super::IrFunc::rand_feed`]). Every site keeps its own solver session
+/// and its own problem name over the problem's shared tables, so its
+/// caches, its one fallback warning and its messages are those of a
+/// problem of its own; `site` is the text its run-time messages name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct IrRandSite {
+    pub problem: usize,
+    pub name: String,
+    pub site: String,
+}
+
 /// Widest `randc` variable (`LLG_CR_CYCLIC_MAX_WIDTH`).
 pub const RAND_CYCLIC_MAX_WIDTH: u32 = 32;
 

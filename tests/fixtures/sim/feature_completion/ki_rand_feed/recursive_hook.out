@@ -1,0 +1,11 @@
+root level 0: pre=3 post=3
+root level 1: pre=3 post=3
+root level 2: pre=3 post=3
+root level 3: pre=3 post=3
+root level 4: pre=3 post=3
+fill level 0: pre=3 post=3
+fill level 1: pre=3 post=3
+fill level 2: pre=5 post=5
+fill level 3: pre=5 post=5
+fill level 4: pre=5 post=5
+fails=0 bad=0
