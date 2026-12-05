@@ -2679,6 +2679,56 @@ LLG_SELFTEST_PROCESS(sh_finisher, 0) {
     LLG_SELFTEST_FINISH();
 }
 
+// Many storage rows at once: the odd signals are written first and their
+// waiters leave, so their rows leave the index while the rows of the even
+// signals stay untouched; then the even signals are written twice.
+enum { WS_SIGNALS = 300 };
+static sv4_t ws_sig[WS_SIGNALS];
+static int32_t ws_wakes[WS_SIGNALS];
+static int32_t ws_next_id;
+
+LLG_SELFTEST_PROCESS(ws_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    F->index = ws_next_id++;
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&ws_sig[F->index]}, 1));
+        ws_wakes[F->index]++;
+        if (F->index & 1) LLG_SELFTEST_DONE();
+    }
+}
+
+LLG_SELFTEST_PROCESS(ws_writer, 4) {
+    LLG_SELFTEST_BEGIN(4);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    for (F->index = 1; F->index < WS_SIGNALS; F->index += 2)
+        llg_ba(&ws_sig[F->index], test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    for (F->index = 0; F->index < WS_SIGNALS; F->index += 2)
+        llg_ba(&ws_sig[F->index], test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    for (F->index = 0; F->index < WS_SIGNALS; F->index += 2)
+        llg_ba(&ws_sig[F->index], test_temp(SV4_C(2, 8)));
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_wait_source_rows(void) {
+    llg_rt_init();
+    ws_next_id = 0;
+    for (int32_t i = 0; i < WS_SIGNALS; i++) {
+        ws_sig[i] = (sv4_t)SV4_EMPTY;
+        sv4_replace(&ws_sig[i], SV4_C(0, 8));
+        ws_wakes[i] = 0;
+    }
+    for (int32_t i = 0; i < WS_SIGNALS; i++) llg_spawn(&ws_waiter_desc, "ws");
+    llg_spawn(&ws_writer_desc, "ws-writer");
+    llg_rt_run();
+    int32_t ok = 1;
+    for (int32_t i = 0; i < WS_SIGNALS; i++) ok &= ws_wakes[i] == ((i & 1) ? 1 : 2);
+    CHECK(ok);
+    for (int32_t i = 0; i < WS_SIGNALS; i++) sv4_destroy(&ws_sig[i]);
+}
+
 // Updates that leave their target as it is hold nothing; a later update of
 // the batch that changes it commits at the first update's position, also when
 // two such late holds come in reverse order. A position kept in a time step
@@ -3896,6 +3946,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_nba_shadows();
     test_nba_element_shadows();
     test_nba_shadows_unchanged();
+    test_wait_source_rows();
     test_clear_temporaries();
     test_force_wakes_waiters();
     test_clear_temporaries();

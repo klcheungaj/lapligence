@@ -454,11 +454,16 @@ typedef struct llg_change {
     uint32_t comb_writer;
 } llg_change_t;
 
+// An entry of the row index (wait_queues.c); a NULL key is a free entry.
+typedef struct {
+    const void* key;
+    llg_wait_source_t* row;
+} llg_wait_slot_t;
+
 struct llg_wait_source {
     const void* key;
     llg_wait_subscription_t* head;
-    llg_wait_source_t* next;
-    llg_wait_source_t** prev_link;
+    llg_wait_source_t* next;  // in the pool of freed rows
     llg_change_t* change;
     // Value-change watch (VPI cbValueChange): a waiter-less subscription that
     // keeps the row alive, and the number of watches sharing it. Publication
