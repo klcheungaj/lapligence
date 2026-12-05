@@ -63,6 +63,8 @@ the embedded [runtime](../rt/AGENTS.md); `units.rs` cuts a large one into
 - The unit split reads only top-level C items: emit new file-scope text in
   that grammar (a `#if` group of directives and types, typed declarations,
   `static` definitions) or the model stays one unit (`units.rs` module docs).
+  Mark a possibly unused definition `LLG_MAYBE_UNUSED`; a `(void)` reference
+  elsewhere exports it from its unit.
 - The process-global runtime runs one model at a time; keep value ABI 4/5 and
   `LLG_MODEL_PROCESS_ABI 3` aligned with the runtime.
 - Component or hand-written C probes do not prove emitter behaviour; use real

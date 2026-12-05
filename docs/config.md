@@ -54,7 +54,9 @@ An empty `$LLG_CC`, `$CC`, `$LLG_CMAKE`, `$CMAKE_GENERATOR`, `$LLG_C_LAUNCHER` o
 holds for `--cflags ""`. All other options (`--model-opt-level`,
 `--stop-policy`, ...) have no environment variable: command line, config,
 default. `LLG_MEMORY_LIMIT_MB` is an environment-only process guard with no
-option or key, so no precedence applies to it.
+option or key, so no precedence applies to it; so is `LLG_MODEL_UNIT_BYTES`,
+the function text per model translation unit (default 512 KiB, `unlimited`
+for one `model.c`; [model units](../src/sim/emit_c/readme.md)).
 
 - A scalar from a higher layer replaces the lower one.
 - **List options replace; `--append-<list>` options add.** A list option

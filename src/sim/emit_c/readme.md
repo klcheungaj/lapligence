@@ -35,7 +35,8 @@ shared `model.h` with the types, foreign prototypes, copied constant data and
 `static inline` helpers, and units balanced by size, with the symbols one unit
 defines and another names given hidden external linkage. Packed unpacked
 arrays of one element representation start and tear down from one table loop,
-so no run-once startup function grows with the array count
+and consecutive X, Z or zero fills of plain arrays run from one fill table, so
+no run-once startup function grows with the array count
 ([units](units.rs) and `owned/model/initialization.rs`).
 
 Packed arithmetic borrows signal/local operands when subsequent evaluation cannot
