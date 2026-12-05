@@ -1,36 +1,25 @@
 /* Global clocking future sampled value functions (IEEE 1800-2009 16.9.4).
  *
- * `$future_gclk(v)` is the sampled value of `v` at the next global clock tick,
- * yet the attempt's interval is defined "as though the future sampled values
- * were known in advance", and its action block runs at the global clock tick
- * after its last assertion clock tick. An assertion that calls these
- * functions therefore evaluates each of its clock events one global clock
- * tick late, with the exact operands of the event's own time step:
+ * `$future_gclk(v)` reads `v` at the next global clock tick, so an assertion
+ * that uses these functions evaluates each clock event one global clock tick
+ * late, with the operands of that event's own time step.
  *
- * - Each Observed pass with clock events takes them into one queue entry,
- *   with the operands the generated `capture` callback stores (every
- *   subexpression that reads sampled values, evaluated as the predicates
- *   would evaluate it now), the attempts a leading-clock event begins, and
- *   the step's clock history for multiclock alignment.
- * - In the Observed region of the first global clock tick strictly after an
- *   entry's time step, the entry's events run through the ordinary engines.
- *   Predicates read captured operands through llg_assertion_captured; the
- *   future function arguments read the current sampled values, which are
- *   those of that global clock tick. Results and actions happen then.
- * - Disable iff and $assertkill act on an attempt only within its interval
- *   (16.9.4): while entries are queued they append a marker, so they discard
- *   exactly the attempts running at their own point of the queue, and an
- *   attempt whose last tick precedes them still reports. The action controls
- *   (20.12), which 16.9.4 names with them, apply as they stood at the events
- *   that decide a result, so an entry keeps them.
- * - An entry after the last global clock tick needs a value that does not
- *   exist (F.6.3) and is dropped at the end of the run; the attempts already
- *   evaluated settle by the ordinary end-of-simulation rule.
+ * - Each Observed pass with clock events queues one entry holding the operands
+ *   the generated `capture` callback stores, the attempts a leading-clock event
+ *   begins, and the step's clock history for multiclock alignment.
+ * - In the Observed region of the first global clock tick after the entry's
+ *   time step, its events run through the ordinary engines. Predicates read
+ *   captured operands through llg_assertion_captured.
+ * - Disable iff and $assertkill act only within an attempt's interval (16.9.4):
+ *   queued entries append a marker, so they discard exactly the attempts running
+ *   at their point in the queue. The action controls (20.12) apply as they stood
+ *   at the event that decides a result.
+ * - An entry after the last global clock tick needs a value that does not exist
+ *   (F.6.3) and is dropped at the end of the run.
  *
- * Entries and their operand arrays are recycled per assertion and count
- * against LLG_SEQUENCE_THREAD_LIMIT, so a global clock that stops ticking
- * cannot grow the queue silently. Assertions without these functions never
- * reach this file beyond one branch per Observed pass. */
+ * Entries count against LLG_SEQUENCE_THREAD_LIMIT, so a global clock that stops
+ * ticking cannot grow the queue silently. Assertions without these functions
+ * reach this file only through one branch per Observed pass. */
 
 static void future_event_list_recycle(llg_assertion_clock_event_t* event) {
     while (event) {
