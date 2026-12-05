@@ -1,32 +1,14 @@
-//! Resolution of SDF records against a model's [`SdfTargets`] (IEEE
-//! 1800-2009 32.3-32.5, IEEE 1364-2001 16.2-16.4).
+//! Resolution of SDF records against a model's [`SdfTargets`] (IEEE 1800-2009
+//! 32.3-32.5, IEEE 1364-2001 16.2-16.4).
 //!
-//! The file is read cell by cell; each record is matched and appended to
-//! the plan, so memory follows the plan, not the file. A malformed file
-//! yields its first error and no plan. A record that matches nothing is a
-//! warning and adds no op. Names are only compared with the in-memory
-//! targets: an escaped identifier or a hierarchy divider never reaches the
-//! file system.
+//! Each record is appended to the plan as it is matched, so memory follows the plan.
+//! A malformed file yields its first error and no plan; an unmatched record is a warning.
+//! Names are compared only with the in-memory targets, never the file system.
 //!
-//! Matching rules:
-//!
-//! * A CELL's INSTANCE path walks down from the annotation scope; `[n]`
-//!   selects an element of an instance array or loop generate block. The
-//!   region's module (or primitive) name must equal CELLTYPE (OVI SDF 3.0
-//!   3-9). `*` takes every instance of CELLTYPE at or below the scope.
-//! * IOPATH (32.4.1): the input and output names (and bit specs, if given)
-//!   select declared path terminals. An SDF edge must equal the path's
-//!   edge; without one any edge matches. COND matches paths whose `if`
-//!   condition is the same expression tree; CONDELSE matches `ifnone`
-//!   paths; an IOPATH without condition matches every path between the
-//!   ports. PATHPULSE matches paths regardless of edge and condition.
-//! * Timing checks follow Table 32-2. An SDF edge must equal the declared
-//!   event's edges and an SDF COND its `&&&` condition; what SDF leaves out
-//!   matches anything (32.4.2). SCOND/CCOND compare with the stamp and check
-//!   conditions and take precedence over COND (OVI SDF 3.0 3-27).
-//! * PORT and INTERCONNECT name input/inout loads and output/inout sources
-//!   (32.4.4); an INTERCONNECT whose source is not found still annotates
-//!   its load, with a warning.
+//! A CELL's INSTANCE walks down from the annotation scope; its module name must equal
+//! CELLTYPE (OVI SDF 3.0 3-9). IOPATH edges must match the path edge when given; COND and
+//! CONDELSE select conditioned and `ifnone` paths (32.4.1). SCOND and CCOND take precedence
+//! over COND for timing checks (3-27).
 
 use super::expr::SdfBits;
 use super::parser::SdfReader;

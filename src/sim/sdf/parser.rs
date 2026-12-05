@@ -1,14 +1,7 @@
-//! Versioned streaming SDF parser (OVI SDF 3.0 "SDF File Syntax"; OVI SDF
-//! 2.1 for files that declare version 2.1).
-//!
-//! [`SdfReader::new`] reads the header; [`SdfReader::next_cell`] returns
-//! one CELL entry at a time, so memory does not grow with the file. The
-//! grammar is selected by the SDFVERSION entry: the first of `1.0`, `2.0`,
-//! `2.1`, `3.0` or `4.0` found in its string (OVI SDF 3.0 3-3). Versions
-//! 2.1 and 3.0 are read with their published grammars; for the others no
-//! approved grammar is available and the file is rejected.
-//!
-//! Differences handled by version:
+//! Versioned streaming SDF parser (OVI SDF 3.0 "SDF File Syntax"; OVI SDF 2.1 for files
+//! declaring version 2.1). [`SdfReader::new`] reads the header and [`SdfReader::next_cell`]
+//! returns one CELL at a time. SDFVERSION selects the grammar (OVI SDF 3.0 3-3); other
+//! versions are rejected. Differences between the two grammars:
 //!
 //! | Construct | 2.1 | 3.0 |
 //! | --- | --- | --- |
