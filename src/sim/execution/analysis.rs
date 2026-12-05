@@ -1,11 +1,14 @@
 //! Stackless-coroutine analysis over validated execution IR.
 //!
-//! A static call site at depth `d` has candidate depth `d + 1`; it is polled while that
-//! candidate is at most [`ExecutionAnalysisOptions::poll_depth_max`], else anchored and
-//! contributes depth zero. Calls within one SCC use [`CallMechanism::Arena`]. A function's
-//! depth is the maximum of its incoming contributions, computed caller-first over the SCC
-//! condensation. Frame-size bounds (every site anchored) select callees above
-//! `LLG_CO_EMBED_LIMIT`, whose static calls become arena calls; depths are then recomputed.
+//! Processes and fork branches are roots, anchors at depth zero. A static call site at
+//! depth `d` has candidate depth `d + 1`; it is polled while that candidate is at most
+//! [`ExecutionAnalysisOptions::poll_depth_max`], else anchored and contributes depth zero.
+//! Calls within one SCC use [`CallMechanism::Arena`], so SCC members never embed each
+//! other's frames and need only forward-declared descriptors. A function's depth is the
+//! maximum of its incoming contributions, computed caller-first over the SCC condensation
+//! so a shared function is analyzed once at its worst-case depth. Frame-size bounds (every
+//! site anchored, with its 16-byte prefix) select callees above `LLG_CO_EMBED_LIMIT`,
+//! whose static calls become arena calls; depths are then recomputed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;

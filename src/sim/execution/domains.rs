@@ -3,10 +3,13 @@
 //! A domain member is an `always @(e) s` or `always_ff @(e) s` procedure whose only
 //! suspension is that edge control. Members whose lists name the same storage and edges
 //! share one waiter (`scheduler/domains.c`), and one turn runs every member in spawn order
-//! (decision T1-D16). A member qualifies only when no process outside the domain could
-//! observe the gap between two members' turns: it stores blocking only into private packed
-//! variables, and does no trigger, fork, disable, control, wait or foreign call other than
-//! prints. Prints and nonblocking assignments keep spawn order.
+//! (decision T1-D16), each keeping its own coroutine, frame, random stream, step budget and
+//! name. A member qualifies only when no process outside the domain could observe the gap
+//! between two members' turns: its blocking stores reach only private packed variables,
+//! every other store is nonblocking, and it does no trigger, fork, `disable`, process
+//! control, wait, store through a call, or foreign or system call other than a print.
+//! Prints and nonblocking assignments keep their order within a member and spawn order
+//! between members.
 
 use std::collections::{HashMap, HashSet};
 

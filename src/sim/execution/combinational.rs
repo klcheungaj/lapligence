@@ -3,12 +3,14 @@
 //! A member is a process that only computes stores from what it is sensitive to: a
 //! zero-delay continuous assignment, port link or gate, or an `always_comb`, `always_latch`
 //! or `always @*` procedure with no other effect. It renders as a plain function. One settle
-//! pass evaluates the members whose inputs changed, lowest rank first and in mark order
-//! within a rank (decision T1-D15).
+//! pass evaluates the members whose inputs changed before any other pending Active process,
+//! lowest rank first and in mark order within a rank (decision T1-D15), so logic feeding
+//! other logic settles in one sweep.
 //!
 //! Rank: 1 for a member reading no member's output, else one more than the highest rank of
-//! the writers it reads. Storage is compared whole, so an edge may be false; that only costs
-//! a re-evaluation the runtime would not otherwise need.
+//! the writers it reads. Storage is compared whole, so an edge may be false or missing; the
+//! runtime marks members from their real subscriptions and takes the lowest pending rank,
+//! so that costs only the re-evaluation an unordered scheduler would do anyway.
 
 use std::collections::HashMap;
 

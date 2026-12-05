@@ -4,11 +4,13 @@
 //! a cyclic SCC of the synchronous call graph is also emitted as a stackless coroutine.
 //! Calls between SCC members use the chain arena (`LLG_CO_CALL_ARENA`); calls entering an
 //! SCC go through an ordinary C function running the coroutine on a synchronous driver
-//! (`llg_co_sync_*`), so the native stack grows by one driver per SCC on a call path.
+//! (`llg_co_sync_*`), so the native stack grows by one driver per SCC on a call path, which
+//! the acyclic condensation bounds statically.
 //!
 //! Graph nodes are subprograms with bodies that are neither suspendable (those use the
 //! arena, D17) nor templates reached only via specializations. Dynamic dispatch adds an
-//! edge to every possible implementation; re-entry through foreign DPI code is invisible.
+//! edge to every possible implementation; re-entry through foreign DPI code is invisible
+//! and keeps native recursion.
 
 use std::collections::{BTreeMap, BTreeSet};
 
