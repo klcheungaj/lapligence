@@ -1,23 +1,13 @@
 //! Configured-tree templates for fresh model build trees (opt-in).
 //!
-//! A fresh tree's configure runs CMake and writes generated files that differ
-//! between two trees only in their own paths. A template stores one configured
-//! tree with those paths replaced by placeholders; a later fresh tree with the
-//! same key is written from it and skips its configure.
-//!
-//! Life cycle under `<cache root>/`[`TEMPLATE_DIR`]`/<hash>`: the first tree for
-//! a key is captured as `staged`; a later tree in another directory configures
-//! normally and publishes the template as `ready` only on an exact byte-for-byte
-//! match, otherwise a `rejected` marker names the first differences. A failed
-//! build of a template-written tree is rebuilt with a real configure, which
-//! rejects the template if that build succeeds.
-//!
-//! Only trees with a conservative path spelling (no spaces, `$`, `@` or
-//! non-ASCII) are templated, and only where every spelling CMake may use for
-//! the source directory coincides with the captured tree's. Seeds stay in force:
-//! the key includes the seed's exact key. `LLG_CMAKE_TREE_TEMPLATES=1`
-//! ([`TEMPLATE_ENV`]) enables templates; they are off by default and whenever
-//! `LLG_CMAKE_PROFILE_DIR` asks for configure profiles.
+//! A configured tree differs from another only in its own paths, so a template stores one
+//! configured tree with those paths replaced by placeholders. A later fresh tree with the
+//! same key is written from it and skips its configure. Under
+//! `<cache root>/`[`TEMPLATE_DIR`]`/<hash>` the first tree is `staged`; a later tree
+//! publishes `ready` only on an exact byte-for-byte match, else a `rejected` marker names
+//! the first differences. A failed build of a templated tree is rebuilt with a real
+//! configure. `LLG_CMAKE_TREE_TEMPLATES=1` ([`TEMPLATE_ENV`]) enables templates; they are
+//! off by default and whenever `LLG_CMAKE_PROFILE_DIR` asks for profiles.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
