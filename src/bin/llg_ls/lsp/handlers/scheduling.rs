@@ -727,9 +727,10 @@ impl Backend {
     }
 
     /// Release a root's running slot after its claimed run ended. Returns `true` when
-    /// triggers arrived during the run and one follow-up must be armed now. Only the job
-    /// holding the root's current `generation` releases the slot: a job that outlived
-    /// its root would otherwise free the slot of a re-added root with the same key.
+    /// triggers arrived during the run and one follow-up must be armed now; a vanished or
+    /// shutting-down root never owes one. Only the job holding the root's current
+    /// `generation` releases the slot: a job that outlived its root would otherwise free
+    /// the slot of a re-added root with the same key.
     pub(super) fn finish_root_run(
         state: &Arc<Mutex<BackendState>>,
         key: &RootKey,

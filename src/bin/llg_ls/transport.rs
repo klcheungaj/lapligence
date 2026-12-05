@@ -19,11 +19,13 @@ const EXIT_GRACE: Duration = Duration::from_millis(300);
 
 /// Service wrapper fixing two tower-lsp 0.20 transport gaps around the LSP
 /// lifecycle. A `shutdown` sent with `"params": null` is rejected by tower-lsp,
-/// so `LanguageServer::shutdown` never runs and temp cleanup is skipped; the
-/// serve loop ends only on stdin EOF after `exit`. The wrapper marks shutdown,
-/// runs the shadow-base cleanup, and after a grace period exits with the
-/// spec-mandated code (0 after `shutdown`, otherwise 1). The main future keeps
-/// that task, so runtime shutdown cannot cancel it.
+/// so `LanguageServer::shutdown` never runs and temp cleanup is skipped; after
+/// `exit` the serve loop ends only on stdin EOF or another message, so a client
+/// that keeps stdin open would hang it, while the LSP specification requires the
+/// server to terminate. The wrapper marks shutdown and runs the shadow-base
+/// cleanup, and on `exit` waits a grace period, sweeps the temp tree once more and
+/// exits with the spec-mandated code (0 after `shutdown`, otherwise 1). The main
+/// future keeps that task, so runtime shutdown cannot cancel it.
 struct LifecycleService<S> {
     inner: S,
     exit: ExitCoordinator,

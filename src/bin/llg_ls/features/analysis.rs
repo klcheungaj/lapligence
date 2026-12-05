@@ -283,9 +283,10 @@ impl Analysis {
 
     /// Attach the declaration snippets captured during the semantic token walk.
     ///
-    /// Position-accurate snippets matter under inner-scope shadowing, where the
-    /// name-based model lookup describes the outer object. The map is retained so
-    /// hover can render targets with no indexed entry. Production pipeline only.
+    /// Matching declaration entries take the position-accurate snippet, since under
+    /// inner-scope shadowing the name-based model lookup describes the outer object.
+    /// The map is retained so hover can render targets with no indexed entry.
+    /// Production pipeline only.
     pub(super) fn with_decl_details(mut self, details: tokens::DeclDetails) -> Analysis {
         // Ports/nets/vars only: their model detail is a NAME-only lookup and
         // is exactly what breaks under inner-scope shadowing.  Parameters
@@ -338,11 +339,12 @@ impl Analysis {
 
     /// Whether this analysis carries servable navigation data.
     ///
-    /// An analysis serves features unless its outcome is [`AnalysisOutcome::Fatal`]
-    /// (no usable semantic DB) and it produced some data. A partial analysis
-    /// serves best-effort navigation; a syntax-broken project serves
-    /// declaration-level data from the lexical fallback
-    /// ([`module_graph_from_slang`]). Diagnostics are always published.
+    /// True when the outcome is not [`AnalysisOutcome::Fatal`] (no usable semantic
+    /// DB) and the analysis produced some data (index declarations, model modules or
+    /// semantic tokens). A partial analysis serves best-effort navigation; a
+    /// syntax-broken project serves declaration-level data from the lexical fallback
+    /// ([`module_graph_from_slang`]). Diagnostics are always published, and
+    /// [`Analysis::is_valid`] stays the replacement criterion.
     pub fn has_feature_data(&self) -> bool {
         self.outcome != AnalysisOutcome::Fatal
             && (!self.index.decls.is_empty()

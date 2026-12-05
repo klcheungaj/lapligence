@@ -1,9 +1,10 @@
 //! Pure analysis-scheduling state machine for per-root recompiles.
 //!
 //! The backend decides which events call for an analysis; this state collapses
-//! bursts. A trigger on an idle root arms one timer whose job snapshots the latest
-//! state. A trigger during a running job marks the root dirty and cancels it, and a
-//! dirty root then schedules exactly one follow-up. After
+//! bursts. A trigger on an idle root arms one timer, which later triggers join
+//! without restarting it, and whose job snapshots the latest state. A trigger
+//! during a running job marks the root dirty and cancels it, and a dirty root then
+//! schedules exactly one follow-up. After
 //! [`MAX_CONSECUTIVE_CANCELLATIONS`] cancelled runs in a row the next run finishes,
 //! so constant saving still yields results.
 //!

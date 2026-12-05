@@ -255,10 +255,14 @@ enum KeywordClass {
 }
 
 /// Classify by keyword text, so no edition knowledge is needed. Control-flow
-/// statement words (IEEE 1800-2009 A.6.5-A.6.8, `assert assume cover restrict
-/// expect`) take a control modifier on the `keyword` type. Words that are
-/// control flow only at some syntax positions arrive as
-/// `TOKEN_SLANG_CONTROL_KEYWORD` there and are not classified here.
+/// statement words (IEEE 1800-2009 A.6.5-A.6.8, also in conditional generate,
+/// A.4.2, property statements, A.2.10, and constraints, A.1.10) and the assertion
+/// words `assert assume cover restrict expect` (user decision 2026-10-28) gain an
+/// llg modifier on the standard `keyword` type rather than a custom type, so
+/// clients without a mapping still see a keyword (the llg_ls readme has the
+/// contract). Block delimiters, `iff`, `inside`, `matches` and declaration words
+/// stay plain keywords. Words that are control flow only at some syntax positions
+/// arrive as `TOKEN_SLANG_CONTROL_KEYWORD` there and are not classified here.
 fn keyword_class(name: &str) -> KeywordClass {
     match name {
         "typedef" | "struct" | "union" | "enum" => KeywordClass::TypeDefinition,

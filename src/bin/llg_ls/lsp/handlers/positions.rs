@@ -5,8 +5,8 @@
 //! ([`Placement::analysed`]) and map what it names back into the current texts
 //! ([`Places::location`]); diagnostics move the same way
 //! ([`BackendState::place_diagnostics`]). An unedited document shares its
-//! analysed text, so only an edited one pays for a second text and a map
-//! ([`TextPair`]).
+//! analysed text, so it is unedited exactly when both are one allocation, and
+//! only an edited one pays for a second text and a map ([`TextPair`]).
 
 use super::*;
 use crate::position_map::PositionMap;

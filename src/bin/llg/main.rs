@@ -3,9 +3,10 @@
 //! Flow: Slang compile and elaborate (`core::compile`), always-on lint (errors
 //! exit 1), lower to C11 (`sim::codegen::generate`), build through CMake unless
 //! `--gen-only`, then run the model, whose exit code is the driver's. Options
-//! resolve command line, then environment, then `llg.toml`, then default (see
-//! `settings.rs`). Waveform dumping is off by default (decision S47-D16): `$dump*`
-//! tasks do nothing until `--wave-tasks` or `--wave` is given.
+//! resolve command line, then environment, then the `--config` file (never
+//! discovered), then default (see `settings.rs`). Waveform dumping is off by
+//! default (decision S47-D16): `$dump*` tasks do nothing, the first one run
+//! prints one `SIM-024` note, until `--wave-tasks` or `--wave` is given.
 
 use std::process::Command;
 

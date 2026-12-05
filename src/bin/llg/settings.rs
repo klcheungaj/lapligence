@@ -1,12 +1,14 @@
 //! Effective driver settings and the precedence between the command line, the
 //! environment, the explicit `llg.toml` and built-in defaults. [`layered`] is the
-//! one place that expresses this order. `llg` reads a config file only when
-//! `--config` names it.
+//! one place that expresses this order, and every option with an environment
+//! variable goes through it. `llg` reads a config file only when `--config` names it.
 //!
 //! A scalar from a higher layer replaces the lower one. A command-line list
-//! replaces the config list, and `--append-<list>` adds to it instead. Duplicate
-//! defines and parameter overrides keep the last `NAME`; other lists keep the
-//! first identical entry; plusargs are never deduplicated.
+//! replaces the config list (source files also replace directory discovery, and
+//! `--` replaces the plusargs even when nothing follows it), and `--append-<list>`
+//! adds to it instead. Duplicate defines and parameter overrides keep the last
+//! `NAME`; other lists keep the first identical entry; plusargs are never
+//! deduplicated.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
