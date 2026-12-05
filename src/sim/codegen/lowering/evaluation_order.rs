@@ -1,44 +1,24 @@
 //! Operand evaluation order where IEEE 1800-2009 leaves it open.
 //!
-//! The standard leaves undefined the order of assignment operations within
-//! an expression (11.4.2), of the members of a set (11.4.13) and of the
-//! actuals of a call (13.5). llg evaluates operands left to right and
-//! follows the industry-standard behaviour where it differs, but only where
-//! the difference can be observed: in a statement whose operands call a user
-//! subroutine or hold an assignment operator ([`Codegen::evaluation_effect`]).
-//! Statements without such an effect lower as before.
+//! The standard leaves the order of assignment operations in an expression
+//! (11.4.2), of set members (11.4.13) and of call actuals (13.5) undefined.
+//! llg evaluates left to right and differs from that only where a statement
+//! calls a user subroutine or holds an assignment operator
+//! ([`Codegen::evaluation_effect`]); other statements lower as before.
 //!
-//! An assignment operator (`=`, `op=`) nested in an expression runs before
-//! the other operands of the expression it is part of, left to right and an
-//! assignment after the ones its own operands hold, and the expression reads
-//! the value it assigned (decision EO-D1). The expression is the operands a
-//! statement evaluates when it starts, or one evaluation of a loop
-//! condition. An operand that may be skipped or that is evaluated per element
-//! (of `?:`, `&&`, `||`, `->`, `inside`, an array method's `with` clause)
-//! keeps the assignments it holds in place. Increments and decrements run in
-//! place. Where nothing else of the expression reads storage or calls a
-//! subroutine, the assignments run in place, which is the same order. A
-//! packed or real target is written by one mutation expression; a string or
-//! handle target, a target that expression does not reach (a container
-//! element, a class property select) and an element target of a value with
-//! an effect are written by the assignment statement form from a temporary
-//! of the value, which the expression reads; an unpacked array, record or
-//! container target is written by the statement form and read again
-//! ([`NestedAssignment`]). These run first wherever the expression runs its
-//! nested assignments first and are rejected in an operand that may be
-//! skipped or repeated.
+//! Nested assignments run before the other operands, left to right, and the
+//! expression reads the value it assigned (EO-D1). Operands that may be skipped
+//! or repeated (of `?:`, `&&`, `||`, `->`, `inside`, an array method's `with`)
+//! keep their assignments in place. Targets an expression cannot write in place
+//! go through a statement form from a temporary ([`NestedAssignment`]).
 //!
-//! A set with a member whose effect runs at its place is scanned member by
-//! member (EO-D2, `Codegen::lower_inside_in_order`). An input actual with an effect
-//! before an inout or `ref` actual is evaluated before that actual is copied
-//! in or bound (EO-D3, [`Codegen::early_actuals_until`]). A computed handle a
-//! class property is selected through is evaluated where its use starts, an
-//! element target after the right-hand side and a whole-property one before
-//! it (EO-D4, [`Codegen::source_before_target`],
-//! [`Codegen::target_handle_first`]); the uses after an effect are found by
-//! the walk the views of interface members share
-//! (`Codegen::uses_after_effects_with`). The rules and the forms they leave
-//! out are recorded in `docs/lrm_decisions.md`.
+//! A set member with an effect is scanned member by member (EO-D2,
+//! `Codegen::lower_inside_in_order`). An input actual with an effect before an
+//! inout or `ref` actual is evaluated before that actual is bound (EO-D3,
+//! [`Codegen::early_actuals_until`]). A class-property handle is evaluated where
+//! its use starts (EO-D4, [`Codegen::source_before_target`],
+//! [`Codegen::target_handle_first`]). The rules and the forms they leave out are
+//! recorded in `docs/lrm_decisions.md`.
 
 use super::*;
 use crate::sim::ir::{IrObjectStmt, IrStringExpr};

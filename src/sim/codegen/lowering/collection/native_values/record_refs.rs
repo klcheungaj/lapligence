@@ -1,58 +1,28 @@
 //! Native record `ref` formals bound to declaration-owned records (SIM-008).
 //!
-//! A subroutine record actual passes its value's address to a native record
-//! `ref` formal. A module, static or procedural-block record has no such
-//! value: it keeps one storage cell per leaf (`collect_aggregate`). A call
-//! passing one, or a constant member/index selection of one, therefore calls
-//! a specialization of the subroutine whose body names that record's leaves
-//! directly ([`IrCallArg::NativeRefBound`]). Writes through the formal are
-//! ordinary leaf writes, so they are visible at once, publish change markers
-//! and wake `@`/`always_comb` readers; reads see writes other processes make
-//! while the callee is suspended; two formals bound to one record share its
-//! leaves (SV 13.5.2). One specialization exists per subroutine, instance and
-//! set of bound records, so code grows with distinct actuals, not with calls,
-//! and a recursive or forwarding call with the same binding reuses it.
+//! A record without a value address (module, static or procedural record, one
+//! storage cell per leaf, `collect_aggregate`) binds a `ref` formal by calling a
+//! specialization of the subroutine that names its leaves directly
+//! ([`IrCallArg::NativeRefBound`]). Writes are ordinary leaf writes, and two
+//! formals bound to one record share its leaves (SV 13.5.2). There is one
+//! specialization per subroutine, instance and set of bound records.
 //!
-//! An element of an array, a member of a subroutine record and members of
-//! such elements have a value but no stable address: those actuals lower to an
-//! [`IrElementRef`] walking from the root through member and index steps.
+//! Array elements and members of subroutine records have no stable address and
+//! lower to an [`IrElementRef`] walking from the root.
 //!
-//! A record element selected at run time (`t(m.e[i])`) has no single binding:
-//! the call lowers once per element, under a decision tree over the index
-//! taken at the call, each branch reaching that element's specialization
-//! (`EmitCtx::lower_per_record_element`). A function called inside an
-//! expression has no statement of its own: an assignment without timing
-//! control, a `return` or a system-task statement around it lowers once per
-//! element instead, with the index taken when the statement starts; such a
-//! statement evaluates its expressions once, and one with an operand to the
-//! left of the actual that may write the index rejects
-//! (`EmitCtx::statement_record_ref_select`). Specializations are shared, so
-//! code grows with the elements and calls of each site, bounded by
-//! `NATIVE_RECORD_SELECT_LIMIT`.
+//! A run-time-selected element (`t(m.e[i])`) lowers once per element under a
+//! decision tree (`EmitCtx::lower_per_record_element`), bounded by
+//! `NATIVE_RECORD_SELECT_LIMIT`; a function call in an expression lowers its
+//! enclosing statement the same way (`EmitCtx::statement_record_ref_select`).
+//! A task waiting on an element that no index selects stops the run
+//! ([`IrElementRef::stop_unselected`]). A column-form formal binds a packed
+//! `ref` of the image in its column cell ([`RecordRefBinding::cell`]). Other
+//! waiting formals keep the native record and watch the element's marker
+//! (`Codegen::task_specialization_watching`).
 //!
-//! A task waiting on a formal bound to such an element that no index selects
-//! stops the run, since a waiter on the default never wakes. Beyond the
-//! decision tree's cells the reference itself carries the stop
-//! ([`IrElementRef::stop_unselected`]), tested after the acquire and only when
-//! the callee waits, so the behaviour does not depend on the array's size.
-//!
-//! A column-form record formal bound to one image inside a column cell
-//! (`t(m.rows[i])`, for any index and any owner of the column) has no columns
-//! to hand over. Its specialization takes the formal as a packed `ref` of the
-//! image instead ([`RecordRefBinding::cell`]), so one body serves every cell
-//! and every write reaches the cell at once.
-//!
-//! A task waiting on a formal bound to any other element, or to a selection
-//! too large for that tree, keeps the formal as a native record and takes the
-//! element reference's marker (`Codegen::task_specialization_watching`); the
-//! wait re-reads the record, so one body serves every element and a change of
-//! another element ends no wait.
-//!
-//! A class method keeps its receiver in a specialization. A virtual call
-//! specializes the whole override family under a fresh virtual slot, so the
-//! ordinary dispatchers serve it and nothing changes for unbound calls. A
-//! virtual-interface call likewise reaches a new method of its descriptor
-//! holding each instance's specialization.
+//! A class method keeps its receiver in a specialization. Virtual calls
+//! specialize the override family under a fresh virtual slot; virtual-interface
+//! calls reach a method of the descriptor holding each instance's specialization.
 
 use super::*;
 use crate::sim::ir::{
