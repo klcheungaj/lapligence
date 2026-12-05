@@ -1,41 +1,24 @@
 //! Single-driver nets lowered as plain storage.
 //!
 //! A `wire`, `tri`, `uwire` or `logic` net whose only driver is one strong,
-//! undelayed continuous assignment (or net declaration assignment) to the
-//! whole net resolves to that driver's value, 0, 1, x and z alike (IEEE
-//! 1800-2009 6.6.1, Table 6-2 with one driver), and 10.3.2 updates nets and
-//! variables alike when the right-hand side changes. Such a net gets no
-//! resolved group: it keeps its own storage, its continuous assignment
-//! stores into it like one to a variable, and its readers and a port sink
-//! that aliases it (A21-D2) read that storage. The declaration stays a net,
+//! undelayed continuous assignment (or net declaration assignment) to the whole
+//! net resolves to that driver's value (IEEE 1800-2009 6.6.1, Table 6-2 with
+//! one driver). Such a net gets no resolved group: it keeps its own storage,
+//! its continuous assignment stores into it like a variable, and its readers and
+//! aliasing port sinks (A21-D2) read that storage. The declaration stays a net,
 //! so names, waveforms and diagnostics do not change.
 //!
-//! What still tells the two representations apart keeps the group:
+//! The group is kept when a VPI catalog, `--wave-deltas`, a variable-port
+//! lowering ([`PlainNets::enabled`]), a force or release, a module path, timing
+//! check or SDF, a delay, a drive strength, a select or concatenation target, or
+//! a second driver site needs the net's group. A strength reader that also names
+//! a resolved bit (T1-D8), a constant driver with z bits (T0-D4), and a
+//! non-continuous lvalue are found only while the model lowers; the model is
+//! then lowered again with the net kept (`lowering.rs`, `lower_model_retrying`).
 //!
-//! - a model that keeps the VPI catalog (net objects, drivers, puts and
-//!   forces), a model generated with `--wave-deltas`, and the lowerings
-//!   that keep variable ports apart ([`PlainNets::enabled`]);
-//! - a force or release naming the net or a port sink that would alias it
-//!   (a released net takes its drivers' value at once, a released variable
-//!   waits for its driver, 10.6.2);
-//! - module paths, timing checks or SDF, which annotate net groups;
-//! - a delay, a drive strength, a select or concatenation target (undriven
-//!   bits start z), or any second driver site.
-//!
-//! Three more are known only while the bodies lower, so the lowering that
-//! finds one records the net and the model is lowered again with it kept
-//! (`lowering.rs`, `lower_model_retrying`): a strength reader (`%v`, or a
-//! varying strength view, T1-D8) whose expression also names a resolved
-//! bit, which needs every bit resolved; a constant driver with z bits,
-//! which starts those bits z (T0-D4) where plain storage starts X; and an
-//! lvalue other than the net's own continuous assignment target (the
-//! frontend rejects procedural writes of nets, so only a system-function
-//! output inside a continuous assignment remains). Every other plain net is
-//! driven on every bit and starts X like a driven net (T0-D3).
-//!
-//! A net driven in parts, or joined to port formals bit by bit, keeps its
-//! group here; once the model is lowered, `lowering/plain_groups.rs` drops
-//! the driver slots of such a group when every bit has one driver (SB-D6).
+//! A net driven in parts, or joined to port formals bit by bit, keeps its group
+//! here; `lowering/plain_groups.rs` drops its driver slots once every bit has
+//! one driver (SB-D6).
 
 use super::port_sinks::PortSink;
 use super::*;
