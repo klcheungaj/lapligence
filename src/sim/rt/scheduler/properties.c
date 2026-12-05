@@ -1,30 +1,20 @@
 /* Property engine (IEEE 1800-2009 16.12-16.14, 16.15.8, Annex F).
  *
  * Each evaluation attempt is a tree of live node instances built from the
- * assertion's static program. Every clock event of the assertion is
- * delivered to the tree top-down: a node first advances its existing
- * children, then starts the children due at this event (which see it at
- * once), then settles its own result from its children. A node resolves
- * exactly once, to true or false, with the 16.15.8 nonvacuity of that
- * evaluation; resolving frees its subtree. Results are decided as soon as
- * they are determined, so for example an `and` fails when either operand
- * fails. Asynchronous accept_on/reject_on conditions are also checked between
- * ticks, once per time step, because their sampled values cannot change
- * within a step (16.13.14).
+ * assertion's static program. Each clock event is delivered top-down: a node
+ * advances its children, starts the children due at this event, then settles
+ * its result. A node resolves once, to true or false with the 16.15.8
+ * nonvacuity of that evaluation, and frees its subtree. Results are decided as
+ * soon as they are determined. Asynchronous accept_on/reject_on conditions are
+ * checked between ticks, once per time step (16.13.14).
  *
- * Every node starts at a point, the event of its parent that started it
- * (llg_property_launch_t). Nodes with a clock of their own (Booleans,
- * nexttime, always, eventually, until and the if condition) first evaluate
- * at the nearest tick of that clock at or after the point, or strictly after
- * it after |=> (16.14.2, F.5.1 `T_s(b, c) = !c[*0:$] ##1 c & b`); a tick of
- * another clock in the same time step that was delivered earlier counts as
- * that nearest tick. The other operators start their operands at their own
- * point, and sequences align themselves through the sequence engine's
- * launch boundary. A recursive instance (CALL) starts its target node when
- * it is reached, so recursion unfolds one time advance at a time (16.13.17,
- * F.7), and operators whose remaining result is one operand's collapse into
- * that operand, so a recursion such as `p and (1 |=> r)` keeps a bounded
- * tree.
+ * A node starts at the point of its parent's launch (llg_property_launch_t).
+ * Nodes with their own clock first evaluate at the nearest tick at or after the
+ * point, strictly after it for |=> (16.14.2, F.5.1). A recursive instance (CALL)
+ * starts its target when reached, so recursion unfolds one time advance at a
+ * time (16.13.17, F.7); an operator whose remaining result is one operand's
+ * collapses into that operand, which keeps a recursion such as
+ * `p and (1 |=> r)` bounded.
  *
  * Every live instance counts against LLG_SEQUENCE_THREAD_LIMIT, like a
  * sequence thread. */

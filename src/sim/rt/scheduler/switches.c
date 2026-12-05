@@ -2,41 +2,27 @@
 // ── Bidirectional pass switches (IEEE 1800-2009 4.9.5, 28.8, 28.13-28.14) ──
 //
 // A node is one bit of one net group; tran, tranif0/1, rtran and rtranif0/1
-// join two nodes. Every member net resolves through its network: its member
-// bits take the network's value and %v strength (`switch_overlay_value`,
-// `switch_overlay_strength`), so every existing reader, force overlay, net
-// delay and alias refresh sees the network's result.
+// join two nodes. Member nets take their network's value and %v strength
+// (`switch_overlay_value`, `switch_overlay_strength`), so readers, force
+// overlays, net delays and alias refresh see the network result.
 //
 // A solve covers one dynamic component: the nodes reachable from a dirty node
-// through switches that are not off (an off switch passes nothing either way,
-// so such components are independent). Each node starts from its own
-// resolution input, summarised as the strongest known and possible 0 and 1
-// levels (K0, K1, P0, P1; the representation of the %v view in nets.c). The
-// levels are processed from supply down to small through one FIFO bucket per
-// level. A level L of value v leaves its node only if no stronger known
-// opposite value is there (L >= K_{!v}): a node passes on only what survives
-// its own resolution. It reaches a neighbour at the reduced level (supply to
-// strong across tran*, Table 28-8 across rtran*); across a switch whose state
-// is unknown it arrives as possible only, which yields the union of the
-// conducting and nonconducting cases that 4.9.5 describes, strengths
-// included. A forced bit is a fixed source with its forced value at strong
-// strength and takes no arrivals.
+// through switches that are not off. Each node starts from its resolution input
+// as known and possible 0 and 1 levels (K0, K1, P0, P1; see nets.c). Levels are
+// processed from supply down through one FIFO bucket per level. A node passes
+// on a level only if no stronger known opposite value is present (L >= K_!v).
+// Across tran* the level reduces to strong (Table 28-8 across rtran*); across a
+// switch of unknown state it arrives as possible only, which gives the union of
+// the conducting and nonconducting cases of 4.9.5. A forced bit is a fixed
+// source at strong strength and takes no arrivals.
 //
-// The switches of a node that are not off come first in its adjacency
-// (`n_active`); a state change moves a switch across that boundary in O(1),
-// so a solve reaches only conducting or unknown switches and a hub node with
-// many off switches costs nothing for them.
+// Each node lists its non-off switches first (`n_active`), so a state change
+// moves a switch across that boundary in O(1). A direct control
+// (llg_switch_control_t) updates only the switches whose control bit changed.
 //
-// A direct control (llg_switch_control_t) watches its signal's storage: a
-// change compares the stored words with the last seen ones and updates only
-// the switches whose control bit changed. Other controls run in a process
-// that calls llg_switch_control.
-//
-// Termination: levels only rise, items are taken in non-increasing level
-// order and a reduction never raises a level, so the first raise of an entry
-// is its final level. Each of a node's four entries is raised at most once
-// after its own value, so a solve pushes at most eight items per node and
-// costs O(nodes + switches) of its component; no iteration count is involved.
+// Termination: levels only rise, and each of a node's four entries is raised at
+// most once after its own value, so a solve costs O(nodes + switches) of its
+// component.
 
 #define LLG_SWITCH_ENTRIES 4u
 #define LLG_SWITCH_ITEMS_PER_NODE 8u

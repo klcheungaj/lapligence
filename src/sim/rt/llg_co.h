@@ -1,55 +1,33 @@
 /* llg_co.h - stackless coroutines for generated llg simulation models.
  *
- * Design: plan/stackless-coroutine-merged/design.md. Production home:
- * src/sim/rt/llg_co.h, with the cold paths in src/sim/rt/llg_co.c.
- *
- * Model
- * -----
  * A coroutine is an ordinary C function over an explicit frame:
- *
  *     llg_co_status_t fn(llg_co_frame_t* co, llg_co_chain_t* ch);
+ * Every value live across a resume point is a frame field. Suspension stores a
+ * resume-point number in `co->state` and returns; resumption dispatches through
+ * a dense `switch` to a function-scoped `goto` label. No stack switching,
+ * assembly, ucontext, setjmp or TLS is used, so the same C11 source builds
+ * unmodified with the supported compilers.
  *
- * Every value that is live across a resume point is a field of the frame.
- * Suspension stores a resume-point number in `co->state` and returns.
- * Resumption re-enters `fn`, whose prologue dispatches through a dense
- * `switch` to a function-scoped `goto` label. There is no stack switching,
- * assembly, ucontext, setjmp, TLS or hidden mutable global state, so the same
- * C11 source builds with GCC, Clang, AppleClang and MSVC on x86-64 and ARM64
- * and runs unmodified under ASan/UBSan/TSan/Valgrind.
+ * Resumption polls from an anchor. Each frame has an 8-byte header holding its
+ * resume state, and a static callee is resumed at its computed frame address
+ * without loading that address from memory. An anchor is a frame resumed
+ * directly: the chain root, recursion, virtual or indirect calls, oversized
+ * frames, and static paths deeper than the poll-depth limit. Each anchored call
+ * site reserves a 16-byte llg_co_anchor_t prefix, so frame types and function
+ * code are the same polled or anchored. A resume walks at most the static frames
+ * below one anchor, so native stack use stays bounded under unbounded logical
+ * recursion.
  *
- * Resumption polls from an anchor. Every frame has an 8-byte header holding
- * only its resume state. A caller resumes a suspended static callee by
- * dispatching to its own call site and calling the callee again at the
- * frame's fixed (computed) address; the callee dispatches on its own state.
- * Frame addresses are therefore never loaded from memory on the resume path,
- * so cache misses of the chain and its frames overlap instead of serializing.
+ * Frames hold plain data only. Cancellation never runs coroutine code: the owner
+ * drains its cleanup scopes, then releases the arena and root allocation.
  *
- * An anchor is a frame resumed directly rather than through its caller: the
- * chain's root frame (stored immediately after the chain) and anchored
- * callees (recursion, virtual/indirect calls, oversized frames, and static
- * paths deeper than the emitter's poll-depth limit). Whether a call is
- * anchored is decided per call site: the call site reserves a 16-byte
- * llg_co_anchor_t prefix (descriptor + parent anchor) immediately before the
- * callee's ordinary frame, so every frame type, and the code of every
- * function, is the same whether it is polled or anchored. `ch->resume` is the
- * one function a resume calls: the root's own function in the common case,
- * so a resume is one load and one indirect call, or the library's anchor loop
- * while an anchored callee is active (`ch->top` names the innermost one). A resume walks at most the static
- * frames below one anchor, and native stack use is bounded by that depth, so
- * unbounded logical recursion (through anchors) uses constant native stack.
+ * Threading: a chain may migrate between threads under release/acquire
+ * ownership transfer and must never be resumed by two threads at once.
+ * Descriptors are immutable and shareable.
  *
- * Frames hold plain data only (no destructors). Cancellation never runs
- * coroutine code: the owner drains its registered cleanup scopes and then
- * releases the arena and the root allocation.
- *
- * Threading: nothing here is shared. A chain may migrate between threads when
- * ownership is transferred with release/acquire ordering; it must never be
- * resumed by two threads at once. Descriptors are immutable and shareable.
- *
- * Invariant the code generator must keep: in a coroutine function no C local
- * is live across a resume point. The macros' own temporaries live inside
- * `do { } while (0)` blocks that no label is inside. GCC's
- * -Werror=jump-misses-init enforces the declaration half of this rule.
+ * Invariant for the code generator: no C local is live across a resume point.
+ * Macro temporaries live inside `do { } while (0)` blocks that no label is
+ * inside; GCC's -Werror=jump-misses-init checks the declaration half.
  */
 #ifndef LLG_CO_H
 #define LLG_CO_H

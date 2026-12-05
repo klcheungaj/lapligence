@@ -1,44 +1,21 @@
 // Clock domains (decision T1-D16).
 //
-// The model finds the plain clocked processes (src/sim/execution/domains.rs)
-// and arms their event controls with llg_domain_arm_*:
-// an `always @(e) s` procedure whose only suspension is that event control,
-// a list of signals with their edges, whose blocking stores reach only
-// storage that no other process reads or writes, and which does nothing else
-// another process could see before the end of its turn but its prints and
-// nonblocking assignments. The members that arm one list, the same storage
-// with the same edges in the same order, form a domain, whatever instance
-// they belong to.
+// The model arms the plain clocked processes of src/sim/execution/domains.rs
+// with llg_domain_arm_*: each is an `always @(e) s` whose only suspension is
+// that event control, and whose other effects no other process can see (its
+// prints and nonblocking assignments aside). Members that wait on the same
+// storage with the same edges in the same order form one domain.
 //
-// A domain waits as one process. Its carrier is a runtime-owned record (like
-// a delayed-call carrier: no registry slot, handle, program or random
-// stream) that holds the one wait on the list, and that wait stays
-// registered (llg_proc_t.domain_state, dispatched by wake_proc_at): the wake
-// makes its subscriptions dormant, the re-arm takes the snapshots again and
-// makes them live, and the serial rule keeps a check from waking it with a
-// record that opened before it armed. Its subscriptions stand behind every
-// subscriber that registers at the head and in front of the combinational
-// members' (comb_subscriptions_gather).
+// A domain waits as one process: a runtime-owned carrier holds the single wait
+// on the list (llg_proc_t.domain_state, dispatched by wake_proc_at). When the
+// list fires, the carrier runs each woken member's turn in spawn order (T0-D2).
+// A member's arm in that turn registers nothing; the carrier re-arms the list
+// after every member has run. Member turns change nothing another process
+// reads before the NBA region, so running them back to back is one valid order
+// of their Active-region events (4.7 leaves that order open).
 //
-// When the list fires, the carrier joins the Active queue once. Its turn
-// runs the turn of every member it woke, in the order they joined, which is
-// their spawn order (T0-D2): each turn as the scheduler runs a process turn
-// (run_region_queue): the member is the current process and the last
-// process name, it takes one pass of the zero-delay limit, a check ends it,
-// and a member that ends is retired. A member's arm in that turn registers
-// nothing: it suspends, and the carrier arms the list again once every member
-// has run. Since a member's turn changes nothing another process reads before
-// the NBA region, nothing could have run between two members' turns: running
-// them back to back is one order of their evaluation events in the Active
-// region, which 4.7 leaves open.
-//
-// A member starts before any process stores anything at time 0 (T0-D2), so
-// its first arm joins a domain that has not woken yet; the first member of
-// a list to arm creates the domain.
-//
-// Only designs with members reach this code, so every function here is
-// LLG_OUTLYING (or inlined into one): the other processes run the code and
-// the layout they run without domains.
+// A member's first arm at time 0 (T0-D2) creates the domain, or joins one that
+// has not woken yet. Only designs with members reach this code (LLG_OUTLYING).
 
 typedef struct llg_domain {
     // Every domain, newest first (domains_release).
