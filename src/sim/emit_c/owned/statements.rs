@@ -1317,6 +1317,9 @@ impl Frame<'_, '_> {
         items: &[IrCaseItem],
     ) -> Result<(), String> {
         let selector = self.expression(sel)?;
+        if let Some(labels) = case_labels(kind, selector.width, items) {
+            return self.case_dispatch(selector, kind, items, &labels);
+        }
         let matched = self.scalar("int", "0".to_owned());
         for item in items.iter().filter(|item| !item.exprs.is_empty()) {
             self.line(format!("if (!{matched}) {{"));
@@ -1352,6 +1355,79 @@ impl Frame<'_, '_> {
             self.block(&default.body)?;
         }
         self.discard(selector);
+        Ok(())
+    }
+
+    /// A case whose items are all known constants of the selector's width
+    /// (`case_labels`): a known selector picks its item through a C
+    /// `switch` on its value word, any other selector through the compares
+    /// of the general form; then the picked item's body runs. The first
+    /// item an equal value names wins, as in the general form, and the
+    /// bodies stand outside every C `switch`, which would capture a `break`
+    /// or a coroutine's resume label in them.
+    fn case_dispatch(
+        &mut self,
+        selector: Value,
+        kind: IrCaseKind,
+        items: &[IrCaseItem],
+        labels: &[(u64, usize)],
+    ) -> Result<(), String> {
+        let arm = self.scalar("int", "-1".to_owned());
+        let leaf = format!(
+            "&{}, {}, {}",
+            selector.code,
+            selector.width,
+            u8::from(selector.signed)
+        );
+        self.line(format!("if (LLG_NV_B({leaf}) == 0) {{"));
+        self.line(format!("switch (LLG_NV_A({leaf})) {{"));
+        for (value, item) in labels {
+            self.line(format!("case {value}ULL: {arm} = {item}; break;"));
+        }
+        self.line("default: break;");
+        self.line("}");
+        // An X or Z bit, or a descriptor of another shape than planned.
+        self.line("} else {");
+        for (index, item) in items.iter().enumerate() {
+            for expression in &item.exprs {
+                self.line(format!("if ({arm} < 0) {{"));
+                let value = self.expression(expression)?;
+                let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
+                let result = self.replace(value, code, 1, false);
+                self.line(format!("if ({}) {arm} = {index};", result.truth()));
+                self.discard(result);
+                self.line("}");
+            }
+        }
+        self.line("}");
+        self.discard(selector);
+        let end = self.name("case_end");
+        let targets = items
+            .iter()
+            .map(|item| (!item.exprs.is_empty()).then(|| self.name("case_item")))
+            .collect::<Vec<_>>();
+        self.line(format!("switch ({arm}) {{"));
+        for (index, target) in targets.iter().enumerate() {
+            if let Some(target) = target {
+                self.line(format!("case {index}: goto {target};"));
+            }
+        }
+        self.line("default: break;");
+        self.line("}");
+        if let Some(default) = items.iter().find(|item| item.exprs.is_empty()) {
+            self.block(&default.body)?;
+        }
+        self.line(format!("goto {end};"));
+        for (item, target) in items.iter().zip(&targets) {
+            if let Some(target) = target {
+                // A labeled statement of its own: the block after it opens
+                // like every other block of the frame layout.
+                self.line(format!("{target}: ;"));
+                self.block(&item.body)?;
+                self.line(format!("goto {end};"));
+            }
+        }
+        self.line(format!("{end}: ;"));
         Ok(())
     }
 
@@ -1395,6 +1471,43 @@ impl Frame<'_, '_> {
         self.block(failure)?;
         Ok(())
     }
+}
+
+/// The switch labels of a case (`Frame::case_dispatch`): each item value
+/// with the first item that names it, when the case compares packed values
+/// (`case`, `casez`, `casex`) of 1 to 64 bits and every item value is a
+/// constant of the selector's width without X or Z bits. Such a value equals
+/// a known selector exactly where the case's compare matches it: wildcard
+/// bits come only from X and Z bits.
+pub(super) fn case_labels(
+    kind: IrCaseKind,
+    width: u32,
+    items: &[IrCaseItem],
+) -> Option<Vec<(u64, usize)>> {
+    if !matches!(
+        kind,
+        IrCaseKind::Exact | IrCaseKind::Casez | IrCaseKind::Casex
+    ) || !(1..=u64::BITS).contains(&width)
+    {
+        return None;
+    }
+    let mut labels = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (index, item) in items.iter().enumerate() {
+        for expression in &item.exprs {
+            let IrExprKind::Const(constant) = &expression.kind else {
+                return None;
+            };
+            if constant.width != width {
+                return None;
+            }
+            let value = super::narrow::known_constant(constant)?;
+            if seen.insert(value) {
+                labels.push((value, index));
+            }
+        }
+    }
+    (!labels.is_empty()).then_some(labels)
 }
 
 /// Statements that can hold a cancellation point but no nested statements

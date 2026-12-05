@@ -1911,6 +1911,36 @@ processes or clock edges, at the cost of a few bytes per object.
   26.5 s of CPU instead of 91.6 s, with the same output; the final pass of
   the simb-hybrid task is recorded with the task's other changes.
 
+### Constant case items picked by value
+
+- **Trade-off:** a case statement compared its selector with each item value
+  in order, one four-state compare call per value, building each constant
+  first: a lookup table written as a case of n constants cost O(n) calls per
+  evaluation. In `sfu` 25.5% of the samples were in `sv4_case_eq_to`, from
+  two 64-entry ROM functions its clocked processes call. Picking the item by
+  value costs a second form of the statement in the generated code.
+- **Decision:** a `case`, `casez` or `casex` statement whose item values are
+  all constants of its selector's width (1 to 64 bits) without X or Z bits
+  picks its item through a C `switch` on the selector's value word when the
+  selector has no X or Z bit and the shape its leaf was planned with
+  (`case_dispatch` in `src/sim/emit_c/owned/statements.rs`); otherwise the
+  compares of the general form run, in item order. With known item values a
+  wildcard bit can only be an X or Z bit of the selector, so a known selector
+  matches exactly the items equal to it; the first item that names a value
+  takes its label. Each item's statements are emitted once, behind a label
+  that a second `switch` on the picked item jumps to, outside every C
+  `switch` (which would capture a `break` of an enclosing loop or a
+  coroutine's resume label in them). Items with X or Z bits, wider
+  selectors, `case inside`, reals, computed item values and qualified
+  (`unique`, `priority`) cases keep the general form.
+- **Evidence:** one pair of `sfu` runs (CPU, fixed path) took 147.9 s
+  instead of 382.0 s against the task's base (with the frame cells and queue
+  changes above it, which touch three locals and no queue of `sfu`), with
+  the same output and peak RSS; `attn_block` ran 1.11 times as fast and
+  `seq_top` 1.02 times (medians of three pairs against the queue change, in
+  a host spread of up to 14%). The model C of `sfu` has 12 dispatches and
+  0.6% fewer lines.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |

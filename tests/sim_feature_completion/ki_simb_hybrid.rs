@@ -19,3 +19,17 @@ fn queue_operations_after_front_pops() {
     );
 }
 
+/// A case whose items are known constants of its selector's width picks its
+/// item through a C `switch` on a known selector and through the compares on
+/// an X or Z one; item order, wildcards, loops and waits in items keep their
+/// meaning.
+#[test]
+fn constant_case_items_dispatch_by_value() {
+    sim_cli::run_case(
+        SUITE,
+        "case_dispatch",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_hybrid/case_dispatch.out"),
+        "",
+        &[],
+    );
+}

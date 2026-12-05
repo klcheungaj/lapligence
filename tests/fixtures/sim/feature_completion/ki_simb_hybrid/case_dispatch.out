@@ -1,0 +1,17 @@
+table 0 3f7e03f8
+table 1 3f7a232d
+table 2 3f76603e
+table 3 00000000
+table 5 3f72b9d6
+table 63 3f008081
+table 64 00000000
+table 127 00000001
+table x 00000000 z 00000000 last 00000001
+first 12 12 34 34 99
+kinds 111 222 220 200 110 0
+widths 111 227 308 0 10
+computed 7 0 15 -1
+loop 91212191
+waited at 3
+wait none at 3
+wait default at 3
