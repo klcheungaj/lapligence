@@ -29,10 +29,11 @@ struct GroupDrives {
 }
 
 /// Bits one site writes, per group: resolved bit positions, or unknown.
+/// Plain groups (`plain_groups.rs`) read the same inventory.
 #[derive(Default)]
-struct SiteBits {
-    bits: HashMap<usize, Vec<(u32, u32)>>,
-    unknown: HashSet<usize>,
+pub(super) struct SiteBits {
+    pub(super) bits: HashMap<usize, Vec<(u32, u32)>>,
+    pub(super) unknown: HashSet<usize>,
     /// The bits whose time-0 value the site determines, when this differs
     /// from `bits`: a constant driver's Z bits are left out (decision T0-D4).
     start_bits: Option<HashMap<usize, Vec<(u32, u32)>>>,
@@ -247,7 +248,7 @@ fn record_site(model: &IrModel, site: SiteBits, drives: &mut HashMap<usize, Grou
 
 /// The group bits a driver target writes. A select whose position is not a
 /// constant leaves its groups unknown.
-fn lhs_bits(model: &IrModel, lhs: &IrLhs, site: &mut SiteBits) {
+pub(super) fn lhs_bits(model: &IrModel, lhs: &IrLhs, site: &mut SiteBits) {
     match lhs {
         IrLhs::Whole(signal) => {
             let width = model

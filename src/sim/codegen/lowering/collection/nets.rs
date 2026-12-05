@@ -1918,6 +1918,7 @@ impl<'a> Codegen<'a> {
                 runtime_delay: false,
                 strength_view: None,
                 silent_slots: members.len(),
+                plain: false,
             });
             for (group_bit, bit) in run
                 .iter()
@@ -2142,6 +2143,7 @@ impl<'a> Codegen<'a> {
                 runtime_delay: false,
                 strength_view: None,
                 silent_slots: 0,
+                plain: false,
             });
             for member in members {
                 let Some(signal) = self.sig_globals.get(member).map(|info| info.ir) else {
@@ -2948,6 +2950,7 @@ impl<'a> Codegen<'a> {
             runtime_delay: false,
             strength_view: None,
             silent_slots: 0,
+            plain: false,
         });
 
         let old_global = info.global;

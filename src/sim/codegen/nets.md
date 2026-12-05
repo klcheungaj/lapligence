@@ -9,7 +9,15 @@ whose one driver site is a strong, undelayed continuous assignment to the whole
 net gets no group either: it stays plain storage that its assignment writes like
 a variable, and a port sink of it aliases that storage (`nets/plain_nets.rs`:
 guards, and the nets a lowering finds and lowers again as resolved, in its
-module docs). A whole input/output connection between two
+module docs). A group that remains, once every body is lowered, whose every
+bit has exactly one strong, undelayed driver and nothing that reads its drivers
+or strengths is plain (`plain_groups.rs`, SB-D6: `IrNetGroup::plain`): it keeps
+its `llg_net_t`, views and readers, its drivers store into the resolved value
+(no driver slot, resolution or deferral), and the emitter lays it out with no
+driver. Its module docs list what keeps the slots; every write that is no
+driver site's own (a force, release, clocking drive, also through a virtual
+interface, in any body) comes from the storage reference walk
+(`opt::walk_storage_references`). A whole input/output connection between two
 nets whose sink has another driver or a type of its own joins the inout union
 before the type plan (`nets/port_merges.rs`, A21-D4): it is a port edge of
 `port_batch` (without the codegen dissimilar-type warning, which the frontend

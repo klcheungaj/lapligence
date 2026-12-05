@@ -232,10 +232,16 @@ read registers its targets as outputs and takes the same calls instead of a
 rule of its own, and `comb_plain_store` is then the dirty mark that triggers
 the settle pass from any region (`g.comb.ready` makes `region_pending(Active)`
 true, so the scheduler returns to the Active region and runs the pass first).
-Statistics count members as processes; a release through VPI marks the member
-of a `LLG_REDRIVE_MEMBER` row. Members never appear as threads, so a model
-with the VPI catalog keeps its procedures processes
-([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
+A plain net group (every bit has one strong, undelayed driver, SB-D6) has no
+driver slot: its drivers store their bits into `resolved` through
+`llg_net_store`/`llg_net_store_selected` ("Plain groups" in
+`combinational.c`), which take the same rule for a part (`comb_plain_part`,
+marking only the readers of the changed bits), publish the part otherwise
+(`sig_write_range`, or `LLG_COMB_PUBLISH` for a writer that is no member) and
+refresh the alias parts that read it. Statistics count members as processes;
+a release through VPI marks the member of a `LLG_REDRIVE_MEMBER` row. Members
+never appear as threads, so a model with the VPI catalog keeps its procedures
+processes ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
 Clock domains (decision T1-D16, `domains.c`): the model arms the event
 control of each plain clocked process with `llg_domain_arm_edge`,
@@ -451,7 +457,10 @@ runtime-valued net delay is the generated updater's store into
 `propagation_rise/fall/turn_off`; each later publication reads those fields and
 pending records keep their times. Reset
 model handles before freeing driver storage; reinitialization discards pending
-events. Zero-delay drivers drain Active. Deferred multi-slot net resolution (S2-D11):
+events. Zero-delay drivers drain Active. A VPI value put to a net
+(`llg_net_t.overridden`) holds until a driver changes, which then resolves the
+whole net, not only the changed driver's range (38.34). Deferred multi-slot net
+resolution (S2-D11):
 "Deferred net updates" comment in `nets.c` (`llg_net_defer`,
 `deferred_slot`); the leading `silent_slots` of a bit-level group (members that
 no write targets) do not count as drivers there, and a write to one clears

@@ -206,6 +206,13 @@ pub struct IrNetGroup {
     /// count as drivers when the runtime decides to defer a resolution
     /// (`llg_net_t.silent_slots`). 0 for every other group.
     pub(in crate::sim) silent_slots: usize,
+    /// A plain group: every bit has exactly one strong, undelayed driver
+    /// and nothing reads its drivers or strengths
+    /// (`codegen/lowering/plain_groups.rs`). Its drivers store into the
+    /// resolved value (`llg_net_store`, `llg_net_store_selected`), so it
+    /// has no driver slot, resolution or deferral; its views, readers and
+    /// tables stay those of a group.
+    pub(in crate::sim) plain: bool,
 }
 
 impl IrNetGroup {
@@ -243,6 +250,7 @@ impl IrNetGroup {
             runtime_delay: false,
             strength_view: None,
             silent_slots: 0,
+            plain: false,
         })
     }
 

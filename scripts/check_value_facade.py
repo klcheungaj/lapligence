@@ -41,8 +41,9 @@ METADATA = {
     'rt/llg_wave.c': ('g_wave.regs[alias]', 'g_wave.regs[i]', 'reg'),
     'rt/scheduler/activations.c': ('binding->descriptor',),
     # Member description entries, dependency rows and fanout readers: the
-    # bits a member reads.
-    'rt/scheduler/combinational.c': ('dependency', 'entry', 'first', 'last', 'reader',
+    # bits a member reads; a plain net group's store sizes a driver's value
+    # by the net's width and sign.
+    'rt/scheduler/combinational.c': ('dependency', 'entry', 'first', 'last', 'net', 'reader',
                                      'second'),
     'rt/scheduler/concurrent_assertions.c': ('local',),
     'rt/scheduler/dependencies.c': ('dependency', 'single'),

@@ -7308,3 +7308,11 @@ fn sb_d5_unknown_constant_select_drives_nothing() {
         include_str!("fixtures/sim/lrm_decisions/SB-D5_unknown_constant_select_drives_nothing.out"),
     );
 }
+
+#[test]
+fn sb_d6_net_parts_update_with_their_drivers() {
+    run_decision(
+        "SB-D6_net_parts_update_with_their_drivers",
+        include_str!("fixtures/sim/lrm_decisions/SB-D6_net_parts_update_with_their_drivers.out"),
+    );
+}

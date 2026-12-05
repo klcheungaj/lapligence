@@ -377,21 +377,36 @@ static LLG_NOINLINE int32_t comb_fanout_quiet(llg_comb_fanout_t* fanout, sv4_t* 
     return fanout->quiet;
 }
 
-// The plain-store rule: whether storing `value` into `target`, the storage
-// of `fanout`, may be a plain store. Only members observe it: their
+// The plain-store rule: whether a store into `target`, the storage of
+// `fanout`, may be a plain store. Only members observe it: their
 // subscription is the row's only one, no record is open, no consumer of the
 // row runs at a write or a check (checks, write walkers, value watches such
 // as VPI callbacks and coverage, timing terminals), no consumer outside the
 // row observes the storage (comb_fanout_quiet), nothing is forced and no
-// deferred trigger collects writes; and the value has the target's width.
-static inline int32_t comb_plain(llg_comb_fanout_t* fanout, sv4_t* target, const sv4_t* value) {
+// deferred trigger collects writes. `fits` is the caller's test that the
+// value fits the target: the same width for a whole store (comb_plain), the
+// bits of a part store inside the target (comb_plain_part).
+static inline int32_t comb_plain_rule(llg_comb_fanout_t* fanout, sv4_t* target, int32_t fits) {
     const llg_wait_source_t* row = fanout->node.source;
     return LLG_CO_LIKELY(row->head == &fanout->node && !row->change && !row->checks &&
                          !row->write_walkers && !row->watchers && !row->timing &&
-                         !g.deferred_triggers && !g.force_count &&
-                         llg_sv4_width(*target) == llg_sv4_width(*value)) &&
+                         !g.deferred_triggers && !g.force_count && fits) &&
            LLG_CO_LIKELY(fanout->epoch == comb_observer_epoch ? fanout->quiet
                                                               : comb_fanout_quiet(fanout, target));
+}
+
+// The plain-store rule for a whole store of `value` into `target`.
+static inline int32_t comb_plain(llg_comb_fanout_t* fanout, sv4_t* target, const sv4_t* value) {
+    return comb_plain_rule(fanout, target, llg_sv4_width(*target) == llg_sv4_width(*value));
+}
+
+// The plain-store rule for a store of `width` bits into `target` from bit
+// `lsb`.
+static inline int32_t comb_plain_part(llg_comb_fanout_t* fanout, sv4_t* target, uint32_t lsb,
+                                      uint32_t width) {
+    return comb_plain_rule(fanout, target,
+                           lsb <= llg_sv4_width(*target) &&
+                               width <= llg_sv4_width(*target) - lsb);
 }
 
 // A plain store (comb_plain holds): mark the readers whose bits change, copy,
@@ -438,6 +453,104 @@ LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t out
         return;
     }
     comb_store_published(fanout, target, *value);
+}
+
+// ── Plain groups ────────────────────────────────────────────────────────────
+//
+// A plain group (IrNetGroup::plain) is a net group whose every bit has one
+// strong, undelayed driver and nothing that reads drivers or strengths: a
+// single driver resolves to its own value (IEEE 1800-2009 6.6.1), so its
+// drivers store into the group's resolved value and the group has no driver
+// slot, resolution or deferred update. A member's store takes the plain-store
+// rule like llg_comb_store, with `&net->resolved` among its outputs; a
+// writer that is no member (a constant driver) publishes. The alias views
+// that read the stored bits refresh from them, as after a resolution.
+
+// Mark the readers of `fanout` whose bits among [lsb, lsb + width of
+// `value`) differ between `target` and `value`, which is to be stored there.
+static void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
+                                   uint32_t lsb, const sv4_t* value) {
+    uint32_t end = lsb + llg_sv4_width(*value);
+    const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
+    const llg_comb_reader_t* last = reader + fanout->count;
+    for (; reader < last; reader++) {
+        if (reader->width) {
+            uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
+            uint32_t high = reader->lsb + reader->width < end ? reader->lsb + reader->width : end;
+            if (low >= high || llg_net_bits_same(target, low, value, low - lsb, high - low))
+                continue;
+        }
+        comb_mark(reader->member);
+    }
+}
+
+// Store `value` into bits [lsb, lsb + width of `value`) of plain group
+// `net`, which hold other bits (the caller checked that they fit).
+static void llg_net_store_part(llg_net_t* net, const sv4_t* value, uint32_t lsb,
+                               uint32_t output) {
+    sv4_t* target = &net->resolved;
+    if (llg_sv4_range_same(*target, lsb, *value)) return;
+    if (output == LLG_COMB_PUBLISH) {
+        sig_write_range(target, lsb, *value);
+    } else {
+        llg_comb_t* comb = &g.comb;
+        llg_comb_fanout_t* fanout = comb->outputs[comb->output_base + output];
+        if (comb_plain_part(fanout, target, lsb, llg_sv4_width(*value))) {
+            comb_mark_readers_part(fanout, target, lsb, value);
+            llg_sv4_range_copy(target, lsb, *value);
+            if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+                assertion_abort_condition_changed();
+            if (LLG_CO_UNLIKELY(g.monitors != NULL))
+                llg_monitor_target_changed(target, LLG_FMT_PACKED);
+#ifdef LLG_WAVEFORM
+            llg_wave_changed_sv4(target);
+#endif
+        } else {
+            // As comb_store_published: the record tells its check that every
+            // write it covers marked the readers.
+            llg_wait_source_t* row = fanout->node.source;
+            llg_change_t* open = row->change;
+            uint8_t marked = (uint8_t)(!open || open->comb_marked);
+            comb_mark_readers_part(fanout, target, lsb, value);
+            sig_write_range(target, lsb, *value);
+            if (row->change) row->change->comb_marked = marked;
+        }
+    }
+    if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + llg_sv4_width(*value) - 1u);
+}
+
+LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output) {
+    if (!net || !region_can_mutate("net write")) return;
+    if (llg_sv4_width(value) == net->width) {
+        llg_net_store_part(net, &value, 0, output);
+        return;
+    }
+    llg_value_scope_t* scope = value_scope_begin_private(1);
+    sv4_t* owned = llg_value_scope_values(scope);
+    sv4_replace(owned, sv4_resize(value, net->width, net->is_signed));
+    llg_net_store_part(net, owned, 0, output);
+    llg_value_scope_end(scope);
+}
+
+LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, sv4_select_plan_t plan,
+                                        int32_t reverse, uint32_t output) {
+    if (!net || !region_can_mutate("net write")) return;
+    if (plan.storage_width != net->width) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "invalid selected plain net store");
+        abort();
+    }
+    if (!plan.count) return;
+    // A constant part with the value's width, the common driver, is stored
+    // as it is.
+    if (!reverse && plan.value_lsb == 0 && plan.count == llg_sv4_width(value)) {
+        llg_net_store_part(net, &value, plan.storage_lsb, output);
+        return;
+    }
+    llg_value_scope_t* scope = value_scope_begin_private(1);
+    sv4_t* owned = llg_value_scope_values(scope);
+    sv4_replace(owned, sv4_select_plan_slice(value, &plan, reverse));
+    if (llg_sv4_width(*owned)) llg_net_store_part(net, owned, plan.storage_lsb, output);
+    llg_value_scope_end(scope);
 }
 
 // ── Kept waits of clock domains ─────────────────────────────────────────────

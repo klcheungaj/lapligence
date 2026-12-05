@@ -25,7 +25,8 @@ Lowers a validated `SemanticModel` and the owned DB into typed IR and an
 - `lowering.rs`, `lowering/` — domains mapped in
   [lowering/readme.md](lowering/readme.md): `collection/`, `statements/`,
   `expressions/`, `containers/`, `objects/`, `randomization/`, `coverage/`,
-  `assertions/`, `initialization/`, `net_delay_layout/`, `packed_geometry/`.
+  `assertions/`, `initialization/`, `net_delay_layout/`, `packed_geometry/`,
+  `plain_groups/`.
 - `timescale.rs` — checked femtosecond ticks.
 - `error.rs` — `CodegenError`; the framed location (`located`) is shared
   with the emitter in `sim::located`.

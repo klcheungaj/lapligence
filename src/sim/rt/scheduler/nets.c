@@ -843,6 +843,7 @@ void llg_net_start_driven(llg_net_t* net, const uint32_t* runs, uint32_t n_runs)
 
 void llg_net_resolve(llg_net_t* net) {
     if (!net || !region_can_mutate("net resolution")) return;
+    net->overridden = 0;
     if (llg_is_forced(&net->resolved)) {
         force_recompute_target(&net->resolved, net);
     } else {
@@ -1063,7 +1064,7 @@ static void llg_net_write_covering(llg_net_t* net, int32_t idx, sv4_t value,
         llg_net_commit_whole(net);
         return;
     }
-    if (settle || !llg_net_has_index(net) || net->propagation_enabled) {
+    if (settle || !llg_net_has_index(net) || net->propagation_enabled || net->overridden) {
         llg_net_commit_whole(net);
         return;
     }
@@ -1144,7 +1145,7 @@ static void llg_net_write_slice(llg_net_t* net, int32_t idx, sv4_t selected,
         llg_net_commit_whole(net);
         return;
     }
-    if (settle || !llg_net_has_index(net) || net->propagation_enabled) {
+    if (settle || !llg_net_has_index(net) || net->propagation_enabled || net->overridden) {
         llg_net_commit_whole(net);
         return;
     }

@@ -1542,6 +1542,67 @@ processes or clock edges, at the cost of a few bytes per object.
   `perf/values/rtl_datapath.sv` executes 19.5% (narrow) and 19.0% (wide)
   fewer instructions, `perf/designs/prio_mux.sv` 8.8% fewer.
 
+### Nets driven in parts without resolution
+
+- **Trade-off:** the previous section's plain storage takes a net only when
+  its one driver is one continuous assignment to the whole net. A net driven
+  in disjoint parts (assignments of slices, child output ports, gates,
+  generate iterations), or joined bit by bit to port formals (A21-D5), kept a
+  resolved group: per driver a group-wide slot with an interval-tree node, per
+  changing write a slot compare and a ranged resolution, and a publication
+  deferred to the end of the region drain (S2-D11), one more drain round per
+  net level. In the 38 testbenches of one user design, 26,173 of 28,564
+  groups were written by combinational members, every one with one strong,
+  undelayed driver per bit (117,308 driver slots), and 84% of the selected
+  driver writes of one testbench changed nothing. A variable cannot take the
+  place of such a net: views of formals and parts written by different
+  drivers reach its bits through the group's alias list.
+- **Decision:** a group that remains once every body is lowered, and whose
+  every bit has exactly one strong, undelayed continuous driver and nothing
+  that reads its drivers or strengths, is plain (`IrNetGroup::plain`,
+  [`plain_groups.rs`](../src/sim/codegen/lowering/plain_groups.rs), decision
+  SB-D6). It keeps its `llg_net_t`, alias views, readers and every table, but
+  has no driver slot: each driver stores its bits into the resolved value
+  (`llg_net_store`, `llg_net_store_selected`), which takes the members'
+  plain-store rule for a part (`comb_plain_part`: mark the readers of the
+  changed bits, or publish the part) and refreshes the views that read them.
+  Whatever needs the drivers keeps the slots (`Kept`): the VPI catalog,
+  `--wave-deltas`, SDF, a wired net type, a delay, a module path, timing check
+  or switch, a strength reader, a weak driver, a force or release, any other
+  write (a clocking drive, the members of an interface a virtual interface
+  may name), a constant driver with `z` bits, and overlapped or undriven bits.
+  The writes come from the storage reference walk of the unused-storage pass,
+  the one inventory of every store. The previous section's plain storage
+  keeps its sites: with it off, `tmac_tile` holds 5,624 plain groups instead
+  of 514 groups and 5,110 variables, and its executable 1.14 MB more `.bss`
+  and 2.6% more `.text`.
+- **Evidence:** every output is unchanged except the intended orders: the
+  fixture tree generates different C for 243 models in the default and in
+  the `--no-opt` mode (built and run with base and tip) and for none with
+  `--vpi`; the outputs differ only for the SB-D6 case and for the order of
+  same-time timing-check reports of two `adv_010` fixtures (a trusted
+  commercial simulator prints a third order). Every group of the eight
+  measured testbenches is plain (from 328 in `attn_block` to 3,405 in
+  `head_post`); their executables hold 0.04 to 1.39 MB less `.bss` and 0.1%
+  to 0.3% more `.text`. Final pass, CPU seconds of alternating base and tip
+  runs on separate cores (one pair for the two largest, else medians of
+  three): `tmac_engine` 1.70 times as fast (159.7 to 93.7 s; an A/A pair of
+  one executable differed by 9.8%), `tmac_slice` 1.30 (15.19 to 11.70 s;
+  every tip run below every base run), `tmac_tile` 1.29 (4.89 to 3.79 s,
+  likewise), `vpu_real` 1.09 (one pair; its A/A pair differed by 5.9%),
+  `vpu` 1.03 (every tip run below every base run), `attn_block` 1.08 and
+  `head_post` 1.05 (within their spreads), `seq_top` 1.00. Peak RSS falls
+  from 64.0 to 61.6 MB (`tmac_engine`) and 19.8 to 18.6 MB (`tmac_slice`).
+  The perf rows
+  run 1 to 90 ms, within their spreads; of those whose model C is unchanged,
+  `testbench_tasks` and `zero_delay_churn` run at parity at a scaled-up size,
+  also with 64-byte function alignment, and `scheduler.sv`, which has no net
+  and no member, 0.6% and 0.9% slower in medians (0.3% and 1.3% in minima),
+  not established beyond its spread. A SIGPROF profile of `tmac_slice`
+  takes 20% fewer samples: the deferred flush (16.7% inclusive) and the
+  ranged publication of resolved nets (20.0%) are gone; the stores take
+  7.7% and the view refreshes 4.7%.
+
 ### Selected readers outside the changed bits (not kept)
 
 - **Trade-off:** a publication compares every selected dependency of the
