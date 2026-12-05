@@ -32,6 +32,10 @@
 //! frontend rejects procedural writes of nets, so only a system-function
 //! output inside a continuous assignment remains). Every other plain net is
 //! driven on every bit and starts X like a driven net (T0-D3).
+//!
+//! A net driven in parts, or joined to port formals bit by bit, keeps its
+//! group here; once the model is lowered, `lowering/plain_groups.rs` drops
+//! the driver slots of such a group when every bit has one driver (SB-D6).
 
 use super::port_sinks::PortSink;
 use super::*;

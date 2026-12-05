@@ -2821,6 +2821,17 @@ LLG_INTERNAL void llg_comb_start(uint32_t first, uint32_t count);
 // as described): a plain store with an inline change test when only members
 // observe the signal, else the ordinary write (llg_ba_from).
 LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output);
+// The writer of a plain-group store that is no member: it publishes.
+#define LLG_COMB_PUBLISH UINT32_MAX
+// A driver's store into a plain net group (codegen IrNetGroup::plain: every
+// bit has one strong, undelayed driver, so the group has no driver slot):
+// `value` (resized to the net) or the bits `plan` selects from it replace
+// those bits of `net->resolved`, and the alias views reading them refresh.
+// `output` is a member's output index of `&net->resolved`, whose store takes
+// the plain-store rule as llg_comb_store does, or LLG_COMB_PUBLISH.
+LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output);
+LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, sv4_select_plan_t plan,
+                                        int32_t reverse, uint32_t output);
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
 // callbacks without a process. The scheduler sets and clears this around

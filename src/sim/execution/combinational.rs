@@ -441,6 +441,36 @@ impl<'a> StorageKey<'a> {
     }
 }
 
+/// The storage name of every plain group with views and the dependency name
+/// of each view (`llg_net_alias_N.visible`).
+fn plain_group_views(ir: &IrModel) -> Vec<(&str, String)> {
+    let mut storage = HashMap::new();
+    for signal in &ir.signals {
+        if let Some((group, _)) = signal.net_driver() {
+            if ir.net_groups.get(group).is_some_and(|group| group.plain) {
+                storage.entry(group).or_insert(signal.c_name());
+            }
+        }
+    }
+    let mut views = Vec::new();
+    if storage.is_empty() {
+        return views;
+    }
+    for (index, signal) in ir.signals.iter().enumerate() {
+        let mut groups = signal
+            .net_alias()
+            .iter()
+            .filter_map(|binding| storage.get(&binding.group()).copied())
+            .collect::<Vec<_>>();
+        groups.sort_unstable();
+        groups.dedup();
+        for group in groups {
+            views.push((group, format!("llg_net_alias_{index}.visible")));
+        }
+    }
+    views
+}
+
 /// The graph node of each storage a member reads or writes, numbered after
 /// the members in order of first use.
 struct StorageNodes<'a> {
@@ -469,12 +499,22 @@ struct MemberGraph {
 
 impl MemberGraph {
     fn new(ir: &IrModel, processes: &[ExecutionProcess], members: &[usize]) -> Option<Self> {
+        // A plain group publishes into its alias views at each store
+        // (`llg_net_store`), so a view's readers follow the group's drivers:
+        // an edge from the group's storage to each view of it.
+        let views = plain_group_views(ir);
         let mut storage = StorageNodes {
             first: members.len(),
             nodes: HashMap::new(),
         };
         // (from, to), deduplicated below.
         let mut pairs = Vec::new();
+        for (group, view) in &views {
+            pairs.push((
+                storage.node(StorageKey::Named(group)),
+                storage.node(StorageKey::Named(view)),
+            ));
+        }
         for (member, &index) in members.iter().enumerate() {
             let process = &processes[index];
             let semantic = &ir.processes[process.semantic_process];

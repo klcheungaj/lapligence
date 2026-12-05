@@ -64,6 +64,10 @@ impl Frame<'_, '_> {
         };
         let target = self.ctx.model.signal(*signal);
         let (group, slot) = target.net_driver?;
+        // A plain group has no driver slot to batch into.
+        if self.ctx.model.net_group(group).plain {
+            return None;
+        }
         let IrExprKind::PartSel { base, left, right } = &rhs.kind else {
             return None;
         };

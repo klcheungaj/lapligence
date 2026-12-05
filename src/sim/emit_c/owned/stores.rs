@@ -17,6 +17,9 @@ pub(super) struct Target {
     pub width: u32,
     pub signed: bool,
     pub net: Option<(String, usize)>,
+    /// `net` is a plain group (`IrNetGroup::plain`): its drivers store into
+    /// its resolved value (`llg_net_store`), so it has no driver slot.
+    pub plain_net: bool,
     pub sequence_local: bool,
     pub reference: Option<String>,
     /// Active-tag checks a nonblocking tagged-member write repeats at commit.
@@ -456,7 +459,12 @@ impl<'a, 'm> Frame<'a, 'm> {
                 let net = signal
                     .net_driver
                     .map(|(group, slot)| (self.ctx.model.net_group(group).c_name.clone(), slot));
-                let address = if let Some((name, slot)) = &net {
+                let plain_net = signal
+                    .net_driver
+                    .is_some_and(|(group, _)| self.ctx.model.net_group(group).plain);
+                let address = if let (Some((name, _)), true) = (&net, plain_net) {
+                    format!("&{name}.resolved")
+                } else if let Some((name, slot)) = &net {
                     format!("{name}.drivers[{slot}]")
                 } else {
                     format!("&{}", signal.c_name)
@@ -567,6 +575,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                         signed: false,
                         selection: None,
                         net: None,
+                        plain_net: false,
                         sequence_local: false,
                         reference: None,
                         tagged_commit: None,
@@ -592,6 +601,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     signed: if selection.is_some() { false } else { *signed },
                     selection,
                     net: None,
+                    plain_net: false,
                     sequence_local: false,
                     reference: Some(address),
                     tagged_commit: None,
@@ -624,6 +634,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     width: *width,
                     signed: false,
                     net: None,
+                    plain_net: false,
                     sequence_local: false,
                     reference: Some(pointer),
                     tagged_commit: None,
@@ -632,6 +643,18 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
         };
         let mut target = self.target_with(binding, valid, selection, net, lhs);
+        target.plain_net = match lhs {
+            IrLhs::Whole(index)
+            | IrLhs::Bit(index, ..)
+            | IrLhs::Part(index, ..)
+            | IrLhs::IdxPart(index, ..) => self
+                .ctx
+                .model
+                .signal(*index)
+                .net_driver
+                .is_some_and(|(group, _)| self.ctx.model.net_group(group).plain),
+            _ => false,
+        };
         target.shadow = match lhs {
             IrLhs::Whole(index)
             | IrLhs::Bit(index, ..)
@@ -680,6 +703,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             width,
             signed,
             net,
+            plain_net: false,
             sequence_local,
             reference: None,
             tagged_commit: None,
@@ -1185,7 +1209,15 @@ impl<'a, 'm> Frame<'a, 'm> {
                     )
                 });
             } else {
-                if let Some((name, slot)) = &target.net {
+                if let (Some((name, _)), true) = (&target.net, target.plain_net) {
+                    let (plan, reverse) = self.selection_plan(selection, binding.width);
+                    let output = self.comb_net_output(name);
+                    self.line(format!(
+                        "llg_net_store_selected(&{name}, {}, {plan}, {}, {output});",
+                        value.code,
+                        u8::from(reverse)
+                    ));
+                } else if let Some((name, slot)) = &target.net {
                     let (plan, reverse) = self.selection_plan(selection, binding.width);
                     self.line(format!(
                         "llg_net_write_selected(&{name}, {slot}, {}, {plan}, {});",
@@ -1206,6 +1238,10 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
         } else {
             let store = match (&target.net, nba) {
+                (Some((name, _)), false) if target.plain_net => {
+                    let output = self.comb_net_output(name);
+                    format!("llg_net_store(&{name}, {}, {output});", value.code)
+                }
                 (Some((name, slot)), false) => {
                     format!("llg_net_write(&{name}, {slot}, {});", value.code)
                 }
@@ -1255,6 +1291,24 @@ impl<'a, 'm> Frame<'a, 'm> {
         } else {
             format!("llg_ba_from({target}, {value});")
         }
+    }
+
+    /// How a store into plain group `net` names its writer
+    /// (`llg_net_store`): in a combinational member's function the output
+    /// index of the group's resolved value, else `LLG_COMB_PUBLISH`.
+    fn comb_net_output(&mut self, net: &str) -> String {
+        let Some(outputs) = self.comb_outputs.as_mut() else {
+            return "LLG_COMB_PUBLISH".to_owned();
+        };
+        let target = format!("&{net}.resolved");
+        let index = outputs
+            .iter()
+            .position(|address| *address == target)
+            .unwrap_or_else(|| {
+                outputs.push(target);
+                outputs.len() - 1
+            });
+        format!("{index}u")
     }
 
     /// The output index of `target` in a combinational member's function:
@@ -1312,6 +1366,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             width,
             signed,
             net: None,
+            plain_net: false,
             sequence_local: false,
             reference: None,
             reference_scopes: Vec::new(),

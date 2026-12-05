@@ -1386,6 +1386,150 @@ static void test_combinational_members(void) {
     sv4_destroy(&cm_v);
 }
 
+// Plain net groups (codegen IrNetGroup::plain): drivers store their bits
+// into the resolved value of a net with no driver slot. Two members drive
+// the halves of pg_net, two read one half each: a store marks only the
+// reader whose bits change. A third member drives pg_pub whole, which a
+// process also waits on, so its stores publish.
+static llg_net_t pg_net, pg_pub;
+static sv4_t pg_a, pg_b;
+static char pg_log[64];
+static int32_t pg_n;
+
+static void pg_note(char c) {
+    if (pg_n < (int32_t)sizeof(pg_log) - 1) pg_log[pg_n++] = c;
+}
+
+// The value of bits [lsb, lsb + 4) of `value`: a hex digit, x or z.
+static char pg_nibble(const sv4_t* value, uint32_t lsb) {
+    sv4_t part = sv4_part_select(*value, lsb + 3u, lsb);
+    char digit = sv4_same(part, test_temp(SV4_Z(4)))   ? 'z'
+                 : sv4_is_unknown(part)                ? 'x'
+                                                       : "0123456789abcdef"[sv4_to_u64(part) & 15u];
+    sv4_destroy(&part);
+    return digit;
+}
+
+static void pg_low_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_a}}), 1,
+                ((sv4_t* const[]){&pg_net.resolved}), 1);
+    llg_net_store_selected(&pg_net, pg_a, sv4_select_plan_part(8, 3, 0), 0, 0u);
+}
+
+static void pg_high_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_b}}), 1,
+                ((sv4_t* const[]){&pg_net.resolved}), 1);
+    llg_net_store_selected(&pg_net, pg_b, sv4_select_plan_part(8, 7, 4), 0, 0u);
+}
+
+static void pg_pub_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_a}}), 1,
+                ((sv4_t* const[]){&pg_pub.resolved}), 1);
+    llg_net_store(&pg_pub, pg_a, 0u);
+}
+
+static void pg_low_reader(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe,
+                ((llg_wait_dependency_t[]){
+                    {.sig = &pg_net.resolved, .value = &pg_net.resolved, .lsb = 0u, .width = 4u}}),
+                1, NULL, 0);
+    pg_note('l');
+    pg_note(pg_nibble(&pg_net.resolved, 0));
+}
+
+static void pg_high_reader(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe,
+                ((llg_wait_dependency_t[]){
+                    {.sig = &pg_net.resolved, .value = &pg_net.resolved, .lsb = 4u, .width = 4u}}),
+                1, NULL, 0);
+    pg_note('h');
+    pg_note(pg_nibble(&pg_net.resolved, 4));
+}
+
+LLG_SELFTEST_PROCESS(pg_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&pg_pub.resolved}, 1));
+        pg_note('w');
+        pg_note(pg_nibble(&pg_pub.resolved, 0));
+    }
+}
+
+LLG_SELFTEST_PROCESS(pg_writer, 6) {
+    LLG_SELFTEST_BEGIN(6);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    // The starts are done; from here only the stores.
+    pg_n = 0;
+    pg_note('|');
+    llg_ba(&pg_a, test_temp(SV4_C(5, 4)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    pg_note('|');
+    llg_ba(&pg_b, test_temp(SV4_C(0xa, 4)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    // A whole store from outside the members (a constant driver) of the
+    // bits pg_net holds already: no change, no reader.
+    pg_note('|');
+    llg_net_store(&pg_net, test_temp(SV4_C(0xa5, 8)), LLG_COMB_PUBLISH);
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    pg_note('|');
+    llg_ba(&pg_a, test_temp(SV4_X(4)));
+    LLG_SELFTEST_AWAIT(5, llg_arm_time(self, 1));
+    // A driver that turns its half off.
+    pg_note('|');
+    llg_ba(&pg_b, test_temp(SV4_Z(4)));
+    LLG_SELFTEST_AWAIT(6, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_plain_groups(void) {
+    llg_rt_init();
+    sv4_replace(&pg_a, SV4_C(0, 4));
+    sv4_replace(&pg_b, SV4_C(0, 4));
+    pg_net = (llg_net_t){.width = 8, .resolution = LLG_RESOLVE_WIRE, .index_root = -1};
+    pg_pub = (llg_net_t){.width = 4, .resolution = LLG_RESOLVE_WIRE, .index_root = -1};
+    // A driven bit starts X (decision T0-D3).
+    sv4_replace(&pg_net.resolved, SV4_X(8));
+    sv4_replace(&pg_pub.resolved, SV4_X(4));
+    pg_n = 0;
+    static llg_comb_member_t members[5];
+    members[0] = (llg_comb_member_t){pg_low_member, NULL, "pg-low", 1};
+    members[1] = (llg_comb_member_t){pg_high_member, NULL, "pg-high", 1};
+    members[2] = (llg_comb_member_t){pg_pub_member, NULL, "pg-pub", 1};
+    members[3] = (llg_comb_member_t){pg_low_reader, NULL, "pg-low-reader", 2};
+    members[4] = (llg_comb_member_t){pg_high_reader, NULL, "pg-high-reader", 2};
+    llg_comb_register(members, 5, 2);
+    llg_spawn(&pg_waiter_desc, "pg-waiter");
+    llg_comb_start(0, 5);
+    llg_spawn(&pg_writer_desc, "pg-writer");
+    llg_rt_run();
+    pg_log[pg_n] = 0;
+    // Each store marks the reader of its half alone, and the published
+    // store of pg_pub wakes its waiter after the members settle.
+    const char* expected = "|l5w5|ha||lxwx|hz";
+    CHECK(strcmp(pg_log, expected) == 0);
+    if (strcmp(pg_log, expected) != 0)
+        selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__, "plain group stores: %s", pg_log);
+    sv4_t net = sv4_concat(test_temp(SV4_Z(4)), test_temp(SV4_X(4)));
+    CHECK(sv4_same(pg_net.resolved, net));
+    sv4_destroy(&net);
+    CHECK(sv4_same(pg_pub.resolved, test_temp(SV4_X(4))));
+    llg_rt_cleanup();
+    sv4_destroy(&pg_net.resolved);
+    sv4_destroy(&pg_pub.resolved);
+    sv4_destroy(&pg_a);
+    sv4_destroy(&pg_b);
+}
+
 // Clock domains (decision T1-D16): the members that arm one event list wait
 // as one process and run back to back in spawn order behind the processes
 // that wait on the signal themselves; a member that ends leaves its domain.
@@ -3578,6 +3722,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_clear_temporaries();
     test_retained_dependency_waits();
     test_combinational_members();
+    test_plain_groups();
     test_clock_domains();
     test_ordered_dependency_waits();
     test_clear_temporaries();

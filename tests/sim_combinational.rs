@@ -303,8 +303,9 @@ fn assignments_reading_a_port_through_an_alias_view_are_members() {
         &[],
     );
     // `bus = src` and the assignment of each decoder, whose port reads a
-    // slice of `bus` through an alias view.
-    assert_eq!(members("alias_readers"), (3, 1));
+    // slice of `bus` through an alias view. `bus` is a plain group, whose
+    // store refreshes the views at once, so the decoders rank above it.
+    assert_eq!(members("alias_readers"), (3, 2));
 }
 
 #[test]

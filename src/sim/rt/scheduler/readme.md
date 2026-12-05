@@ -232,10 +232,16 @@ read registers its targets as outputs and takes the same calls instead of a
 rule of its own, and `comb_plain_store` is then the dirty mark that triggers
 the settle pass from any region (`g.comb.ready` makes `region_pending(Active)`
 true, so the scheduler returns to the Active region and runs the pass first).
-Statistics count members as processes; a release through VPI marks the member
-of a `LLG_REDRIVE_MEMBER` row. Members never appear as threads, so a model
-with the VPI catalog keeps its procedures processes
-([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
+A plain net group (every bit has one strong, undelayed driver, SB-D6) has no
+driver slot: its drivers store their bits into `resolved` through
+`llg_net_store`/`llg_net_store_selected` ("Plain groups" in
+`combinational.c`), which take the same rule for a part (`comb_plain_part`,
+marking only the readers of the changed bits), publish the part otherwise
+(`sig_write_range`, or `LLG_COMB_PUBLISH` for a writer that is no member) and
+refresh the alias parts that read it. Statistics count members as processes;
+a release through VPI marks the member of a `LLG_REDRIVE_MEMBER` row. Members
+never appear as threads, so a model with the VPI catalog keeps its procedures
+processes ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
 Clock domains (decision T1-D16, `domains.c`): the model arms the event
 control of each plain clocked process with `llg_domain_arm_edge`,

@@ -297,6 +297,7 @@ mod initialization;
 mod nesting;
 mod net_delay_layout;
 mod packed_geometry;
+mod plain_groups;
 mod references;
 mod selections;
 mod two_state_selects;
@@ -612,8 +613,9 @@ struct LoweredModel {
     /// again with their bits joined (`collection/nets/port_merges.rs`,
     /// decision T1-D13).
     strength_link_ports: Vec<NodeId>,
-    /// Some net is plain storage, which a model that keeps the VPI catalog
-    /// does not allow.
+    /// Some net is plain storage or some net group is plain
+    /// (`plain_groups.rs`), which a model that keeps the VPI catalog does
+    /// not allow.
     plain_nets: bool,
     /// Plain nets that this lowering showed must keep their group: lowered
     /// again with them resolved (`collection/nets/plain_nets.rs`).
@@ -987,6 +989,7 @@ fn lower_model_with(
     cg.build_init_steps(&mut model)?;
     // Every driver site and delayed-driver start now exists.
     net_delay_layout::assign_net_delay_layouts(&mut model);
+    plain_groups::mark_plain_groups(&mut model, cg.plain_nets.enabled && !cg.reads_sdf());
     let retry_ports = cg.port_collapse_retries(&model);
     let strength_link_ports = cg.strength_link_retries();
     let plain_net_retries = cg.plain_net_retries();
@@ -1079,7 +1082,8 @@ fn lower_model_with(
     let coverage_api_used = cg.coverage_api_used;
     let monitor_reads = std::mem::take(&mut cg.monitor_reads);
     let shared_variable_ports = cg.shared_variable_ports;
-    let plain_nets = cg.plain_nets.any();
+    // A plain group drops its driver slots, which the VPI catalog keeps.
+    let plain_nets = cg.plain_nets.any() || model.net_groups.iter().any(|group| group.plain);
     drop(cg);
     drop(semantic);
     drop(lowering_stage);

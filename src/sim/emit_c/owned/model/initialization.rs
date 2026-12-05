@@ -210,8 +210,11 @@ fn net_storage_lifecycle(
     for group in groups {
         // A delayed net with drivers shows X until its first delayed
         // transition (S2-D10); `net_delay_starts` then propagates it.
+        // A plain group (`IrNetGroup::plain`) has no driver slot, and every
+        // bit starts X until its one driver writes it (T0-D3).
+        let n_drivers = if group.plain { 0 } else { group.n_drivers };
         let fill = match group.kind {
-            _ if group.starts_unknown => 2,
+            _ if group.starts_unknown || group.plain => 2,
             IrNetKind::Tri0 | IrNetKind::Supply0 => 0,
             IrNetKind::Tri1 | IrNetKind::Supply1 => 1,
             _ => 3,
@@ -221,7 +224,7 @@ fn net_storage_lifecycle(
             Some(delay) => (1, delay.rise, delay.fall, delay.turn_off),
             None => (u8::from(path_destination), 0, 0, 0),
         };
-        let (strength0, strength1) = if group.n_drivers == 0 {
+        let (strength0, strength1) = if n_drivers == 0 {
             ("NULL".to_owned(), "NULL".to_owned())
         } else {
             let mut table = |values: &mut dyn Iterator<Item = String>| {
@@ -269,7 +272,7 @@ fn net_storage_lifecycle(
             } else {
                 (0, "NULL".to_owned())
             };
-        let (driven_runs, n_runs) = if group.driven_runs.is_empty() {
+        let (driven_runs, n_runs) = if group.driven_runs.is_empty() || group.plain {
             ("NULL".to_owned(), 0)
         } else {
             (
@@ -298,7 +301,7 @@ fn net_storage_lifecycle(
             u8::from(group.signed),
             group.kind.c_value(),
             u8::from(path_destination),
-            group.n_drivers,
+            n_drivers,
         );
         let next = shapes.len();
         let shape = *shapes.entry(row).or_insert_with_key(|row| {
@@ -306,12 +309,12 @@ fn net_storage_lifecycle(
             next
         });
         net_rows.push_str(&format!("    {{ &{}, {shape}u }},\n", group.c_name));
-        drivers += group.n_drivers;
+        drivers += n_drivers;
         if path_destination {
             path_bits += group.width as usize;
         }
         segments += n_segments;
-        if group.silent_slots != 0 {
+        if group.silent_slots != 0 && !group.plain {
             silent.push_str(&format!(
                 "    {{ &{}, {} }},\n",
                 group.c_name, group.silent_slots
@@ -378,7 +381,7 @@ fn net_storage_lifecycle(
     if model
         .net_groups
         .iter()
-        .any(|group| !group.driven_runs.is_empty())
+        .any(|group| !group.driven_runs.is_empty() && !group.plain)
     {
         initialize.push_str(&format!(
             "    {each} {{\n        const llg_net_shape_t* shape = &llg_net_shapes[llg_net_storage[_llg_n].shape];\n        if (shape->driven_runs) llg_net_start_driven(llg_net_storage[_llg_n].net, shape->driven_runs, shape->n_driven_runs);\n    }}\n"
