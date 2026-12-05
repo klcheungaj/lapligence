@@ -560,18 +560,6 @@ pub(in crate::sim::emit_c) fn main(
     out.push_str(&crate::sim::emit_c::owned::coverage::fsm_startup(model));
     out.push_str(&crate::sim::emit_c::owned::coverage::toggle_startup(model));
     out.push_str(&crate::sim::emit_c::owned::native::helpers_used());
-    // Mark otherwise unused generated function definitions as intentional.
-    for function in &model.funcs {
-        if !inline_template(function) {
-            out.push_str(&format!("    (void){};\n", function.c_name));
-        }
-    }
-    // A coroutine subroutine with no caller (a timed task never called, or a
-    // template whose callers all bind records, SIM-008) leaves its
-    // descriptor unreferenced.
-    for &index in execution.analysis().callee_first_functions() {
-        out.push_str(&format!("    (void)&{}_desc;\n", model.funcs[index].c_name));
-    }
     if !model.classes.is_empty() {
         out.push_str(
             "    (void)llg_class_field_quiet; (void)llg_class_packed_dependency; (void)llg_class_real_dependency; (void)llg_class_handle_dependency; (void)llg_class_string_dependency; (void)llg_class_handle_store; (void)llg_class_handle_published;\n",

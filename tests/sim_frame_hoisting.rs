@@ -132,7 +132,7 @@ fn coroutine_model_emits_root_arguments_polled_frames_and_descriptors() {
     assert!(c.contains("LLG_CO_ROOT_FRAME_OK(p_tb_proc_"), "{c}");
     assert!(c.contains("LLG_CO_ANCHORED_OK(fn_tb_leaf_frame_t)"), "{c}");
     assert!(
-        c.contains("static const llg_co_desc_t fn_tb_leaf_desc = { fn_tb_leaf"),
+        c.contains("static const llg_co_desc_t fn_tb_leaf_desc LLG_MAYBE_UNUSED = { fn_tb_leaf"),
         "{c}"
     );
 }

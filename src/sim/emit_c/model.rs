@@ -785,19 +785,28 @@ fn render_coroutine_branches(
     Ok(artifacts)
 }
 
-/// Descriptors of processes that only host runtime-called callbacks
-/// ([`crate::sim::ir::IrProcess::callback_host`]); nothing references them.
-fn callback_host_descs(model: &IrModel) -> BTreeSet<String> {
+/// Descriptors nothing may reference: callback hosts
+/// ([`crate::sim::ir::IrProcess::callback_host`]) and coroutine subroutines
+/// no call reaches (SIM-008).
+fn unreferenced_descs(execution: &ExecutionModel) -> BTreeSet<String> {
+    let model = execution.ir();
     model
         .processes
         .iter()
         .filter(|process| process.callback_host())
         .map(|process| format!("{}_desc", process.c_name()))
+        .chain(
+            execution
+                .analysis()
+                .callee_first_functions()
+                .iter()
+                .map(|&index| format!("{}_desc", model.funcs[index].c_name)),
+        )
         .collect()
 }
 
-fn desc_attributes(hosts: &BTreeSet<String>, desc: &str) -> &'static str {
-    if hosts.contains(desc) {
+fn desc_attributes(unreferenced: &BTreeSet<String>, desc: &str) -> &'static str {
+    if unreferenced.contains(desc) {
         " LLG_MAYBE_UNUSED"
     } else {
         ""
@@ -829,10 +838,10 @@ fn render_coroutine_metadata(
     artifact: &CoroutineArtifact,
     analysis: &ExecutionAnalysis,
     model: &IrModel,
-    host_descs: &BTreeSet<String>,
+    unreferenced_descs: &BTreeSet<String>,
     assertions: &mut HashSet<String>,
 ) -> Result<String, String> {
-    render_coroutine_metadata_unlocated(artifact, analysis, model, host_descs, assertions)
+    render_coroutine_metadata_unlocated(artifact, analysis, model, unreferenced_descs, assertions)
         .map_err(|error| locate_at(&artifact.location, error))
 }
 
@@ -840,7 +849,7 @@ fn render_coroutine_metadata_unlocated(
     artifact: &CoroutineArtifact,
     analysis: &ExecutionAnalysis,
     model: &IrModel,
-    host_descs: &BTreeSet<String>,
+    unreferenced_descs: &BTreeSet<String>,
     assertions: &mut HashSet<String>,
 ) -> Result<String, String> {
     let mut out = frame_size_assertion(artifact, assertions)?;
@@ -860,7 +869,7 @@ fn render_coroutine_metadata_unlocated(
     out.push_str(&format!(
         "static const llg_co_desc_t {}{} = {{ {}, {}, sizeof({}), {}_sites, {count}, {} }};\n",
         artifact.desc_name,
-        desc_attributes(host_descs, &artifact.desc_name),
+        desc_attributes(unreferenced_descs, &artifact.desc_name),
         artifact.shared_entry.as_deref().unwrap_or(entry),
         c_string_literal(&artifact.display_name),
         artifact.frame_type,
@@ -1387,7 +1396,7 @@ fn render_model(
 ) -> Result<BoundedIdentifiers, String> {
     let artifact_stage = crate::profile::Stage::new("render.artifacts");
     let constants = super::constants::PackedConstants::new(config.backend);
-    let host_descs = callback_host_descs(execution.ir());
+    let unreferenced_descs = unreferenced_descs(&execution);
     let redrive_drivers = redrive_driver_targets(&execution);
     let (mut coroutine_functions, frame_upper_bounds) =
         render_coroutine_functions(&execution, config.backend, &constants, threshold)?;
@@ -1598,6 +1607,11 @@ fn render_model(
     );
     let constant_declarations_at = out.len();
     let mut entries = BTreeSet::new();
+    let subroutines = model
+        .funcs
+        .iter()
+        .map(|function| function.c_name.as_str())
+        .collect::<HashSet<_>>();
     for artifact in coroutine_functions
         .values()
         .chain(recursive_functions.values())
@@ -1609,8 +1623,13 @@ fn render_model(
             .strip_suffix("_desc")
             .ok_or_else(|| format!("invalid coroutine descriptor name {}", artifact.desc_name))?;
         if artifact.shared_entry.is_none() && entries.insert(entry) {
+            let unused = if subroutines.contains(entry) {
+                "LLG_MAYBE_UNUSED "
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                "static llg_co_status_t {entry}(llg_co_frame_t* co, llg_co_chain_t* ch);\n"
+                "static {unused}llg_co_status_t {entry}(llg_co_frame_t* co, llg_co_chain_t* ch);\n"
             ));
         }
         if class_descs.contains_key(&artifact.owner) {
@@ -1619,7 +1638,7 @@ fn render_model(
         out.push_str(&format!(
             "static const llg_co_desc_t {}{};\n",
             artifact.desc_name,
-            desc_attributes(&host_descs, &artifact.desc_name)
+            desc_attributes(&unreferenced_descs, &artifact.desc_name)
         ));
     }
     render_virtual_interface_storage_type(model, &mut out);
@@ -1640,7 +1659,7 @@ fn render_model(
             artifact,
             execution.analysis(),
             model,
-            &host_descs,
+            &unreferenced_descs,
             &mut assertions,
         )?);
     }
@@ -1649,7 +1668,7 @@ fn render_model(
             artifact,
             execution.analysis(),
             model,
-            &host_descs,
+            &unreferenced_descs,
             &mut assertions,
         )?);
     }
@@ -1662,7 +1681,7 @@ fn render_model(
             artifact,
             execution.analysis(),
             model,
-            &host_descs,
+            &unreferenced_descs,
             &mut assertions,
         )?);
     }
@@ -1671,7 +1690,7 @@ fn render_model(
             artifact,
             execution.analysis(),
             model,
-            &host_descs,
+            &unreferenced_descs,
             &mut assertions,
         )?);
     }
