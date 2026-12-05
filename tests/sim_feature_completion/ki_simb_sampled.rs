@@ -46,3 +46,29 @@ fn sampled_cell_reads_take_the_preponed_images() {
         &[],
     );
 }
+
+/// `unique`, `unique0` and `priority` cases with known constant items pick
+/// their item by value and report the same violations as the compares.
+#[test]
+fn qualified_cases_dispatch_and_report_violations() {
+    let no_match = "qualified_cases.sv:11:5 unique violation: no matching item";
+    sim_cli::run_case(
+        SUITE,
+        "qualified_cases",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_sampled/qualified_cases.out"),
+        "INFO: qualified_cases.sv:48:5: [SIM-001] (tb @ 68 ns) $finish called\n\
+         INFO: [SIM-000] 0 error(s), 10 warning(s), 1 info(s)\n",
+        &[
+            no_match,
+            no_match,
+            "qualified_cases.sv:11:5 unique violation: multiple matching items",
+            "qualified_cases.sv:52:5 priority violation: no matching item",
+            no_match,
+            no_match,
+            no_match,
+            no_match,
+            no_match,
+            "qualified_cases.sv:21:5 unique0 violation: multiple matching items",
+        ],
+    );
+}

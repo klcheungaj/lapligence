@@ -1340,7 +1340,13 @@ impl Frame<'_, '_> {
     ) -> Result<(), String> {
         let selector = self.expression(sel)?;
         if let Some(labels) = case_labels(kind, selector.width, items) {
-            return self.case_dispatch(selector, kind, items, &labels);
+            return self.case_dispatch(
+                selector,
+                kind,
+                items,
+                &labels,
+                &IrUniquePriorityCheck::None,
+            );
         }
         let matched = self.scalar("int", "0".to_owned());
         for item in items.iter().filter(|item| !item.exprs.is_empty()) {
@@ -1390,14 +1396,23 @@ impl Frame<'_, '_> {
     /// included, are emitted in item order: the order in which the execution
     /// analysis numbers their suspension sites (`scan_statements`), which
     /// the frame takes in emission order.
-    fn case_dispatch(
+    ///
+    /// A `unique` or `unique0` case counts the items that match (12.5.3):
+    /// on a known selector that is the label's count of items naming the
+    /// value, otherwise every item is compared. A `priority` case, like an
+    /// unqualified one, stops at the first match. The violation check then
+    /// sees the same count as in the general qualified form (`qualified_case`).
+    pub(super) fn case_dispatch(
         &mut self,
         selector: Value,
         kind: IrCaseKind,
         items: &[IrCaseItem],
-        labels: &[(u64, usize)],
+        labels: &[(u64, usize, usize)],
+        check: &IrUniquePriorityCheck,
     ) -> Result<(), String> {
         let arm = self.scalar("int", "-1".to_owned());
+        let count =
+            (!check.is_none() && !check.is_priority()).then(|| self.scalar("int", "0".to_owned()));
         let leaf = format!(
             "&{}, {}, {}",
             selector.code,
@@ -1406,23 +1421,48 @@ impl Frame<'_, '_> {
         );
         self.line(format!("if (LLG_NV_B({leaf}) == 0) {{"));
         self.line(format!("switch (LLG_NV_A({leaf})) {{"));
-        for (value, item) in labels {
-            self.line(format!("case {value}ULL: {arm} = {item}; break;"));
+        for (value, item, matches) in labels {
+            match &count {
+                Some(count) => self.line(format!(
+                    "case {value}ULL: {arm} = {item}; {count} = {matches}; break;"
+                )),
+                None => self.line(format!("case {value}ULL: {arm} = {item}; break;")),
+            }
         }
         self.line("default: break;");
         self.line("}");
         // An X or Z bit, or a descriptor of another shape than planned.
         self.line("} else {");
         for (index, item) in items.iter().enumerate() {
+            let Some(count) = &count else {
+                for expression in &item.exprs {
+                    self.line(format!("if ({arm} < 0) {{"));
+                    let value = self.expression(expression)?;
+                    let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
+                    let result = self.replace(value, code, 1, false);
+                    self.line(format!("if ({}) {arm} = {index};", result.truth()));
+                    self.discard(result);
+                    self.line("}");
+                }
+                continue;
+            };
+            if item.exprs.is_empty() {
+                continue;
+            }
+            // One candidate per item, however many of its values match.
+            let hit = self.scalar("int", "0".to_owned());
             for expression in &item.exprs {
-                self.line(format!("if ({arm} < 0) {{"));
+                self.line(format!("if (!{hit}) {{"));
                 let value = self.expression(expression)?;
                 let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
                 let result = self.replace(value, code, 1, false);
-                self.line(format!("if ({}) {arm} = {index};", result.truth()));
+                self.line(format!("{hit} = {};", result.truth()));
                 self.discard(result);
                 self.line("}");
             }
+            self.line(format!(
+                "if ({hit}) {{ ++{count}; if ({arm} < 0) {arm} = {index}; }}"
+            ));
         }
         self.line("}");
         self.discard(selector);
@@ -1430,6 +1470,8 @@ impl Frame<'_, '_> {
         // The first item without values is the default, as in the general
         // form; no arm picks any other.
         let default = items.iter().position(|item| item.exprs.is_empty());
+        let matched = count.unwrap_or_else(|| format!("({arm} >= 0)"));
+        self.qualifier_diagnostic(check, &matched, default.is_some());
         let targets = items
             .iter()
             .enumerate()
@@ -1504,16 +1546,16 @@ impl Frame<'_, '_> {
 }
 
 /// The switch labels of a case (`Frame::case_dispatch`): each item value
-/// with the first item that names it, when the case compares packed values
-/// (`case`, `casez`, `casex`) of 1 to 64 bits and every item value is a
-/// constant of the selector's width without X or Z bits. Such a value equals
-/// a known selector exactly where the case's compare matches it: wildcard
-/// bits come only from X and Z bits.
+/// with the first item that names it and the number of items that name it,
+/// when the case compares packed values (`case`, `casez`, `casex`) of 1 to
+/// 64 bits and every item value is a constant of the selector's width
+/// without X or Z bits. Such a value equals a known selector exactly where
+/// the case's compare matches it: wildcard bits come only from X and Z bits.
 pub(super) fn case_labels(
     kind: IrCaseKind,
     width: u32,
     items: &[IrCaseItem],
-) -> Option<Vec<(u64, usize)>> {
+) -> Option<Vec<(u64, usize, usize)>> {
     if !matches!(
         kind,
         IrCaseKind::Exact | IrCaseKind::Casez | IrCaseKind::Casex
@@ -1521,8 +1563,10 @@ pub(super) fn case_labels(
     {
         return None;
     }
-    let mut labels = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut labels: Vec<(u64, usize, usize)> = Vec::new();
+    // Each value's label and the last item that counted it: an item naming
+    // a value twice is one match.
+    let mut seen = std::collections::HashMap::new();
     for (index, item) in items.iter().enumerate() {
         for expression in &item.exprs {
             let IrExprKind::Const(constant) = &expression.kind else {
@@ -1532,8 +1576,18 @@ pub(super) fn case_labels(
                 return None;
             }
             let value = super::narrow::known_constant(constant)?;
-            if seen.insert(value) {
-                labels.push((value, index));
+            match seen.entry(value) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert((labels.len(), index));
+                    labels.push((value, index, 1));
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let (label, last) = entry.get_mut();
+                    if *last != index {
+                        *last = index;
+                        labels[*label].2 += 1;
+                    }
+                }
             }
         }
     }

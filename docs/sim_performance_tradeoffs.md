@@ -1933,8 +1933,13 @@ processes or clock edges, at the cost of a few bytes per object.
   label in them), and in item order, the default's included: the order in
   which the execution analysis numbers their suspension sites, which the frame
   takes as it emits them. Items with X or Z bits, wider selectors,
-  `case inside`, reals, computed item values and qualified (`unique`,
-  `priority`) cases keep the general form.
+  `case inside`, reals and computed item values keep the general form.
+  `unique`, `unique0` and `priority` cases take the same switch: each label
+  also carries the number of distinct items naming its value, which a
+  `unique` or `unique0` case counts as its matches (12.5.3), so the
+  violation checks stay exact without the compares. On an X or Z selector a
+  `unique` or `unique0` case compares every item to count its matches, and a
+  `priority` case stops at the first, as before.
 - **Evidence:** one pair of `sfu` runs (CPU, fixed path) took 147.9 s
   instead of 382.0 s against the task's base (with the frame cells and queue
   changes above it, which touch three locals and no queue of `sfu`), with

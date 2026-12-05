@@ -64,3 +64,36 @@ trusted simulator evaluates such a call again only when an actual changes
 
 - 16.9.3 L22669-22670 (above).
 
+## `qualified_cases.sv`: `unique`, `unique0` and `priority` cases by value
+
+A qualified `case`, `casez` or `casex` whose items are known constants of the
+selector's width picks its item through the C `switch` of unqualified cases
+(`case_dispatch` in `src/sim/emit_c/owned/statements.rs`): on a known selector
+a `unique` or `unique0` case takes the number of items naming the value from
+its label, and on an X or Z selector it compares every item; a `priority`
+case stops at the first match. The violation reports are the same as before.
+The source covers known, X and Z selectors, no matching item, several
+matching items, an item naming one value twice (one match), a default, and
+items that wait on a delay, in a task and in a process. llg reports a
+violation when the statement executes; the trusted simulator reports the same
+ten at the same times. No process resumes from an event control or `wait`
+between a violation and the end of its time step, so the deferred reporting
+of 12.5.3.1 drops none of them.
+
+- 12.5 L17489-17493: "The case_expression shall be evaluated exactly once and
+  before any of the case_item_expressions. The case_item_expressions shall be
+  evaluated and then compared in the exact order in which they appear. [...]
+  During the linear search, if one of the case_item_expressions matches the
+  case_expression, then the statement associated with that case_item shall
+  be executed, and the linear search shall terminate."
+- 12.5.3 L17630-17633: "Unique-case and unique0-case are violated if more
+  than one case_item is found to match the case_expression. The
+  implementation shall issue a violation report and execute the statement
+  associated with the matching case_item that appears first in the case
+  statement, but not the statements associated with other matching
+  case_items."
+- 12.5.3 L17643-17647: "If the case is qualified as priority or unique, the
+  simulator shall issue a violation report if no case_item matches. [...] If
+  the case is qualified as unique0, the implementation shall not issue a
+  violation report if no case_item matches."
+

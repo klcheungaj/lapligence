@@ -3,7 +3,12 @@
 use super::*;
 
 impl Frame<'_, '_> {
-    fn qualifier_diagnostic(&mut self, check: &IrUniquePriorityCheck, count: &str, fallback: bool) {
+    pub(super) fn qualifier_diagnostic(
+        &mut self,
+        check: &IrUniquePriorityCheck,
+        count: &str,
+        fallback: bool,
+    ) {
         let location = check
             .source_location()
             .map_or_else(|| "NULL".to_owned(), |location| c_string_literal(&location));
@@ -77,6 +82,9 @@ impl Frame<'_, '_> {
         check: &IrUniquePriorityCheck,
     ) -> Result<(), String> {
         let selector = self.expression(sel)?;
+        if let Some(labels) = super::statements::case_labels(kind, selector.width, items) {
+            return self.case_dispatch(selector, kind, items, &labels, check);
+        }
         let selected = self.scalar("int", "-1".to_owned());
         let count = self.scalar("int", "0".to_owned());
         let mut branches = Vec::new();
