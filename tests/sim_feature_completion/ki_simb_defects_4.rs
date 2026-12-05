@@ -1,4 +1,4 @@
-//! simb-defects-4: reduced cases of the defects of this batch, one group per
+//! Reduced cases of the defects, one group per
 //! defect. The fixture readme derives each expected output and quotes the
 //! clauses; every `.out` is the output of an industry-standard simulator
 //! except `inline_shortreal_locals.out` and

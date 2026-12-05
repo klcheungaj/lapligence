@@ -1,4 +1,4 @@
-//! H16 fine-grain process handles and lifecycle control.
+//! Fine-grain process handles and lifecycle control.
 //!
 //! The checked-in fixtures cover the process-class identity/status contract,
 //! suspended event waits, terminal await behavior, recursive cancellation

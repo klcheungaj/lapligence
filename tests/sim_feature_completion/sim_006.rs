@@ -176,7 +176,7 @@ fn associative_defaults_and_invalid_indices_follow_7_8_6() {
     );
 }
 
-/// F2: a `new[]` size that is negative or has X or Z bits stops the run under
+/// A `new[]` size that is negative or has X or Z bits stops the run under
 /// index checks, naming `new[]`, the size and the process; with them off the
 /// array becomes empty and a container warning names the size (S07-D17).
 #[test]

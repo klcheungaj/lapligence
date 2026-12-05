@@ -2,7 +2,7 @@
 //! → codegen → CMake build → run, asserting exact stdout against hand-simulated
 //! traces.
 //!
-//! Regression coverage: level-sensitive handshake with multiple waiters waking
+//! Level-sensitive handshake with multiple waiters waking
 //! on the same change, immediate constant-true conditions, wait-then-body data
 //! writes, wait-bearing task inlining, and compound conditions waking only
 //! when the whole expression becomes true.

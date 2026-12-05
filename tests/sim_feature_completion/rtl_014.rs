@@ -81,7 +81,7 @@ fn descriptor_methods_stay_cell_wise() {
 
 #[test]
 fn sort_ties_witness_checks_only_the_allowed_result_set() {
-    // Adapted FND-002 witness for L-F07-13-01 (SV2009 7.12.2): equal-key
+    // Witness for SV2009 7.12.2: equal-key
     // order is unspecified, so the fixture prints only permutation invariants.
     let expected = include_str!("../fixtures/sim/feature_completion/rtl_014/sort_ties.out");
     sim_cli::run_case(SUITE, "sort_ties", expected, "", &[]);
@@ -90,7 +90,7 @@ fn sort_ties_witness_checks_only_the_allowed_result_set() {
 
 #[test]
 fn neg_readonly_iterators_and_receivers() {
-    // Adopted FND-002 witnesses for L-F05-11-03 and L-F07-13-02.
+    // Witnesses for these cases.
     sim_cli::reject_case(
         SUITE,
         "neg_iterator_write",
@@ -115,7 +115,7 @@ fn neg_readonly_iterators_and_receivers() {
 
 #[test]
 fn neg_maps_members_and_dimensions() {
-    // Adopted FND-002 witness for L-F07-11-01: unpacked records are not
+    // Witness: unpacked records are not
     // singular set members.
     sim_cli::reject_case(
         SUITE,

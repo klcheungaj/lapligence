@@ -1,7 +1,7 @@
 //! FIN-002 step 4: conditional operator chains (IEEE 1800-2009 11.4.11) and
 //! deeply nested designs.
 //!
-//! A chain of `?:` operators used to emit C that doubled with every level.
+//! A chain of `?:` operators must not emit C that doubles with every level.
 //! The fixtures run chains 4 to 32 levels deep with known, X and Z
 //! predicates at every position; `fin_002e/readme.md` states where each
 //! expected transcript comes from.
@@ -100,7 +100,7 @@ fn aggregate_handle_and_real_chains_follow_the_clause() {
     );
 }
 
-/// A model whose generation used to overflow the stack builds and runs. The C
+/// A model whose generation once overflowed the stack must build and run. The C
 /// compiler's optimizer is not under test, and takes longer than the rest.
 #[test]
 fn deeply_nested_constructs_build_and_run() {

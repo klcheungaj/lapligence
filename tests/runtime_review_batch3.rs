@@ -1,4 +1,4 @@
-//! Direct runtime regression source for callsite-specific VPI sizing.
+//! Direct runtime source for callsite-specific VPI sizing.
 use crate::sim_harness;
 use llg::sim;
 use std::process::Command;

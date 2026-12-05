@@ -1,4 +1,4 @@
-//! simb-defects-2: reduced cases of defects found while running a user
+//! Reduced cases of defects found while running a user
 //! design, one group per defect. The fixture readme derives each expected
 //! output and quotes the clauses; every `.out` is the output of an
 //! industry-standard simulator.

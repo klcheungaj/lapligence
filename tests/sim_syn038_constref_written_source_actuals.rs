@@ -1,4 +1,4 @@
-//! SYN-038 previously written whole variables passed through const-ref actuals.
+//! Written whole variables passed through const-ref actuals.
 
 use crate::sim_cli;
 

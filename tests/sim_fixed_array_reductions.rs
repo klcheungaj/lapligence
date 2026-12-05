@@ -1,4 +1,4 @@
-//! R03: fixed-array reductions through the public CLI, in both optimizer modes.
+//! Fixed-array reductions through the public CLI, in both optimizer modes.
 use crate::sim_cli;
 
 #[test]

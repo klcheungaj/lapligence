@@ -34,7 +34,7 @@ fn run_generated(tag: &str, source: &str, expected: &str) {
 
 #[test]
 fn capacity_event_waiters_grow_past_old_limit() {
-    // 100 concurrent waiters on one event previously aborted at 64.
+    // 100 concurrent waiters on one event must not abort at 64.
     sim_cli::run_case(
         "feature_completion/g1_32",
         "event_waiter_growth",
@@ -59,7 +59,7 @@ fn capacity_process_registry_grows_past_initial_table() {
 
 #[test]
 fn capacity_force_entries_grow_past_old_limit() {
-    // 100 distinct force targets previously aborted at 64. Releasing one
+    // 100 distinct force targets must not abort at 64. Releasing one
     // target lets a normal write reach it again while the others stay forced.
     sim_cli::run_case(
         "feature_completion/g1_32",

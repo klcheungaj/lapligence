@@ -60,7 +60,7 @@ fn legal_builtin_operations_keep_their_meaning() {
 
 #[test]
 fn operator_overload_witness() {
-    // Adopted FND-002 witness for L-F07-17-01 (SV2009 11.11, A.2.8).
+    // Witness for SV2009 11.11, A.2.8.
     let expected =
         include_str!("../fixtures/sim/feature_completion/rtl_017/operator_overload_witness.out");
     let stderr = "INFO: operator_overload_witness.sv:7:1: [SIM-001] (tb @ 0 ps) $finish called\n";

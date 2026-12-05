@@ -90,7 +90,7 @@ fn oversized_constant_with_ranges_stay_descriptor_streams() {
 
 #[test]
 fn neg_stream_compound() {
-    // Adopted FND-002 witness for L-F07-15-03 (SV2009 Annex A.6.2): a
+    // Witness for SV2009 Annex A.6.2: a
     // streaming concatenation is not an operator-assignment lvalue.
     sim_cli::reject_case(
         SUITE,

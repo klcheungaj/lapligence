@@ -152,7 +152,7 @@ fn handle_array_records_print_the_same_at_16_and_3_cells() {
     }
 }
 
-/// FIN-001 R0: waits on members of a static subroutine record and of a record
+/// Waits on members of a static subroutine record and of a record
 /// property, whose stores publish through a contents marker. The static
 /// record is one runtime value at 3 cells; at 16 its member array and its
 /// integral members are columns and only the string stays in that value.

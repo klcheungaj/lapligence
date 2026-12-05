@@ -1,4 +1,4 @@
-//! R05: declaration identity survives capture and drives directional collapse.
+//! Declaration identity survives capture and drives directional collapse.
 use llg::core::{
     compile,
     db::{Db, Direction, NodeKind},

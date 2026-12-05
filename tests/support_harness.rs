@@ -1,4 +1,4 @@
-//! Regression coverage for shared integration-test lifecycle helpers.
+//! Shared integration-test lifecycle helpers.
 
 use crate::sim_harness;
 

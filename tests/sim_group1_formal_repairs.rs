@@ -1,4 +1,4 @@
-//! R09/R14 regressions through the public CLI, in both optimizer modes.
+//! Formal-repair regressions through the public CLI, in both optimizer modes.
 use crate::sim_cli;
 
 #[test]

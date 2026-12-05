@@ -1,4 +1,4 @@
-//! Regression coverage for review findings R02-R08, R10-R12 and R15.
+//! Regression coverage for the group-1 review findings.
 //! Public HDL cases run with and without optimization. C runtime endpoint tests
 //! are registered separately in tests/runtime_value_storage/CMakeLists.txt.
 

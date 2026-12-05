@@ -201,7 +201,7 @@ fn verilog_declaration_assignments_wake_only_event_controlled_always() {
 
 #[test]
 fn package_string_call_witness() {
-    // Adopted FND-002 witness for L-F03-03-02 (SV2009 26, 13.5).
+    // Witness for SV2009 26, 13.5.
     sim_cli::run_case_with_args(
         SUITE,
         "package_string_call_witness",
@@ -214,7 +214,7 @@ fn package_string_call_witness() {
 
 #[test]
 fn timed_function_witness() {
-    // Adopted FND-002 witness for L-F02-05-01 (SV2009 13.4.4).
+    // Witness for SV2009 13.4.4.
     sim_cli::reject_case(
         SUITE,
         "timed_function_witness",
@@ -224,7 +224,7 @@ fn timed_function_witness() {
 
 #[test]
 fn let_recursive_witness() {
-    // Adopted FND-002 witness for L-F07-16-01 (SV2009 11.13).
+    // Witness for SV2009 11.13.
     sim_cli::reject_case(
         SUITE,
         "let_recursive_witness",
@@ -234,7 +234,7 @@ fn let_recursive_witness() {
 
 #[test]
 fn hierarchical_constant_witness() {
-    // Adopted FND-002 witness for L-F03-03-04 (SV2009 11.2.1).
+    // Witness for SV2009 11.2.1.
     sim_cli::reject_case(
         SUITE,
         "hierarchical_constant_witness",
@@ -244,7 +244,7 @@ fn hierarchical_constant_witness() {
 
 #[test]
 fn soft_constraint_witness() {
-    // Adopted FND-002 witness for L-F03-03-03 (SV2009 18.5, Annex A.1.9).
+    // Witness for SV2009 18.5, Annex A.1.9.
     sim_cli::reject_case(
         SUITE,
         "soft_constraint_witness",

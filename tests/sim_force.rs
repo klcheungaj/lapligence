@@ -2,7 +2,7 @@
 //! compile → codegen → CMake build → run, asserting exact stdout against
 //! hand-simulated traces.
 //!
-//! Regression coverage: force overrides a process (blocking) write; force
+//! Force overrides a process (blocking) write; force
 //! overrides a continuous assign; force wakes `@(sig)` waiters; a
 //! non-blocking write to a forced target is dropped at NBA commit. Procedural
 //! continuous assignment (`assign`/`deassign`) is unsupported by design: its

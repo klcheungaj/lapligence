@@ -2,7 +2,7 @@
 //! §10.7): Slang compile → codegen → CMake build → run, asserting exact
 //! stdout against hand-simulated traces.
 //!
-//! Regression coverage: finals execute ONCE after the scheduler exits
+//! Finals execute once after the scheduler exits
 //! ($finish ordering), they observe NBA-committed values and the end-of-run
 //! time, a deadlock termination still runs them, multiple finals run in
 //! source order, `$finish` inside a final terminates the final phase, timing

@@ -382,7 +382,7 @@ fn gate_level_pad_forced_through_vpi() {
     );
 }
 
-/// Step 2 boundary: the gate-level features llg does not simulate stop with
+/// The gate-level features llg does not simulate stop with
 /// their own diagnostics, never as a silent no-op.
 #[test]
 fn unsupported_gate_level_features_stop_with_diagnostics() {
@@ -417,7 +417,7 @@ fn unsupported_gate_level_features_stop_with_diagnostics() {
     );
 }
 
-/// Defect regression (found by scenario 1): a release through VPI
+/// A release through VPI
 /// re-establishes the continuous assignments of the released variable.
 #[test]
 fn vpi_release_reestablishes_continuous_assignments() {

@@ -2,7 +2,7 @@
 //! `@(ev)`): Slang compile → codegen → CMake build → run, asserting exact
 //! stdout against hand-simulated traces.
 //!
-//! Regression coverage: producer/consumer handshake, all-current-waiters
+//! Producer/consumer handshake, all-current-waiters
 //! wake semantics (each waiter woken exactly once, registration order),
 //! mixed signal/event or-lists lowered as ONE atomic wait, edge-triggered
 //! (non-latching) event semantics, the zero-delay guard tripping on trigger

@@ -1089,7 +1089,7 @@ fn sim_packed_union_formal_overlay() {
     );
 }
 
-/// R14: a whole packed variable is a true alias, visible before return.
+/// A whole packed variable is a true alias, visible before return.
 #[test]
 fn sim_packed_aggregate_formal_ref_aliases() {
     sim_cli::run_case(
@@ -1101,7 +1101,7 @@ fn sim_packed_aggregate_formal_ref_aliases() {
     );
 }
 
-/// R14: the historical rejection fixture now requires private writable inputs.
+/// The rejection fixture requires private writable inputs.
 #[test]
 fn sim_packed_aggregate_input_write_is_isolated() {
     sim_cli::run_case(

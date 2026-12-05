@@ -279,7 +279,7 @@ fn unbound_occurrences_print_an_explicit_marker() {
     fs::remove_dir_all(&root).ok();
 }
 
-/// THE production regression: a syntax-broken sibling file must NOT starve
+/// A syntax-broken sibling file must not starve
 /// the other files' token surface.  With `top.v` next to an unterminated
 /// module, Slang's recovery snapshot must still surface all seven identifier
 /// occurrences of top.v —
@@ -448,7 +448,7 @@ fn json_golden_matches_fixture() {
     fs::remove_dir_all(&root).ok();
 }
 
-/// The committed single-file regression fixture for the connection-ACTUAL
+/// The single-file fixture for the connection-ACTUAL
 /// semantics: parent `top` and child `adder` declare IDENTICAL port names
 /// clk/din/dout, so labels must still reach the child ports while the
 /// actuals must stay on top's own declarations.

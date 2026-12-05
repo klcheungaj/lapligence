@@ -295,7 +295,7 @@ fn run_time_record_elements_bind_ref_formals() {
     sim_cli::run_case_backend_parity(SUITE, "record_ref_element_large", expected, &[], &[]);
 }
 
-/// FIN-001 R3: a run-time index below a constant one (`o.m[1].a[k]`) binds
+/// A run-time index below a constant one (`o.m[1].a[k]`) binds
 /// a record `ref` formal and selects an operand, in both storage forms.
 #[test]
 fn run_time_elements_below_a_constant_element_bind_ref_formals() {
@@ -313,7 +313,7 @@ fn run_time_elements_below_a_constant_element_bind_ref_formals() {
     }
 }
 
-/// FIN-001 R3: a function called inside an expression of an assignment, a
+/// A function called inside an expression of an assignment, a
 /// `return` or a system-task statement binds a run-time selected record
 /// element; below 16 cells the statement lowers once per element.
 #[test]
@@ -387,7 +387,7 @@ fn record_elements_with_container_members_bind_ref_formals() {
     );
 }
 
-/// FIN-001 R3: an element or member of a subroutine record whose type has
+/// An element or member of a subroutine record whose type has
 /// container members takes the record's companion containers, or mirrors of
 /// the nested slots of a member array of 16 elements. A task waiting on such
 /// a formal rejects.
@@ -421,7 +421,7 @@ fn module_records_bind_ref_formals_of_virtual_interface_methods() {
     sim_cli::run_case_backend_parity(SUITE, "record_ref_interface_method", expected, &[], &[]);
 }
 
-/// FIN-001 R2: tasks waiting on a record `ref` formal bound to an element
+/// Tasks waiting on a record `ref` formal bound to an element
 /// holding a string resume in the per-cell form; the column form (16 cells)
 /// has no change to follow and rejects at the call instead of waiting
 /// forever.
@@ -445,7 +445,7 @@ fn waited_record_refs_bound_to_native_elements() {
     );
 }
 
-/// FIN-001 R2: virtual-interface methods waiting on a record `ref` formal
+/// Virtual-interface methods waiting on a record `ref` formal
 /// bound to an element. The column form (16 cells) has no change to follow
 /// for an element holding a string and rejects at the call.
 #[test]

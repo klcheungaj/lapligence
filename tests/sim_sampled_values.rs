@@ -1,4 +1,4 @@
-//! H21 sampled-value system-function acceptance tests.
+//! Sampled-value system-function acceptance tests.
 
 use crate::sim_cli;
 

@@ -68,7 +68,7 @@ fn inout_clockvar_on_a_wire_resolves_with_its_other_driver() {
 
 #[test]
 fn virtual_clocking_witness() {
-    // L-F12-02-03, L-F12-04-05: an output drive through a virtual interface.
+    // An output drive through a virtual interface.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_034/virtual_clocking_witness.out");
     sim_cli::run_case_backend_parity(SUITE, "virtual_clocking_witness", expected, &[], &[]);

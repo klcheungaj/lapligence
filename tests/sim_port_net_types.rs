@@ -1,4 +1,4 @@
-//! R05: dissimilar port-net resolution, separate from true alias legality.
+//! Dissimilar port-net resolution, separate from true alias legality.
 use crate::sim_cli;
 
 #[test]

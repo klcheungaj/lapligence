@@ -732,7 +732,7 @@ fn vector_specs() -> Vec<VecSpec> {
         VecSpec::new("V_LT", sstr("00000001"), sstr("11111111"), EMPTY),
         VecSpec::new("V_LT", sstr("11111111"), bstr("00000000"), EMPTY),
         VecSpec::new("V_LT", sstr("11111111"), bstr("x0000000"), EMPTY),
-        // 64-bit unsigned regression: u64::MAX < 1 is false
+        // 64-bit unsigned compare: u64::MAX < 1 is false
         VecSpec::new("V_LT", um(u64::MAX, 64), um(1, 64), EMPTY),
         // mux (c = selector)
         VecSpec::new("V_MUX", bstr("1010"), bstr("0101"), bstr("1")),

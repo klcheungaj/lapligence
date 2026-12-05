@@ -1,4 +1,4 @@
-//! R06: source-ordered predicates in independent optimized and unoptimized CLI runs.
+//! Source-ordered predicates in independent optimized and unoptimized CLI runs.
 use crate::sim_cli;
 
 #[test]

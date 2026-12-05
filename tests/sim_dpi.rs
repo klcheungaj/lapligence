@@ -1,4 +1,4 @@
-//! H27 DPI-C import acceptance tests.
+//! DPI-C import acceptance tests.
 //!
 //! The HDL and foreign C sources are checked-in fixtures. Rust owns the
 //! temporary library build, CLI orchestration, exact stdout oracle, and
