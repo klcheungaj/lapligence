@@ -1,25 +1,12 @@
 //! Clock domains: the plain clocked processes one waiter wakes together.
 //!
-//! A domain member is an `always @(e) s` or `always_ff @(e) s` procedure of a
-//! module whose only suspension is that event control at the head of its
-//! loop, an edge list over signals. At run time the members whose lists name
-//! the same storage and edges share one waiter (`scheduler/domains.c`): its
-//! subscription stays registered, and one turn of it runs the turn of every
-//! member, in spawn order, each as the process it is. Decision T1-D16.
-//!
-//! A member keeps its own coroutine, frame, random stream, step budget and
-//! name, so running it from the domain's turn differs from running it from
-//! the Active queue only in what could happen between two members' turns:
-//! another process could run there, woken by what the first member did.
-//! The rule makes that impossible, so nothing can tell the turns apart but
-//! their order. A member stores with a blocking assignment only into a
-//! packed variable that no other process reads or writes (its private
-//! state), every other store is a nonblocking assignment, and it does
-//! nothing a process outside the domain could see before the domain's turn
-//! ends: no trigger, fork, `disable`, process control, wait, foreign or
-//! system call that is no print, and no store through a call. Prints and
-//! nonblocking assignments keep their order within each member; between
-//! members they follow the spawn order (T1-D16).
+//! A domain member is an `always @(e) s` or `always_ff @(e) s` procedure whose only
+//! suspension is that edge control. Members whose lists name the same storage and edges
+//! share one waiter (`scheduler/domains.c`), and one turn runs every member in spawn order
+//! (decision T1-D16). A member qualifies only when no process outside the domain could
+//! observe the gap between two members' turns: it stores blocking only into private packed
+//! variables, and does no trigger, fork, disable, control, wait or foreign call other than
+//! prints. Prints and nonblocking assignments keep spawn order.
 
 use std::collections::{HashMap, HashSet};
 
