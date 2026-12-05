@@ -85,16 +85,11 @@ const MAX_INCLUDE_DIRS: usize = 4_096;
 const MAX_PARAMETER_OVERRIDES: usize = 4_096;
 const MAX_SYSTEM_SUBROUTINES: usize = 4_096;
 const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
-// Keep these in sync with the native bridge's kHardMax* ceilings. The bridge
-// clamps larger requests to them. They are structural, not resource budgets:
-// byte and value-bit budgets have no native ceiling, so only memory bounds a
-// compile whose limits reach these values.
-/// Native ceiling on every capture record count (semantic nodes and edges,
-/// UDP rows, constants, types, instances, parameters, diagnostics, lexical
-/// tokens, type ranges and members). Snapshot node, type, constant and
-/// edge-window references are 32-bit compact IDs. A semantic-edge budget above
-/// it is rejected rather than clamped, because the decoder validates UDP rows
-/// against the caller's edge limit.
+// Keep in sync with the native bridge's kHardMax* ceilings, which clamp larger requests.
+// They are structural, not resource budgets: only memory bounds a compile that reaches them.
+/// Native ceiling on every capture record count (nodes, edges, UDP rows, constants, types,
+/// instances, parameters, diagnostics, tokens, ranges and members). Snapshot references are
+/// 32-bit compact IDs; a larger semantic-edge budget is rejected rather than clamped.
 pub const NATIVE_MAX_RECORDS: u64 = u32::MAX as u64;
 /// Native ceiling on admitted source buffers. Slang's 28-bit buffer IDs are
 /// shared with macro-expansion locations and wrap silently, so admitted
@@ -1598,15 +1593,10 @@ impl fmt::Display for SemanticText {
     }
 }
 
-/// One node in the bounded, owned elaborated semantic graph.
-///
-/// The capture holds one node per semantic construct, so the layout is
-/// compact: the boolean attributes are one [`SemanticFlags`] word read through
-/// named accessors, node and table references are `u32` with a sentinel for
-/// "absent" (every table is bounded well below `u32::MAX` records), and the
-/// attributes only a few nodes carry sit behind a box. Read the compact
-/// fields through the accessors of the same name, which return the logical
-/// `u64`/`Option` values.
+/// One node in the bounded, owned elaborated semantic graph. Nodes are compact: boolean
+/// attributes sit in one [`SemanticFlags`] word, references are `u32` with a sentinel for
+/// "absent" (tables stay below `u32::MAX`), and rare attributes sit behind a box. Read fields
+/// through the same-named accessors, which return the logical `u64`/`Option` values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticNode {
     pub id: u64,
