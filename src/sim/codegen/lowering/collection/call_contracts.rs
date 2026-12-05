@@ -13,8 +13,10 @@ mod tests;
 /// `static_refs`: whole module-signal actuals bind a specialized task that waits on
 /// them directly; other actuals are followed through `IrDependency::RefFormal` to the
 /// storage they name, or to the container's contents marker for queue and array
-/// elements. Selects, operators, qualifiers and level waits are evaluated by the
-/// waiting process; string and handle formals wait on their storage's change marker.
+/// elements. Plain and edge controls compare the value the descriptor reads; selects,
+/// operators, qualifiers, lists that also name an event, `@*` and level waits are
+/// evaluated by the waiting process. String and handle formals wait on their storage's
+/// change marker.
 #[derive(Clone, Debug, Default)]
 pub(in super::super) struct CallShape {
     /// Formal indices that a specialization binds to a whole module signal.

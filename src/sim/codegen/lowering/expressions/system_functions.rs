@@ -54,8 +54,10 @@ fn sampled_argument_error(
 /// Clock-resolution functions name an event or condition: `$global_clock` lowers to
 /// an assertion clocking event (14.14), `$inferred_clock`/`$inferred_disable` to the
 /// default clocking event or `disable iff` (16.15.7), and anywhere else they are
-/// rejected. Other built-ins without a lowering take the VPI path (36.3.2); keep
-/// `builtin_inventory.tsv` in step.
+/// rejected, never sent to VPI, which cannot provide them. Other built-ins without a
+/// lowering take the VPI path (36.3.2), where an unregistered call stops the run at
+/// startup naming its source. Keep
+/// `tests/fixtures/sim/feature_completion/sim_099/builtin_inventory.tsv` in step.
 fn clock_resolution_reference(name: &str) -> Option<&'static str> {
     Some(match name {
         "$global_clock" => "IEEE 1800-2009 14.14",

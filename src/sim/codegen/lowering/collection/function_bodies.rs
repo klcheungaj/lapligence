@@ -1419,11 +1419,11 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// The automatic variables a VPI frame of `ft` lists (37.39 detail 1): the return
-    /// variable, `this` for a non-static method, the formals, then the top-level
-    /// automatic locals in declaration order, with array variables after the others.
-    /// Block locals follow, flagged and named by their block path, but the frame does
-    /// not list them (decisions A19-D76, A19-D88).
+    /// The automatic variables a VPI frame of `ft` lists (37.39 detail 1), in
+    /// industry-standard order: the return variable, `this` for a non-static method, the
+    /// formals, then the top-level automatic locals in declaration order, with array
+    /// variables after the others. Block locals follow, flagged and named by their block
+    /// path, but the frame does not list them (decisions A19-D76, A19-D88).
     fn vpi_automatics(
         &self,
         ft: NodeId,

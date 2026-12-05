@@ -457,8 +457,9 @@ impl<'a> Codegen<'a> {
 
     /// The variables of design interface instances that a write through a
     /// virtual-interface handle can store to: the member of each instance of the
-    /// handle's type named by a write target or output actual (`port_aliases.rs`).
-    /// Runs before the descriptors exist, so it groups instances by type identity.
+    /// handle's type named by a write target, output or `ref` actual, or for a clocking
+    /// drive the variables its clockvar's expression names (`port_aliases.rs`). Runs
+    /// before the descriptors exist, so it groups instances by type identity.
     pub(super) fn virtual_interface_written_variables(&self, nodes: &[NodeId]) -> HashSet<NodeId> {
         let paths = self.virtual_interface_write_paths();
         let mut written = HashSet::new();

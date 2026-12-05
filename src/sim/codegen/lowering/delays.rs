@@ -15,8 +15,9 @@ impl<'a> Codegen<'a> {
     /// Lower a delayed continuous driver whose target is not one packed driver (a
     /// concatenation or a selection split across alias groups). One inertial driver
     /// on a hidden packed signal carries the whole left-hand-side value (IEEE
-    /// 1364-2001 6.1.3, IEEE 1800-2009 10.3.3); a zero-delay process scatters it at
-    /// propagation. Returns the statement scheduling the hidden driver.
+    /// 1364-2001 6.1.3, IEEE 1800-2009 10.3.3) and starts X like every pending delayed
+    /// driver; a zero-delay process scatters it at propagation. Returns the statement
+    /// scheduling the hidden driver; the scatter process is pushed.
     pub(super) fn delayed_shadow_driver(
         &mut self,
         path: &str,

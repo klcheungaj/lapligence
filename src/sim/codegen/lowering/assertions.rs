@@ -1433,7 +1433,8 @@ impl Codegen<'_> {
     /// The signal whose truth disables a concurrent assertion; `disable iff` reads
     /// current values and acts asynchronously (16.13). Each condition becomes a hidden
     /// one-bit net driven by a process that wakes at the check that sees a change
-    /// (T1-D11); assertions naming the same condition node share it.
+    /// (T1-D11), so a change undone before then is no change. Assertions naming the same
+    /// condition node, or the same single signal, share the net.
     pub(super) fn lower_disable_condition(
         &mut self,
         path: &str,

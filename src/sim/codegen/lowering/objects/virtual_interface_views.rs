@@ -1,11 +1,15 @@
 //! Views of unpacked interface members through virtual-interface handles
-//! (SV 25.9): `v.a` where `a` is an array, queue or associative array of the
-//! interface. A statement binds a view of each member it names before it runs
-//! ([`Codegen::stage_interface_views`]) and lowers once against the view, so the
-//! generated code does not grow with the number of instances a handle can bind.
-//! A handle that an effect of the statement may rebind is read where it is
-//! evaluated (decision VM-D1); a computed handle (`va[k]`) gets a view bound at
-//! the node its use starts at ([`Codegen::placed_interface_bindings`]).
+//! (SV 25.9): `v.a` where `a` is a fixed, dynamic or associative array or a queue of
+//! the interface. A statement binds a view of each member it names before it runs, and
+//! an expression evaluated more than once binds before each evaluation
+//! ([`Codegen::stage_interface_views`]); it then lowers once against the view, so the
+//! generated code does not grow with the number of instances a handle can bind. Two
+//! views of one member declaration (`w.a[0] = v.a[1]`) each bind while their select
+//! lowers ([`Codegen::with_interface_select`]). A handle that an effect of the
+//! statement may rebind is read where it is evaluated (decision VM-D1): a stored handle
+//! is read again by each use (`IrInterfaceBinding::refresh`), and a computed handle
+//! (`va[k]`) gets a view bound at the node its use starts at
+//! ([`Codegen::placed_interface_bindings`]).
 
 use super::virtual_interfaces::VirtualInterfaceMemberPath;
 use super::*;
@@ -734,8 +738,9 @@ impl Codegen<'_> {
 
     /// The member paths among `uses` that a rebinding effect of `root` precedes
     /// in evaluation order, each with the node its use starts at. Operands and
-    /// assignment targets follow the order of SV 10.4.1; effects inside a use
-    /// do not precede it.
+    /// assignment targets follow the order of SV 10.4.1; effects inside a use do not
+    /// precede it. Nested assignments the statement runs first (EO-D1) come before
+    /// everything else, and one that already ran is a plain read.
     fn uses_after_effects(&self, root: NodeId, uses: &[NodeId]) -> Vec<(NodeId, NodeId)> {
         self.uses_after_effects_with(root, uses, &|node| self.use_member_path(node), true)
     }

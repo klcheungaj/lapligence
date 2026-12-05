@@ -70,12 +70,10 @@ impl AliasBitView {
 impl<'a> Codegen<'a> {
     // ── Collapsed inout-net groups ────────────────────────────────────────
 
-    /// Collapse inout-port net pairs (parent high and child low connection) into one
-    /// resolved net per connected set (LRM 23.3.3.7), after `collect_design`. Groups
-    /// with members the runtime cannot resolve (non-net members, mixed widths,
-    /// unsupported types, dynamic, NBA or task-actual writes) reject code generation.
-    /// A bit-level alias group's member slots are silent only while every view of it
-    /// is a one-run view, so the drivers of one pass still change it once.
+    /// Member slots of a bit-level alias group are silent (`IrNetGroup::silent_slots`)
+    /// only while every view reading the group is a one-run view of it alone; a view
+    /// spanning several groups (or a net-array cell) keeps the deferral of all of them,
+    /// so the drivers of one pass still change it once.
     fn keep_deferral_for_spanning_views(
         &mut self,
         first_group: usize,
@@ -1327,6 +1325,11 @@ impl<'a> Codegen<'a> {
         ))
     }
 
+    /// Collapse inout-port net pairs (parent high and child low connection) into one
+    /// resolved net per connected set (LRM 23.3.3.7), after `collect_design` and before
+    /// any emission. Groups with members the runtime cannot resolve (non-net members,
+    /// mixed widths, unsupported types, dynamic, NBA or task-actual writes) reject code
+    /// generation rather than disconnecting the group.
     pub(in super::super) fn build_net_groups(&mut self) -> Result<(), String> {
         let nodes = self.design_nodes();
         // Union-find over the parent/child nets of every inout port. True

@@ -258,8 +258,9 @@ impl Codegen<'_> {
     /// Whether one activation of an automatic declaration can still be live when its
     /// block is entered again, which one storage per declaration cannot represent.
     /// Only a `join_any`/`join_none` fork keeps an activation alive: it encloses the
-    /// declaration and restarts, or the block runs again while a detached fork inside
-    /// still references it.
+    /// declaration and restarts, or the block runs again (in a loop or an `always`) while
+    /// a detached fork inside still references it. Automatic variables cannot be named
+    /// hierarchically (SV 6.21), so references are lexical.
     pub(super) fn concurrent_block_activation(
         &self,
         statement: NodeId,

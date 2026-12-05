@@ -2,12 +2,15 @@
 //!
 //! A strength view is a two-state signal of eight bits per net bit, republished
 //! by the runtime after every resolution of its net. It exists only for nets that
-//! a `%v` argument reads or that an event waits on through their strength, so
-//! ordinary nets keep value-only resolution ([`Codegen::note_strength_nets`]).
-//! A dynamic select of a net reads the view bytes it selects when evaluated
-//! (decision T1-D12). A port link that converts drives its sink with one
-//! strength; when a reader names that strength, the port is joined into one net
-//! (decision T1-D13, `nets/port_merges.rs`).
+//! a `%v` argument reads or whose strength-only changes something waits for, so
+//! ordinary nets keep value-only resolution; monitors depend on the view, which is how
+//! a change such as St1 to Pu1 reaches them. Event controls, implicit event lists,
+//! `wait` and `$monitor` watch the views of nets whose strength can change without
+//! their value (decision T1-D8, [`Codegen::note_strength_nets`]). A dynamic select of a
+//! net reads the view bytes it selects when evaluated, StX past the net or for an
+//! unknown index (decision T1-D12). A port link that converts drives its sink with one
+//! strength; when a reader names that strength, the model is lowered again with the
+//! port joined into one net (decision T1-D13, `nets/port_merges.rs`).
 
 use super::*;
 use crate::sim::emit_c::LLG_MAX_WIDTH;
@@ -57,10 +60,11 @@ pub(in super::super) struct StrengthLinks {
 }
 
 impl Codegen<'_> {
-    /// Record the groups whose strength can change without their value. Strong
-    /// drivers alone give each value one strength; any other drive strength, a
-    /// `tri0`/`tri1` pull or a switch can change it. A reader whose view would
-    /// pass the packed width limit is rejected ([`Self::net_strength_view`]).
+    /// Record the groups whose strength can change without their value, once every
+    /// driver slot and switch is known and before the first process. Strong drivers
+    /// alone give each value one strength; any other drive strength, a `tri0`/`tri1`
+    /// pull or a switch can change it. A reader whose view would pass the packed width
+    /// limit is rejected ([`Self::net_strength_view`]); unread groups cost nothing.
     pub(in super::super) fn note_strength_nets(&mut self) {
         let mut groups: Vec<bool> = self
             .model

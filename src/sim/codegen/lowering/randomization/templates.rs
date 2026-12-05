@@ -2,11 +2,12 @@
 //! `inside` an array and objects reached through `rand` handles.
 //!
 //! Such a problem is a template the solver expands per object, element and loop
-//! iteration (`constraints/expand.c`). Unit 0 is the randomized object; every other
-//! unit is a class an object reached through a `rand` handle can have (18.4).
-//! Variables and handle slots are problem-wide, one per property. Expression
-//! forms the solver expands become template nodes, and the expression lowering
-//! returns their placeholders (`Codegen::random_placeholder`).
+//! iteration (`constraints/expand.c`). Unit 0 is the randomized object (or the scope of
+//! `std::randomize`); every other unit is a class an object reached through a `rand`
+//! handle can have (18.4). Variables and handle slots are problem-wide, one per
+//! property, so a property has the same index in every unit. Expression forms the
+//! solver expands become template nodes, and the expression lowering returns their
+//! placeholders (`Codegen::random_placeholder`).
 
 use super::problems::{placeholders_in, CallPlan, LeafPlan, ProblemBuilder};
 use super::sites::{OrderSide, RandSelection, VarPlan};

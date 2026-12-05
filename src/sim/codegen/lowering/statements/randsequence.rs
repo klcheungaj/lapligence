@@ -1,10 +1,11 @@
 //! `randsequence` (IEEE 1800-2009 18.17) lowered to ordinary IR in the calling
 //! procedure, so suspension, `disable` and random draws from the process stream
 //! need no special handling. A production that cannot recurse and is small enough
-//! expands inline; others are segmented into a dispatch loop with the continuation
-//! kept in a return-state variable. Recursion keeps its live values on a heap
-//! queue, not the C stack, bounded by [`RANDSEQUENCE_DEPTH_LIMIT`]. Draw order is
-//! decisions S16-D1..D10 (`docs/lrm_decisions.md`).
+//! ([`RANDSEQUENCE_INLINE_ELEMENT_LIMIT`]) expands inline; others are segmented into a
+//! dispatch loop with the continuation kept in a return-state variable. Recursion
+//! keeps its live values on a heap queue, not the C stack, bounded by
+//! [`RANDSEQUENCE_DEPTH_LIMIT`]. Draw order is decisions S16-D1..D10
+//! (`docs/lrm_decisions.md`).
 
 use super::*;
 use crate::core::db::{CaseItem, ProductionDecl, ProductionItem, ProductionKind, ProductionRule};

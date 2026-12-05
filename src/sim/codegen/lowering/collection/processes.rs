@@ -2339,7 +2339,9 @@ impl<'a> Codegen<'a> {
         // Slang projects a module-level concurrent assertion onto a synthetic always
         // process; it is emitted through the sampled assertion path, not executed. A
         // procedural `expect` blocks its process (IEEE 1800-2009 16.18) and is never
-        // projected. Procedures made only of assertions queue them (16.15.6).
+        // projected. A plain `always` or `initial` made only of assertions is emitted the
+        // same way (an `initial` one starts a single attempt below); any other procedure
+        // queues its assertions as procedural ones (16.15.6) through its ordinary body.
         let mut concurrent_assertions = Vec::new();
         let assertion_only_body = matches!(
             kind,

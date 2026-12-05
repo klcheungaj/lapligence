@@ -7,10 +7,6 @@ use crate::sim::ir::IrPackedSelect;
 mod tests;
 
 impl Codegen<'_> {
-    /// Return assignment-pattern operands in source/declaration order (SV 10.9.1).
-    /// Slang keeps a replicated pattern's element list apart from its constant
-    /// count, so the list is expanded here at the owned IR boundary. A repeated
-    /// entry shares its source node but is a distinct operand slot.
     /// The elements, leftmost first, of the array of interface instances that
     /// `node` names as a value (SV 25.9): instances, or arrays of them.
     pub(in super::super) fn interface_instance_array(&self, node: NodeId) -> Option<Vec<NodeId>> {
@@ -35,6 +31,10 @@ impl Codegen<'_> {
         Some(elements)
     }
 
+    /// Return assignment-pattern operands in source/declaration order (SV 10.9.1).
+    /// Slang keeps a replicated pattern's element list apart from its constant
+    /// count, so the list is expanded here at the owned IR boundary. A repeated
+    /// entry shares its source node but is a distinct operand slot.
     pub(in super::super) fn assignment_pattern_operands(
         &self,
         path: &str,

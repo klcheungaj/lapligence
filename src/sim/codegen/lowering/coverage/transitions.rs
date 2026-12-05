@@ -4,9 +4,10 @@
 //! The keys of all transition items split the coverpoint's values into classes, so
 //! a sample is classified once and each pending attempt advances by a bit test. A
 //! transition set is a nondeterministic automaton over (step, repetition) states;
-//! the runtime keeps one attempt per state (the latest start). The coverable count
-//! of a bin (19.11.1) is decided here from the sequences that survive removing
-//! ignored and illegal ones.
+//! the runtime keeps one attempt per state (the latest start) and starts one at every
+//! sample the first step accepts. The coverable count of a bin (19.11.1) is decided
+//! here: a scalar bin counts when one of its sequences survives removing ignored and
+//! illegal ones, an array bin counts its distinct surviving sequences.
 use std::collections::{HashSet, VecDeque};
 
 use crate::sim::ir::{

@@ -850,9 +850,10 @@ impl EmitCtx<'_, '_> {
     }
 
     /// Lower a blocking assignment with intra-assignment timing whose `wait` is
-    /// already lowered. The right-hand side and, when `wait` completes, the destination
-    /// are evaluated in the order SV 9.4.5 and 10.4.1 require. With an empty `wait`
-    /// the assignment splits around the bindings of its target's views (VM-D1).
+    /// already lowered. The right-hand side is evaluated into a temporary before `wait`,
+    /// and the destination, its selectors and handle object included, when `wait`
+    /// completes (SV 9.4.5, 10.4.1). With an empty `wait` the assignment splits around
+    /// the bindings of its target's views (VM-D1).
     pub(super) fn lower_blocking_timed_assignment(
         &mut self,
         h: NodeId,

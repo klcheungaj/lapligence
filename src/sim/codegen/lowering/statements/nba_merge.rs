@@ -1,13 +1,30 @@
 //! Static merge of overridden nonblocking assignments.
 //!
-//! `q <= 0; if (c) q <= d;` queues two updates of `q` in one NBA batch. The
-//! update `L <= a` is dropped when a later update of the same target follows in
-//! the same process turn, with only pure operands and queue-only or other-storage
-//! statements between (the write order is T1-D11). The pass is off where a
-//! consumer sees each write rather than the change at the check: `$monitor` or
-//! sampled history, `--wave-deltas`, timing checks, UDP change logs,
-//! `accept_on`/`reject_on`, gated sampled clocks and toggle or FSM coverage
-//! (`docs/lrm_decisions.md`).
+//! `q <= 0; if (c) q <= d;` queues two updates of `q` when `c` holds, and the second
+//! overwrites the first in the same NBA batch (IEEE 1800-2009 4.6 b). This pass drops
+//! such an overridden update in lowering, so the model queues one write and pays
+//! nothing at run time. `L <= a` is dropped only when `L` is a constant packed target or
+//! an element of an unpacked variable array with pure indices and selectors (nets, net
+//! and real arrays, native storage and run-time selects of packed variables stay), `a`
+//! is pure, and an update of the identical `L` follows in the same statement list,
+//! directly or in plain blocks, with only pure nonblocking assignments, pure blocking
+//! ones into storage neither `L` nor its selectors use, and `if`/`case`/plain blocks of
+//! such between. Nothing between can then suspend, jump, call or stop, so the overriding
+//! update is queued in the same process turn; system tasks, calls, loops and event
+//! triggers end the search.
+//!
+//! `L` is then first written at the overriding update, where its waiters wake (T1-D11
+//! settles a batch's changes in first-write order). The pass is off where a consumer
+//! sees each write rather than the change at the check (`docs/lrm_decisions.md`):
+//! `$monitor` or sampled history, `--wave-deltas` (S47-D15), timing checks, UDP change
+//! logs, `accept_on`/`reject_on`, gated sampled clocks (AA-D6), and toggle or FSM
+//! coverage. The default dump writes end-of-step values only when changed (S47-D2,
+//! S47-D14), so a merged model writes the same file.
+//!
+//! An update directly followed by an `if` or `case` without a uniqueness check, or by a
+//! plain block, moves into the front of every branch (adding a missing `else` or
+//! default) when some branch begins with an overriding update; its value must then
+//! read no local, so the move cannot change what a name refers to.
 
 use std::collections::HashSet;
 

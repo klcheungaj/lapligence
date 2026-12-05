@@ -4,9 +4,14 @@
 //! A known predicate assigns its alternative straight to the target; an
 //! ambiguous one evaluates both and merges them. Beyond
 //! [`CONDITIONAL_EXPANSION_LEVELS`] nested conditionals are lowered as one jump
-//! sequence, so the expansion does not double per level. The alternatives of
-//! several ambiguous predicates merge left to right: a default merges to itself,
-//! so the grouping does not change the result.
+//! sequence, so the expansion does not double per level and a known predicate costs
+//! only its test: the merge temporaries live on the cold path, steered by an
+//! [`IrJumpState`]. The alternatives of several ambiguous predicates merge left to
+//! right, which is exact because a merge yields what both operands agree on and the
+//! default elsewhere, and a default merges to itself. An alternative holding many
+//! conditionals in call arguments is lowered once, beyond
+//! [`CONDITIONAL_ARGUMENT_LEVELS`] only, since a known predicate selecting it then
+//! enters the cold path.
 
 use super::*;
 use crate::sim::ir::{IrJumpState, IrJumpStateOp};

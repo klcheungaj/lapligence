@@ -1,5 +1,6 @@
 //! DPI-C import signatures (SV 35.5, Annex H): the foreign C-layer type of each
-//! formal and result, and per-call specializations of open-array imports (35.5.6.1).
+//! formal and result, and per-call specializations of open-array imports (35.5.6.1,
+//! H.12).
 //!
 //! A formal keeps its internal transport: scalars as before, packed values and
 //! sized unpacked aggregates as one packed payload that the generated thunk

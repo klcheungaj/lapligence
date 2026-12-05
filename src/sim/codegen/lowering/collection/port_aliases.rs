@@ -1,11 +1,15 @@
-//! Variable ports collapsed onto their source's storage (23.3.3, decisions
-//! A21-D1 and A21-D3). A port whose sink has no other writer becomes an alias of
-//! the source's storage, so the sink changes in the same evaluation as the source.
-//! A port keeps its copy when sharing could change what the design observes: a
-//! force or release, VPI application, SDF, module paths or timing checks, a `ref`
-//! target, a type mismatch, a resolved net, another writer of an output sink, or
-//! a time-zero observer of an initialized sink (see
-//! [`Codegen::collapse_variable_ports`]). Net sinks collapse in `nets/port_sinks.rs`.
+//! Variable ports collapsed onto their source's storage (23.3.3, decisions A21-D1 and
+//! A21-D3). 23.3.3.7 permits merging only nets; variable ports follow the
+//! industry-standard behaviour of one shared object. A port whose sink has no other
+//! writer becomes an alias of the source's storage, so the sink changes in the same
+//! evaluation as the source. A port keeps its copy when sharing could change what the
+//! design observes: a force or release, a VPI application, SDF, module paths or timing
+//! checks, a `ref` target, a type mismatch, a resolved net, a sink initializer, or
+//! another writer of an output sink, a virtual-interface write included
+//! ([`Codegen::virtual_interface_written_variables`]). When the source has a declaration
+//! initializer, the port collapses only if no time-zero observer waits on the sink (see
+//! [`Codegen::collapse_variable_ports`]). Net sinks collapse in `nets/port_sinks.rs`
+//! (A21-D2).
 
 use super::*;
 use crate::IdSet;

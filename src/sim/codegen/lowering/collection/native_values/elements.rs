@@ -2698,8 +2698,10 @@ impl Codegen<'_> {
 
     /// Bind the queues, dynamic and associative arrays nested in container elements
     /// that a statement names whole to lexical aliases, as `stage_element_members`
-    /// does for record members. A changed element publishes to its container after
-    /// the statement; a missing associative entry is created as a write target (SV 7.8.6).
+    /// does for record members. Each element is located once, so its selector may have
+    /// side effects. A changed element publishes to its container after the statement;
+    /// a missing associative entry is created as a write target (SV 7.8.6), and an
+    /// invalid index binds an empty array that is dropped (SV 7.4.6, 7.10.1).
     fn stage_nested_elements(
         &mut self,
         path: &str,

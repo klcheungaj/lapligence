@@ -1,14 +1,18 @@
 //! Static nonblocking shadows of single-writer variables and array cells.
 //!
-//! A queued nonblocking update costs a heap record per executed assignment. A
+//! A queued nonblocking update costs a heap record per executed assignment. A packed
 //! variable whose every write is an untimed nonblocking assignment in one module
-//! `always` procedure keeps one static shadow (`llg_nba_shadow_t`) instead:
-//! updates apply to the shadow, and the NBA region writes it once, at the first
-//! update's position in the batch, so change records keep their order. The
-//! variable is excluded when a consumer sees each write
-//! (`nba_merge::observed_storage`), as in `nba_merge.rs`. Unpacked arrays of at
-//! most [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] packed cells get one shadow per cell
-//! by the same rules.
+//! `always` or `always_ff` procedure keeps one static shadow (`llg_nba_shadow_t`)
+//! instead: updates apply to the shadow, and the NBA region writes it once, at the
+//! batch's first update position, so the T1-D11 check settles its changes in the same
+//! order. The single writer makes a selected update exact: the batch's first update
+//! copies the variable, which nothing else changes before the commit. Excluded are
+//! variables a consumer of each write sees (`nba_merge::observed_storage`, as in
+//! `nba_merge.rs`) and models with a VPI catalog, whose applications may write or force
+//! any variable. Unpacked arrays of at most [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] packed
+//! cells get one shadow per cell by the same rules; the table costs 48 bytes per cell,
+//! which a memory written a few cells per clock does not repay. An unknown or
+//! out-of-range index writes nothing.
 
 use super::nba_merge::{observed_storage, plain_variable, MonitorReads};
 use crate::sim::ir::{

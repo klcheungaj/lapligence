@@ -1,12 +1,17 @@
 //! Single-driver nets lowered as plain storage.
 //!
 //! A `wire`, `tri`, `uwire` or `logic` net whose only driver is one strong,
-//! undelayed continuous assignment to the whole net resolves to that driver's
-//! value (IEEE 1800-2009 6.6.1). Such a net keeps its own storage and no resolved
-//! group; its readers and aliasing port sinks (A21-D2) read that storage. A group
-//! is kept when a VPI catalog, a force, a module path, timing check or SDF, a
-//! delay, a strength, a select target or a second driver needs it. Nets driven in
-//! parts keep their group; `plain_groups.rs` handles them per bit (SB-D6).
+//! undelayed continuous assignment to the whole net resolves to that driver's value
+//! (IEEE 1800-2009 6.6.1), and 10.3.2 updates nets and variables alike. Such a net keeps
+//! its own storage and no resolved group; its readers and aliasing port sinks (A21-D2)
+//! read that storage. A group is kept when a VPI catalog, `--wave-deltas`, a force (a
+//! released net takes its drivers' value at once, 10.6.2), a module path, timing check or
+//! SDF, a delay, a strength, a select target or a second driver needs it. Three cases
+//! show only while bodies lower, so the model is lowered again with the net kept
+//! (`lower_model_retrying`): a strength reader of a resolved bit (T1-D8), a constant
+//! driver with z bits (T0-D4) and another lvalue of the net. Every other plain net
+//! starts X like a driven net (T0-D3). Nets driven in parts keep their group;
+//! `plain_groups.rs` handles them per bit (SB-D6).
 
 use super::port_sinks::PortSink;
 use super::*;

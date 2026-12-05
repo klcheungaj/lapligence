@@ -5,8 +5,10 @@
 //! runs the changed sets and toggles the notifiers of violated checks with
 //! ordinary variable writes. `$setuphold` and `$recrem` lower to `$setup`/`$hold`
 //! (`$removal`/`$recovery`) rows. With negative timing checks enabled, negative
-//! limits delay the reference and data signals (31.9, [`solve_signal_delays`]);
-//! without the option they count as 0 (31.9.4).
+//! limits delay the reference and data signals (31.9, [`solve_signal_delays`]): the
+//! runtime drives the delayed signals as transport delay lines, and the 31.9.1 checks
+//! read them with adjusted limits. Without the option negative limits count as 0 and
+//! explicit delayed signals are copies (31.9.4).
 
 use super::*;
 use crate::core::db::{
@@ -1257,10 +1259,13 @@ fn edge_classes(edges: u8) -> impl Iterator<Item = usize> {
         .filter_map(|(class, used)| used.then_some(class))
 }
 
-/// The smallest non-negative delays of the delayed signals (31.9.1). Each check
-/// gives difference constraints `before + d >= a` and `after - d >= b` on the
-/// delay difference `d`, solved as longest paths. A positive cycle zeroes the most
-/// negative limit on it and solves again; an unconstrained class takes the other's delay.
+/// The smallest non-negative delays of the delayed signals (31.9.1). Each check gives
+/// `before + d >= a` and `after - d >= b` on `d = delay(reference) - delay(data)` per pair
+/// of edge classes, where `a` (`b`) is one precision unit when its limit is nonzero and
+/// the window is at least two units, else 0, so the shifted window keeps its exclusive
+/// end points on either side of the delayed reference. These difference constraints are
+/// solved as longest paths; a positive cycle zeroes the most negative limit on it
+/// (31.9.1) and solves again. An unconstrained class takes the other's delay.
 pub(super) fn solve_signal_delays(checks: &mut [DelayConstraint]) -> SignalDelays {
     let mut zeroed = Vec::new();
     loop {

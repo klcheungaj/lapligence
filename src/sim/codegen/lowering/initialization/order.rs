@@ -3,9 +3,12 @@
 //! Initializers run before any process, but collection finds them out of source
 //! order, so the schedule sorts them: packages, the compilation unit, then the
 //! design hierarchy in post-order. In each scope the class static properties run
-//! first, then an instance's generate blocks in reverse pre-order, then the
+//! first, then an instance's generate blocks in reverse pre-order (nested blocks
+//! before a block's own declarations, later siblings and iterations first), then the
 //! scope's own declarations. Within a block or scope, constant initializers run
-//! first; a static local takes the place of its subroutine among the declarations.
+//! first; a static local takes the place of its subroutine among the declarations,
+//! and a call does not move it. An initializer reads what the names it uses hold when
+//! it runs, so a forward read sees a later non-constant initializer's default.
 
 use super::*;
 use crate::core::db::CONSTANT_SYSTEM_FUNCTIONS;
@@ -131,7 +134,8 @@ impl<'a> Codegen<'a> {
     /// package, unit or instance runs (decision S22-D8): its declaring scope's rank
     /// (`class_ranks`), then that scope's position below the instance, so a module's
     /// classes and its generate blocks' classes interleave rank by rank, as
-    /// industry-standard behaviour runs them.
+    /// industry-standard behaviour runs them. Specializations of one generic class
+    /// share its place; a class without a rank in its scope sorts after the ranked ones.
     fn class_slot(
         &self,
         class: NodeId,
@@ -177,8 +181,11 @@ impl<'a> Codegen<'a> {
 
     /// The rank of each class declared in `scope` (decision S22-D8): the order in
     /// which a walk of the scope's members first declares the classes, by a forward
-    /// `typedef class` (IEEE 1800-2009 8.25) or the definition. A class body is
-    /// walked at its definition, so its nested classes rank after it.
+    /// `typedef class` (IEEE 1800-2009 8.25) or the definition; industry-standard
+    /// behaviour places no class at a `typedef c;` without `class`. A class body is
+    /// walked at its definition, so its nested classes rank after it. A generic class
+    /// takes one rank for all its specializations, and classes without static
+    /// initializers rank too.
     fn class_ranks(&self, scope: NodeId) -> HashMap<NodeId, usize> {
         let mut ranks = HashMap::new();
         let mut count = 0;

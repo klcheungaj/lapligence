@@ -5,7 +5,11 @@
 //! time it arms. Waits, event expressions and `$monitor` observe it (SV 9.4.2:
 //! `@(p.status)` follows the object `p` names). A read whose change cannot be
 //! observed this way is rejected with its location, since a missed dependency
-//! would block forever.
+//! would block forever. Called function and nonvirtual method bodies are walked with
+//! their class-handle formals bound to the caller's actuals. `always_comb` adds nothing
+//! for class objects (SV 9.2.2.2.1), but implicit sensitivity follows virtual-interface
+//! member reads to the instance the handle binds when the process arms
+//! (`with_interface_reads`, decision S99-D7).
 
 use super::dependencies::DeclaredStorage;
 use super::*;
@@ -1758,9 +1762,10 @@ impl Codegen<'_> {
 
     /// Run `collect` (an implicit-sensitivity read walk over `root`) with the
     /// virtual-interface member reads of `root` resolved to dependencies on the
-    /// storage of the instance the handle binds (SV 9.2.2.2.1, 9.4.2.2, 25.9).
-    /// Members the block also writes through the same handle are left out
-    /// (9.2.2.2.1 b). Function bodies follow when `include_function_bodies`.
+    /// storage of the instance the handle binds (SV 9.2.2.2.1, 9.4.2.2, 25.9), beside
+    /// the handle variable, so rebinding the handle wakes the process, which arms on
+    /// the new instance. Members the block also writes through the same handle are left
+    /// out (9.2.2.2.1 b). Function bodies follow when `include_function_bodies`.
     pub(in super::super) fn with_interface_reads(
         &mut self,
         path: &str,

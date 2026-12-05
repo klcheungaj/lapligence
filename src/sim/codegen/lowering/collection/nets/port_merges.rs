@@ -1,13 +1,20 @@
 //! Input and output net ports merged like inout connections (A21-D4, A21-D5).
 //!
 //! IEEE 1800-2009 23.3.3.7 lets the nets on both sides of a port merge into one net
-//! of the type Table 23-1 selects. A port merges when its sink has drivers of its
-//! own or its type is not dominated by the source's; a sink that is only a second
-//! name uses the storage alias of `port_sinks.rs`. Constant bit and part selects
-//! merge bit by bit (A21-D5). A port keeps its link when a merge would change more
-//! than resolution (non-net sides, differing types, drive strengths, non-constant
-//! selects, SDF, module paths, timing checks, `--vpi-port-delays`). A delayed port
-//! takes the dominating declaration's delay (T1-D4, T1-D9).
+//! of the type Table 23-1 selects. A port merges when its sink has drivers of its own
+//! (an input the child drives is coerced to inout, 23.3.3.1) or a type not dominated by
+//! every other type; a sink that is only a second name uses the storage alias of
+//! `port_sinks.rs` (A21-D2). Constant bit and part selects, net-array elements and their
+//! concatenations merge bit by bit (A21-D5), and a whole port with a bit-level net on
+//! either side merges into it. A `uwire` side always merges (23.3.3.6). A port keeps its
+//! link when a merge would change more than resolution (a non-net or `trireg` side,
+//! differing width or type, net aliases, drive strengths, non-constant selects, SDF,
+//! module paths, timing checks, `--vpi-port-delays`); a model that keeps the VPI catalog
+//! still merges (A21-D6). A delayed port stays a link while its sink is only a second
+//! name; a merged net takes the dominating declaration's delay, else the outermost
+//! declared one (T1-D4), and an output whose actual alone declares a delay merges
+//! (T1-D9). A converting port keeps its link; a reader of the sink's strength joins
+//! the overlapping bits (T1-D13, `strength_views.rs`).
 
 use super::super::net_cells::NetCellPlan;
 use super::*;

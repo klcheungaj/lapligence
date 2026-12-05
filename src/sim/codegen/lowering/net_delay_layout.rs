@@ -1,11 +1,12 @@
 //! Net-delay layout of delayed and module-path destination net groups.
 //!
 //! Runs once every driver process and initialization step exists. A delayed or
-//! path-destination group with any driver starts at X (S2-D10); an undelayed group
-//! starts at X on the bits its sites write (T0-D3), except the Z bits of a constant
-//! driver (T0-D4). A delayed group whose sites cover different bit ranges schedules
-//! each separately driven part as its own vector (S2-D3). A site whose bits cannot
-//! be resolved statically makes every bit its own part.
+//! path-destination group with any driver starts at X (S2-D10); an undelayed wire,
+//! wand or wor group starts at X on the bits its sites write (T0-D3), except the Z bits
+//! of a constant driver (T0-D4). A delayed group whose sites cover different bit ranges
+//! schedules each separately driven part as its own vector (S2-D3): every edge of a
+//! site's covered run starts a part. A site whose bits cannot be resolved statically
+//! makes every bit its own part.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 

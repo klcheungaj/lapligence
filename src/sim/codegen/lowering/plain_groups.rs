@@ -7,8 +7,11 @@
 //! is lowered ([`crate::sim::ir::IrNetGroup::plain`]). A group keeps its slots
 //! when something needs the drivers or strengths: a VPI catalog, wave deltas, SDF,
 //! a wired type, a delay, a module path, timing check or switch, a strength
-//! reader, a force, a non-strong or conditional driver, or a constant driver with
-//! z bits (T0-D4).
+//! reader, a force, a non-strong, conditional or non-continuous writer, a bit with
+//! two drivers or none, or a constant driver with z bits (T0-D4); other driven bits
+//! start x (6.7, T0-D3). Writes come from the storage reference walk, which counts
+//! every member of an interface a virtual interface may name as written, so such an
+//! interface's nets keep their slots.
 
 use std::collections::{HashMap, HashSet};
 

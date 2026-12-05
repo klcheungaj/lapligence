@@ -1,10 +1,13 @@
 //! Operand evaluation order where IEEE 1800-2009 leaves it open (11.4.2, 11.4.13,
-//! 13.5). llg evaluates left to right except where a statement calls a user
-//! subroutine or holds an assignment operator ([`Codegen::evaluation_effect`]).
+//! 13.5). llg evaluates left to right and follows the industry-standard behaviour where
+//! it differs, but only where that is observable: in a statement whose operands call a
+//! user subroutine or hold an assignment operator ([`Codegen::evaluation_effect`]).
 //! Nested assignments run before the other operands and the expression reads the
 //! value it assigned (EO-D1). Operands that may be skipped or repeated keep their
-//! assignments in place. The rules and their exclusions are in
-//! `docs/lrm_decisions.md`.
+//! assignments in place. A set member with an effect is scanned in order (EO-D2), an
+//! input actual with an effect before an inout or `ref` actual is evaluated first
+//! (EO-D3), and a computed class-property handle is evaluated where its use starts
+//! (EO-D4). The rules and their exclusions are in `docs/lrm_decisions.md`.
 
 use super::*;
 use crate::sim::ir::{IrObjectStmt, IrStringExpr};

@@ -1,11 +1,12 @@
 //! Functional coverage (IEEE 1800-2009 19, SIM-044).
 //!
 //! A constructed covergroup lowers to a synthetic class whose objects are the
-//! instances (class-object ABI: handles, null checks, collection reuse), an
-//! [`IrCovergroup`] table entry with the coverpoint bin layouts, and a `sample`
-//! method that evaluates every coverpoint once. A clocking event gets one sampler
-//! process over all instances; a block event injects samplers into the named
-//! subroutine. Declarations never constructed produce nothing.
+//! instances (class-object ABI: handles, null checks, collection reuse; fields: the
+//! runtime record, the owning object of an embedded group, the `ref` formal binding
+//! variant, then one per input formal), an [`IrCovergroup`] table entry with the
+//! coverpoint bin layouts, and a `sample` method that evaluates every coverpoint once.
+//! A clocking event gets one sampler process over all instances; a block event injects
+//! samplers into the named subroutine. Declarations never constructed produce nothing.
 use super::expressions::after_statements;
 use super::*;
 use crate::core::db::{

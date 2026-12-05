@@ -23,7 +23,9 @@ impl Codegen<'_> {
     /// The statements of one solve: feed the set's problem, solve it and commit a
     /// solution. A failed attempt leaves the variables unchanged (17.7.2). Reads of
     /// the set's variables become random variables; other signals keep their assertion
-    /// meaning. Returns the statements and, per constraint, whether it is expressible.
+    /// meaning (the sampled value, or another active free variable's current value).
+    /// Returns the statements and, per constraint, whether it is expressible; an
+    /// inexpressible one is left to the assumption check.
     pub(in crate::sim::codegen) fn free_variable_solve(
         &mut self,
         tag: &str,

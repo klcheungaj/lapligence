@@ -2,11 +2,12 @@
 //!
 //! The bins of such a coverpoint name finitely many value ranges, so values fall
 //! into classes (maximal ranges that every item holds entirely or not at all). Each
-//! class gets one key, in value order, except that the items of `[]`/`[N]` bins
-//! and `[]` transition bins keep one key per value so the runtime can count them
-//! as at 64 bits. The runtime maps a sample to its key through the class table
-//! (`llg_cov_hit_wide`). Automatic bins (19.5.2, `auto_bin_max`) are indexed from
-//! the whole value and need no table.
+//! class gets one key, in value order so that every key range the runtime builds from
+//! an item is the item's values, except that the items of `[]`/`[N]` bins and `[]`
+//! transition bins keep one key per value so the runtime can count them as at 64 bits.
+//! The runtime maps a sample to its key through the class table (`llg_cov_hit_wide`).
+//! Automatic bins (19.5.2, `auto_bin_max`) are indexed from the whole value and need no
+//! table.
 use super::{CoverageBuild, WideItems};
 use crate::core::db::{CoverpointInfo, ExprKind, NodeId, NodeKind, Operation};
 use crate::core::elab::{Bit, Value};

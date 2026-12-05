@@ -4,11 +4,12 @@
 //! from its checker instance's initialization stream. Active ones (not `const`,
 //! assigned by no checker procedure) are read at their current value wherever
 //! values are sampled. Each checker instance with active variables gets one
-//! [`IrFreeSet`], a solve callback that runs before the Observed region. It adds
-//! one constraint per enforced assumption: `A implies C` for `A |-> C` at its clock
-//! event, and C for `A |=> C` when an attempt owes its consequent. "There is no
-//! requirement that a solution be found if it exists"; the assumption itself is
-//! still checked in the Observed region.
+//! [`IrFreeSet`], a solve callback that runs before the Observed region at the clock
+//! events of its assume set, or in every time step when the set is empty. It adds one
+//! constraint per enforced assumption: `A implies C` for `A |-> C` at its clock event,
+//! and C for `A |=> C` when an attempt owes its consequent; other property forms only
+//! trigger solving. "There is no requirement that a solution be found if it exists";
+//! the assumption itself is still checked in the Observed region.
 
 use super::*;
 use crate::sim::codegen::lowering::randomization::FreeSolveVar;

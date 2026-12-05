@@ -151,9 +151,10 @@ impl EmitCtx<'_, '_> {
 
     /// Lower a force whose RHS calls a legal helper with effects (visible or
     /// persistent writes, unproved static results, descriptor transport or printing).
-    /// The RHS goes to a hidden per-site source that the force binds to, and a guard
-    /// process per site re-evaluates it while a live binding reads it, so the helper's
-    /// effects publish from an Active-region process (SV 10.6.2); counts are unspecified.
+    /// The RHS goes to a hidden per-site source the force binds to, so it takes effect at
+    /// once (SV 10.6.2); a guard process per site re-evaluates it while a live binding
+    /// reads it (SV 10.6), so the helper's effects publish from an Active-region process
+    /// and never run after release or replacement. Evaluation counts are unspecified.
     fn effectful_force(
         &mut self,
         h: NodeId,
@@ -466,7 +467,11 @@ impl Codegen<'_> {
     /// Give the continuous drivers of releasable variables their redrive rows
     /// (IEEE 1800-2009 10.6.2): a copy of the driver's statements, or its source,
     /// constant or committed value, so later merging cannot invalidate the row.
-    /// `vpi_release` gives every continuously driven variable its data-only rows.
+    /// Procedural writers get none, so their variable stays forced until the next
+    /// procedural assignment. With `vpi_release` (an application may release any
+    /// variable, 38.34) every continuously driven variable gets its data-only rows and
+    /// expression drivers are woken instead. Runs once every process and subroutine
+    /// body is lowered.
     pub(in super::super) fn collect_redrives(&mut self, vpi_release: bool) -> Result<(), String> {
         if !vpi_release && self.released_targets.is_empty() {
             return Ok(());

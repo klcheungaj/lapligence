@@ -13,9 +13,11 @@ impl<'a> Codegen<'a> {
     // ── Structural gate primitives ─────────────────────────────────────────
 
     /// Lower one structural primitive ([`NodeKind::Gate`]) into comb processes shaped
-    /// like continuous assignments, one per output of a multi-output `buf`/`not`.
-    /// UDPs and pass switches take their own paths (`emit_switch`); MOS switches
-    /// never reach here (`legacy_unsupported`).
+    /// like continuous assignments, one per output of a multi-output `buf`/`not` so each
+    /// output keeps its own driver contribution. Multi-input gates reduce left to right,
+    /// nand/nor/xnor negating after the full reduction; a sequential UDP advances its
+    /// state ([`IrStmt::UdpStep`]) before publishing it. Pass switches take
+    /// `emit_switch`; MOS switches never reach here (`legacy_unsupported`).
     pub(super) fn emit_gate(&mut self, inst: NodeId, path: &str, g: NodeId) -> Result<(), String> {
         self.emit_gate_unlocated(inst, path, g)
             .map_err(|error| self.locate_error(g, error))
