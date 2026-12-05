@@ -1,17 +1,11 @@
-//! End-to-end simulator tests for named events (`event ev;` / `-> ev;` /
-//! `@(ev)`): Slang compile → codegen → CMake build → run, asserting exact
-//! stdout against hand-simulated traces.
+//! End-to-end simulator tests for named events (`event ev;`, `-> ev;`, `@(ev)`): compile → codegen →
+//! CMake build → run, checked against exact stdout. Covered: producer/consumer handshakes, all-current-
+//! waiters wake semantics (each waiter woken once, in registration order), mixed signal/event or-lists
+//! lowered as one atomic wait, non-latching triggers, the zero-delay guard on trigger loops, generate-scope
+//! and hierarchical events, and event handle identity across reassignment, arrays, hierarchy and task arguments.
 //!
-//! Producer/consumer handshake, all-current-waiters
-//! wake semantics (each waiter woken exactly once, registration order),
-//! mixed signal/event or-lists lowered as ONE atomic wait, edge-triggered
-//! (non-latching) event semantics, the zero-delay guard tripping on trigger
-//! loops, generate-scope and hierarchical events, and event handle identity
-//! across reassignment, arrays, hierarchy, and task arguments.
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while holding a
+//! mutex that serializes CWD changes.
 
 use crate::sim_harness;
 

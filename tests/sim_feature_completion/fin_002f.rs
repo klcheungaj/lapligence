@@ -1,25 +1,11 @@
-//! FIN-002 step 4: the remaining rows of the failure matrix.
-//!
-//! | Row | Fixture | What ends, breaks or goes stale | Expected outcome |
-//! | --- | --- | --- | --- |
-//! | cancellation | `cancel_calls` | `disable`, `kill()`, `$finish`, `$fatal`, `$stop` in nested calls, randomize hooks, a coverage sample, after a clocking event | industry-standard behaviour |
-//! | | `cancel_expressions` | the same in a function called from 62 kinds of operand | industry-standard behaviour |
-//! | | `cancel_final` | the same in a `final` procedure | industry-standard behaviour |
-//! | | `cancel_sequences` | the same in assertion actions, `expect` and a sequence event control | industry-standard behaviour |
-//! | | `cancel_regions` | the same in program processes and in processes an NBA wakes | industry-standard behaviour |
-//! | | `cancel_dpi`, `cancel_dpi_calls` | the same in DPI imports and exports, `disable fork` around them | LRM 35.9 (readme) |
-//! | | `cancel_vpi_regions`, `cancel_vpi_statements` | `vpi_control(vpiFinish)`, removed callbacks in a callback of every region and reason | LRM 38.10 (readme) |
-//! | stale handles | `null_handles` | null class, virtual interface, event, mailbox, semaphore, process handles | industry-standard behaviour |
-//! | | `vpi_stale` | VPI handles of elements, objects, frames and threads that are gone, a pending event handle at the end, a write that makes more handles | LRM 37, 38 (readme) |
-//! | | `vpi_handles` | chosen routines on live, released, dead and wild handles | no crash |
-//! | | `foreign_chandle` | chandles whose C object was freed | the value is passed on unchanged (6.14) |
-//! | storms | `event_storm` | many processes, NBAs, `#0` loops, gates, events, mailboxes at one time | a member of the set the readme derives |
-//! | wrong types | `wrong_cast`, `wrong_plusargs` | values and objects that do not fit | industry-standard behaviour |
-//! | | `wrong_readmem`, `wrong_mailbox`, `wrong_vpi_formats` | data, messages and formats of another type | LRM (readme) |
-//! | | `reject_dpi_types`, `reject_object_types` | DPI signatures, virtual interfaces, mailboxes, `$cast`, coverage methods | exactly the marked lines are refused |
-//!
-//! SDF values are in `adv_012` and the `adversarial_inputs` corpora, the
-//! language server row in `lsp_stdio::storms`.
+//! FIN-002 step 4: the remaining failure-matrix rows. Expected outcomes, by fixture:
+//! - `cancel_*`: `disable`, `kill()`, `$finish`, `$fatal`, `$stop` from nested calls, expressions,
+//!   finals, sequences, regions, DPI and VPI: industry-standard behaviour, LRM 35.9 (DPI), LRM 38.10 (VPI).
+//! - `null_handles`: industry-standard behaviour; `vpi_stale`: LRM 37, 38 (readme); `vpi_handles`: no crash.
+//! - `foreign_chandle`: the value is passed on unchanged (6.14); `event_storm`: a member of the set the readme derives.
+//! - `wrong_cast`, `wrong_plusargs`: industry-standard behaviour; `wrong_readmem`, `wrong_mailbox`,
+//!   `wrong_vpi_formats`: LRM (readme); `reject_*`: exactly the marked lines are refused.
+//! SDF values are in `adv_012` and the `adversarial_inputs` corpora; the language-server row is `lsp_stdio::storms`.
 use super::{fuzz, sim_041, sim_cli, sim_harness};
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;

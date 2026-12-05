@@ -1,24 +1,10 @@
-//! Integration tests for the CMake-based model builder (`sim::build`) — the
-//! only supported model-build path — and the `llg` driver's build-time
-//! generator/launcher, output-directory and toolchain options.
-//!
-//! The
-//! library-level cases run with the CWD pointed at a fresh harness temp dir;
-//! the driver-level cases spawn `llg` with its own temp CWD instead.
-//! Every test holds one shared mutex to serialize process-CWD changes (like the
-//! other simulator suites), it also keeps the process-global `$LLG_CMAKE`
-//! mutation in `missing_cmake_error` from racing another test's
-//! `build_model_cmake` call (and its `cmake_available()` probe).
-//!
-//! Skip policy: cmake is probed once (`sim::build::cmake_available`,
-//! `OnceLock`); when unavailable those cases print
-//! `SKIP: cmake not available` and return early instead of failing.
-//! Contributor hosts may lack cmake.  The explicit-generator case additionally
-//! skips when the host cmake does not list the requested generator backend.
-//! Exception: `missing_cmake_error` needs no working cmake — pointing
-//! `$LLG_CMAKE` at a nonexistent program fails identically either way — so it
-//! runs unconditionally to pin the actionable-error contract on cmake-less
-//! hosts too.
+//! Integration tests for the CMake-based model builder (`sim::build`, the only supported build
+//! path) and the `llg` driver's build-time generator, output-directory and toolchain options.
+//! Library cases run with the CWD in a fresh harness temp dir; driver cases spawn `llg` with its own.
+//! One shared mutex serializes CWD changes and the process-global `$LLG_CMAKE` mutation in
+//! `missing_cmake_error`. cmake is probed once (`sim::build::cmake_available`); when absent, cases
+//! print `SKIP: cmake not available` and return early. The explicit-generator case also skips when
+//! cmake lacks that generator. `missing_cmake_error` needs no cmake and always runs.
 
 use std::process::Command;
 use std::sync::Mutex;

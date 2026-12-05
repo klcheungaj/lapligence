@@ -1,21 +1,11 @@
-//! End-to-end simulator tests for `disable <label>;` (1364-1995 §11) and
-//! `break` / `continue` and `do … while` (1800-2005 §12.7): Slang compile → codegen → CMake
-//! build → run, asserting exact stdout against hand-simulated traces.
+//! End-to-end simulator tests for `disable <label>;` (IEEE 1364-1995 §11), `break`/`continue` and
+//! `do … while` (IEEE 1800-2005 §12.7), checked against exact stdout. Covered: disabling an
+//! enclosing named block mid-loop, `disable` of a task as an early return (plain and inlined
+//! wait-bearing forms), break/continue in each loop kind, nesting rules (break exits the innermost
+//! loop; disable exits the named level), post-test loops, and cross-process and named-fork cancellation.
 //!
-//! Covered: disabling an enclosing named begin block mid-loop (statements
-//! after the disable are skipped), the classic `for … begin : loop … if
-//! (cond) disable loop; end` early-exit idiom, `disable <taskname>;` inside
-//! the task as an early return (both the plain C-function compilation and the
-//! inlined wait-bearing expansion), break/continue in for/while/repeat/forever
-//! with pinned iteration counts, nesting rules (break exits the innermost
-//! loop only; disable exits the named level across any nesting), the clean
-//! cross-process block and named-fork cancellation, and optimization parity.
-//! Post-test loops are pinned for execute-once behavior and for `continue`
-//! evaluating the condition before the next iteration.
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while
+//! holding a mutex that serializes CWD changes.
 
 use crate::sim_cli;
 use crate::sim_harness;

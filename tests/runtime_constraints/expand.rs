@@ -1,18 +1,10 @@
-//! SIM-030 acceptance for the solver runtime: problems with units (objects
-//! reached through `rand` handles, arrays, `foreach`, reductions and random
-//! array indices) expanded per call (`constraints/expand.c`).
-//!
-//! The probe builds template problems by hand and checks: cross-object
-//! constraints and per-object constraints, object deduplication (an object
-//! reached twice is one instance; a self-reference is the root), fixed-array
-//! `foreach` with declared indices, sizes solved first (S30-D5: the size of a
-//! dynamic array is uniform over the feasible sizes, not weighted by the
-//! number of element solutions), sizes no constraint names kept, random
-//! indices excluding out-of-range positions (S30-D11), null handles as
-//! evaluation errors a guard eliminates, empty reductions as identities
-//! (S30-D6), per-object `randc` cycles, function calls, non-random objects
-//! as state and their promotion when also reached through a random handle,
-//! and the expansion budgets.
+//! SIM-030 acceptance for the solver runtime: problems with units (objects reached through `rand`
+//! handles, arrays, `foreach`, reductions, random array indices) expanded per call (`constraints/expand.c`).
+//! The probe checks hand-built template problems: cross-object and per-object constraints, object
+//! deduplication (an object reached twice is one instance), sizes solved first (S30-D5), random indices
+//! excluding out-of-range positions (S30-D11), null handles as errors that a guard eliminates, empty
+//! reductions as identities (S30-D6), per-object `randc` cycles, function calls, promotion of non-random
+//! state reached through a random handle, and the expansion budgets.
 
 use super::*;
 use std::collections::BTreeSet;

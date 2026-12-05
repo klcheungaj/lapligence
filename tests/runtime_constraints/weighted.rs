@@ -1,21 +1,11 @@
-//! SIM-030 acceptance for the solver runtime: `dist` weights, `solve...before`
-//! orders and `randc` cycles.
+//! SIM-030 acceptance for the solver runtime: `dist` weights, `solve ... before` orders and `randc` cycles.
 //!
-//! A01: generated small problems with weighted items, guards, disabled
-//! blocks and orders are enumerated by an independent evaluator that
-//! computes each solution's probability under the layered weighted measure
-//! (decisions S30-D1 and S30-D2): a dist that applies unconditionally is
-//! drawn first within the set of its latest variables, choosing an item by
-//! its mass among the items that can still hold and then a value of that
-//! item; any other dist whose guard holds weighs a legal combination by its
-//! weights' density relative to uniform over its support, |S| * w(v) / W.
-//! The solver's samples must stay inside the
-//! solutions and pass a chi-square bound fixed before the run. Larger
-//! seeded problems check the LRM examples against predeclared tolerances.
-//!
-//! A02 (runtime part): `randc` never repeats a value within a cycle, keeps
-//! one cycle per object and variable, and starts a new cycle when its
-//! constraints change (S30-D3), on the exact and the direct paths.
+//! A01: small generated problems (weights, guards, disabled blocks, orders) are checked against an
+//! independent evaluator that computes each solution's probability under the layered weighted measure
+//! (S30-D1, S30-D2). Samples must stay in the solution set and pass a chi-square bound fixed before the
+//! run; seeded larger problems check the LRM examples against predeclared tolerances.
+//! A02 (runtime part): `randc` never repeats a value within a cycle and starts a new cycle when its
+//! constraints change (S30-D3), on the exact and direct paths.
 
 use super::*;
 use std::collections::BTreeSet;

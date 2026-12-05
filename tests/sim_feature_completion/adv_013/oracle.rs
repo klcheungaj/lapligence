@@ -1,30 +1,11 @@
-//! Independent Annex F interpreter for the ADV-013 A01 oracle.
-//!
-//! Clocked properties are rewritten to unclocked ones by the clock rewrite
-//! rules of F.5.1 (`T_s`, `T_p`) after expanding the derived forms of
-//! F.3.4.3, recursive instances follow the k-fold approximations of F.7, and
-//! unclocked properties are evaluated by the neutral satisfaction rules of
-//! F.5.2/F.5.3.1. Nothing here is shared with the simulator's property
-//! engine.
-//!
-//! Two rules deliberately differ from Annex F, following decisions A13-D1
-//! and A13-D3 (industry-standard behaviour):
-//! - the consequent of `S |-> Q` and `S |=> Q` is rewritten under the clock
-//!   `S` ends on, its last clocking event that flows out of it left to right
-//!   (16.14.3), not under the clock flowing into the implication (F.5.1.2
-//!   `T_p((r |-> p), c) = (T_s(r, c) |-> T_p(p, c))`): `T_p(S |-> Q, c) =
-//!   (T_s(S, c) |-> T_p(Q, end(S, c)))`;
-//! - both branches of `if (b) P1 else P2` start at the tick that reads `b`,
-//!   instead of F.3.4.3.4 `(b |-> P1) and (weak(b) or P2)`, which starts `P2`
-//!   with the if-else: `(b |-> P1) and (!b |-> P2)`.
-//!
-//! A word has one letter per time step in which a clock of the test ticks:
-//! the sampled values of `a` and `b` and which of `posedge c1` and
-//! `posedge c2` occur. Time steps without a tick are left out: the tested
-//! properties have no asynchronous abort, so they cannot observe them, and
-//! `@(1)` (the `|=>` rewrite of F.3.4.3.3) then moves to the next ticking
-//! step, after which every operand waits for its own clock anyway. The
-//! letters T and ⊥ of F.5 satisfy every Boolean and no Boolean.
+//! Independent Annex F interpreter for the ADV-013 A01 oracle; nothing here is shared with the
+//! simulator's property engine. It rewrites clocked properties to unclocked ones (F.5.1 `T_s`,
+//! `T_p`) after expanding the F.3.4.3 derived forms, uses the F.7 k-fold approximations for
+//! recursive instances, and evaluates with the F.5.2/F.5.3.1 satisfaction rules.
+//! Two deliberate departures follow decisions A13-D1 and A13-D3 (industry-standard behaviour):
+//! the consequent of `S |-> Q` is rewritten under the clock `S` ends on, and both branches of
+//! `if (b) P1 else P2` start at the tick that reads `b`. A word has one letter per ticking step;
+//! non-ticking steps are left out because the tested properties have no asynchronous abort.
 
 use std::collections::{BTreeSet, HashMap};
 

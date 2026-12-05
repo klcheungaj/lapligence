@@ -3,20 +3,10 @@
 use super::*;
 
 // ── Parameter hover: elaborated values from the committed analysis ───────────
-//
-// Contract:
-// * hovering a parameter/localparam DECLARATION — or any binding-precise
-//   REFERENCE to it, including uses inside the instance body — appends a
-//   short `value = <const>` line rendered ONLY from the committed analysis
-//   model (`InstanceModel.params` / gen-scope / package parameters).  No
-//   parsing or elaboration happens in the hover request path; unresolved
-//   values omit the line silently.
-// * `[compile.param_overrides]` values show up wherever the
-//   overridden value is committed — declaration and in-instance use sites
-//   alike.
-// * identical repeat hovers return byte-identical responses served by the
-//   request cache: the `# request-cache:` hits counter grows while misses
-//   stay put (no recompute).
+// Contract: hovering a parameter declaration or binding-precise reference appends `value = <const>`
+// from the committed analysis model only (no parsing or elaboration in the request path; unresolved
+// values omit the line). `[compile.param_overrides]` values show wherever they are committed, and
+// repeat hovers are byte-identical, served from the request cache (`# request-cache:` hits grow).
 
 /// Single-root generated workspace with a `WIDTH=8` override applied to its
 /// top module (modeled on the config_effect generate-branch scenario).

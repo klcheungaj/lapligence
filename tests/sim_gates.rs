@@ -1,17 +1,10 @@
-//! End-to-end simulator tests for structural gate primitives
-//! (IEEE 1364-1995 ch. 7 §7.1–7.2): n-input gates (`and`/`or`/`nand`/`nor`/
-//! `xor`/`xnor`), `buf`/`not`, enable gates (`bufif0/1`, `notif0/1`),
-//! `pullup`/`pulldown`, optional gate delays, strength-aware gate drivers, a
-//! sequential UDP instance, and the documented switch/transistor rejects.
+//! End-to-end simulator tests for structural gate primitives (IEEE 1364-1995 §7.1–7.2): n-input gates,
+//! `buf`/`not`, enable gates (`bufif0/1`, `notif0/1`), `pullup`/`pulldown`, gate delays, strength-aware
+//! drivers, a sequential UDP instance, and the documented switch and transistor rejects.
+//! Expected traces come from the LRM gate tables and the runtime's X/Z semantics: Z acts as X in
+//! expressions (LRM 11.4.5), a disabled enable gate drives Z, and an enabled one turns a data Z into X.
 //!
-//! Expected traces are hand-computed from the LRM gate tables and the
-//! runtime's `sv4_*` X/Z semantics: Z behaves as X in every expression
-//! context — LRM 11.4.5 — a disabled enable gate drives Z, and an ENABLED
-//! enable gate turns a data Z into X like buf/not (LRM 1364-1995 §7.4
-//! Table 7-5).
-//!
-//! Each test uses a fresh temp directory and the process-wide mutex serializes
-//! process-CWD changes with the other simulator integration tests.
+//! Each test uses a fresh temp dir; the process-wide mutex serializes process-CWD changes.
 
 use crate::sim_cli;
 use crate::sim_harness;

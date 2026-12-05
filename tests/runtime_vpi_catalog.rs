@@ -1,21 +1,13 @@
 //! VPI header parity and catalog gate (ADV-019 A03, ADV-020 A01).
 //!
-//! - Header parity: `tests/fixtures/runtime/vpi_annex_kml.tsv` lists every
-//!   constant, structure and routine of IEEE 1800-2009 Annex K
-//!   (`vpi_user.h`), Annex L (`vpi_compatibility.h`) and Annex M
-//!   (`sv_vpi_user.h`) with the line of the standard text it comes from. The
-//!   runtime headers must define each Annex K and M constant with its value,
-//!   declare each structure with its members and each routine with its
-//!   parameter types, and define none of the Annex L compatibility renames.
-//! - Catalog gate: every row of `src/sim/rt/vpi_catalog.txt` has a status, a
-//!   test that exists for implemented, extension and error rows and a reason
-//!   for the others; the catalog names every property, relation,
-//!   iteration, callback reason and `vpi_control` operation the runtime
-//!   dispatch (`llg_vpi.c`, `llg_vpi_dynamic.c`, `llg_vpi_runtime.c`,
-//!   `llg_vpi_services.c`) handles, and every row the runtime answers is in
-//!   that dispatch; the ADV-019 walker probes every property, relation and
-//!   iteration name. The walk itself is
-//!   `adv_019::catalog_walk_matches_the_vpi_catalog`.
+//! - Header parity: `tests/fixtures/runtime/vpi_annex_kml.tsv` lists the constants, structures and
+//!   routines of IEEE 1800-2009 Annexes K, L and M with their source lines. The runtime headers must
+//!   define each Annex K and M constant with its value, declare each structure and routine, and define
+//!   no Annex L compatibility renames.
+//! - Catalog gate: every row of `src/sim/rt/vpi_catalog.txt` has a status and either a test (implemented,
+//!   extension and error rows) or a reason. The catalog names every property, relation, iteration,
+//!   callback reason and `vpi_control` operation the runtime dispatch handles, and the ADV-019 walker
+//!   probes each property, relation and iteration name (`adv_019::catalog_walk_matches_the_vpi_catalog`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

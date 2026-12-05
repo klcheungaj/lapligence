@@ -1,16 +1,8 @@
-//! End-to-end simulator tests for `final begin … end` blocks (SV 1800-2005
-//! §10.7): Slang compile → codegen → CMake build → run, asserting exact
-//! stdout against hand-simulated traces.
-//!
-//! Finals execute once after the scheduler exits
-//! ($finish ordering), they observe NBA-committed values and the end-of-run
-//! time, a deadlock termination still runs them, multiple finals run in
-//! source order, `$finish` inside a final terminates the final phase, timing
-//! controls and task calls are frontend rejects, nonblocking assignments are
-//! diagnosed by Slang and rejected by executable lowering, and deferred output
-//! tasks are also rejected during lowering,
-//! and optimizer on/off runs agree.
-//!
+//! End-to-end simulator tests for `final begin … end` blocks (SV 1800-2005 §10.7): compile → codegen →
+//! CMake build → run, checked against exact stdout. Finals run once after the scheduler exits, observe
+//! NBA-committed values and the end-of-run time, run after a deadlock, in source order, and `$finish`
+//! inside a final ends the final phase. Timing controls, task calls, NBAs and deferred output tasks in
+//! finals are rejected (by the frontend or by lowering); optimizer on/off runs agree.
 //! `final` is a SystemVerilog construct, so every design here uses `.sv`.
 
 use crate::sim_harness;

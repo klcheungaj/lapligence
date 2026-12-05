@@ -1,29 +1,13 @@
-//! Linux/macOS stand-ins for MSVC `/W4 /WX` diagnostics that GCC and Clang
-//! accept at `-Wall -Wextra`, on the runtime C, the standalone probes and the
-//! C fixtures that Windows CI builds with `/W4 /WX`. Each check names the CI
-//! failure that motivated it; the platform rules are in
-//! `docs/cross_platform.md` (Windows, MSVC compiler).
-//!
-//! - Unreachable code (C4702): MSVC at `/O2` inlines a `static` helper that
-//!   ends in `abort()` and then reports a statement after an unconditional
-//!   call to it as unreachable (CI round 6: `llg_constraint.c(744)` and
-//!   `(7643)`). Clang's `-Wmissing-noreturn` names a helper that never
-//!   returns but is not declared `_Noreturn`, and
-//!   `-Wunreachable-code-aggressive` then names a statement after a call to
-//!   it, which together approximate C4702 (Clang does not report dead code
-//!   that comes from a macro expansion, such as `return NULL;`).
-//! - Implicit narrowing (C4244, C4267) and possibly uninitialized locals
-//!   (C4701, C4703): Clang's conversion and uninitialized-use warnings, see
-//!   [`MSVC_W4_FLOW_ERRORS`].
-//! - Truncating constant casts (C4310): a source scan, since no GCC or Clang
-//!   warning covers explicit casts.
-//! - Platform-width integer types: a source scan for `int`, `unsigned`,
-//!   `short`, `long` and `long long` in the runtime, since `long` is 32-bit
-//!   under MSVC and every other host compiler makes it 64-bit, and the runtime
-//!   states every width (`int32_t`, `uint32_t`, ...).
-//!
-//! The compiler checks are skipped without a Clang driver and on Windows,
-//! where the same sources build with MSVC itself.
+//! Linux/macOS stand-ins for MSVC `/W4 /WX` diagnostics that GCC and Clang accept at
+//! `-Wall -Wextra`, on the runtime C, the standalone probes and the C fixtures that Windows CI
+//! builds with `/W4 /WX`. Platform rules: `docs/cross_platform.md`.
+//! - C4702 (unreachable code): approximated by Clang's `-Wmissing-noreturn` plus
+//!   `-Wunreachable-code-aggressive`, since MSVC `/O2` inlines `abort()`-ending helpers.
+//! - C4244, C4267, C4701, C4703 (narrowing, uninitialized locals): Clang's conversion and
+//!   uninitialized-use warnings, see [`MSVC_W4_FLOW_ERRORS`].
+//! - C4310 (truncating casts) and platform-width integer types: source scans, since no
+//!   compiler warning covers them.
+//! The compiler checks are skipped without a Clang driver and on Windows, where MSVC builds the sources.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

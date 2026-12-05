@@ -3,20 +3,10 @@
 use super::*;
 
 // ── Macro-usage hover: resolved values from committed data ───────────────────
-//
-// Contract:
-// * hovering a macro USAGE (`` `NAME ``) shows its RESOLVED VALUE, rendered
-//   like the parameter-hover house style (`macro WIDTH = 8` inside a
-//   SystemVerilog fence).  The value comes ONLY from committed data: the
-//   root's `[compile] defines` (authoritative base table for every file)
-//   plus in-source `` `define ``/`` `undef `` directives resolved per file,
-//   positionally (last definition wins; conditionals honored against the
-//   evolving table).  Nothing is parsed or elaborated by the request.
-// * hovering an UNDEFINED macro states that it is not defined under the
-//   current configuration and names the checked config file — never a wrong
-//   value.
-// * identical repeat hovers are byte-identical AND served from the request
-//   memoization cache (`# request-cache:` hits grow, misses stay flat).
+// Contract: hovering a macro use shows its resolved value (`macro WIDTH = 8`), taken only from committed
+// data: the root's `[compile] defines` plus in-source `define/`undef directives in file order. Hovering an
+// undefined macro names the checked config file instead of giving a wrong value. Repeat hovers are
+// byte-identical and served from the request memoization cache.
 
 const MACRO_TOP_TOML: &str = "\
 schema_version = 1
