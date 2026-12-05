@@ -173,6 +173,35 @@ static void* llg_realloc_items(void* old, size_t count, size_t item_size) {
     return result;
 }
 
+/* Queue blocks (packed `container/queues.c`, recursive
+ * `container/queue_values.c`): a front pop leaves its slot as a gap before
+ * the elements, and a queue that needs room at its end first moves its
+ * elements back to the start of the block. It keeps that block when the gap
+ * was at least as long as the elements, which paid for the move with their
+ * pops (a shorter gap would soon be taken back again), or when the block is
+ * already at the queue's bound. */
+static int32_t llg_queue_gap_keeps_block(size_t needed, size_t capacity, size_t gap,
+                                         size_t size, size_t limit) {
+    return needed <= capacity && (gap >= size || capacity >= limit);
+}
+
+/* The capacity a queue block of `capacity` slots grows to so that it holds
+ * `needed` elements: doubled from 4 until it does and has grown, at most the
+ * queue's `limit`. */
+static size_t llg_queue_grown_capacity(size_t capacity, size_t needed, size_t limit) {
+    size_t grown = capacity ? capacity : 4;
+    while (grown < needed || grown <= capacity) {
+        if (grown > SIZE_MAX / 2) {
+            grown = needed;
+            break;
+        }
+        grown *= 2;
+    }
+    if (grown > limit) grown = limit;
+    if (grown < needed) llg_container_fatal("queue capacity exceeds declared bound");
+    return grown;
+}
+
 static sv4_t llg_element_default(uint32_t width, int8_t is_signed,
                                  uint8_t two_state) {
     return two_state ? sv4_from_u64(0, width, is_signed)

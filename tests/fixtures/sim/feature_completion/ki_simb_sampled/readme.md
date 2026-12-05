@@ -97,3 +97,22 @@ of 12.5.3.1 drops none of them.
   the case is qualified as unique0, the implementation shall not issue a
   violation report if no case_item matches."
 
+## `value_queues.sv`: queues of strings, handles and structs
+
+A front pop of a queue whose elements are not packed values leaves its slot
+before the elements, as packed queues do (`src/sim/rt/container/queue_values.c`),
+so a FIFO pops in constant time; the elements move back to the start of
+their block only when the queue needs room at its end. The source uses
+queues of strings, class handles and unpacked structs as FIFOs, pushes at
+both ends, inserts and deletes by index, sorts, reverses and copies after
+front pops, fills a bounded queue past its bound (the push beyond the bound
+is discarded with a warning) and pops an emptied queue.
+
+- 7.10.2.4 L9111: "The pop_front() method removes and returns the first
+  element of the queue."
+- 7.10.5 L9214-9217: "A bounded queue shall not have an element whose index
+  is higher than the queue’s declared upper bound. Operations on bounded
+  queues shall behave exactly as if the queue were unbounded except that if,
+  after any operation that writes to a bounded queue variable, that variable
+  has any elements beyond its bound, then all such out-of-bounds elements
+  shall be discarded and a warning shall be issued."

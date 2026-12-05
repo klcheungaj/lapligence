@@ -72,3 +72,18 @@ fn qualified_cases_dispatch_and_report_violations() {
         ],
     );
 }
+
+/// Queues of strings, class handles and unpacked structs under FIFO use and
+/// every other queue operation after front pops.
+#[test]
+fn value_queues_after_front_pops() {
+    sim_cli::run_case(
+        SUITE,
+        "value_queues",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_sampled/value_queues.out"),
+        "WARNING: [SIM-012] bounded queue push_back discarded new element\n\
+         INFO: [SIM-022] simulation ended without $finish (no processes remain) at time 0\n\
+         INFO: [SIM-000] 0 error(s), 1 warning(s), 1 info(s)\n",
+        &[],
+    );
+}

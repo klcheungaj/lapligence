@@ -1905,8 +1905,13 @@ processes or clock edges, at the cost of a few bytes per object.
   soon be taken back again, so the block then also grows by doubling as
   without a gap (unless it is at the queue's bound). `delete()` takes the gap
   back at once. A queue never pops from the front costs nothing new; the
-  descriptor is 8 bytes larger. Value queues (`llg_queue_value_array_t`) are
-  unchanged.
+  descriptor is 8 bytes larger. Queues of strings, class handles, unpacked
+  structs and other non-packed elements (`llg_queue_value_array_t`,
+  `src/sim/rt/container/queue_values.c`) keep the same gap: their front pop
+  moves `data` on and zeroes the vacated slot. Both kinds decide when to keep
+  or grow the block through the same two helpers
+  (`llg_queue_gap_keeps_block`, `llg_queue_grown_capacity` in
+  `src/sim/rt/llg_container_prelude.c`).
 - **Evidence:** one run of `axi_rd_dma` (generation, C build and run) took
   26.5 s of CPU instead of 91.6 s, with the same output; the final pass of
   the simb-hybrid task is recorded with the task's other changes.

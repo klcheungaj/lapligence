@@ -50,7 +50,11 @@ invalid-index default-read/no-op-write semantics. X/Z integral keys: `container/
 array elements use type operations; do not apply packed-only queue/associative
 paths to other types. Packed `sort`/`rsort` evaluate each `with` key once, merge-sort
 an index permutation without recursion, then permute data and queue element
-identities in place; X/Z-key elements stay fixed. Queue refs use LIFO
+identities in place; X/Z-key elements stay fixed. Both queue kinds keep the
+elements at `data[0..size)` after a gap of `head` front-popped slots in one
+block (`llg_queue_t`, `llg_queue_value_array_t`): free and reallocate the block
+(`data - head`), never `data`, and keep or grow it only through
+`llg_queue_gap_keeps_block` and `llg_queue_grown_capacity`. Queue refs use LIFO
 `llg_ref_scope_t`: retain descriptor/cell
 through copy-out/cancellation; snapshot/disconnect removed identities before
 structural mutation. Destruction cannot free pinned cells, and ref lists are
