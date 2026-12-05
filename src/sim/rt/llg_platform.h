@@ -3,10 +3,12 @@
 // limit and the console log process.
 //
 // Platform conditionals live only here, in llg_platform_native.h and
-// llg_compiler.h. Include this header only from runtime .c files: it pulls in
-// POSIX headers. Everything is `static inline`, so hot callers pay no call.
-// Translation units that need POSIX.1-2008 declarations without GNU extensions
-// define LLG_PLATFORM_POSIX_2008 before any system header.
+// llg_compiler.h. Include this header only from runtime .c files, never from a
+// public header or generated model: it pulls in POSIX headers. Everything is
+// `static inline`, so hot callers pay no call and partial users get no
+// unused-function warnings. Translation units that need POSIX.1-2008
+// declarations without GNU extensions define LLG_PLATFORM_POSIX_2008 before any
+// system header.
 #ifndef LLG_PLATFORM_H
 #define LLG_PLATFORM_H
 
@@ -263,8 +265,11 @@ static inline int32_t llg_host_stack_limit(uint64_t* bytes) {
 // ── Console log process ─────────────────────────────────────────────────────
 //
 // stdout and stderr are piped into a forked tee process (not a thread), so
-// output before an abort survives: the tee sees EOF and drains the pipes.
-// A unit opts in by defining LLG_PLATFORM_CONSOLE_LOG with a feature-test macro.
+// output before an abort survives: the tee sees EOF and drains the pipes. Streams
+// that reach the same file share one pipe, which keeps their order; separately
+// redirected streams use one pipe each. The tee is joined at exit. A unit opts in
+// by defining LLG_PLATFORM_CONSOLE_LOG with a feature-test macro, since the POSIX
+// side needs POSIX.1-2008 declarations (O_CLOEXEC, F_DUPFD_CLOEXEC).
 
 #if defined(LLG_PLATFORM_CONSOLE_LOG)
 

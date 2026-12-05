@@ -3,8 +3,10 @@
 //
 // Design: foreign_contexts/readme.md. A context is a pooled OS thread running
 // one import thunk on its own native stack. Exactly one participant holds the
-// run token; hand-offs happen under `g_contexts.mutex`. Only models whose shims
-// call llg_dpi_context_begin need the platform thread library.
+// run token; the others wait on their own condition variable. Hand-offs happen
+// under `g_contexts.mutex`, which orders the token holders' accesses to the
+// single-threaded runtime. Only models whose shims call llg_dpi_context_begin
+// need the platform thread library.
 #include "llg_platform.h"
 #include "llg_vpi.h"
 

@@ -4,10 +4,14 @@
  *
  * `sv4_<op>_to(dst, operands..., scalars...)` equals
  * `sv4_replace(dst, sv4_<op>(*operands..., scalars...))`: dst must be an
- * initialized owner and may alias an operand. Generated code uses only these
- * forms: returned and by-value 24/32-byte descriptors need caller temporaries
- * that compilers do not reuse, so pointer operands keep each frame independent
- * of the number of operations. The descriptor ABI is unchanged. */
+ * initialized owner and may alias an operand, operands are borrowed, and results
+ * are independent owners. Generated code uses only these forms: returned and
+ * by-value 24/32-byte descriptors need caller temporaries (in memory on SysV
+ * x86-64, AArch64 and Win64) that compilers do not reuse, so pointer operands keep
+ * each frame independent of the number of operations. The descriptor ABI is
+ * unchanged. */
+/* Compact builds keep backend-prefixed link names, like the operations they
+ * wrap, so a differential executable can link both backends. */
 #if LLG_SV4_USE_GMP
 #define sv4_zero_to llg_gmp_sv4_zero_to
 #define sv4_x_to llg_gmp_sv4_x_to

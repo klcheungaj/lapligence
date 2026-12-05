@@ -235,9 +235,10 @@ static uint32_t llg_rng_argument(sv4_t value) {
 
 /* IEEE 1800-2009 18.14.1: a static process is seeded from the next value of its
  * declaring instance's initialization RNG (the instance is the process label
- * without its kind and index). Each instance stream starts from the default
- * seed, so an added process or initializer moves no other instance's seeds
- * (T1-D3). */
+ * without its kind and index; the name only keys the table). Each instance stream
+ * starts from the default seed, so identical instances draw identical sequences.
+ * Process seeds and static initializers keep separate states of the stream, so an
+ * added process or initializer moves no other seed (T1-D3). */
 typedef struct llg_rng_scope_entry {
     const char* scope;
     size_t length;
@@ -439,10 +440,13 @@ sv4_t llg_urandom_range(sv4_t max, sv4_t min, int32_t has_min) {
         (uint64_t)llg_rng_state_uniform(llg_process_rng(), high, low), 32, 0);
 }
 
-/* randcase (IEEE 1800-2009 18.16): one draw in [0, sum-1] over exact unsigned
- * weights (X/Z as 0) picks the first item whose running total exceeds it, so a
- * zero weight is never chosen. A signed weight with its sign bit set ends the run
- * without final procedures (L31311, S31-D4, S16-D3). */
+/* randcase (IEEE 1800-2009 18.16): weights are unsigned two-state values (X/Z as
+ * 0) summed exactly in `sum_width` bits, which lowering sized so the sum cannot
+ * wrap. One draw from the calling process stream in [0, sum-1] picks the first item
+ * whose running total exceeds it, so a zero weight is never chosen; up to 32 bits
+ * it draws like $urandom_range(sum-1, 0), wider sums use more draws with rejection
+ * to stay unbiased. A signed weight with its sign bit set ends the run without
+ * final procedures and selects nothing (L31311, S31-D4, S16-D3). */
 static const char* randcase_where(const char* location) {
     return location && location[0] != '\0' ? location : "<unknown>";
 }

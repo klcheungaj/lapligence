@@ -1,9 +1,12 @@
 /* ---- objects and arrays: template expansion (SIM-030) ---------------------
  *
  * A problem with units expands at each solve into an ordinary problem over the
- * registered instances' object graph and array sizes (llg_cr_link). Sizes are
- * fixed first (S30-D5) by a first expansion; expansions are cached by structure.
- * LLG_RAND_ARRAY_ELEMENTS and LLG_RAND_EXPAND_NODES bound one solve (LLG_CR_RESOURCE).
+ * registered instances' object graph and array sizes (llg_cr_link). Sizes come
+ * first (S30-D5): a first expansion solves each random dynamic array or queue
+ * size as a variable ordered before the others, and a size no kept conjunct of an
+ * enabled block constrains keeps its current value. Expansions are cached by
+ * structure. LLG_RAND_ARRAY_ELEMENTS and LLG_RAND_EXPAND_NODES bound one solve
+ * (LLG_CR_RESOURCE).
  */
 
 #define CR_TPL_FLATS 16u

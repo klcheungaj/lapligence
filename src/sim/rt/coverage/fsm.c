@@ -4,9 +4,11 @@
 // the model keeps coverage tables. Its monitor is a value-change watch
 // (llg_value_watch_add), so only FSM signals pay; a stopped FSM drops them.
 // Decision A17-D12: coverage starts at the state held when collection starts;
-// each later change into a state counts a visit, and a direct state-to-state
-// change counts a transition (40.2.1 b 3 ii). Entering from no state counts none.
-// RESET zeroes visits and transitions and keeps the current state uncounted.
+// each later change into a state counts a visit, intermediate values of a time
+// step included, and a direct state-to-state change counts a transition (40.2.1
+// b 3 ii). A value with unknown bits, or that no state names, is no state;
+// entering from no state counts no transition. RESET zeroes visits and
+// transitions and keeps the current state uncounted.
 
 static llg_fcov_fsm_t* llg_fcov_fsms;
 static size_t llg_fcov_n_fsms;

@@ -3,12 +3,15 @@
 /* Native evaluation of narrow packed expressions.
  *
  * A tree of 1- to 64-bit operands is evaluated by the exact 4-state routines
- * (sv4_*) unless no operand has X or Z and the descriptors match the planned
- * shape; then the LLG_NV_* macros evaluate it as one C expression. The macros
- * use each value argument once (leaf arguments are storage reads or literals),
- * so no helper frame grows with the operations (tests/sim_stack_bounds.rs).
- * Differential check: tests/runtime_value_storage/narrow_differential_probe.c.
- * Emitter: emit_c/owned/narrow.rs. */
+ * (sv4_*), which define every operation, unless no operand has X or Z and the
+ * descriptors match the planned shape; then the LLG_NV_* macros evaluate it as one
+ * C expression. Each macro takes and yields a value's A-plane word, canonical for
+ * its static width (zero above), as a `uint64_t` rvalue; widths, signs and constant
+ * shifts are literals the compiler folds. The macros use each value argument once
+ * (leaf arguments are storage reads or literals), so no helper frame grows with
+ * the operations (tests/sim_stack_bounds.rs). Differential check:
+ * tests/runtime_value_storage/narrow_differential_probe.c. Emitter:
+ * emit_c/owned/narrow.rs. */
 
 /* The test of a tree: true when a leaf has an X or Z bit or an operator is
  * undefined for the leaves' values, which is rare in a running design. */

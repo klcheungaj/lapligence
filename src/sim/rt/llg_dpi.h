@@ -122,8 +122,10 @@ void llg_dpi_dynamic_level(llg_dpi_type_t* level, const llg_dpi_type_t* element,
 
 /* ---- Context call chains (SV 35.5.3, Annex H.9) ----
  *
- * Thunks save, set and restore the svScope on each SV/C crossing, so a nested
- * chain sees its innermost import's scope and the outer state after each call. */
+ * An svScope points at one llg_dpi_scope_t of the table the model passes to
+ * llg_dpi_model_init. Thunks save, set and restore the scope on each SV/C
+ * crossing, so a nested chain sees its innermost import's scope and the outer
+ * state after each call. */
 
 /* Entry of one exported subroutine in a scope: `id` numbers the exported C
  * identifier model-wide, `fn` is that scope's export thunk (cast to its
@@ -235,8 +237,12 @@ int32_t llg_dpi_export_abandoned(const llg_dpi_call_t* saved);
 
 /* ---- Foreign call contexts (ADV-018; foreign_contexts/readme.md) ----
  *
- * Context thunks run on an OS thread; exported timed tasks run as arena calls on
- * the scheduler thread. Defined in llg_dpi_context.c, linked only by such models. */
+ * A context import of a design whose exported task can consume time runs its
+ * thunk body on a context, an OS thread with its own stack, while a run token
+ * keeps exactly one thread running. The export thunk pushes the task's frame on
+ * the calling chain's arena and hands the token back, so the task runs on the
+ * scheduler thread and its waits suspend the process like any task call. Defined
+ * in llg_dpi_context.c, linked only by such models. */
 typedef struct llg_dpi_context llg_dpi_context_t;
 /* The thunk body a context runs, given the shim's frame. */
 typedef void (*llg_dpi_body_fn)(void* frame);

@@ -3,8 +3,11 @@
  * randc (18.4.2), solve...before (18.5.9) and dist (18.5.4) change the uniform
  * measure of SIM-029 (decisions S30-D1 to S30-D3). Variables form ordered
  * layers: layer i is drawn from Q_i, the later layers' solutions projected out
- * with the earlier bits fixed, so a value is weighted only by its own layer.
- * Counts are recomputed per layer over the compact nodes. */
+ * with the earlier bits fixed, so a value is weighted only by its own layer. A
+ * dist adds one selector level per weighted item whose 1-literal carries the
+ * item's weight; a layer drawn by item (S30-D1) first picks an item by its mass.
+ * Counts are recomputed per layer over the compact nodes, and each decision draws
+ * a fresh uniform integer below the weighted count, which is exact. */
 
 typedef struct {
     uint32_t levels;
@@ -270,7 +273,10 @@ static uint32_t cr_popcount64(uint64_t x) {
  *
  * Wider than LLG_CR_CYCLIC_BITMAP_WIDTH, a randc variable cannot keep a bit per
  * value, so it walks a keyed bijection of its range (18.4.2) from its stored
- * position, spending the positions it passes. */
+ * position, spending the positions it passes. Past the last position, or after
+ * a constraint change, a new key starts a new cycle; without history a value
+ * cannot repeat inside a cycle. The bijection is rounds of x ^= x >> k and odd
+ * multiplications modulo 2^w, each invertible, so positions are computable. */
 
 typedef struct {
     uint32_t w;

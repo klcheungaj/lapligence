@@ -3,7 +3,8 @@
 // Read at runtime initialization, so one model runs with different destinations:
 // - LLG_SIM_OUT_DIR: base for relative output paths (waveform, $fopen write and
 //   append, $writemem*, LLG_SIM_LOG_FILE), created when missing; reads are not moved.
-// - LLG_SIM_WAVE_FILE: waveform file, replacing $dumpfile; read by llg_wave.c.
+// - LLG_SIM_WAVE_FILE: waveform file, replacing $dumpfile and `dump.vcd`; read by
+//   llg_wave.c, which stays independent of this runtime (its directory is made here).
 // - LLG_SIM_LOG_FILE: copy of stdout and stderr (POSIX only).
 
 static char* llg_output_dir;  // NULL: relative writes use the CWD

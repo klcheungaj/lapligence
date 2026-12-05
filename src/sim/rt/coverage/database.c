@@ -1,13 +1,16 @@
 // ── Coverage database (IEEE 1800-2009 19.9, 40.3.2.4, 40.3.2.5) ─────────────
 //
-// One little-endian file format holds functional, assertion, FSM, statement and
-// toggle coverage:
+// One file format holds functional, assertion, FSM, statement and toggle
+// coverage. Every integer is written little-endian field by field, so a database
+// does not depend on the host's byte order or structure layout:
 //   "LLGCOVDB" | u32 version | u32 sections | u64 functional hash |
 //   u64 assertion hash | u64 payload bytes | payload | u64 FNV-1a 64 checksum
 // Each section is a u64 length and its body, in bit order. Version 2 adds the
 // covergroup type options, checked on load and applied to nothing (S46-D15);
-// versions 1 and 2 load. A load rebuilds every record before publishing any, and
-// a save replaces the target only when the file is complete.
+// versions 1 and 2 load. The FSM, statement and toggle sections start with their
+// schema hash; a database loads only into a model with the same hashes, and a
+// reader rejects unknown section bits. A load rebuilds every record before
+// publishing any, and a save replaces the target only when the file is complete.
 
 #define LLG_COV_DB_VERSION 2u
 // The oldest version a load accepts.

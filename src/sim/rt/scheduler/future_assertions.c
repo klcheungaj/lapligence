@@ -1,12 +1,17 @@
 /* Global clocking future sampled value functions (IEEE 1800-2009 16.9.4).
  *
  * $future_gclk(v) reads at the next global clock tick, so an assertion using
- * these functions evaluates each clock event one tick late. Each Observed pass
- * queues an entry with its captured operands and clock history; the entry runs
- * in the Observed region of the next global clock tick. Disable iff and
- * $assertkill act only on attempts in their interval (16.9.4). An entry with no
- * following tick needs a value that does not exist (F.6.3) and is dropped at end
- * of run. Entries count against LLG_SEQUENCE_THREAD_LIMIT. */
+ * these functions evaluates each clock event one tick late with that step's
+ * operands. Each Observed pass queues an entry with the operands `capture` stores,
+ * the attempts it begins and its clock history; the entry runs in the Observed
+ * region of the next global clock tick, where the future arguments read their
+ * current sampled values. Disable iff and $assertkill act only on attempts in their
+ * interval (16.9.4): they append a queue marker, so they discard exactly the
+ * attempts running at that point. Action controls (20.12) apply as they stood at
+ * the deciding events, so an entry keeps them. An entry with no following tick
+ * needs a value that does not exist (F.6.3) and is dropped at end of run. Entries
+ * count against LLG_SEQUENCE_THREAD_LIMIT, so a stopped global clock cannot grow
+ * the queue silently. */
 
 static void future_event_list_recycle(llg_assertion_clock_event_t* event) {
     while (event) {

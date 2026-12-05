@@ -1,10 +1,13 @@
 // llg_msg.h: the runtime message reporter.
 //
 // Messages are rendered from llg_msg_layout.def and carry ids from
-// llg_msg_ids.def. Each is written with one stdio call, so messages from other
-// threads never interleave with it. A generated model compiles the units with
-// LLG_MSG_SHARED and defines LLG_MSG_IMPLEMENTATION once (llg_rt.c), so the
-// counts for the end-of-run summary exist once per model.
+// llg_msg_ids.def. Each is assembled in one buffer and written with one stdio
+// call, so messages from other threads never interleave with it; an allocation
+// failure truncates a long message rather than aborting the report. A generated
+// model compiles the units with LLG_MSG_SHARED and defines
+// LLG_MSG_IMPLEMENTATION once (llg_rt.c), so the counts for the end-of-run
+// summary exist once per model; a unit built alone (the probes) gets private
+// `static inline` copies.
 #ifndef LLG_MSG_H
 #define LLG_MSG_H
 

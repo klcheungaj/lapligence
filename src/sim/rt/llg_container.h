@@ -218,9 +218,13 @@ typedef void (*llg_value_visit_fn)(void* const* slot,
 void llg_value_trace(const llg_value_t* value, llg_value_visit_fn visit,
                      void* context);
 
-/* Descriptor-backed native aggregate storage. `destroy` releases a value and leaves
- * it empty, with the `void*` signature of value-scope destructors. `try_copy` returns
- * 0 on item allocation failure and leaves `dst` unchanged; `copy` makes that fatal. */
+/* Descriptor-backed native aggregate storage. `init` default-constructs an empty
+ * value (packed leaves at their state-domain default, empty strings, null handles).
+ * `destroy` releases a value and leaves it empty, with the `void*` signature of
+ * value-scope destructors. `copy` replaces `dst` with a converted deep copy of
+ * `src`, which may alias it; `try_copy` returns 0 on item allocation failure and
+ * leaves `dst` unchanged, while `copy` makes that fatal. Leaf payload allocators
+ * keep their own fatal OOM policy. */
 void llg_native_value_init(llg_value_t* value, const llg_value_desc_t* desc);
 void llg_native_value_destroy(void* value);
 int32_t llg_native_value_try_copy(llg_value_t* dst, const llg_value_t* src);
@@ -245,7 +249,10 @@ int32_t llg_value_equality(const llg_value_t* a, const llg_value_t* b,
 /* Explicit native roots: every live descriptor-backed value owned by model storage,
  * an activation scope or a call temporary is one registered root, so a collector can
  * enumerate reachable identity handles without scanning C stacks. `value` is the
- * first member; destroy unlinks it, and destroying an unlinked root is a no-op. */
+ * first member. init links the root; destroy releases and unlinks it (value-scope
+ * objects use it as their destructor, so lexical exit, cancellation and model close
+ * all unregister), and destroying an unlinked root is a no-op. The registry is per
+ * process and single-threaded, like the scheduler. */
 typedef struct llg_native_root_t {
     llg_value_t value;
     struct llg_native_root_t* prev;
@@ -411,7 +418,11 @@ sv4_t llg_fixed_stream_source(const sv4_t* values, int64_t declaration_left,
                               sv4_t fallback, int32_t selector_kind,
                               sv4_t first, sv4_t second);
 /* Fixed-array `with` helpers for arrays without model storage, held as their whole
- * declaration-order image (left element in the MSBs). Packed operands are borrowed;
+ * declaration-order image (left element in the MSBs). `storage_offset` returns -1
+ * outside the bounds; `image_stream_source` packs the selection like
+ * `llg_fixed_stream_source`; `image_stream_scatter` writes the leading selected
+ * elements of `segment` into the in-bounds positions of `image`;
+ * `image_element_lsb` locates one in-bounds element. Packed operands are borrowed;
  * only `image` is modified. */
 /* Consume `bits` from the left of an unpack source, then reorder them by the
  * stream operator. A wider source keeps its leftmost bits (SV 11.4.14.3);
@@ -787,8 +798,11 @@ size_t llg_value_container_size(const llg_value_t* value);
 void llg_value_element_read(llg_value_t* dst, const llg_value_t* element);
 /* Queue and dynamic-array members of records (SIM-007) are a nested sequence in
  * the element's slot `item`, or a null slot plus a companion container in a native
- * record. `to`/`from` convert a whole value between the two forms without notifying
- * the owner; a member of an element is bound in place (llg_nested_seq_bind). */
+ * record. `to` replaces initialized `dst` with a converted copy of the slot's
+ * elements (a bounded queue keeps its head and warns); `from` deep-copies `src`
+ * into the slot's sequence in place, so an alias of it stays bound. Neither
+ * notifies the owner; a member of an element is bound in place
+ * (llg_nested_seq_bind). */
 void llg_value_item_to_dyn(llg_dyn_array_t* dst, const llg_value_t* item);
 void llg_value_item_to_queue(llg_queue_t* dst, const llg_value_t* item);
 void llg_value_item_to_dyn_value(llg_dyn_value_array_t* dst,
@@ -1291,9 +1305,11 @@ void* llg_nested_assoc_bind_live(llg_value_t* value, llg_nested_assoc_t** pin,
                                  sv4_t* contents, llg_container_notify_fn notify);
 void llg_nested_assoc_unpin_live(void* pin);
 /* A queue or dynamic array nested in a value (element or record member) keeps its
- * storage in one stable allocation, so container operations address it in place.
- * The owning value holds one pin and a lexical alias another; a null value is the
- * empty sequence. Publishing is up to the owner (`llg_*_value_touch`). */
+ * storage in one stable allocation, so container operations address it in place
+ * and a bounded queue keeps its bound. The owning value holds one pin and a lexical
+ * alias another, so an element deleted or replaced while a statement uses it stays
+ * valid until the statement ends. A null value is the empty sequence. Publishing
+ * is up to the owner (`llg_*_value_touch`). */
 enum {
     LLG_NESTED_SEQ_DYN = 0,
     LLG_NESTED_SEQ_QUEUE = 1,
@@ -1547,9 +1563,12 @@ int32_t llg_assoc_value_inside(const llg_assoc_value_t* array,
 sv4_t llg_inside_result(int32_t match);
 
 /* Array-method results built from positions recorded by the generated loops
- * (`with` evaluated once per element). The gather calls copy selected elements
- * into `dst` (or their indices with `keys`); destinations are replaced like a
- * queue assignment, so `dst` may alias `src`. */
+ * (SIM-019; `with` evaluated once per element in index or key order). Positions
+ * are ordinals (associative entries in key order); unknown, negative or
+ * out-of-range positions are skipped. The gather calls copy selected elements into
+ * `dst`, or with `keys` their indices (positions for dynamic arrays and queues,
+ * integral keys for associative arrays; `gather_string_keys` copies string keys).
+ * Destinations are replaced like a queue assignment, so `dst` may alias `src`. */
 /* Index results of a dynamic array or queue of `count` elements: the valid
  * positions themselves. */
 void llg_method_gather_positions(llg_queue_t* dst, const llg_queue_t* positions,

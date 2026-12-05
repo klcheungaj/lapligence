@@ -2,12 +2,16 @@
 // ── Bidirectional pass switches (IEEE 1800-2009 4.9.5, 28.8, 28.13-28.14) ──
 //
 // A node is one bit of one net group; tran, tranif0/1, rtran and rtranif0/1 join
-// two nodes. A solve covers one dynamic component: each node starts from its
-// resolution input as known and possible 0/1 levels, and levels propagate from
-// supply downward, reduced across tran* (Table 28-8 for rtran*). Across a switch
-// of unknown state a level arrives as possible only (4.9.5). Each node lists its
-// non-off switches first (`n_active`), so a state change is O(1). Levels only
-// rise, so a solve costs O(nodes + switches) of its component.
+// two nodes, and member bits take the network's value and %v strength
+// (`switch_overlay_value`, `switch_overlay_strength`). A solve covers one dynamic
+// component (off switches pass nothing): each node starts from its resolution
+// input as known and possible 0/1 levels, and levels propagate from supply down,
+// leaving a node only if no stronger known opposite level is there, reduced across
+// tran* (Table 28-8 for rtran*). Across a switch of unknown state a level arrives
+// as possible only (4.9.5). A forced bit is a fixed strong source that takes no
+// arrivals. Each node lists its non-off switches first (`n_active`), so a state
+// change is O(1). Levels only rise and are taken in non-increasing order, so each
+// entry's first raise is final and a solve costs O(nodes + switches).
 
 #define LLG_SWITCH_ENTRIES 4u
 #define LLG_SWITCH_ITEMS_PER_NODE 8u
@@ -250,9 +254,11 @@ static uint32_t switch_other(uint32_t s, uint32_t node) {
 }
 
 // Wired groups: nets joined by uncontrolled `tran`/`rtran` switches collapse into
-// one net typed by Table 23-1 (23.3.3.7). A controlled switch joins no group, so
-// its net resolves its own drivers. The codegen rejects networks that mix wired
-// kinds, or a wired net with pull or supply nets (28.12.4).
+// one net typed by Table 23-1 (23.3.3.7): with a wand/triand member equal
+// strengths resolve to 0 at every member, with a wor/trior member to 1 (28.12.4).
+// A controlled switch joins no group, so its net resolves its own drivers. The
+// codegen rejects networks that mix wired kinds, or a wired net with pull or
+// supply nets. Computed once; uses `component` as scratch.
 static void switch_wired_groups(void) {
     for (uint32_t n = 0; n < g_sw.n_nodes; n++) g_sw.dominant[n] = -2;
     for (uint32_t root = 0; root < g_sw.n_nodes; root++) {

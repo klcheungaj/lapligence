@@ -266,8 +266,10 @@ typedef struct {
  * port (vpi_get_delays/vpi_put_delays, 38.10, 38.32). `ops` are the runtime values
  * back-annotation writes (llg_sdf_apply form); an op's `first` is the limit index,
  * or the port bit of an SDF interconnect load. `declared` holds the elaborated
- * values in design-precision ticks, read when no op holds them. Gate delay slots
- * hold the delays in use (llg_gate_delays_refresh). `count` is the number given. */
+ * values in design-precision ticks (a path's twelve transition delays, a check's
+ * limits, a primitive's rise, fall and turn-off), read when no op holds them. A
+ * runtime-valued gate (no `declared`) has two slots: the delays in use and the
+ * values last evaluated (llg_gate_delays_refresh). `count` is the number given. */
 typedef struct {
     const llg_sdf_op_t* ops;
     uint32_t op_count;
@@ -589,12 +591,16 @@ int32_t llg_vpi_model_types(const llg_vpi_type_tables_t* tables);
  * validated on the first VPI use; NULL for a model generated without them. */
 int32_t llg_vpi_model_code(const llg_vpi_code_tables_t* tables);
 
-/* Packed catalog rows. A model generated with the catalog emits its object and
- * code rows as one string blob (compilers parse a string literal much faster than
- * struct initializers): `chunk_count` rows of LLG_VPI_PACK_ROW bytes, a string
- * pool, and the object and code streams (layout in io.md). The runtime decodes
- * objects at the first VPI use that reaches the design and code rows at the first
- * access to one. Registered right after llg_vpi_model_init. */
+/* Packed catalog rows. A model generated with the catalog leaves its object array
+ * zero and its code tables' `nodes` NULL and emits their rows as one string blob
+ * (compilers parse a string literal much faster than struct initializers):
+ * `chunk_count` rows of LLG_VPI_PACK_ROW bytes, each LLG_VPI_PACK_ROW - 1 payload
+ * bytes and a NUL, holding a string pool of `pool_bytes`, the object stream
+ * (`object_bytes`) and the code stream (`code_bytes`); layout in io.md. `symbols`
+ * holds the symbolic constants the streams name by index and `refs` the model
+ * storage the object rows point at, in stream order. The runtime decodes objects
+ * at the first VPI use that reaches the design and code rows at the first access
+ * to one. Registered right after llg_vpi_model_init. */
 #define LLG_VPI_PACK_ROW 4096u
 typedef struct {
     const char* chunks;

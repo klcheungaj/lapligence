@@ -2,8 +2,10 @@
  *
  * Values cross this interface as exact 2-state little-endian 64-bit words
  * (bit i is bit i%64 of word i/64; bits above the width are zero). The solver
- * is independent of the scheduler and of the packed-value backend, and its
- * result depends only on the tables, inputs, budgets and random stream.
+ * is independent of the scheduler and of the packed-value backend. Its result
+ * depends only on the tables, inputs, budgets and random stream: no floating
+ * point, pointer order or host word size affects a decision, so every platform
+ * draws the same values from the same seed.
  */
 #ifndef LLG_CONSTRAINT_H
 #define LLG_CONSTRAINT_H
@@ -421,9 +423,10 @@ uint32_t llg_cr_var_words(const llg_cr_session_t* s, uint32_t var);
  * feeds each instance llg_cr_next_inst returns. llg_cr_link registers an object
  * by handle or returns the known instance, which is fed again as random when it
  * is first reached through a random link. llg_cr_inst_pre is 1 the first time an
- * instance is fed as random: the caller then runs its pre_randomize. After
- * LLG_CR_OK, commit with llg_cr_ivalue, llg_cr_icyclic, llg_cr_array_size and
- * llg_cr_elem_value. */
+ * instance is fed as random: the caller then runs its pre_randomize.
+ * llg_cr_set_var and the other instance-0 forms set instance 0's and the global
+ * variables. After LLG_CR_OK, commit with llg_cr_ivalue, llg_cr_icyclic,
+ * llg_cr_array_size and llg_cr_elem_value. */
 void llg_cr_inst_root(llg_cr_session_t* s, void* handle);
 uint32_t llg_cr_next_inst(llg_cr_session_t* s);
 /* The k-th random instance llg_cr_next_inst returned (depth-first preorder

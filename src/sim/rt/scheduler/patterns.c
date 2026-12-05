@@ -1,9 +1,11 @@
 // ── Assignment-pattern formatting (`%p`/`%0p`, SV 21.2.1.7) ──────────────────
 //
 // The walker only reads its input and releases every temporary before it returns.
-// A handle to an object already on the walk's chain prints `(cycle)`, and nesting
-// deeper than LLG_PATTERN_MAX_DEPTH prints `(...)`, so cyclic graphs terminate.
-// A reclaimed object (LLG_GC_VERIFY) prints `(reclaimed)`. Output stops at
+// Class handles print the object's dynamic class as a named pattern. A handle to
+// an object already on the walk's chain prints `(cycle)`, and nesting deeper than
+// LLG_PATTERN_MAX_DEPTH prints `(...)`, so cyclic graphs terminate. Only objects
+// reachable from a live value are visited, so no collected object is read; a
+// reclaimed object kept by LLG_GC_VERIFY prints `(reclaimed)`. Output stops at
 // LLG_PATTERN_OUTPUT_LIMIT bytes with a warning. The `spaced` type marker adds one
 // space after a non-empty array's closing brace (S24-D2); `%0p` never does.
 

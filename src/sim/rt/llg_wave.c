@@ -1,12 +1,18 @@
 // llg_wave.c — bounded asynchronous VCD/FST waveform writer.
 //
 // The simulation thread produces records into a 1024-slot ring of exact-width
-// snapshots; one writer thread consumes them, with release/acquire publication.
-// Changes are recorded at the end of each time step (S47-D1/D2), so a value
-// changed and restored within a step leaves no record (S47-D14). The writer
-// keeps the last value per identifier and writes each flush in registration
-// order. Checkpoints follow the step's records (S47-D5). A model built with
-// LLG_WAVE_DELTAS (S47-D15) writes every change instead, in execution order.
+// snapshots (owned, never borrowed model limbs); one writer thread consumes them,
+// with release/acquire publication, and destroys each snapshot after processing,
+// ignored and error-path events included. Changes are recorded with the value at
+// the end of each time step (IEEE 1364-2001 18.1.4, IEEE 1800-2009 21.7.1.4;
+// S47-D1/D2): a store only marks its registration dirty, and the end-of-step call
+// snapshots dirty storage. $dumpvars likewise starts at the end of its step
+// (18.1.3, 21.7.1.3). A value changed and restored within a step leaves no record
+// (S47-D14). The writer keeps the last value per identifier and writes each flush
+// in registration order, so the file does not depend on the order of writes within
+// a step. Checkpoints follow the step's records, with its final values (S47-D5).
+// A model built with LLG_WAVE_DELTAS (S47-D15) writes every change instead, in
+// execution order.
 
 #define LLG_PLATFORM_POSIX_2008 1
 #include "llg_platform.h"

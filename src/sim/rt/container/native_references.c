@@ -1,8 +1,15 @@
 /* Element references of descriptor-backed containers (SV 13.5.2, 7.10.3). An
- * element's storage moves when its container grows or shifts, so a `ref` formal
- * binds through a reference whose `value` never moves. Strings and handles are
- * copies that reach the element's marker; the first reference installs
- * llg_native_refs_notify as the container's notify. */
+ * element's storage moves when its container grows, shifts or is reassigned, so a
+ * `ref` formal binds through a reference whose `value` never moves:
+ * - a record shares its element's `items`, which copies keep in place while a
+ *   reference lives (llg_value_replace_in_place);
+ * - a string or handle is a copy whose stores reach the element through its marker
+ *   (llg_native_ref_stored). The first reference installs llg_native_refs_notify as
+ *   the container's notify, so mutation paths and element reads stay unchanged.
+ * A reference tracks its element by position or key. An element leaving its
+ * container outdates the reference: `value` then owns the last value and stores
+ * stay private. A record member binds a second reference whose `member` addresses
+ * the leaf and whose `parent` keeps the record's reference, and its items, alive. */
 typedef struct llg_native_ref llg_native_ref_t;
 
 /* `contents` comes first: the container's notify function gets its address. */

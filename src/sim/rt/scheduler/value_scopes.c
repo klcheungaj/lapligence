@@ -1,10 +1,14 @@
 /* Exact descriptor identity lookup. Hash integer representations; compare
- * pointers for equality only. Linear probing: a removal leaves a tombstone, and
- * an insertion reuses the first free slot of its probe, so scopes opened and
- * closed at the same addresses never fill the index. Tombstones are dropped in
+ * pointers for equality only, never order or subtract unrelated C pointers.
+ * Entries outlive lexical scope exit when an NBA retains the scope. Linear
+ * probing: a removal leaves a tombstone (backward-shift deletion mispredicted on
+ * scope-heavy designs), and an insertion reuses the first free slot of its probe,
+ * so scopes opened and closed at the same addresses never fill the index. Only an
+ * insertion into an empty slot counts against the load; tombstones are dropped in
  * place when live entries and tombstones exceed 1/N of the index. The lowest and
- * highest integer representations of indexed addresses bound a lookup, so model
- * globals (never indexed) miss without a probe. */
+ * highest integer representations of indexed addresses filter lookups, so model
+ * globals (never indexed) miss without a probe; inside the bounds equality alone
+ * decides. */
 typedef struct {
     const void* target;
     llg_value_scope_t* scope;

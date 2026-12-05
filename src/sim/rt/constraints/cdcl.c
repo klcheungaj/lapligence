@@ -2,10 +2,12 @@
  *
  * Runs only after the exact engine and rejection sampling give up on a
  * component: a Tseitin-encoded AIG cone, two watched literals, first-UIP
- * learning, integer VSIDS and Luby restarts. Randomness enters only through the
- * initial phases and decision order, so the result is not uniform (S29-D10); a
- * finished search without a solution proves unsatisfiability. LLG_RAND_CONFLICTS
- * bounds the search (0 disables it). */
+ * learning, integer VSIDS and Luby restarts. Randomness enters through the
+ * initial phases, the decision order and the free input bits outside the cone,
+ * so repeated calls vary but the result is not uniform (S29-D10); a finished
+ * search without a solution proves unsatisfiability. LLG_RAND_CONFLICTS bounds
+ * the search (0 disables it). Everything is integer arithmetic over 32-bit
+ * indices, so the search is identical on every platform for the same stream. */
 
 #define CR_SAT_NONE UINT32_MAX
 #define CR_LV_FALSE 0u

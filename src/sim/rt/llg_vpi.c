@@ -2434,11 +2434,15 @@ static vpiHandle port_bit_conn(const llg_vpi_slot_t* slot, int32_t high) {
 
 /* 37.14 access by index of a port (vpi_handle_by_index and the multi-index form):
  * the port bit that `indices` select in the declaration's packed ranges, as the
- * vpiBit iteration gives it. A one-bit port has no bits (A19-D47); an out-of-range
- * index is NULL, or an error for a packed array (S42-D7, A19-D67).
- * 37.14 port size is the base of vpiScalar and vpiVector (detail 6); ports with no
- * packed width of their own count as one bit (A19-D94), a string port is
- * vpiUndefined, and `*string` marks a string port or an array of strings. */
+ * vpiBit iteration gives it (a module-side select or concatenation has the range
+ * [size-1:0]). A one-bit port has no bits (A19-D47) and an interface or modport
+ * port refuses them; an out-of-range index is NULL, or an error for a packed array
+ * (S42-D7, A19-D67).
+ * 37.14 port size is the base of vpiScalar and vpiVector (detail 6). Ports with no
+ * packed width of their own follow A19-D94: an interface or modport port and an
+ * unpacked structure or union count as one bit, an unpacked array port has one
+ * element's size (64 for a string element), and a string port is vpiUndefined.
+ * `*string` marks a string port or an array of strings. */
 static PLI_INT32 port_size(const llg_vpi_model_object_t* port, int32_t* string) {
     *string = 0;
     if (port->detail) return 1;
@@ -11765,9 +11769,12 @@ static void udp_put_due_now(void* data) {
     llg_inertial_due_now(((llg_vpi_udp_put_t*)data)->inertial);
 }
 
-/* 38.34: a sequential UDP put takes no delay: the state changes at once and the
- * gate process publishes it, and a pending delayed output is dropped. Z sets X,
- * as a table output can only be 0, 1 or X. */
+/* 38.34: a sequential UDP put takes no delay, with vpiNoDelay only: the state
+ * changes at once and the gate process publishes it, and a pending delayed output
+ * is dropped. A put while the gate is already due to evaluate an input change is
+ * taken by that evaluation through the instance delay; a put before the
+ * procedures start sets the first evaluation's starting state. Z sets X, as a
+ * table output can only be 0, 1 or X. */
 static vpiHandle udp_put_value(const llg_vpi_model_object_t* object, p_vpi_value input,
                                int32_t mode) {
     if (object->detail != vpiSeqPrim) {
@@ -14740,9 +14747,11 @@ static int64_t instance_item(uint32_t row) {
 }
 
 /* 39.4.2: callbacks on one assertion statement, or on a sequence or property
- * instance. An instance's start, success and failure callbacks run from its
- * attempts (decision A17-D5); a nested instance fails with vpiError (A17-D6),
- * and a step callback is accepted but never runs (A17-D2). */
+ * instance. Attempt reasons run from the runtime's attempt events, control reasons
+ * (cbAssertionDisable, cbAssertionEnable) from vpi_control (39.5.2) and the control
+ * tasks. An instance's start, success and failure callbacks run from its attempts
+ * (decision A17-D5); a nested instance fails with vpiError (A17-D6), and a step
+ * callback is accepted but never runs (A17-D2). */
 vpiHandle vpi_register_assertion_cb(vpiHandle assertion, PLI_INT32 reason,
                                     vpi_assertion_callback_func* cb_rtn, PLI_BYTE8* user_data) {
     vpi_enter();

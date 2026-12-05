@@ -204,8 +204,15 @@ static int32_t ev_matches_changed(sv4_t old, sv4_t new, int32_t kind) {
 
 /* Publication precedes callbacks and wait registration. Clocking drives and ##0
  * may query a descriptor after its edge, so such descriptors are registered before
- * any process runs (llg_rt_clocking_history_signal). Equality is pointer identity;
- * the list owns entries and the index borrows them. */
+ * any process runs (llg_rt_clocking_history_signal). Only registered descriptors
+ * are recorded; ordinary waits, sampled inputs and `.triggered` never read this
+ * table. Occurrence flags are stamped with their time step, so they expire without
+ * a pass at time advance. Registered sequence clocks keep cumulative directional
+ * ticks, since same-clock delays subtract ticks across slots. Entries persist until
+ * their owner forgets them: scoped descriptors at final owner release (not lexical
+ * exit, since an NBA may still retain them), and external owners before freeing or
+ * reusing a descriptor. Equality is pointer identity, never payload or ordering of
+ * unrelated pointers; the list owns entries and the index borrows them. */
 enum {
     CLOCKING_ANY = 1u,
     CLOCKING_POSEDGE = 2u,
@@ -847,9 +854,14 @@ static int32_t wait_change_log_packed(llg_wait_change_log_t* log, sv4_t* target)
 }
 
 // ── Checks (T1-D11) ──────────────────────────────────────────────────────────
-// A write stores at once; what depends on the change waits for a check, which
-// compares the first pre-write value with the current one (only the first and
-// last values count). A write nothing depends on opens no record.
+// A write in a process turn or NBA commit stores at once and runs the per-write
+// consumers; what depends on the change waits for a check, which compares the
+// first pre-write value with the current one (only the first and last values
+// count). The check runs `sig_settle`/`real_settle`: clock history, clocking
+// drives, sampled and assertion clocks, waiters, deferred triggers and change
+// markers. Writes outside both (startup, region callbacks, net settling), other
+// change markers, strings and containers publish at once. A write nothing
+// depends on opens no record.
 
 // Set during a process turn and during an NBA region's commit.
 static int32_t change_defer_active;
@@ -1064,9 +1076,11 @@ static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32
 }
 
 // A marker with a waiter toggles at the check, so its record's cursor leaves out
-// waiters armed after this write. Markers bound to further markers count only
-// their own waiters (LLG_BOUND_SETTLE). `rowless`/`opened` report a missing row
-// or a new record so that the caller skips a second lookup.
+// waiters armed after this write. Returns NULL for a marker nothing waits on,
+// which toggles at once, and for a reference marker, which carries the stored
+// value and runs at the write. Markers bound to further markers count only their
+// own waiters (LLG_BOUND_SETTLE). `rowless`/`opened` report a missing row or a new
+// record so that the caller skips a second lookup.
 static llg_change_t* change_marker_defer(sv4_t* marker, int32_t* rowless, int32_t* opened) {
     llg_wait_source_t* source = wait_source_find(marker);
     if (rowless) *rowless = source == NULL;
@@ -1494,8 +1508,10 @@ static void history_settle(llg_clocking_edge_t* edge, sv4_t* target, sv4_t old,
 
 // Routes the markers bound to a deferred write's storage, and its contents
 // marker, when its row holds no record: waited-on markers get one (with `before`),
-// others toggle at once. Returns whether the storage now has a record; a rowless
-// storage is found again through its clocking history entry or `owner`.
+// others toggle at once. Returns whether the storage now has a record. Storage
+// without a row has no waiter to walk, so its record is rowless and found again
+// through its clocking history entry or `owner`; storage whose waited markers all
+// have records opened by other storage takes a row.
 typedef struct {
     llg_change_t* fires[2];
     llg_change_t* opened[2];

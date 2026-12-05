@@ -4,7 +4,9 @@
 // site and one `llg_cov_type_t` per elaborated declaration (S44-D1); type
 // coverage merges every instance of that declaration (19.11.3). Instance records
 // and layouts are runtime-owned until llg_rt_cleanup, so counters outlive the
-// covergroup object's collection.
+// covergroup object's collection. A layout that depends on nothing per instance
+// is built once per group and shared; one that reads argument slots, or another
+// auto_bin_max, belongs to its instance.
 
 typedef struct {
     uint64_t* keys;   // bin index + 1; zero marks an empty slot
@@ -2682,8 +2684,11 @@ static void llg_cov_point_bins(const llg_cov_inst_t* inst, uint32_t index, uint6
 // ── Merged type coverage (19.11.3) ────────────────────────────────────────
 //
 // With type_option.merge_instances, type coverage counts the union of the bins of
-// every instance; bins are equal when their names are (19.11.3). A merged bin is
-// covered when its summed count reaches the largest at_least (decision S45-D18).
+// every instance; bins are equal when their names are (19.11.3): a scalar bin by
+// declaration, `b[]` elements by value, `b[N]` elements by index, automatic bins
+// by key range, transition bins by declaration and sequence, cross bins by name.
+// A merged bin is covered when its summed count reaches the largest at_least
+// (decision S45-D18).
 
 typedef struct {
     uint32_t tag;  // 1 automatic range, 2 enum, 3 declaration element, 4 `b[]` value

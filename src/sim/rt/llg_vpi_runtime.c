@@ -610,8 +610,12 @@ static vpiHandle rts_automatics(const llg_vpi_slot_t* frame_slot) {
 /* ── parts of automatics: elements of fixed-size arrays, members ── */
 
 /* A SLOT_AUTO handle names a part of its automatic variable when `count` (element
- * offset + 1) or `lsb` (member node + 1) is set. Parts are read and written through
- * the variable's storage; nothing is kept per part (A19-D83, A19-D88). */
+ * offset + 1, row-major) or `lsb` (member node + 1) is set: an element of a
+ * fixed-size array (LLG_VPI_AUTO_IMAGE, _REALS or _FIXED storage), a member of a
+ * structure or union kept as a packed image, or a member of such an element; with
+ * `lsb` naming an unpacked array member, `span` (element offset + 1) names one of
+ * its elements. Parts are read and written through the variable's storage;
+ * nothing is kept per part (A19-D83, A19-D88). */
 static int32_t rts_is_part(const llg_vpi_slot_t* slot) { return slot->count || slot->lsb || slot->span; }
 
 struct rts_part {

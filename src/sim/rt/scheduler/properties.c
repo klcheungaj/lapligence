@@ -1,13 +1,18 @@
 /* Property engine (IEEE 1800-2009 16.12-16.14, 16.15.8, Annex F).
  *
  * An evaluation attempt is a tree of live node instances built from the
- * assertion's static program. Each clock event is delivered top-down; a node
- * resolves once, true or false with its 16.15.8 nonvacuity, and frees its
- * subtree. Asynchronous accept_on/reject_on are checked between ticks (16.13.14).
- * A node starts at its parent's launch point (llg_property_launch_t) and first
- * evaluates at the nearest tick (16.14.2, F.5.1). A recursive CALL instance
- * starts when reached (16.13.17, F.7). Live instances count against
- * LLG_SEQUENCE_THREAD_LIMIT. */
+ * assertion's static program. Each clock event is delivered top-down: a node
+ * advances its children, starts those due at this event, then settles. A node
+ * resolves once, as soon as its result is determined, true or false with its
+ * 16.15.8 nonvacuity, and frees its subtree. Asynchronous accept_on/reject_on are
+ * checked between ticks once per time step, since sampled values cannot change
+ * within one (16.13.14). A node starts at its parent's launch point
+ * (llg_property_launch_t) and first evaluates at the nearest tick of its clock at
+ * or after it, strictly after it after |=> (16.14.2, F.5.1); an earlier delivered
+ * tick of another clock in the same step counts as that tick. A recursive CALL
+ * instance starts when reached (16.13.17, F.7), and an operator whose remaining
+ * result is one operand's collapses into it, so recursion keeps a bounded tree.
+ * Live instances count against LLG_SEQUENCE_THREAD_LIMIT. */
 
 enum { LLG_PROP_PENDING = 0, LLG_PROP_TRUE = 1, LLG_PROP_FALSE = 2 };
 

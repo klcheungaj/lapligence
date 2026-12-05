@@ -6,7 +6,8 @@
 //! [`gmp::bundled_gmp_sources`] and [`selftest_source`] are the bundled GMP
 //! subset and the self test. The driver writes them into a build directory and
 //! builds them with the generated model through CMake (`sim::build`). The
-//! runtime is deliberately not linked into the Rust binaries.
+//! runtime is deliberately not linked into the Rust binaries. Its 4-state math
+//! mirrors `core::elab`.
 
 pub mod gmp;
 

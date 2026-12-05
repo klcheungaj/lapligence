@@ -1206,9 +1206,14 @@ static void cr_comp_aig_free(cr_comp_aig_t* c) {
  *
  * A component that overflowed LLG_RAND_BDD_NODES goes to the fallbacks at once
  * when a later build would overflow the same way. The BDD manager never frees
- * nodes, so the witness of the state-free bits decides the overflow for every
- * state; a state-dependent overflow is not retried. LLG_RAND_OVERFLOW_MEMO=0
- * disables this. */
+ * nodes, so a build overflows exactly when the union of the BDDs it computes
+ * does. A node whose operand cone has only constants, operators and the
+ * component's random variables computes the same functions under every state, so
+ * if the witness of those state-free bits alone overflows, every later build
+ * needing it overflows too and would fall back with the same draws: skipping it
+ * changes no value, and a build that would succeed never needs such a witness. A
+ * state-dependent overflow is not retried. LLG_RAND_OVERFLOW_MEMO=0 disables
+ * this. */
 
 static void cr_shape_key(const uint32_t* conj, uint32_t ncon, const uint32_t* vars, uint32_t nvars,
                          cr_u32vec_t* out) {
@@ -1669,8 +1674,9 @@ static void cr_warn_fallback_measure(const cr_solve_t* st, const cr_plan_t* plan
 /* ---- cached search encodings ------------------------------------------------
  *
  * A fallback search repeated with the same inputs would re-encode the same cone,
- * so the encoding is cached by the exact-cache key and copied per run; components
- * with dist selectors are not cached. */
+ * so the encoding is cached by the exact-cache key (which fixes the AIG) and
+ * copied per run: a cached search is the one a fresh encoding would run.
+ * Components with dist selectors are not cached. */
 
 struct cr_cnf_entry {
     cr_u64vec_t key;

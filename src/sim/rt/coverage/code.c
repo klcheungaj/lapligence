@@ -1,12 +1,14 @@
 // ── Statement and toggle coverage (IEEE 1800-2009 40.2.2, 40.3.2) ──────────
 //
 // Statement coverage (S46-D13): the model counts each statement entity in a
-// `uint64_t` array; the runtime keeps per-entity offsets against `mark` for
-// START, STOP, RESET and merges, so model counters are never rewritten.
+// `uint64_t` array (modulo 2^64); the runtime keeps per-entity offsets against
+// `mark` for START, STOP, RESET and merges, so model counters are never rewritten
+// and a stopped entity costs the same increment.
 // Toggle coverage (S46-D14, 40.2.2): each bit records whether it was seen at 0
-// and at 1 and counts 0->1 changes (X and Z are neither value). Only started
-// signals are watched (llg_value_watch_add). RESET clears sightings and counts;
-// the current value is unseen until it changes (as A17-D12 for FSM states).
+// and at 1 and counts 0->1 changes (X and Z are neither value: 0, X, 1 counts
+// one). Only started signals are watched (llg_value_watch_add). START samples the
+// current value without counting a change; RESET clears sightings and counts and
+// leaves the current value unseen until it changes (as A17-D12 for FSM states).
 
 // ── Statement coverage ─────────────────────────────────────────────────────
 

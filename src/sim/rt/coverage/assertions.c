@@ -1,11 +1,14 @@
 // ── Assertion coverage and coverage access (IEEE 1800-2009 40.2-40.3) ───────
 //
 // Each assertion statement instance owns one llg_acov_item_t, NULL when the
-// model has no coverage table or VPI catalog. Counters follow 40.5.3: a
-// nonvacuous or vacuous success, a failure (not for a cover that does not
-// match), disable or kill. RESET zeroes counters but not running attempts.
-// $coverage_* kinds the model lacks answer NOCOV (S46-D5). FSM, statement and
-// toggle coverage live in coverage/fsm.c and coverage/code.c.
+// model has no coverage table or VPI catalog, which costs one pointer test per
+// attempt and result. Counters follow 40.5.3: a nonvacuous or vacuous success, a
+// failure (not for a cover that does not match), disable or kill. A stopped item
+// counts nothing; RESET zeroes counters but not running attempts. FSM, statement
+// and toggle coverage live in coverage/fsm.c and coverage/code.c. A kind the
+// model lacks answers CHECK and START with SV_COV_NOCOV, STOP and RESET with
+// SV_COV_OK and no effect, get and get_max with 0, and save with SV_COV_NOCOV
+// (S46-D5).
 
 #define LLG_SV_COV_OVERFLOW (-2)
 #define LLG_SV_COV_ERROR (-1)

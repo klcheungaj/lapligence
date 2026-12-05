@@ -3,10 +3,13 @@
 // A started set watches its terminals; a change marks the terminal and queues
 // the set. The first queued set rings a doorbell that wakes the one generated
 // timing process, which runs llg_timing_checks_run in the Active region of the
-// same step, after the causing statements. Delayed signals (31.9) are transport
-// delay lines written from an Active-region callback; $timeskew and $fullskew
-// windows expire from a Pre-Postponed callback. A stamp of 0 means no event,
-// because events at time 0 never stamp (A9-D3).
+// same step, after the causing statements: it derives transitions, records and
+// evaluates events, schedules delayed signals and toggles violated checks'
+// notifiers. Delayed signals (31.9) are transport delay lines written from an
+// Active-region callback, their storage itself a watched terminal; $timeskew and
+// $fullskew windows expire from a Pre-Postponed callback. Times are
+// design-precision ticks; a stamp of 0 means no event, because events at time 0
+// never stamp (A9-D3).
 
 static int32_t timing_check_messages = 1;
 static llg_timing_violation_fn timing_violation_hook;
@@ -714,8 +717,12 @@ static void timing_fullskew(timing_step_t* step, uint32_t index, llg_timing_chec
 }
 
 // `$nochange` (31.4.6) with start offset S and end offset E, in undelayed times:
-// a data event in (leading edge - S, trailing edge + E) violates. Events the
-// window can outlive the delayed trailing edge are kept and reported at it.
+// a data event in (leading edge - S, trailing edge + E) violates; the edges always
+// open and close the window, and conditions are read at the data event. A data
+// event is decided when seen unless the window can end before the delayed
+// trailing edge arrives (E below the trailing edge's delay minus the data event's,
+// a negative E without delayed signals); such events are kept and reported at
+// the trailing edge.
 static int32_t timing_nochange_deferred(int64_t end, int64_t trail_delay, uint64_t data_delay) {
     return end - trail_delay + (int64_t)data_delay < 0;
 }

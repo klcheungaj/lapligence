@@ -1,12 +1,16 @@
 // llg_vpi_dynamic.c — VPI dynamic objects (IEEE 1800-2009 37.3.7, 37.17,
-// 37.27-37.29, 38.36.1).
+// 37.27-37.29, 38.36.1): string, chandle and class variables, class definitions,
+// typespecs, objects and properties, and dynamic, queue and associative array
+// elements.
 //
 // Appended to llg_vpi.c and compiled in the same translation unit; the dyn_*
 // entry points are called from its public routines.
 //
-// Handles name objects without keeping them alive: reclaimed objects are
-// reported before any finalizes (llg_gc_reclaim_hook) and their handles are
-// released, so a later use is a checked stale-handle error.
+// Handles name objects without keeping them alive (37.3.7, 37.3.8): reclaimed
+// objects are reported before any finalizes (llg_gc_reclaim_hook), cbReclaimObj
+// and cbEndOfObject run then, and their handles are released, so a later use is a
+// checked stale-handle error. Container elements are named by (container, index or
+// key) and resolved again at each access.
 
 /* Sub-kinds of an ITER_DYN iterator (slot->span). */
 enum {

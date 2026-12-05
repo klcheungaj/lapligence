@@ -1,10 +1,11 @@
-// ── Free checker variables (IEEE 1800-2009 17.7.2) ──────────────────────────
-//
 // A checker instance's free variables are solved at the top of each Observed set
-// (17.7.2) by a registered callback. A set with assumes solves when one of its
-// assume clocks waits in this pass; a set without assumes solves once per time
-// step. An unsuccessful solve returns silently, and the assumptions report any
-// resulting failure.
+// (17.7.2) by a registered callback, which costs one pointer test when no set is
+// registered. A set with assumes solves when one of its assume clocks waits in
+// this pass; a set without assumes solves once per time step. During the callback
+// `llg_checker_assume_flag` reports which assumes see a clock event or owe a
+// `|=>` consequent, and randomize steps draw from the set's own stream. An
+// unsuccessful solve returns silently, and the assumptions report any resulting
+// failure.
 
 typedef struct llg_free_set {
     struct llg_free_set* next;
