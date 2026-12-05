@@ -1,15 +1,14 @@
-//! `llg.toml` schema shared by the `llg` driver and `llg_ls`: parsing, validation,
-//! path resolution, source discovery and defaults. Each tool keeps its own
-//! handling (LSP watching and reload, command-line precedence); neither re-parses TOML.
+//! `llg.toml` schema shared by the `llg` driver and `llg_ls`: parsing, validation, path
+//! resolution, source discovery and defaults. Neither tool re-parses TOML; each keeps its own
+//! handling (LSP watching and reload, command-line precedence).
 //!
-//! * `schema_version = 1` is required. Unknown versions and unknown fields are
-//!   errors, so a misspelled key cannot silently change behavior; keys a tool does
-//!   not use are validated and ignored there (`docs/config.md`).
-//! * Relative paths resolve from the config file's directory. Program names and
-//!   flag strings are not paths.
-//! * Structural errors (malformed TOML, wrong types, out-of-range values) reject the
-//!   whole file atomically; one malformed `defines` or `param_overrides` entry is
-//!   dropped with a warning. Reads are bounded by [`MAX_CONFIG_BYTES`].
+//! * `schema_version = 1` is required. Unknown versions and unknown fields are errors, so a
+//!   misspelled key cannot silently change behavior; keys a tool does not use are validated and
+//!   ignored there (`docs/config.md`).
+//! * Relative paths resolve from the config file's directory.
+//! * Structural errors (malformed TOML, wrong types, out-of-range values) reject the whole file
+//!   atomically; one malformed `defines` or `param_overrides` entry is dropped with a warning.
+//!   Reads are bounded by [`MAX_CONFIG_BYTES`].
 
 mod load;
 pub mod paths;

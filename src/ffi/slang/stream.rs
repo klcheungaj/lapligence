@@ -2,22 +2,20 @@
 //!
 //! # Design
 //!
-//! The wrapper captures the design into its tables while the compilation is alive;
-//! placeholders are filled late, so records cannot be emitted on first sight. After
-//! capture it destroys the Slang compilation and streams the finished tables through
-//! [`RawSink`] into one [`StreamBuilder`], releasing each native table as it is
-//! delivered. No native snapshot owner crosses the boundary.
+//! The wrapper captures the design into its tables while the compilation is alive (placeholders
+//! are filled late, so records cannot be emitted on first sight), then destroys the Slang
+//! compilation and streams the tables through [`RawSink`] into one [`StreamBuilder`], releasing
+//! each native table once delivered.
 //!
-//! Tables arrive in [`Table`] order, child tables before the parents whose windows index
-//! them, so every window is checked against a complete table. IDs are dense table indices:
-//! a forward reference is checked against the announced count, and closing a table checks
-//! its record count and the window ownership that only a complete parent can show.
+//! Tables arrive in [`Table`] order with child tables before the parents whose windows index
+//! them, so every window is checked against a complete table. IDs are dense table indices: a
+//! forward reference is checked against the announced count, and closing a table checks its
+//! record count and the window ownership that only a complete parent shows.
 //!
-//! Records and string views are borrowed for their callback only; receivers copy what they
-//! keep. Each receiver returns a `Result`; the trampoline records the first error, turns a
-//! panic into an internal error (no unwind crosses C) and returns `LLG_SLANG_SINK_ABORT`.
-//! [`compile`] then reports the recorded error. Count limits and the byte budget are checked
-//! from the header before any table is reserved.
+//! Records are borrowed for their callback only; receivers copy what they keep. A receiver error
+//! is recorded by the trampoline, which turns a panic into an internal error (no unwind crosses C)
+//! and aborts the stream; [`compile`] then reports it. Count limits and the byte budget are
+//! checked from the header before any reservation.
 //!
 //! [`compile`]: super::compile
 
