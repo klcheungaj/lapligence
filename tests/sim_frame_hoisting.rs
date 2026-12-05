@@ -805,6 +805,36 @@ fn run_deep_single_child_blocks() {
     .expect("deep overlay fixture runs");
 }
 
+/// Subroutines no call reaches are `LLG_MAYBE_UNUSED` rather than named in
+/// `llg_model_start`: a reference there would export them from a split
+/// model's unit and keep an out-of-line copy of each.
+#[test]
+fn uncalled_subroutines_are_marked_unused_not_referenced() {
+    let source = render_source_with_execution_options(
+        "uncalled.sv",
+        "module tb; integer n = 0; \
+         function automatic integer never_called(integer x); return x + n; endfunction \
+         task automatic never_waited(); #1 n = n + 1; endtask \
+         initial begin #1 $display(\"%0d\", n); $finish; end endmodule",
+        ExecutionAnalysisOptions::default(),
+    );
+    for name in ["fn_tb_never_called", "fn_tb_never_waited"] {
+        let prototype = source
+            .lines()
+            .find(|line| line.contains(&format!(" {name}(")) && line.ends_with(");"))
+            .unwrap_or_else(|| panic!("no prototype of {name}:\n{source}"));
+        assert!(prototype.contains("LLG_MAYBE_UNUSED"), "{prototype}");
+    }
+    assert!(
+        source.contains("static const llg_co_desc_t fn_tb_never_waited_desc LLG_MAYBE_UNUSED"),
+        "{source}"
+    );
+    let start = &source[source.find("int llg_model_start(").unwrap()..];
+    let start = &start[..start.find("\n}\n").unwrap()];
+    assert!(!start.contains("fn_tb_never_"), "{start}");
+    assert_strict_c11(&source);
+}
+
 #[test]
 fn generated_net_contribution_slots_are_instance_record_fields() {
     // A `tri0` net keeps its driver slots (a `wire` with one driver per bit
