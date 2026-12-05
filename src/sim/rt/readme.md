@@ -106,8 +106,9 @@ record, the pointer to a mailbox delivery it has not resumed to take (the
 message returns to its mailbox if the process is killed first) and the head
 of its held fork groups (kill and `disable fork` below finished processes),
 which shares its slot with the retired-list link. Heap-path dependency memberships add 32 bytes each; a single narrow
-signal wait embeds its membership. Each live source row adds 32 bytes, and each
-hash bucket 8 bytes (geometric capacity at 75% load). Temporary key sorting uses
+signal wait embeds its membership. Each live source row adds 32 bytes, and its
+index entry 16 bytes (key and row, linear probing, geometric capacity at 50%
+load). Temporary key sorting uses
 pointer integer representations, while
 identity comparisons use exact pointer equality. Handles are 40 bytes (8 added),
 activations 72 bytes (16 added); the process slot index occupies prior padding.
