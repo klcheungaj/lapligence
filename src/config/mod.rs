@@ -5,7 +5,14 @@
 //! * `schema_version = 1` is required. Unknown versions and unknown fields are errors, so a
 //!   misspelled key cannot silently change behavior; keys a tool does not use are validated and
 //!   ignored there (`docs/config.md`).
-//! * Relative paths resolve from the config file's directory.
+//! * Relative paths resolve from the config file's directory; program names (`build.cc`,
+//!   `build.cmake`, `build.launcher`, `build.generator`) and flag strings are not paths.
+//! * `sources.directories` defaults to `["."]`; [`SourcesConfig::directories_configured`]
+//!   records whether the file named them, which makes the driver discover sources there.
+//!   `include`/`exclude` globs are directory-relative and exclude wins; only `.v`/`.sv` files
+//!   become compilation units.
+//! * `[compile.param_overrides]` values become `NAME=VALUE` (a string is the VALUE text, other
+//!   types exact SystemVerilog literals).
 //! * Structural errors (malformed TOML, wrong types, out-of-range values) reject the whole file
 //!   atomically; one malformed `defines` or `param_overrides` entry is dropped with a warning.
 //!   Reads are bounded by [`MAX_CONFIG_BYTES`].

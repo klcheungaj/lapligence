@@ -1,15 +1,17 @@
 //! How deep a design may nest, and the stack that holds it.
 //!
 //! The frontend, database import, lint, lowering, validation, the optimizer and emission walk
-//! trees as deep as the source nests. [`MAX_NESTING_DEPTH`] bounds that nesting (the parser
-//! refuses the excess token) and also bounds the specializations of one class that name each
-//! other, which no source nests. Walks that follow names the source only refers to (a called
-//! body, a constructed class) are as deep as a chain of such names; they keep their steps in a
-//! list where they can and ask [`StackFloor`] where they cannot.
+//! trees as deep as the source nests. One limit bounds that depth and one reservation holds a
+//! tree of that depth in every stage and build profile; both are stated here only.
+//! [`MAX_NESTING_DEPTH`] bounds that nesting (the parser refuses the excess token) and also
+//! bounds the specializations of one class that name each other, which no source nests. Walks
+//! that follow names the source only refers to (a called body, a constructed class) are as deep
+//! as a chain of such names; they keep their steps in a list where they can and ask
+//! [`StackFloor`] where they cannot.
 //!
-//! In an unoptimized build one level costs at most 45 KiB of stack in the costliest stage, so
-//! a source at the limit uses at most 180 MiB of [`PIPELINE_STACK_BYTES`]; an optimized build
-//! uses less than half of that.
+//! In an unoptimized build one level costs at most 45 KiB of stack in the costliest stage (a
+//! fixed-array index in an index, lowering), so a source at the limit uses at most 180 MiB of
+//! [`PIPELINE_STACK_BYTES`]; an optimized build uses less than half of that.
 
 use std::cell::Cell;
 use std::fmt;

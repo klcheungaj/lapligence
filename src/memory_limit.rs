@@ -347,9 +347,10 @@ pub fn install(pipelines: usize) -> InstallReport {
 /// Install the configured safeguard using the caller's non-emergency logger. Stacks of the
 /// `pipelines` pipeline threads are address space, not memory, so an address-space limit sits
 /// on top of them and, on Linux, on top of every range held untouched at install time
-/// ([`process_memory::install_native_limit`]). Failures are fail-soft: a malformed option
-/// disables only itself, native-limit failure keeps the portable watchdog, and a
-/// thread-spawn failure keeps any native limit while reporting through the callback.
+/// ([`process_memory::install_native_limit`]); a process installing on its pipeline thread
+/// counts that stack as mapped. Failures are fail-soft: a malformed option disables only
+/// itself, native-limit failure keeps the portable watchdog, and a thread-spawn failure keeps
+/// any native limit while reporting through the callback.
 pub fn install_with_logger(logger: LogCallback, pipelines: usize) -> InstallReport {
     let parsed = parse_environment();
     for warning in &parsed.warnings {
