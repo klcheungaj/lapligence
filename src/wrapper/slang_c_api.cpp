@@ -104,7 +104,7 @@ private:
 // every request and are structural only, so a caller (the batch simulator) may admit a design
 // bounded by memory: record counts stop at UINT32_MAX (the Rust snapshot stores 32-bit compact
 // IDs), and source buffers stop at 2^24 (Slang's 28-bit buffer IDs are shared with macro
-// locations). Keep in sync with the NATIVE_* constants in src/ffi/slang.rs.
+// locations and wrap silently). Keep in sync with the NATIVE_* constants in src/ffi/slang.rs.
 constexpr uint64_t kMaxIndexedRecords = UINT32_MAX;
 constexpr uint64_t kUnboundedBytes = UINT64_MAX;
 constexpr uint64_t kDefaultMaxSources = 256;
@@ -3359,8 +3359,8 @@ public:
 
   // IEEE 1800-2009 37.12 detail 4: the package items each import declaration supplied to a
   // name reference (26.3, and through a package's re-export, 26.6). Reads Slang's recorded
-  // lookup results, complete once analysis has run, and emits one IMPORTED edge per reached
-  // item; no lookup is repeated.
+  // lookup results, complete only once diagnostics and analysis have run, so this runs after
+  // the root traversal; emits one IMPORTED edge per reached item and repeats no lookup.
   void captureImports(const Compilation& compilation) {
     if (importSites.empty())
       return;
@@ -7787,8 +7787,8 @@ private:
   // no link to the invocation. Its root is the first captured expression in a let declaration
   // whose enclosing expression is not; the invocation is a call of that let in the enclosing
   // expression, or in the checker at a statement's root. A let whose whole expression calls
-  // another let matches through the chain. Pushes the aliases of each let of the chain,
-  // outermost first, and returns the frame count.
+  // another let matches through the chain; matching calls are taken in source order. Pushes
+  // the aliases of each let of the chain, outermost first, and returns the frame count.
   size_t pushLetAliases(const Expression& expression) {
     if (!expression.syntax)
       return 0;
@@ -11333,10 +11333,12 @@ private:
 };
 
 // Strict IEEE 1364-2001 grammar profile over the parsed syntax trees. The frontend parses
-// with its 1364-2005 grammar and a 1364-2001 keyword table; trees come from the
-// macro-expanded tokens, so a macro-built form is checked like a spelled one. The profile is
-// closed: kinds not listed by verilog2001SyntaxKind() are later forms. Error-recovery kinds
-// stay admitted; the frontend already reports them.
+// with its 1364-2005 grammar and a 1364-2001 keyword table, so a later form that needs no
+// new keyword still parses; trees come from the macro-expanded tokens, so a macro-built form
+// is checked like a spelled one. The profile is closed: kinds not listed by
+// verilog2001SyntaxKind() are later forms, and listed kinds get shape checks for the
+// optional parts Annex A lacks (end labels, empty argument lists, `[size]` dimensions).
+// Error-recovery kinds stay admitted; the frontend already reports them.
 class Verilog2001SyntaxProfile {
 public:
   explicit Verilog2001SyntaxProfile(Capture& capture) : capture(capture) {}
@@ -11980,9 +11982,9 @@ bool isKnownTopParameter(const RootSymbol& root, std::string_view requested) {
 
 // Type-directed top-level parameter overrides. Slang converts each `NAME=VALUE` to the
 // parameter's type, which is exact for most types but not for string, enum-member, type or
-// unsized decimal values of 2^31 and up, and rejects local parameters. The bridge classifies
-// each target first, using default instances in a throwaway compilation over the same
-// trees, and rewrites VALUE accordingly.
+// unsized decimal values of 2^31 and up, and a local parameter must not be overridden. The
+// bridge classifies each target first, using default instances in a throwaway compilation
+// over the same trees, and rewrites VALUE accordingly.
 
 
 std::string_view trimmed(std::string_view text) {
