@@ -84,30 +84,19 @@ pub struct IrFormal {
     /// Native arbitrary-byte string formal. String formals use
     /// `llg_string_t` values/pointers rather than packed storage.
     pub(in crate::sim) string: bool,
-    /// For a packed or real output/inout formal that a detached fork branch
-    /// shares, or a string or handle output/inout formal that any fork branch
-    /// names: the local naming the shared frame cell that holds its value
-    /// during the activation. The callee creates the cell from `o{idx}` at
-    /// entry, outside the body's scopes, and copies it back at return. For a
-    /// container or by-value native record formal that any fork branch
-    /// names: its shared capture name; the callee copies the caller's value
-    /// (and a record's companion containers) into a shared frame the same
-    /// way, and copies an output back at return.
+    /// For an output/inout formal shared with a detached fork branch (packed or real), or a
+    /// string or handle formal any branch names: the local naming the shared frame cell that
+    /// holds its value. The callee creates it at entry and copies it back at return; a
+    /// container or native record formal gets the same shared capture, with its companions.
     pub(in crate::sim) shared_local: Option<String>,
     /// For a shared string formal: a wait can observe it, so its shared
     /// frame owns a change marker (see [`super::IrStmt::SharedString`]).
     pub(in crate::sim) shared_observed: bool,
 }
 
-/// Owned DPI-C linkage qualifiers and foreign C-layer types attached to one
-/// imported subroutine.
-///
-/// The generated wrapper keeps this metadata separate from the internal
-/// simulator calling convention: each formal still travels as its internal
-/// value (a packed payload for aggregates, or the native value, real array
-/// or container of an aggregate outside the payload), and the thunk converts
-/// it to the foreign representation in [`Self::formals`]. `pure` and `context` remain
-/// available to effect analysis and diagnostics.
+/// Owned DPI-C linkage qualifiers and foreign C-layer types of one imported subroutine.
+/// Formals travel as internal values; the thunk converts them to the foreign form in
+/// [`Self::formals`]. `pure` and `context` stay available to effect analysis.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IrDpiImport {
     pub(in crate::sim) c_name: String,

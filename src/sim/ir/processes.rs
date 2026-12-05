@@ -504,15 +504,9 @@ pub struct IrRedrive {
 }
 
 impl IrProcess {
-    /// The variables (not nets) and arrays this continuous driver assigns
-    /// in `statements` (its body, wherever that is kept): the storage whose
-    /// release re-establishes it. Only a continuous driver (a continuous
-    /// assignment, a port link, a primitive output or an
-    /// `` `unconnected_drive`` pull, [`IrProcess::continuous`]) has any, as
-    /// an evaluate-then-wait or run-once process: other synthetic processes
-    /// (assertion action blocks, initializers) write variables the
-    /// way procedures do, so a release keeps the forced value of what they
-    /// write until their next write (10.6.2).
+    /// The variables (not nets) and arrays a continuous driver assigns in `statements`; a
+    /// release re-establishes them. Only a continuous driver ([`IrProcess::continuous`]) has
+    /// any: other synthetic processes keep a forced value until their next write (10.6.2).
     pub(in crate::sim) fn redrive_targets<'a>(
         &self,
         model: &IrModel,
