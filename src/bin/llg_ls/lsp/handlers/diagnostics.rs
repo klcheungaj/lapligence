@@ -252,7 +252,7 @@ pub(super) fn retained_diagnostics(
 /// right after an ownership transfer), identical findings collapse to one and
 /// conflicting ones are labeled per root.
 ///
-/// Suppression edges handled here (review P1-2): a file whose underlying
+/// Suppression edges handled here: a file whose underlying
 /// state changed must never stay hidden behind an unchanged digest.
 ///
 /// * A file that leaves the shared set because a folder was removed keeps a

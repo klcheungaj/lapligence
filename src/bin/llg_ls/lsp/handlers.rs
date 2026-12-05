@@ -401,7 +401,7 @@ impl LanguageServer for Backend {
         if !removed_shadows.is_empty() {
             // Serialize against compile jobs so a staged file is not deleted
             // while a blocking compile still reads it.  Recursive deletion is
-            // unbounded blocking work (review P1-1): run on the blocking pool
+            // unbounded blocking work: run on the blocking pool
             // with the staging lock acquired inside the closure.
             let _ = tokio::task::spawn_blocking(move || {
                 let _staging = shadow_staging_lock()
@@ -510,7 +510,7 @@ impl LanguageServer for Backend {
                     // `custom.toml` via `llg.configFiles`); route events
                     // whose normalized absolute path equals some root's
                     // effective config path so reload-without-restart keeps
-                    // working for overridden roots (review P2-12).
+                    // working for overridden roots.
                     if self.is_effective_config_path(&path) {
                         if let Some(root) = self.config_root(&path) {
                             config_roots.insert(root);
@@ -616,9 +616,9 @@ impl LanguageServer for Backend {
                 .collect::<Vec<_>>()
         };
         // Deterministically remove the process shadow base.  Recursive temp
-        // deletion plus the tmpdir scans are unbounded blocking work (review
-        // P1-1): run them on the blocking pool, with the staging lock taken
-        // INSIDE the closure so cleanup stays ordered against compile jobs
+        // deletion plus the tmpdir scans are unbounded blocking work: run them
+        // on the blocking pool, with the staging lock taken inside the closure
+        // so cleanup stays ordered against compile jobs
         // (a job holding the lock finishes staging before files vanish; a
         // job that starts after it observes `shutting_down` and bails).
         //

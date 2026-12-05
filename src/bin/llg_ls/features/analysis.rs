@@ -898,7 +898,7 @@ pub(super) fn analyze_inner_slang(
         &dispositions,
     );
     frontend_diagnostics.extend(protected_hints);
-    // Errors that protected source explains no longer fail the frontend.
+    // Errors that protected source explains do not fail the frontend.
     let frontend_ok = out.ok()
         || (hinted_errors
             && !out.diagnostics.iter().any(|diagnostic| {

@@ -714,7 +714,7 @@ uses-block
 
     #[test]
     fn multibyte_char_after_lone_backtick_does_not_panic() {
-        // Regression: the empty-word branch used to advance one BYTE onto a
+        // The empty-word branch must not advance one BYTE onto a
         // UTF-8 continuation byte and panic on char-boundary slicing. In
         // production that panic was swallowed to empty ranges, silently
         // killing dimming for the whole file.
