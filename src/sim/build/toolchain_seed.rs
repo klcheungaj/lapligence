@@ -1,39 +1,28 @@
 //! Toolchain-detection seeds for fresh CMake build trees.
 //!
-//! Every fresh configure normally re-runs CMake's toolchain detection: system
-//! inspection, compiler identification (compiling and linking
-//! `CMakeCCompilerId.c`), the ABI `try_compile`, and on MSVC the resource
-//! compiler. With `cl.exe`/`link.exe` that costs seconds per model directory.
+//! A fresh configure re-runs CMake's toolchain detection (system inspection,
+//! compiler identification, the ABI `try_compile`, and on MSVC the resource
+//! compiler), which costs seconds per model directory with `cl.exe`.
 //!
 //! CMake skips detection for a language whose `CMake<LANG>Compiler.cmake`
-//! already exists in `<build>/CMakeFiles/<version>/`, provided the cache
-//! carries `CMAKE_PLATFORM_INFO_INITIALIZED` (without it CMake discards the
-//! directory as left over from another version). That is the path every
-//! re-configure of an existing tree takes. A seed stores the platform files of
-//! one probe configure plus the cache entries detection creates (for example
-//! `CMAKE_AR` and `CMAKE_EXECUTABLE_FORMAT`, which later modules read), and
-//! [`Seed::apply`] recreates that state in a fresh tree.
+//! exists in `<build>/CMakeFiles/<version>/`, provided the cache carries
+//! `CMAKE_PLATFORM_INFO_INITIALIZED`; that is the path every re-configure takes.
+//! A seed stores the platform files of one probe configure plus the cache
+//! entries detection creates (such as `CMAKE_AR`), and [`Seed::apply`]
+//! recreates that state in a fresh tree.
 //!
 //! A seed is published only after a self-check: a probe project is configured
-//! from scratch and once more (CMake's steady re-configure state), then from
-//! the seed into a second tree. The generated build files of both trees must
-//! match after replacing the tree paths and dropping lines that name CMake's
-//! own modules (re-run dependency lists). A mismatch, or platform files that
-//! name the probe tree, records a `rejected` marker so the key is never probed
-//! again; builds for it configure unseeded as before.
+//! from scratch, configured again, then seeded into a second tree, and the
+//! generated build files must match after replacing tree paths and dropping
+//! CMake's own module dependency lines. A mismatch records a `rejected` marker
+//! and the key is never probed again.
 //!
-//! The key covers everything that steers detection: the CMake program and its
-//! `--version`, generator, compiler (spelling, `--version`/banner and
-//! reported target), flags, launcher, host OS/architecture, the environment
-//! variables CMake or the MSVC/Apple toolchains read (including `PATH`, which
-//! selects tools such as `rc.exe`, `ar` and `ninja`), and the working
-//! directory when the compiler is a relative path. A compiler or CMake upgrade
-//! therefore selects a new entry. Seeds live in their own [`SEED_DIR`]
-//! subdirectory of the runtime cache root, so every other child of the root
-//! with a `ready` marker remains a runtime archive entry. They use the same
-//! per-entry lock file and exact-key ready marker as the archives; files are
-//! written before the marker is renamed into place and are never changed
-//! afterwards. `LLG_CMAKE_TOOLCHAIN_SEED=0` disables seeding.
+//! The key covers everything that steers detection: CMake and its version,
+//! generator, compiler (spelling, version, target), flags, launcher, host,
+//! the environment CMake and the toolchains read (including `PATH`), and the
+//! working directory of a relative compiler path. Seeds live in [`SEED_DIR`]
+//! under the runtime cache root, with the archives' lock and exact-key ready
+//! marker. `LLG_CMAKE_TOOLCHAIN_SEED=0` disables seeding.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;

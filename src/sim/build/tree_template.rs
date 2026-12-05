@@ -1,42 +1,23 @@
 //! Configured-tree templates for fresh model build trees (opt-in).
 //!
-//! A seeded configure of a fresh model tree still starts CMake (and, through
-//! it, `ninja --version`, linker feature checks and `ninja -t restat`) and
-//! writes a handful of generated files. For one toolchain seed, generated
-//! `CMakeLists.txt` and configure arguments, that output differs between two
-//! trees only in the trees' own paths. A template stores one configured tree
-//! with those paths replaced by placeholders; a later fresh tree with the same
-//! key is created by writing the template back with its own paths, and its
-//! configure is skipped. `cmake --build` then runs on it as on any configured
-//! tree; a later re-configure treats it as an existing tree.
+//! A fresh tree's configure runs CMake and writes generated files that differ
+//! between two trees only in their own paths. A template stores one configured
+//! tree with those paths replaced by placeholders; a later fresh tree with the
+//! same key is written from it and skips its configure.
 //!
-//! Life cycle, all under `<cache root>/`[`TEMPLATE_DIR`]`/<hash>`:
-//! 1. The first fresh tree for a key configures normally; its configured tree
-//!    is captured as a `staged` template.
-//! 2. A later fresh tree in a different directory also configures normally,
-//!    then compares its configured tree with the staged template written for
-//!    its own paths. Only an exact match (every file, byte for byte, and every
-//!    directory) publishes the template as `ready`; a mismatch records a
-//!    `rejected` marker that names the first differences, and the key never
-//!    uses a template.
-//! 3. Fresh trees for a ready key are written from the template. When the
-//!    build of such a tree fails, the caller rebuilds it with a real configure
-//!    and rejects the template if that build succeeds.
+//! Life cycle under `<cache root>/`[`TEMPLATE_DIR`]`/<hash>`: the first tree for
+//! a key is captured as `staged`; a later tree in another directory configures
+//! normally and publishes the template as `ready` only on an exact byte-for-byte
+//! match, otherwise a `rejected` marker names the first differences. A failed
+//! build of a template-written tree is rebuilt with a real configure, which
+//! rejects the template if that build succeeds.
 //!
-//! Only trees whose paths use a conservative character set (no spaces, `$`,
-//! `@` or non-ASCII, a drive colon only on Windows) are templated, because
-//! CMake's quoting and Ninja's escaping of other characters are not plain
-//! substitutions. Every spelling CMake may use for the source directory is
-//! covered: as given and canonical, with the drive letter as given, upper and
-//! lower case, with native, forward and string-escaped (`\\`) separators, with
-//! the drive colon plain or Ninja-escaped (`D$:`). A template is used only for
-//! a tree whose spellings coincide the same way as the captured tree's (for
-//! example, canonical equal to given). Seeds stay in force: a template exists
-//! only for a seeded configure, and its key includes the seed's exact key.
-//!
-//! `LLG_CMAKE_TREE_TEMPLATES=1` ([`TEMPLATE_ENV`]) enables templates; they are
-//! off by default and whenever `LLG_CMAKE_PROFILE_DIR` asks for configure
-//! profiles.
+//! Only trees with a conservative path spelling (no spaces, `$`, `@` or
+//! non-ASCII) are templated, and only where every spelling CMake may use for
+//! the source directory coincides with the captured tree's. Seeds stay in force:
+//! the key includes the seed's exact key. `LLG_CMAKE_TREE_TEMPLATES=1`
+//! ([`TEMPLATE_ENV`]) enables templates; they are off by default and whenever
+//! `LLG_CMAKE_PROFILE_DIR` asks for configure profiles.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
