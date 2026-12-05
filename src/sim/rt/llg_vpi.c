@@ -2434,22 +2434,13 @@ static vpiHandle port_bit_conn(const llg_vpi_slot_t* slot, int32_t high) {
     return make_select(row, LLG_VPI_NO_ELEMENT, offset, 1, index, index, NULL);
 }
 
-/* 37.14 access by index of a port (vpi_handle_by_index, and
- * vpi_handle_by_multi_index with one index per packed dimension): the port
- * bit that `indices` select in the packed ranges of the declaration the port
- * connects, the same object as the vpiBit iteration gives; a port declared
- * with a module-side select or concatenation has the range [size-1:0] of
- * its expression. As in that iteration, a one-bit port has no bits (decision
- * A19-D47) and an interface or modport port refuses them. An index outside
- * the range answers as on the declaration itself: NULL, with an error for
- * a packed array (decisions S42-D7, A19-D67). */
-/* 37.14: the size of a port, which detail 6 makes the base of vpiScalar and
- * vpiVector. A port whose value has no packed width of its own follows
- * decision A19-D94: an interface or modport port and an unpacked structure or
- * union count as one bit, an unpacked array port has the size of one element
- * (64 for a string element), and a string port has vpiUndefined. `*string`
- * is set for a string port or a port of an array of strings, which is a
- * vector. */
+/* 37.14 access by index of a port (vpi_handle_by_index and the multi-index form):
+ * the port bit that `indices` select in the declaration's packed ranges, as the
+ * vpiBit iteration gives it. A one-bit port has no bits (A19-D47); an out-of-range
+ * index is NULL, or an error for a packed array (S42-D7, A19-D67).
+ * 37.14 port size is the base of vpiScalar and vpiVector (detail 6); ports with no
+ * packed width of their own count as one bit (A19-D94), a string port is
+ * vpiUndefined, and `*string` marks a string port or an array of strings. */
 static PLI_INT32 port_size(const llg_vpi_model_object_t* port, int32_t* string) {
     *string = 0;
     if (port->detail) return 1;

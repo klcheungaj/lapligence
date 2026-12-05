@@ -1,19 +1,12 @@
 // llg_alloc_fault.h: allocation fault injection for generated models.
 //
-// A test build only: llg_msg.h includes this header when LLG_ALLOC_FAULT is
-// defined (`--cflags -DLLG_ALLOC_FAULT`), and nothing of it exists in any
-// other build. It then renames every malloc, calloc and realloc call of the
-// runtime and of the generated model to a counting wrapper, so one built
-// model can be run once per allocation request with that request failing:
-//
-//   LLG_ALLOC_FAULT=<n>         request n (counted from 1, all three calls
-//                               together, in call order) returns NULL
-//   LLG_ALLOC_FAULT=<n>+        request n and every later one return NULL
-//   LLG_ALLOC_FAULT_COUNT=<f>   a run that ends through exit() writes the
-//                               number of requests it made to file <f>
-//
-// Without LLG_ALLOC_FAULT in the environment nothing fails. What the wrapper
-// does not see is listed in tests/readme.md ("Allocation fault injection").
+// Test builds only (`--cflags -DLLG_ALLOC_FAULT`, included by llg_msg.h). Every
+// malloc, calloc and realloc becomes a counting wrapper, so a model can run once
+// per allocation request with that request failing:
+//   LLG_ALLOC_FAULT=<n>        request n (counted from 1) returns NULL
+//   LLG_ALLOC_FAULT=<n>+       request n and every later one return NULL
+//   LLG_ALLOC_FAULT_COUNT=<f>  an exit() run writes its request count to file <f>
+// Unset, nothing fails. Blind spots: tests/readme.md ("Allocation fault injection").
 #ifndef LLG_ALLOC_FAULT_H
 #define LLG_ALLOC_FAULT_H
 

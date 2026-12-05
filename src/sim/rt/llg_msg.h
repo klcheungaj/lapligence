@@ -1,19 +1,10 @@
 // llg_msg.h: the runtime message reporter.
 //
-// Every runtime message is rendered from llg_msg_layout.def (the layout the
-// llg host renders from too) and carries an id from llg_msg_ids.def. All
-// functions here run on cold paths: a message is assembled in one buffer and
-// written with one stdio call, so a message from another thread (or a
-// waveform report) never lands inside it. Short messages stay in the inline
-// buffer; longer ones grow on the heap, and an allocation failure truncates a
-// message rather than aborting a report.
-//
-// The runtime is several translation units. A generated model compiles each
-// of them with LLG_MSG_SHARED (its CMake project), and llg_rt.c defines
-// LLG_MSG_IMPLEMENTATION, so the reporter and the message counts the
-// end-of-run summary reads exist once per model. A unit built alone (value,
-// string, constraint and component probes) has neither macro and gets
-// private `static inline` copies counting its own messages.
+// Messages are rendered from llg_msg_layout.def and carry ids from
+// llg_msg_ids.def. Each is written with one stdio call, so messages from other
+// threads never interleave with it. A generated model compiles the units with
+// LLG_MSG_SHARED and defines LLG_MSG_IMPLEMENTATION once (llg_rt.c), so the
+// counts for the end-of-run summary exist once per model.
 #ifndef LLG_MSG_H
 #define LLG_MSG_H
 

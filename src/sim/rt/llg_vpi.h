@@ -598,21 +598,12 @@ int32_t llg_vpi_model_types(const llg_vpi_type_tables_t* tables);
  * validated on the first VPI use; NULL for a model generated without them. */
 int32_t llg_vpi_model_code(const llg_vpi_code_tables_t* tables);
 
-/* Packed catalog rows. A model generated with the catalog leaves its
- * object array zero and its code tables' `nodes` NULL and emits their rows
- * as one blob instead (compilers parse a string literal far faster than
- * hundreds of thousands of struct initializers). The blob is `chunk_count`
- * rows of LLG_VPI_PACK_ROW bytes, each LLG_VPI_PACK_ROW - 1 payload bytes
- * and a NUL; its payload is a string pool of `pool_bytes` (NUL-terminated
- * strings), the object stream (`object_bytes`) and the code stream
- * (`code_bytes`). `symbols` holds the values of the symbolic constants
- * the streams name by index, `refs` the model storage the object rows
- * point at, in stream order. The runtime decodes the object rows into the
- * object array on the first VPI use that can reach a design object, right
- * before validating and indexing them, and the code rows into an owned
- * array on the first access to one; the stream layout is documented in
- * io.md. Registered right after
- * llg_vpi_model_init. */
+/* Packed catalog rows. A model generated with the catalog emits its object and
+ * code rows as one string blob (compilers parse a string literal much faster than
+ * struct initializers): `chunk_count` rows of LLG_VPI_PACK_ROW bytes, a string
+ * pool, and the object and code streams (layout in io.md). The runtime decodes
+ * objects at the first VPI use that reaches the design and code rows at the first
+ * access to one. Registered right after llg_vpi_model_init. */
 #define LLG_VPI_PACK_ROW 4096u
 typedef struct {
     const char* chunks;
