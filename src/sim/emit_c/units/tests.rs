@@ -50,8 +50,6 @@ int main(int argc, char** argv) {{ return llg_model_start(argc, argv); }}
     )
 }
 
-/// The files of `text` split at `unit_bytes`, `model.c` alone when it stays
-/// one unit.
 fn files_of(text: &str, unit_bytes: usize) -> Vec<(String, String)> {
     split(text, unit_bytes)
         .unwrap()
@@ -66,7 +64,6 @@ fn file<'a>(files: &'a [(String, String)], name: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {name} in {files:?}"))
 }
 
-/// The files that define function `name`.
 fn defining<'a>(files: &'a [(String, String)], name: &str) -> Vec<&'a str> {
     let definition = format!(" {name}(");
     files
@@ -120,14 +117,12 @@ fn every_function_is_defined_once_and_named_symbols_are_declared() {
             "{function}: {files:#?}"
         );
     }
-    // The helper only big_a calls compiles with it; so does the object only
-    // big_a names, which keeps its internal linkage.
+    // What only big_a uses moves with it and stays `static`.
     let big_a = defining(&files, "big_a")[0];
     assert_eq!(defining(&files, "helper"), vec![big_a]);
     assert!(file(&files, big_a).contains("static int private_state;"));
     assert!(file(&files, big_a).contains("static void helper(int x) {"));
-    // The two bodies the table names in `model.c` are exported from their
-    // units and declared there.
+    // Bodies the table in `model.c` names are exported and declared there.
     let big_b = defining(&files, "big_b")[0];
     assert_ne!(big_a, big_b);
     assert!(file(&files, big_b).contains("LLG_INTERNAL LLG_MODEL_SHARED void big_b(void) {"));
@@ -140,7 +135,6 @@ fn every_function_is_defined_once_and_named_symbols_are_declared() {
         model_c.contains("LLG_INTERNAL LLG_MODEL_SHARED void big_b(void);"),
         "{model_c}"
     );
-    // The object both bodies' units use is defined in `model.c`, exported.
     assert!(model_c.contains("LLG_INTERNAL int shared_counter, big_a_sink, big_b_sink;"));
     assert!(file(&files, big_b).contains("extern LLG_INTERNAL int shared_counter;"));
     // The table without a complete type stays with its only user.
@@ -172,9 +166,7 @@ fn header_holds_types_and_copied_constants_and_units_repeat_the_markers() {
             "{name}: constants live in the header"
         );
     }
-    // Model function prototypes are rewritten per unit, never copied.
     assert!(!header.contains("static void big_a(void);"));
-    // The `main` group stays whole in `model.c`.
     assert!(file(&files, "model.c").contains("#ifndef LLG_MODEL_NO_MAIN\nint main("));
 }
 
@@ -183,7 +175,7 @@ fn partition_is_deterministic_and_balances_bodies() {
     let text = model(400);
     let first = files_of(&text, 8192);
     assert_eq!(first, files_of(&text, 8192));
-    // Two bodies and `model.c`: never more units than groups of work.
+    // Never more units than groups of work.
     assert!(
         first.len() <= 4,
         "{:?}",
@@ -250,8 +242,7 @@ fn declarator_names_skip_pointers_attributes_and_parentheses() {
     assert!(matches!(items[4].kind, ItemKind::Function { .. }));
 }
 
-/// Every function-like attribute macro the runtime defines for model code is
-/// known to the declarator scan, which must never take it for a name.
+/// The declarator scan must never take a runtime attribute macro for a name.
 #[test]
 fn attribute_macros_cover_the_compiler_header() {
     let (_, header) = crate::sim::rt::platform_headers()
@@ -275,8 +266,7 @@ fn attribute_macros_cover_the_compiler_header() {
     }
 }
 
-/// The build reads DPI-C markers from model sources: an import's marker stays
-/// with its prototype in the header, an export's with its function.
+/// The build reads DPI-C markers from model sources only.
 #[test]
 fn dpi_markers_stay_in_model_sources() {
     let text = format!(
@@ -307,8 +297,6 @@ fn dpi_markers_stay_in_model_sources() {
     assert!(!is_model_source("model.symbols.tsv"));
 }
 
-/// A `static inline` helper that names only copied constants goes to the
-/// header; one that names model state stays in `model.c` with its users.
 #[test]
 fn inline_functions_are_copied_or_stay_with_their_users() {
     let text = format!(

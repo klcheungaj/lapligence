@@ -359,9 +359,8 @@ pub struct GeneratedModel {
     /// Complete `model.c` source: `#include "llg_rt.h"`, signal globals,
     /// process functions, and `main`.
     pub model_c: String,
-    /// The C files of a large model: a shared header and several
-    /// translation units cut from `model_c` (`sim::emit_c` units,
-    /// `LLG_MODEL_UNIT_BYTES`). Empty when `model_c` is the one `model.c`.
+    /// `model.h` and the units cut from `model_c` (`LLG_MODEL_UNIT_BYTES`);
+    /// empty when `model_c` is the one `model.c`.
     pub units: Vec<(String, String)>,
     /// Deterministic `model.symbols.tsv`: shortened C identifier, tab, original
     /// identifier, newline; sorted by shortened name and empty without renames.
@@ -377,9 +376,8 @@ pub struct GeneratedModel {
 }
 
 impl GeneratedModel {
-    /// Generated files for the CMake builder or a standalone source export:
-    /// the model's C files and the symbol map, a debugging sidecar that is
-    /// never compiled.
+    /// Generated files for the CMake builder or a standalone source export.
+    /// The symbol map is a debugging sidecar and is never compiled.
     pub fn sources(&self) -> Vec<(&str, &str)> {
         let symbols = ("model.symbols.tsv", self.symbols_tsv.as_str());
         if self.units.is_empty() {

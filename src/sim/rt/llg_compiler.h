@@ -72,11 +72,10 @@
 #endif
 
 // A runtime function only the generated model calls (never a VPI or DPI
-// library), or a symbol one translation unit of a split model defines and
-// another uses (sim/emit_c/units.rs): on ELF targets hidden from the dynamic
-// symbol table that models export for those libraries, so adding one does not
-// grow that table and move the model's data. The runtime is always linked
-// statically into the model.
+// library), or a symbol shared by the units of a split model: on ELF targets
+// hidden from the dynamic symbol table that models export for those
+// libraries, so adding one does not grow that table and move the model's
+// data. The runtime is always linked statically into the model.
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
 #define LLG_INTERNAL __attribute__((visibility("hidden")))
 #else

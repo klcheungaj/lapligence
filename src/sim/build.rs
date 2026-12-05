@@ -1358,10 +1358,8 @@ fn catalog_link(extra: &[(&str, &str)]) -> &'static str {
     }
 }
 
-/// Whether the leading comment and `#define` lines of a model source (its
-/// header, before the first `#include`, which every unit of a split model
-/// repeats) contain `define`. Reading only the header keeps the check
-/// independent of the model's size.
+/// Whether a model source's leading markers contain `define`; reading only
+/// them keeps the check independent of the model's size.
 fn model_header_defines(text: &str, define: &str) -> bool {
     super::emit_c::model_header(text)
         .lines()

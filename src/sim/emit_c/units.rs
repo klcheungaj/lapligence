@@ -1,84 +1,57 @@
-//! Model units: a finished model text as several C translation units.
+//! Model units: a large model text as several C translation units.
 //!
-//! A model is one C file, and a C compiler optimizes one translation unit on
-//! one CPU, in time that grows faster than the unit's size. [`split`] cuts the
-//! text rendering produced into a shared header (`model.h`) and translation
-//! units (`model.c`, `model_1.c`, ...) that a parallel build compiles at once.
-//! A model whose code fits one unit ([`unit_bytes`]) stays one `model.c`,
-//! byte for byte.
+//! A compiler optimizes one translation unit on one CPU in time that grows
+//! faster than the unit, so [`split`] cuts a model whose function text
+//! exceeds [`unit_bytes`] into `model.h` and units `model.c`, `model_<k>.c`
+//! that build in parallel. Smaller models stay one `model.c`, unchanged.
 //!
-//! The split reads emitter output only, at the level of top-level C items:
-//! preprocessor lines, declarations that end in `;` and function definitions
-//! (a `{` after a parameter list, closed at the outermost level). Comments and
-//! white space before an item travel with it. A declaration is a type item
-//! (`typedef`, `_Static_assert`, a tag definition, a macro invocation such as
-//! `LLG_CO_ROOT_FRAME_OK(T);`), a function prototype or an object
-//! declaration, whose names its declarators give. A top-level conditional
-//! group (`#if` ... `#endif`) is one block: a group of directives and type
-//! items is header text; any other group stays in `model.c`, and so does
-//! every function that names what it defines. Text outside this grammar, or
-//! header text that names a model symbol, keeps the model in one unit.
-//!
-//! Partition. Functions are the work that moves. Object definitions stay in
-//! `model.c`, except one that a single function alone names, which moves with
-//! that function and stays `static`. A function that only one other function
-//! calls, and that is small enough for the compiler to inline
-//! ([`AFFINITY_BYTES`]), joins its caller's unit. Groups of functions go,
-//! largest first, to the unit with the least work, `model.c` starting with the
-//! objects it keeps ([`OBJECT_BYTES_PER_BYTE`]); the unit count follows the
-//! model's size ([`unit_bytes`], [`MAX_UNITS`]), never the build machine.
-//!
-//! Linkage. A symbol one unit defines and another names is exported: its
-//! `static` becomes `LLG_INTERNAL` (external, but hidden from the
-//! executable's dynamic symbols, `rt/llg_compiler.h`), and every other unit
-//! that names it declares it after `#include "model.h"`. A model function's
-//! own prototype, with the comment before it, goes to the unit that defines
-//! the function. Header text keeps its comments too, so the build reads the
-//! DPI-C markers from every model source ([`is_model_source`]). Everything else
-//! keeps its linkage. Constant data without addresses (`static const` objects
-//! of the plain types [`VALUE_TYPES`] that take no address: packed literals,
-//! limb and label tables) is copied into the header, so every unit still folds
-//! it; nothing compares such constants by address. So is a `static inline`
-//! function that names only such constants or other such functions, as a
-//! header would define it; any other `inline` function stays in `model.c`
-//! with every function that names it, because an exported copy would lose
-//! its `inline`. Each unit starts with the model's leading comment and
-//! `#define` lines ([`model_header`]), so the build reads the value ABI,
-//! waveform and catalog markers from any unit.
+//! Contract:
+//! - Only top-level emitter items are read: directives, declarations ending
+//!   in `;` and function definitions; comments travel with the next item.
+//!   Text outside that grammar, or header text naming a model symbol, keeps
+//!   one unit. A top-level `#if` group of directives and types is header
+//!   text; any other group stays in `model.c` with every function naming it.
+//! - Objects stay in `model.c` unless one function alone names them.
+//!   Single-caller functions up to [`AFFINITY_BYTES`] join their caller so
+//!   inlining survives; the rest is balanced largest first. The partition
+//!   depends only on the text, never on the build machine.
+//! - A symbol named across units becomes `LLG_INTERNAL` (hidden, so access
+//!   stays direct) and is declared in each naming unit. Constant data that
+//!   takes no address ([`VALUE_TYPES`]) and `static inline` helpers naming
+//!   only such data are copied into the header so every unit can fold them;
+//!   other `inline` functions stay with their users, since an exported copy
+//!   would not be an external definition.
+//! - Every unit repeats the leading markers ([`model_header`]) and the build
+//!   reads DPI-C markers from all model sources ([`is_model_source`]).
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-/// Function text, in bytes, that one unit holds when a model is split. A unit
-/// of this size compiles in a few seconds at `-O3`; smaller units repeat the
-/// header for little gain. `LLG_MODEL_UNIT_BYTES` overrides it (`unlimited`
-/// keeps every model in one unit).
+/// Function text per unit. Smaller units repeat the header and declarations
+/// for little gain. `LLG_MODEL_UNIT_BYTES` overrides it (`unlimited`: one
+/// unit).
 pub(crate) const DEFAULT_UNIT_BYTES: usize = 512 * 1024;
 
-/// Most units of one model, which bounds how often the header is compiled.
+/// Bounds how often the header is compiled.
 pub(crate) const MAX_UNITS: usize = 32;
 
-/// Object definitions are data: the compiler spends far less per byte on
-/// them than on function bodies, so `model.c` counts this many bytes of them
-/// as one byte of function text when units are balanced.
+/// Object bytes that cost the compiler as much as one byte of function text.
 const OBJECT_BYTES_PER_BYTE: usize = 16;
 
-/// Largest function, in bytes of text, that joins its only caller's unit.
-/// Larger single-caller functions (startup tables, outlined runs) are not
-/// inlined at `-O3` and can compile in parallel.
+/// Largest single-caller function kept with its caller; larger ones are not
+/// inlined at `-O3` anyway and compile better in parallel.
 const AFFINITY_BYTES: usize = 16 * 1024;
 
 /// The shared header of a split model.
 pub(crate) const HEADER_NAME: &str = "model.h";
 
-/// Base types of constant data that the header copies into every unit.
+/// Base types of constant data the header may copy.
 const VALUE_TYPES: &[&str] = &[
     "sv4_t", "char", "double", "float", "int", "unsigned", "size_t", "int8_t", "int16_t",
     "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
 ];
 
-/// Attribute macros of `rt/llg_compiler.h` that emitted declarations carry;
-/// never the declared name.
+/// Attribute macros of `rt/llg_compiler.h`, never a declared name.
 pub(crate) const ATTRIBUTE_MACROS: &[&str] = &[
     "LLG_COLD",
     "LLG_INTERNAL",
@@ -89,7 +62,6 @@ pub(crate) const ATTRIBUTE_MACROS: &[&str] = &[
     "LLG_OUTLYING",
 ];
 
-/// Function-like attribute keywords: `__attribute__((...))` and the like.
 const ATTRIBUTE_KEYWORDS: &[&str] = &["__attribute__", "__declspec", "_Alignas", "__asm__"];
 
 const C_KEYWORDS: &[&str] = &[
@@ -134,9 +106,8 @@ const C_KEYWORDS: &[&str] = &[
     "_Noreturn",
 ];
 
-/// Whether the generated file `name` is model text the build compiles or
-/// includes: a translation unit or the shared header of a split model, never
-/// the symbol map beside them.
+/// Whether the generated file `name` is model C (a unit or `model.h`), not
+/// the symbol map.
 pub(crate) fn is_model_source(name: &str) -> bool {
     name.ends_with(".c") || name == HEADER_NAME
 }
@@ -158,8 +129,7 @@ pub(crate) fn unit_bytes() -> Result<usize, String> {
 }
 
 /// The leading comment and `#define` lines of a model text: the markers the
-/// build reads (value ABI, waveform, VPI catalog), which every unit of a split
-/// model repeats.
+/// build reads, which every unit repeats.
 pub(crate) fn model_header(text: &str) -> &str {
     let mut end = 0;
     for line in text.split_inclusive('\n') {
@@ -171,9 +141,8 @@ pub(crate) fn model_header(text: &str) -> &str {
     &text[..end]
 }
 
-/// The generated C files of the model `text` when its functions exceed
-/// `unit_bytes`: `model.h`, `model.c` and `model_<k>.c`. `None` keeps the
-/// model as the one `model.c` that `text` is, without a copy.
+/// `model.h`, `model.c` and `model_<k>.c` of `text`, or `None` when it stays
+/// the one `model.c` (no copy is made).
 pub(crate) fn split(
     text: &str,
     unit_bytes: usize,
@@ -214,8 +183,8 @@ fn is_ident_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// Tokens of C text. Comments and white space are skipped; a directive is one
-/// token from its `#` to the end of its logical line.
+/// C tokens without comments; a directive is one token to the end of its
+/// logical line.
 fn lex(text: &[u8]) -> Vec<Token> {
     let mut tokens = Vec::with_capacity(text.len() / 6);
     let n = text.len();
@@ -337,7 +306,6 @@ fn lex(text: &[u8]) -> Vec<Token> {
     tokens
 }
 
-/// The identifiers of a directive's text after its directive name.
 fn directive_identifiers(directive: &str) -> impl Iterator<Item = &str> {
     let body = directive.trim_start_matches('#').trim_start();
     let body = body.trim_start_matches(|c: char| c.is_ascii_alphabetic());
@@ -349,41 +317,36 @@ fn directive_identifiers(directive: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-/// An interned top-level name.
 type Sym = u32;
 
 #[derive(Debug)]
 enum ItemKind {
     Directive {
-        /// The macro a `#define` defines.
         defines: Option<Sym>,
     },
-    /// A type definition, static assertion or macro invocation.
+    /// A typedef, static assertion, tag definition or macro invocation.
     Type,
     Prototype {
         name: Sym,
         storage: Option<usize>,
     },
-    /// A declaration of objects defined outside the model (`extern`).
+    /// An `extern` declaration of something outside the model.
     Foreign,
     Object {
         declarators: Vec<Declarator>,
-        /// The `static` keyword, replaced when a name is exported.
         storage: Option<usize>,
-        /// Its tokens before the first declarator.
         specifiers: Range<usize>,
-        /// A complete type that an `extern` declaration elsewhere can name.
+        /// Its type is complete, so another unit can declare it.
         exportable: bool,
-        /// Constant data without addresses that every unit may copy.
+        /// Constant data that takes no address ([`VALUE_TYPES`]).
         value: bool,
     },
     Function {
         name: Sym,
         storage: Option<usize>,
-        /// Tokens of its head, before the body's `{`.
         head: Range<usize>,
-        /// Declared `inline`: an exported copy would not be an external
-        /// definition (C11 6.7.4).
+        /// An exported `inline` copy would not be an external definition
+        /// (C11 6.7.4).
         inline: bool,
     },
 }
@@ -391,17 +354,15 @@ enum ItemKind {
 #[derive(Debug)]
 struct Declarator {
     name: Sym,
-    /// Its tokens, without the initializer.
     tokens: Range<usize>,
 }
 
 #[derive(Debug)]
 struct Item {
-    /// The item's text, with the white space and comments before it.
+    /// Includes the white space and comments before it.
     text: Range<usize>,
     tokens: Range<usize>,
     kind: ItemKind,
-    /// The top-level conditional group the item is in.
     group: Option<usize>,
 }
 
@@ -422,14 +383,12 @@ impl Item {
     }
 }
 
-/// Where an item goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
     Header,
     Unit(usize),
 }
 
-/// What an item names: model symbols, and the model functions it calls.
 #[derive(Default)]
 struct References {
     names: Vec<Sym>,
@@ -444,14 +403,13 @@ struct Plan<'t> {
     places: Vec<Place>,
     exported: Vec<bool>,
     function_of: HashMap<Sym, usize>,
-    /// Items declaring each model object, its definition last.
+    /// Items declaring each object, its definition last.
     objects_of: HashMap<Sym, Vec<usize>>,
     units: usize,
     leading: usize,
 }
 
 impl<'t> Plan<'t> {
-    /// The partition of `text`, or `None` when it stays one unit.
     fn new(text: &'t str, unit_bytes: usize) -> Result<Option<Self>, String> {
         if u32::try_from(text.len()).is_err() {
             return Err(format!(
@@ -501,8 +459,8 @@ impl<'t> Plan<'t> {
         self.function_of.contains_key(&sym) || self.objects_of.contains_key(&sym)
     }
 
-    /// The model symbols each item names (its own names excluded) and the
-    /// model functions it calls.
+    /// Model symbols each item names besides its own, and the model
+    /// functions it calls.
     fn references(&self) -> Vec<References> {
         self.items
             .iter()
@@ -548,7 +506,7 @@ impl<'t> Plan<'t> {
             .collect()
     }
 
-    /// Decide every item's place; `false` keeps the model in one unit.
+    /// `false` keeps the model in one unit.
     fn partition(&mut self, unit_bytes: usize) -> bool {
         for (index, item) in self.items.iter().enumerate() {
             match &item.kind {
@@ -578,7 +536,7 @@ impl<'t> Plan<'t> {
         let references = self.references();
         let header_groups = self.header_groups(&references);
         let kept = |item: &Item| item.group.is_some_and(|group| !header_groups[group]);
-        // Names that stay in `model.c` with every function that uses them.
+        // Names that keep every function using them in `model.c`.
         let mut pinned = vec![false; self.symbols()];
         for (index, item) in self.items.iter().enumerate() {
             let names = &references[index].names;
@@ -599,7 +557,6 @@ impl<'t> Plan<'t> {
                 {
                     return false;
                 }
-                // A macro that names a model symbol stays in `model.c`.
                 ItemKind::Directive { defines } if !names.is_empty() => match defines {
                     Some(sym) => pinned[*sym as usize] = true,
                     None => return false,
@@ -618,8 +575,6 @@ impl<'t> Plan<'t> {
         }
         let value = self.value_constants(&references);
         let header_functions = self.header_functions(&references, &value);
-        // Any other `inline` function stays with its users: exporting it
-        // would take away its `inline`.
         for (index, item) in self.items.iter().enumerate() {
             if let ItemKind::Function {
                 name, inline: true, ..
@@ -647,7 +602,6 @@ impl<'t> Plan<'t> {
                     && !uses_pinned(index)
             })
             .collect::<Vec<_>>();
-        // A small function with one calling function joins it.
         let mut callers = HashMap::<Sym, Vec<usize>>::new();
         for (index, item) in self.items.iter().enumerate() {
             if item.is_function() {
@@ -681,7 +635,6 @@ impl<'t> Plan<'t> {
                 }
             }
         }
-        // An object that one function alone names moves with it.
         let mut namers = HashMap::<Sym, Vec<usize>>::new();
         for (index, references) in references.iter().enumerate() {
             for &sym in &references.names {
@@ -720,7 +673,6 @@ impl<'t> Plan<'t> {
                 owner
             })
             .collect::<Vec<_>>();
-        // Work of each group of functions, and what `model.c` keeps.
         let mut base = 0usize;
         let mut clusters = HashMap::<usize, usize>::new();
         for (index, item) in self.items.iter().enumerate() {
@@ -780,8 +732,8 @@ impl<'t> Plan<'t> {
                 places[index] = places[*owner];
             }
         }
-        // A model function's prototype, and the comment before it (such as a
-        // DPI-C export marker), stays with the function's definition.
+        // Prototypes follow their definitions so a DPI-C export marker
+        // before one stays in a `.c` file.
         for (index, item) in self.items.iter().enumerate() {
             if let ItemKind::Prototype { name, .. } = item.kind {
                 if let Some(&definition) = self.function_of.get(&name) {
@@ -789,7 +741,6 @@ impl<'t> Plan<'t> {
                 }
             }
         }
-        // Exports: a symbol that a unit other than its own names.
         let home = |sym: Sym, places: &[Place]| -> Option<Place> {
             self.function_of
                 .get(&sym)
@@ -815,9 +766,7 @@ impl<'t> Plan<'t> {
         true
     }
 
-    /// `static inline` functions that every unit may copy, as a header
-    /// defines them: each model symbol they name is constant data the header
-    /// copies or another such function.
+    /// `static inline` functions naming only copied constants or each other.
     fn header_functions(&self, references: &[References], value: &[bool]) -> Vec<bool> {
         let mut header = self
             .items
@@ -859,8 +808,7 @@ impl<'t> Plan<'t> {
         }
     }
 
-    /// For each top-level group, whether it is header text: directives and
-    /// type items that name no model symbol.
+    /// Per top-level group: only directives and types naming no model symbol.
     fn header_groups(&self, references: &[References]) -> Vec<bool> {
         let count = self
             .items
@@ -878,8 +826,7 @@ impl<'t> Plan<'t> {
         header
     }
 
-    /// Objects that are constant data without addresses, copied into the
-    /// header when every model symbol they name is such data too.
+    /// Constant data naming only such data, so the header may copy it.
     fn value_constants(&self, references: &[References]) -> Vec<bool> {
         let mut value = self
             .items
@@ -899,7 +846,6 @@ impl<'t> Plan<'t> {
                         .get(sym)
                         .is_some_and(|items| items.iter().all(|item| value[*item]))
                 });
-                // Every declaration of a copied constant is copied.
                 let whole = self.items[index]
                     .names()
                     .iter()
@@ -931,8 +877,6 @@ impl<'t> Plan<'t> {
                 out
             })
             .collect::<Vec<_>>();
-        // Declarations of the exported symbols each unit names and another
-        // defines, in definition order.
         let mut declared = vec![Vec::<(usize, Sym)>::new(); self.units];
         let mut seen = vec![HashSet::<Sym>::new(); self.units];
         for (index, item) in self.items.iter().enumerate() {
@@ -1014,7 +958,6 @@ impl<'t> Plan<'t> {
         files
     }
 
-    /// The `static` keyword of an item that declares an exported symbol.
     fn exported_storage(&self, item: &Item) -> Option<usize> {
         match &item.kind {
             ItemKind::Object {
@@ -1040,7 +983,6 @@ impl<'t> Plan<'t> {
         }
     }
 
-    /// The item that defines `sym`.
     fn definition(&self, sym: Sym) -> usize {
         self.function_of
             .get(&sym)
@@ -1053,8 +995,6 @@ impl<'t> Plan<'t> {
             .unwrap_or(usize::MAX)
     }
 
-    /// Tokens `range` as written, with the token at `storage` replaced by
-    /// `LLG_INTERNAL`.
     fn slice(&self, range: Range<usize>, storage: Option<usize>) -> String {
         if range.is_empty() {
             return String::new();
@@ -1074,7 +1014,6 @@ impl<'t> Plan<'t> {
         }
     }
 
-    /// The declaration of the exported `sym` that each unit naming it carries.
     fn declaration(&self, sym: Sym) -> String {
         let index = self.definition(sym);
         match &self.items[index].kind {
@@ -1122,7 +1061,7 @@ impl<'t> Parser<'_, 't> {
         self.tokens[index].kind == TokenKind::Punct && self.spelling(index) == spelling
     }
 
-    /// The top-level items, or `None` for text outside the emitter's grammar.
+    /// `None` for text outside the emitter's grammar.
     fn items(&mut self) -> Option<Vec<Item>> {
         let mut items = Vec::new();
         let mut at = 0;
@@ -1239,7 +1178,6 @@ impl<'t> Parser<'_, 't> {
         C_KEYWORDS.contains(&spelling) || ATTRIBUTE_MACROS.contains(&spelling)
     }
 
-    /// The index after the bracket that closes the one at `open`.
     fn skip_group(&self, open: usize, end: usize) -> usize {
         let mut depth = 0usize;
         for at in open..end {
@@ -1259,7 +1197,6 @@ impl<'t> Parser<'_, 't> {
         end
     }
 
-    /// The token that names the declarator in `range`.
     fn declarator_name(&self, range: Range<usize>) -> Option<usize> {
         let mut at = range.start;
         let mut previous = None;
@@ -1339,8 +1276,8 @@ impl<'t> Parser<'_, 't> {
                 }
             }
         }
-        // A macro invocation at file scope, `NAME(...);`: C11 declarations
-        // begin with a type.
+        // `NAME(...);` at file scope is a macro: C11 declarations start with
+        // a type.
         if self.tokens[range.start].kind == TokenKind::Ident
             && !self.is_keyword(range.start)
             && range.len() > 1
@@ -1349,7 +1286,6 @@ impl<'t> Parser<'_, 't> {
         {
             return Some(ItemKind::Type);
         }
-        // Declarators at top-level commas; an initializer ends one.
         let mut parts = Vec::new();
         let mut depth = 0usize;
         let mut part_start = range.start;
@@ -1380,7 +1316,6 @@ impl<'t> Parser<'_, 't> {
         };
         let storage = (range.start..first_name)
             .find(|at| self.tokens[*at].kind == TokenKind::Ident && self.spelling(*at) == "static");
-        // A prototype: one declarator whose name a parameter list follows.
         if parts.len() == 1
             && !parts[0].1
             && first_name + 1 < parts[0].0.end
@@ -1395,7 +1330,6 @@ impl<'t> Parser<'_, 't> {
                 .all(|(_, initialized)| !initialized)
                 .then_some(ItemKind::Foreign);
         }
-        // The first declarator starts at its pointer and parenthesis tokens.
         let mut declarator_start = first_name;
         while declarator_start > parts[0].0.start
             && matches!(
@@ -1440,15 +1374,14 @@ impl<'t> Parser<'_, 't> {
                 let name = self.declarator_name(tokens.clone())?;
                 (tokens, name)
             };
-            // `name[]` takes its size from the initializer: no complete type
-            // for a declaration elsewhere.
+            // `name[]` is sized by its initializer: no complete type elsewhere.
             if tokens.clone().any(|at| {
                 self.is_punct(at, "[") && at + 1 < tokens.end && self.is_punct(at + 1, "]")
             }) {
                 exportable = false;
             }
-            // Constant only when the object itself is: no pointer, or a
-            // `const` after its last `*`.
+            // The object itself is const: no pointer, or `const` after the
+            // last `*`.
             let constant = match tokens.clone().rev().find(|at| self.is_punct(*at, "*")) {
                 Some(star) => star + 1 < tokens.end && self.spelling(star + 1) == "const",
                 None => constant_specifiers,

@@ -108,23 +108,17 @@ impl StorageBlock {
     }
 }
 
-/// Fixed unpacked arrays of packed model storage whose startup (the default
-/// of every cell and of its change marker, both dependency bindings, the
-/// contents marker) and teardown run as one loop over a table of
-/// [`ARRAY_STORAGE_TYPE`] rows per element representation, rather than one
-/// loop per array: a large design has thousands of arrays, and a loop each
-/// made the run-once storage functions the longest compile of its model.
-/// Like [`StorageBlock`], a group of one array keeps its own loop, and the
-/// arrays of a block are independent, so their relative order does not
-/// matter.
+/// Fixed unpacked packed-storage arrays whose startup and teardown run as one
+/// loop over a table of [`ARRAY_STORAGE_TYPE`] rows per representation: a
+/// loop per array made the run-once storage functions the longest compile of
+/// a large model. A group of one keeps its own loop; arrays are independent,
+/// so their order does not matter.
 #[derive(Default)]
 struct ArrayBlock {
     groups: Vec<(StorageKind, Vec<(String, u64)>)>,
     index: HashMap<StorageKind, usize>,
 }
 
-/// The row type of the array tables: an array's cells, its per-cell change
-/// markers, its contents marker and its cell count.
 const ARRAY_STORAGE_TYPE: &str = "typedef struct { sv4_t* cells; sv4_t* deps; sv4_t* contents; uint64_t total; } llg_array_storage_t;\n";
 
 impl ArrayBlock {
@@ -192,9 +186,8 @@ impl ArrayBlock {
     }
 }
 
-/// The startup and teardown of one fixed unpacked array as its own loop.
-/// `element_default` is the statement that gives every cell (`{name}[_i]`)
-/// its fixed default after its plain one, if any.
+/// `element_default` gives every cell (`{name}[_i]`) its fixed default after
+/// the plain one.
 #[allow(clippy::too_many_arguments)]
 fn array_loop(
     init: &mut String,
@@ -274,7 +267,6 @@ impl StorageTables {
         table
     }
 
-    /// A table of [`ARRAY_FILL_TYPE`] rows for `rows`, in their order.
     fn fill_table(&mut self, rows: &[FillRow]) -> String {
         if !self.fill_type {
             self.source.push_str(ARRAY_FILL_TYPE);
@@ -300,7 +292,6 @@ impl StorageTables {
         table
     }
 
-    /// A table of [`ARRAY_STORAGE_TYPE`] rows for `arrays` (name, cells).
     fn array_table(&mut self, arrays: &[(String, u64)]) -> String {
         if !self.array_type {
             self.source.push_str(ARRAY_STORAGE_TYPE);
@@ -823,9 +814,9 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     let mut arrays = ArrayBlock::default();
     for array in model.arrays.iter().filter(|array| array.is_model_storage()) {
         let width = if array.real { 0 } else { array.elem_width };
-        // A `real` array keeps its own loop: the pruning of unread `real`
-        // record columns removes that loop's lines (`model.rs`). So does an
-        // array whose cells take a fixed default, which differs per array.
+        // `real` arrays keep their own loop, whose lines the pruning of
+        // unread `real` columns edits (`model.rs`); so do arrays with a fixed
+        // element default, which differs per array.
         if !array.sparse() {
             match &array.element_default {
                 None if !array.real => arrays.push(
@@ -1156,19 +1147,16 @@ fn set_initial(frame: &mut Frame<'_, '_>, target: Binding, value: Value) {
     frame.discard(value);
 }
 
-/// Consecutive `FillArrayX`/`FillArrayZ` steps of plain packed arrays, which
-/// run as one loop over a table of [`ARRAY_FILL_TYPE`] rows in step order
-/// instead of one loop each: a large design fills thousands of arrays, and a
-/// loop each made `llg_model_initializers` a long compile. A run of one step
-/// keeps its own loop.
+/// Consecutive `FillArrayX`/`FillArrayZ` steps of plain packed arrays as one
+/// loop over a table of [`ARRAY_FILL_TYPE`] rows in step order: a loop each
+/// made `llg_model_initializers` a long compile. A run of one keeps its loop.
 #[derive(Default)]
 struct FillRun<'m> {
     steps: Vec<&'m IrInitStep>,
     rows: Vec<FillRow>,
 }
 
-/// One array fill: the array, its cell count, element width and signedness,
-/// and the `sv4_fill` digit of its value (0 two-state zero, 2 X, 3 Z).
+/// `fill` is the `sv4_fill` digit: 0 two-state zero, 2 X, 3 Z.
 struct FillRow {
     name: String,
     total: u64,
@@ -1177,10 +1165,8 @@ struct FillRow {
     fill: u8,
 }
 
-/// The row type of the fill tables.
 const ARRAY_FILL_TYPE: &str = "typedef struct { sv4_t* cells; uint64_t total; uint32_t cell_width; uint8_t fill; int8_t cell_signed; } llg_array_fill_t;\n";
 
-/// The constructor of each fill digit, as the per-array loop writes it.
 fn fill_value(fill: u8, width: &str, signed: &str) -> String {
     match fill {
         0 => format!("sv4_from_u64(0, {width}, {signed})"),
@@ -1189,9 +1175,8 @@ fn fill_value(fill: u8, width: &str, signed: &str) -> String {
     }
 }
 
-/// The table row of a fill step whose array has nothing but its cells to
-/// fill: packed, dense, without a fixed element default, net views or
-/// constant net cells.
+/// The row of a fill step whose array has nothing but its cells to fill;
+/// `None` keeps the step's own loop.
 fn fill_row(model: &IrModel, step: &IrInitStep) -> Option<FillRow> {
     let (IrInitStep::FillArrayX(index) | IrInitStep::FillArrayZ(index)) = step else {
         return None;
