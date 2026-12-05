@@ -3762,16 +3762,12 @@ fn resolve_path_include_dirs(include_dirs: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The include search list [`compile`] hands to Slang: each resolved
-/// directory, then its spelling as given when in-memory sources are present
-/// and the two differ. Path-mode headers are admitted under resolved names,
-/// but in-memory sources keep the names their caller gave them (the language
-/// server names a header `<root>/inc/defs.svh` after the client's spelling of
-/// the root), and Slang's cache-only lookup finds a buffer only through the
-/// spelling it was registered under: with resolved directories alone, every
-/// in-memory include under a symlinked root (macOS `/var`, a Windows 8.3
-/// short name such as `RUNNER~1`) failed to open. Both spellings name one
-/// directory, so the search order between directories is unchanged.
+/// The include search list [`compile`] hands to Slang: each resolved directory,
+/// then its as-given spelling when in-memory sources are present and the two
+/// differ. Slang's cache-only lookup finds a buffer only under the spelling it
+/// was registered with, so in-memory includes under a symlinked root (macOS
+/// `/var`, Windows 8.3 names) need the given spelling too. Both spellings name
+/// one directory, so the search order is unchanged.
 fn slang_include_dirs(given: &[String], resolved: &[String], in_memory: bool) -> Vec<String> {
     let mut dirs = Vec::with_capacity(resolved.len());
     for (given, resolved) in given.iter().zip(resolved) {
