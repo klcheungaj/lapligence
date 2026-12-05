@@ -21,16 +21,10 @@
 #include "llg_alloc_fault.h"
 #endif
 
-// The runtime's one sort, here because every runtime unit includes this
-// header. C leaves the order of elements that compare equal to the library:
-// glibc's qsort is a stable merge sort, the Microsoft CRT's and musl's are
-// not, so a comparator under which two distinct elements tie gives a result
-// that differs per platform. Every comparator passed here is therefore a
-// total order: it ties only elements that are interchangeable (equal in
-// every field a reader uses). Under LLG_CO_DEBUG the input is reversed
-// first, so on a stable library tied distinct elements come out in the
-// opposite order and a result that depends on ties changes on Linux too.
-// Without it this is qsort itself.
+// The runtime's one sort. C leaves the order of equal elements to the library
+// (glibc's qsort is stable; others are not), so each comparator must be a total
+// order that ties only interchangeable elements. LLG_CO_DEBUG reverses the input
+// first to expose ties that depend on order.
 typedef int32_t (*llg_sort_compare_t)(const void* left, const void* right);
 
 static inline void llg_sort(void* base, size_t count, size_t size, llg_sort_compare_t compare) {

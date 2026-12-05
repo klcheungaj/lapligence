@@ -1668,16 +1668,9 @@ static void cr_warn_fallback_measure(const cr_solve_t* st, const cr_plan_t* plan
 
 /* ---- cached search encodings ------------------------------------------------
  *
- * A loop that keeps needing the search fallback with the same inputs (a
- * component whose exact model overflows and whose state repeats) would
- * bit-blast and Tseitin-encode the same cone on every call. The encoding is
- * cached by the exact-cache key (conjuncts, variables and every known
- * operand value of the cone), which fixes the AIG, and a run copies it, so
- * a cached search is the search a fresh encoding would run. A state value
- * that changes changes the key and the encoding (folded constants make a
- * smaller instance than one with the state as parameters fixed by unit
- * clauses, whose longer searches cost more than the encoding saves).
- * Components with dist selectors are not cached. */
+ * A fallback search repeated with the same inputs would re-encode the same cone,
+ * so the encoding is cached by the exact-cache key and copied per run; components
+ * with dist selectors are not cached. */
 
 struct cr_cnf_entry {
     cr_u64vec_t key;

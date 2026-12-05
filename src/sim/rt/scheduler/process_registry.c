@@ -439,16 +439,10 @@ sv4_t llg_urandom_range(sv4_t max, sv4_t min, int32_t has_min) {
         (uint64_t)llg_rng_state_uniform(llg_process_rng(), high, low), 32, 0);
 }
 
-/* randcase (IEEE 1800-2009 18.16). Weights are read as unsigned two-state
- * values (X/Z bits as 0); the sum is exact in `sum_width` bits, which lowering
- * sized so it cannot wrap (weight width plus ceil(log2(items))). One draw per
- * call from the calling process stream picks a number in [0, sum-1], and the
- * first item whose running total exceeds it wins, so a zero weight is never
- * chosen. Totals up to 32 bits draw exactly like $urandom_range(sum-1, 0),
- * wider ones combine more 32-bit draws with rejection to stay unbiased.
- * The weights are "non-negative integral values" (L31311): a signed weight
- * with its sign bit set ends the run at once, without final procedures
- * (S31-D4, S16-D3), and selects nothing. */
+/* randcase (IEEE 1800-2009 18.16): one draw in [0, sum-1] over exact unsigned
+ * weights (X/Z as 0) picks the first item whose running total exceeds it, so a
+ * zero weight is never chosen. A signed weight with its sign bit set ends the run
+ * without final procedures (L31311, S31-D4, S16-D3). */
 static const char* randcase_where(const char* location) {
     return location && location[0] != '\0' ? location : "<unknown>";
 }

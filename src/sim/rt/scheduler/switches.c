@@ -249,16 +249,10 @@ static uint32_t switch_other(uint32_t s, uint32_t node) {
     return g_sw.switches[s].a == node ? g_sw.switches[s].b : g_sw.switches[s].a;
 }
 
-// Wired groups, for a network with a wired net. Nets that `tran` and `rtran`
-// join (switches without a control, always on) collapse into one net, whose
-// type follows Table 23-1 (23.3.3.7): with a wand/triand member the group
-// resolves equal strengths to 0 at every member, with a wor/trior member to
-// 1 (28.12.4). A controlled switch joins no group, so a wired net reached
-// only through `tranif*`/`rtranif*` resolves its own drivers and what
-// arrives with its own wired function, and a plain net there keeps the wire
-// rule. The codegen rejects networks that join both wired kinds or a wired
-// net and a pull or supply net. The groups are static: computed once over
-// the uncontrolled switches. Uses `component` as scratch.
+// Wired groups: nets joined by uncontrolled `tran`/`rtran` switches collapse into
+// one net typed by Table 23-1 (23.3.3.7). A controlled switch joins no group, so
+// its net resolves its own drivers. The codegen rejects networks that mix wired
+// kinds, or a wired net with pull or supply nets (28.12.4).
 static void switch_wired_groups(void) {
     for (uint32_t n = 0; n < g_sw.n_nodes; n++) g_sw.dominant[n] = -2;
     for (uint32_t root = 0; root < g_sw.n_nodes; root++) {

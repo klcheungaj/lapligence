@@ -4,11 +4,9 @@
 // Appended to llg_vpi.c and compiled in the same translation unit; the dyn_*
 // entry points are called from its public routines.
 //
-// Lifetime (37.3.7, 37.3.8): handles name objects without keeping them alive.
-// Reclaimed objects are reported before any finalizes (llg_gc_reclaim_hook), and
-// every handle into one is released, so a later use is a checked stale-handle
-// error. Container elements are named by (container, index or key) and resolved
-// at each access.
+// Handles name objects without keeping them alive: reclaimed objects are
+// reported before any finalizes (llg_gc_reclaim_hook) and their handles are
+// released, so a later use is a checked stale-handle error.
 
 /* Sub-kinds of an ITER_DYN iterator (slot->span). */
 enum {

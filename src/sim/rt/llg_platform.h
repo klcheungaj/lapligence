@@ -2,16 +2,11 @@
 // implementation files: atomics, host paths and directories, the host stack
 // limit and the console log process.
 //
-// Platform conditionals live only here, in llg_platform_native.h (threads and
-// dynamic libraries, which need <windows.h>) and in llg_compiler.h; every
-// other runtime source calls the neutral names below. Include this header
-// only from runtime .c files, never from a public header or generated model:
-// it pulls in POSIX headers. Everything is `static inline` so hot callers
-// (the waveform ring) pay no call or indirection, and translation units that
-// use only part of the layer compile without unused-function warnings.
-// A translation unit that wants POSIX.1-2008 declarations without the GNU
-// extensions defines LLG_PLATFORM_POSIX_2008 and includes this header before
-// any system header.
+// Platform conditionals live only here, in llg_platform_native.h and
+// llg_compiler.h. Include this header only from runtime .c files: it pulls in
+// POSIX headers. Everything is `static inline`, so hot callers pay no call.
+// Translation units that need POSIX.1-2008 declarations without GNU extensions
+// define LLG_PLATFORM_POSIX_2008 before any system header.
 #ifndef LLG_PLATFORM_H
 #define LLG_PLATFORM_H
 
@@ -267,17 +262,9 @@ static inline int32_t llg_host_stack_limit(uint64_t* bytes) {
 
 // ── Console log process ─────────────────────────────────────────────────────
 //
-// stdout and stderr are redirected into pipes read by a forked tee process
-// that writes each chunk to the original stream and to the log. A separate
-// process (not a thread) keeps output that precedes an abort or crash: the
-// tee sees EOF when the simulator dies and still drains the pipes. When both
-// streams reach the same file (a terminal, `2>&1`), one shared pipe keeps
-// their exact order; separately redirected streams use one pipe each, so only
-// the log's stdout/stderr interleaving can differ. The tee is joined at exit.
-//
-// Only the scheduler uses it, and the POSIX side needs POSIX.1-2008
-// declarations (O_CLOEXEC, F_DUPFD_CLOEXEC), so a translation unit opts in by
-// defining LLG_PLATFORM_CONSOLE_LOG together with a feature-test macro.
+// stdout and stderr are piped into a forked tee process (not a thread), so
+// output before an abort survives: the tee sees EOF and drains the pipes.
+// A unit opts in by defining LLG_PLATFORM_CONSOLE_LOG with a feature-test macro.
 
 #if defined(LLG_PLATFORM_CONSOLE_LOG)
 

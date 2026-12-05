@@ -713,15 +713,9 @@ static void timing_fullskew(timing_step_t* step, uint32_t index, llg_timing_chec
     }
 }
 
-// `$nochange` (31.4.6) with start offset S and end offset E, in undelayed
-// times: a data event in (leading edge - S, trailing edge + E) violates. The
-// leading and trailing edges always open and close the window; the
-// reference and data conditions are read at the data event. A data event is
-// decided when it is seen (the last one before the leading edge within S at
-// that edge) unless the window can end before the delayed trailing edge
-// arrives: E below the trailing edge's delay minus the data event's delay,
-// which without delayed signals is a negative E. Such events are kept and
-// each one inside the window is reported at the trailing edge.
+// `$nochange` (31.4.6) with start offset S and end offset E, in undelayed times:
+// a data event in (leading edge - S, trailing edge + E) violates. Events the
+// window can outlive the delayed trailing edge are kept and reported at it.
 static int32_t timing_nochange_deferred(int64_t end, int64_t trail_delay, uint64_t data_delay) {
     return end - trail_delay + (int64_t)data_delay < 0;
 }

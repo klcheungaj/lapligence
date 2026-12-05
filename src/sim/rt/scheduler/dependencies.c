@@ -203,13 +203,8 @@ static int32_t ev_matches_changed(sv4_t old, sv4_t new, int32_t kind) {
 }
 
 /* Publication precedes callbacks and wait registration. Clocking drives and ##0
- * may query a descriptor after its edge, so such a descriptor is registered
- * before any process runs (llg_rt_clocking_history_signal) and recorded without
- * a subscriber. Only registered descriptors are recorded; waits use snapshots,
- * sampled inputs use sampling.c, and named-event .triggered uses event objects.
- * Entries persist until their owner forgets them; occurrence flags carry their
- * time step and expire without a pass. Scoped descriptors are forgotten at final
- * owner release (an NBA may still retain them). Equality is pointer identity;
+ * may query a descriptor after its edge, so such descriptors are registered before
+ * any process runs (llg_rt_clocking_history_signal). Equality is pointer identity;
  * the list owns entries and the index borrows them. */
 enum {
     CLOCKING_ANY = 1u,
@@ -852,14 +847,9 @@ static int32_t wait_change_log_packed(llg_wait_change_log_t* log, sv4_t* target)
 }
 
 // ── Checks (T1-D11) ──────────────────────────────────────────────────────────
-//
-// A write stores at once and runs its per-write consumers, but what depends on
-// the change waits for a check. The first write of a row opens a record
-// (llg_change_t) holding the value before it; the check compares it with the
-// current value, so only the first and last values count. A check runs
-// sig_settle or real_settle: clock history, clocking drives, sampled and
-// assertion clocks, waiters, deferred triggers and change markers. A write that
-// nothing depends on opens no record.
+// A write stores at once; what depends on the change waits for a check, which
+// compares the first pre-write value with the current one (only the first and
+// last values count). A write nothing depends on opens no record.
 
 // Set during a process turn and during an NBA region's commit.
 static int32_t change_defer_active;
@@ -1073,16 +1063,10 @@ static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32
     return source;
 }
 
-// A marker with a waiter now toggles at the check: its record's cursor leaves
-// out waiters armed after this write, as a toggle at the write would. NULL
-// for a marker nothing waits on, which toggles at once; and for a reference
-// marker, which carries the stored value on and so runs at the write. A
-// marker bound to further markers counts only its own waiters: those further
-// markers toggle at its check when it has a record (LLG_BOUND_SETTLE), and
-// at each write otherwise, which keeps this test to one row lookup.
-// `rowless`, when given, is set when the marker has no row, so that the
-// caller toggling it now skips a second lookup (marker_toggle).
-// `opened`, when given, is set when this call opened the record.
+// A marker with a waiter toggles at the check, so its record's cursor leaves out
+// waiters armed after this write. Markers bound to further markers count only
+// their own waiters (LLG_BOUND_SETTLE). `rowless`/`opened` report a missing row
+// or a new record so that the caller skips a second lookup.
 static llg_change_t* change_marker_defer(sv4_t* marker, int32_t* rowless, int32_t* opened) {
     llg_wait_source_t* source = wait_source_find(marker);
     if (rowless) *rowless = source == NULL;
@@ -1508,15 +1492,10 @@ static void history_settle(llg_clocking_edge_t* edge, sv4_t* target, sv4_t old,
     clock_consumers_changed(target, old, value, 1);
 }
 
-// Routes the markers bound to a deferred write's storage, and the contents
-// marker of its array, when its row holds no record: a marker something waits
-// on gets a record and so does the storage, with `before`; the others toggle
-// at once. Returns whether the storage now has a record.
-// `row` is the storage's row, or NULL when it has none. A storage without a
-// row has no waiter to walk at its check, so its record is rowless: it is
-// found again through its clocking history entry, when it has one, or
-// through a marker record this write opened (`owner`). A storage whose
-// waited markers all have records opened by other storage takes a row.
+// Routes the markers bound to a deferred write's storage, and its contents
+// marker, when its row holds no record: waited-on markers get one (with `before`),
+// others toggle at once. Returns whether the storage now has a record; a rowless
+// storage is found again through its clocking history entry or `owner`.
 typedef struct {
     llg_change_t* fires[2];
     llg_change_t* opened[2];

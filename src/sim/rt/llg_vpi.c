@@ -1,13 +1,11 @@
 // llg_vpi.c — VPI object model, value access and system-task bridge for
 // generated models (IEEE 1800-2009 clauses 36-38, Annex K/M).
 //
-// Handles are opaque encodings of (slot index, generation): the runtime never
-// dereferences an application-supplied handle, so a stale, released or
-// malformed handle is a checked vpi_chk_error() error instead of a
-// use-after-free. Catalog objects live in static model storage (the generated
-// catalog and its value cells). Handles into class objects (llg_vpi_dynamic.c)
-// never pin them: the collector reports each reclaimed object and every handle
-// into it is released first.
+// Handles are opaque (slot index, generation) encodings the runtime never
+// dereferences: a stale or malformed handle is a checked error, not a
+// use-after-free. Catalog objects live in static model storage; class objects
+// (llg_vpi_dynamic.c) are released from their handles when the collector
+// reclaims them.
 
 #include "llg_vpi.h"
 #include "sv_vpi_user.h"
@@ -11767,16 +11765,9 @@ static void udp_put_due_now(void* data) {
     llg_inertial_due_now(((llg_vpi_udp_put_t*)data)->inertial);
 }
 
-/* 38.34: a sequential UDP is set to the value with no delay whatever the
- * delay of the instance, with vpiNoDelay only. The state digit changes at
- * once; the gate process is woken as by an input change and publishes it,
- * and a delayed output drops its pending transition and has the update that
- * evaluation schedules made due now. Neither adds a wait dependency or a
- * check to the gate's evaluation. A put while the gate is already due to
- * evaluate an input change (from a value change callback of that input)
- * is taken by that evaluation, through the instance delay. A put before the
- * procedures start sets the state the first evaluation starts from. Z sets X, as a table output
- * can only be 0, 1 or X. */
+/* 38.34: a sequential UDP put takes no delay: the state changes at once and the
+ * gate process publishes it, and a pending delayed output is dropped. Z sets X,
+ * as a table output can only be 0, 1 or X. */
 static vpiHandle udp_put_value(const llg_vpi_model_object_t* object, p_vpi_value input,
                                int32_t mode) {
     if (object->detail != vpiSeqPrim) {
@@ -14748,15 +14739,10 @@ static int64_t instance_item(uint32_t row) {
     return -1;
 }
 
-/* 39.4.2: a callback on one assertion statement, or on a sequence or
- * property instance. The attempt reasons run from the runtime's attempt
- * events, the control reasons from vpi_control (39.5.2). An instance takes
- * cbAssertionStart, cbAssertionSuccess and cbAssertionFailure, raised by the
- * attempts of the assertion whose whole property it is (decision A17-D5);
- * a nested instance would need a hook in every sequence engine and fails
- * with vpiError (decision A17-D6). cbAssertionDisable and cbAssertionEnable
- * also run from the control tasks. A step callback is accepted but never
- * runs: stepping cannot be enabled (decision A17-D2). */
+/* 39.4.2: callbacks on one assertion statement, or on a sequence or property
+ * instance. An instance's start, success and failure callbacks run from its
+ * attempts (decision A17-D5); a nested instance fails with vpiError (A17-D6),
+ * and a step callback is accepted but never runs (A17-D2). */
 vpiHandle vpi_register_assertion_cb(vpiHandle assertion, PLI_INT32 reason,
                                     vpi_assertion_callback_func* cb_rtn, PLI_BYTE8* user_data) {
     vpi_enter();

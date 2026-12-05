@@ -1,14 +1,10 @@
 // llg_dpi_context.c — foreign call contexts for DPI-C chains whose exported
 // tasks consume time (SV 35.5.1.5, 35.8, 35.9; ADV-018).
 //
-// Design and protocol: foreign_contexts/readme.md. A context is a pooled OS
-// thread that runs one import thunk body on its own native stack. Exactly one
-// participant (the scheduler thread or one context) holds the run token and
-// runs; the others wait on their own condition variable. Every hand-off
-// happens under `g_contexts.mutex`, which orders the token holders' accesses
-// to the single-threaded runtime. Only models whose generated shims call
-// llg_dpi_context_begin reference this unit, so only they need the platform
-// thread library.
+// Design: foreign_contexts/readme.md. A context is a pooled OS thread running
+// one import thunk on its own native stack. Exactly one participant holds the
+// run token; hand-offs happen under `g_contexts.mutex`. Only models whose shims
+// call llg_dpi_context_begin need the platform thread library.
 #include "llg_platform.h"
 #include "llg_vpi.h"
 

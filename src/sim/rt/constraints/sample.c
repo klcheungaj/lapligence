@@ -268,19 +268,9 @@ static uint32_t cr_popcount64(uint64_t x) {
 
 /* ---- wide randc variables --------------------------------------------------
  *
- * A variable wider than LLG_CR_CYCLIC_BITMAP_WIDTH cannot keep a bit per
- * value. It cycles "through all the values in a random permutation of [its]
- * declared range" (18.4.2) literally: a keyed bijection of the w-bit range
- * stands for the permutation, and the state is the next position in it, the
- * key and the constraint signature. A call returns the value at the first
- * position from the stored one on that has a legal completion; the positions
- * it passes are spent, as values the constraints exclude are. Past the last
- * position, or after a change of the constraints, a new key starts a new
- * cycle. No history is kept, so a value cannot repeat inside a cycle even
- * when earlier randc variables change which values are legal.
- *
- * The bijection is rounds of x ^= x >> k and multiplication by an odd number
- * modulo 2^w, each invertible, so a value's position is computable too. */
+ * Wider than LLG_CR_CYCLIC_BITMAP_WIDTH, a randc variable cannot keep a bit per
+ * value, so it walks a keyed bijection of its range (18.4.2) from its stored
+ * position, spending the positions it passes. */
 
 typedef struct {
     uint32_t w;
