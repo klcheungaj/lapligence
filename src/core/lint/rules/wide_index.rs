@@ -1,31 +1,18 @@
-//! `wide-index` — element, bit and part selects whose index is wider than 32
-//! bits, and constant indices that no dynamically sized container accepts.
+//! `wide-index` — element, bit and part selects whose index is wider than 32 bits, and
+//! constant indices that no dynamically sized container accepts.
 //!
-//! A simulator never truncates an index: a value that does not fit in 32
-//! bits, or a large unsigned value that a 32-bit signed reading would turn
-//! negative, is out of bounds. A read then returns X (the type's default for
-//! 2-state, string and real elements) and a write is ignored (IEEE 1800-2009
-//! 7.4.6, 7.10.1, 11.5.1). A `logic [63:0] addr` index into a memory is the
-//! realistic shape: the rule warns at the index, names its self-determined
-//! width and says what the access does when the value is out of range.
+//! A simulator never truncates an index: a value outside 32 bits (or a large unsigned
+//! value that a 32-bit signed reading turns negative) is out of bounds. A read returns X
+//! (the default for 2-state, string and real elements) and a write is ignored (IEEE
+//! 1800-2009 7.4.6, 7.10.1, 11.5.1). The warning names the index's self-determined width.
 //!
-//! Checked positions: the element indices of unpacked arrays, queues, dynamic
-//! arrays, strings and packed vectors; queue slice bounds; the base of an
-//! indexed part select (`[base +: width]`). Associative-array keys are not
-//! indices and are skipped, as are indices of unknown width (calls, unsized
-//! literals), constants that fit in 32 bits, and bases whose type the owned
-//! database does not carry.
-//!
-//! Constant indices: `out-of-range-select` and the frontend already report a
-//! constant outside a fixed array or packed vector, so this rule leaves those
-//! alone. It reports the constants nothing else can: a negative constant index
-//! of a queue, dynamic array or string (always invalid) and a constant beyond
-//! 32 bits there.
-//!
-//! Index arguments of the built-in methods that take one are checked too:
-//! `insert` and `delete` of a queue, `getc`, `putc` and `substr` of a string.
-//! Their formal is an `int`, but a wider actual is not converted: the call is
-//! invalid (it changes nothing or returns the default), like the select form.
+//! Checked: element indices of unpacked arrays, queues, dynamic arrays, strings and packed
+//! vectors; queue slice bounds; the base of `[base +: width]`; and the index arguments of
+//! `insert`/`delete` (queue) and `getc`/`putc`/`substr` (string), whose wider actuals are
+//! not converted. Associative keys, indices of unknown width and bases the database does
+//! not carry are skipped. `out-of-range-select` already covers fixed arrays and packed
+//! vectors; this rule reports a negative constant index into a queue, dynamic array or
+//! string, and a constant beyond 32 bits there.
 
 use crate::core::db::{ArrayKind, Db, ExprKind, NodeId, NodeKind, TypeShape};
 use crate::core::lint::rules::analysis::{expr_width, ElementWidths};

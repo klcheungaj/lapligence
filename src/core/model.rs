@@ -210,15 +210,10 @@ pub struct InstanceModel {
 }
 
 impl InstanceModel {
-    /// The function/task definition named `name` on this instance (first
-    /// match in declaration order).
-    ///
-    /// Per-instance clones mean the same name can legitimately appear more
-    /// than once (e.g. an interface view and the actual instance it binds to);
-    /// every [`FuncDef`] carries its own `scope` (instance full name) and
-    /// declaration position, so callers that need a specific clone should
-    /// filter [`Self::funcs`] by scope/position instead of relying on the
-    /// first match.
+    /// The function or task definition named `name` on this instance (first in declaration
+    /// order). Per-instance clones can repeat a name (an interface view and the instance it
+    /// binds to), so callers needing a specific clone should filter [`Self::funcs`] by scope
+    /// and position.
     pub fn func(&self, name: &str) -> Option<&FuncDef> {
         self.funcs.iter().find(|f| f.name == name)
     }

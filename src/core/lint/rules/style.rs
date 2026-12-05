@@ -1,17 +1,9 @@
 //! `naming-style` — identifier naming conventions.
 //!
-//! The rule uses one built-in convention (no config file yet): modules, interfaces
-//! and packages must be `snake_case`, signals and ports must be `snake_case`,
-//! and parameters/localparams must be `UPPER_SNAKE_CASE`.  The per-kind
-//! matchers are stored as fields on [`StyleRule`] with a [`Default`] impl so
-//! custom patterns can be plugged in later without changing the rule
-//! structure.  Matching is a tiny hand-rolled character check — no regex
-//! crate.
-//!
-//! Module and package names come from the design model (they carry the
-//! declaration positions); signal/port/parameter names come from the db
-//! instance tree so positions point at each declaration. Identifiers retain
-//! their source spelling; library or hierarchy names are separate metadata.
+//! One built-in convention: modules, interfaces, packages, signals and ports are
+//! `snake_case`; parameters and localparams are `UPPER_SNAKE_CASE`. Matchers are fields on
+//! [`StyleRule`] with a [`Default`] impl, so custom patterns can be added later. Matching is
+//! a hand-rolled character check (no regex crate). Identifiers keep their source spelling.
 
 use crate::core::db::NodeKind;
 use crate::core::lint::rules::analysis::iter_instances;

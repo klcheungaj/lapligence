@@ -1,17 +1,10 @@
 //! `blocking-in-always_ff` — blocking assignments in clocked processes.
 //!
-//! Clocked processes should update their outputs with nonblocking assignments
-//! so the update lands in the NBA region and combinational logic sampled in
-//! the same time step still sees the previous value.  This rule flags blocking
-//! assignments (`=`) in:
-//!
-//! - `always_ff` processes , and
-//! - plain `always` processes whose sensitivity list contains an edge event
-//!   (`@(posedge …)` / `@(negedge …)`) — the classic
-//!   `always @(posedge clk)` style warning.
-//!
-//! Findings are positioned at the assignment statement.  `always_latch` and
-//! level-sensitive/implicit event controls (`@*`) are not checked.
+//! Clocked processes update outputs with nonblocking assignments, so the update lands in
+//! the NBA region and same-step combinational readers see the old value. Flags blocking
+//! (`=`) assignments in `always_ff` processes and in plain `always` processes whose
+//! sensitivity has an edge (`@(posedge ...)` or `@(negedge ...)`), positioned at the
+//! assignment. `always_latch` and level-sensitive or `@*` controls are not checked.
 
 use crate::core::db::{AlwaysKind, Db, EventSpec, NodeId, NodeKind, ProcessKind, StmtKind};
 use crate::core::lint::rules::analysis::holding_scope_path;

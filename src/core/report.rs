@@ -1,17 +1,11 @@
 //! One message format for every `llg` report.
 //!
-//! The layout (severity words, brackets, separators, field order and how the
-//! design context and the selection hint attach) is read from
-//! `src/sim/rt/llg_msg_layout.def`, the file the generated-model runtime
-//! (`llg_msg.h`) renders from as well, so a layout change is one edit there.
-//! The message catalog (every id, its default severity, meaning and how to
-//! disable it) is [`catalog`]; `docs/messages.md` is generated from it.
-//!
-//! A message is `severity`, an optional `location`, an `id` (`TOOL` plus a
-//! three-digit index, or a frontend diagnostic name), an optional design
-//! `context` (scope and simulation time), the `text` and an optional `hint`.
-//! Everything is rendered on stderr by the drivers; this module only builds
-//! and parses lines and counts what was reported.
+//! The layout (severity words, brackets, field order, and where design context and hints
+//! attach) is read from `src/sim/rt/llg_msg_layout.def`, which the generated-model runtime
+//! renders from too, so a change is one edit there. The catalog of ids is [`catalog`];
+//! `docs/messages.md` is generated from it. A message is `severity`, an optional `location`,
+//! an `id`, an optional design `context`, the `text` and an optional `hint`. Drivers render;
+//! this module builds, parses and counts.
 
 pub mod catalog;
 

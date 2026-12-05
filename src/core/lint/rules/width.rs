@@ -1,15 +1,11 @@
 //! `width-mismatch` — assignment and port-link width mismatches.
 //!
-//! For every procedural assignment, continuous assignment and port link, the
-//! LHS width is compared with the RHS width.  Severity follows the LRM:
-//! truncation (RHS wider than LHS) is a Warning, zero/sign extension (RHS
-//! narrower) is allowed and reported as Info.  An element of an unpacked
-//! array, queue or associative array and a structure member have the width of
-//! their declared packed type, so reading one into a narrower target warns.
-//! Widths that cannot be computed (unsized literals, unknown types, unpacked
-//! slices and rows, unpacked array concatenations, function calls, …) are
-//! skipped, and so is an assignment whose target is no signal or packed
-//! select of one (an element or a member).
+//! For every procedural and continuous assignment and port link, the LHS width is compared
+//! with the RHS width. Truncation (RHS wider) is a warning; extension (RHS narrower) is
+//! reported as info. Elements of unpacked arrays, queues, associative arrays and structure
+//! members have their declared packed width. Widths that cannot be computed (unsized
+//! literals, unknown types, unpacked slices, calls) are skipped, as are targets that are not
+//! a signal or a packed select of one.
 
 use crate::core::db::{Db, Direction, NodeId, NodeKind, StmtKind, TypeShape};
 use crate::core::lint::rules::analysis::{expr_width, object_width, signal_of_ref, ElementWidths};

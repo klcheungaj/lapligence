@@ -1,18 +1,12 @@
-//! `casez-misuse` — overlapping wildcard items and constant selectors in
-//! `casez`/`casex` statements.
+//! `casez-misuse` — overlapping wildcard items and constant selectors in `casez`/`casex`.
 //!
-//! In a `casez`/`casex` the first matching item wins.  Two items whose
-//! wildcard patterns overlap (some selector value matches both) make the later
-//! item unreachable, which is usually a mistake: the first item claims values
-//! the writer meant for the second.  When the statement has no default item
-//! the rule warns; with a default the overlap is left alone (the default
-//! catches what the writer missed).  A compile-time constant selector
-//! (`casez (4'b0000)`) collapses the whole statement to a single always-true
-//! item and is flagged regardless.
+//! The first matching item wins, so an item whose wildcard pattern overlaps an earlier one
+//! is unreachable. With no default item the rule warns; with a default the overlap is left
+//! alone. A constant selector (`casez (4'b0000)`) collapses the statement to one always-true
+//! item and is always flagged.
 //!
-//! Only literal item patterns (`ExprKind::Constant` with binary/octal/hex
-//! values) participate; `x`, `z` and `?` digits are wildcards.  Item pairs
-//! where either side is not a literal are skipped.
+//! Only literal items participate (`x`, `z` and `?` digits are wildcards); pairs with a
+//! non-literal side are skipped.
 
 use crate::core::db::{CaseKind, Db, ExprKind, NodeId, NodeKind, StmtKind};
 use crate::core::lint::{LintCtx, LintDiag, LintRule, LintSeverity};

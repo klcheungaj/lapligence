@@ -1,18 +1,11 @@
 //! Protected (encrypted) source envelopes (IEEE 1800-2009 clause 34).
 //!
-//! The frontend cannot decrypt: it skips every key, digest and data block of
-//! a decryption envelope and parses the text around them, and it parses the
-//! plaintext of an encryption envelope as ordinary source. The capture reports
-//! each envelope as an owned [`ProtectedEnvelope`] record.
-//!
-//! Simulation and elaboration checks ([`super::compile_checked`]) reject every
-//! envelope: a decryption envelope hides design text the model would need,
-//! and an encryption envelope carries protection (licenses, viewports) the
-//! simulator cannot honor (user decision 2026-10-27). Each envelope yields one
-//! error at its opening directive in the unsupported-by-design message shape;
-//! the frontend's per-block "cannot be decrypted and will be skipped" warnings
-//! are replaced by those errors. Editor analysis keeps the envelopes as opaque
-//! regions instead.
+//! The frontend skips the key, digest and data blocks of a decryption envelope and parses the
+//! plaintext of an encryption envelope as ordinary source; the capture reports each as an
+//! owned [`ProtectedEnvelope`]. Simulation and elaboration checks ([`super::compile_checked`])
+//! reject every envelope, one error at its opening directive: decryption hides design text,
+//! and encryption carries protection the simulator cannot honor (user decision 2026-10-27).
+//! Editor analysis keeps envelopes as opaque regions instead.
 
 use super::{positions, Diag, Severity, Snapshot};
 use crate::ffi::slang::{Diagnostic as SlangDiagnostic, ProtectedEnvelope, ProtectedEnvelopeKind};

@@ -95,18 +95,11 @@ pub enum TokenRule {
     /// name, one used before its declaration, an undefined macro. It has
     /// neither a semantic token nor a definition.
     Unresolved,
-    /// A highlighted name that no source declares, so it has no definition:
-    ///
-    /// * a system task or function and a built-in method
-    ///   ([`TOKEN_SLANG_SYSTEM_SUBROUTINE`]);
-    /// * a name the language declares: the `std` package, its classes
-    ///   (`process`, `semaphore`, `mailbox`) and their members, the implicit
-    ///   iterator `item`;
-    /// * an attribute name ([`TOKEN_SLANG_ATTRIBUTE`]);
-    /// * a macro that a `[compile] defines` entry or the language defines, the
-    ///   operand of `` `ifdef ``, `` `ifndef ``, `` `elsif `` or `` `undef ``
-    ///   that is not defined there, and the operand words of the other
-    ///   directives (`` `pragma ``).
+    /// A highlighted name that no source declares, so it has no definition: a system
+    /// subroutine or built-in method ([`TOKEN_SLANG_SYSTEM_SUBROUTINE`]), a name the language
+    /// declares (`std`, its classes and members, the implicit iterator `item`), an attribute
+    /// ([`TOKEN_SLANG_ATTRIBUTE`]), or a macro that a configuration or language define supplies
+    /// or that a directive operand names without a definition.
     Undeclared,
     /// A name that declares itself. Its definition is itself, except that an
     /// instance name is bound to the definition it instantiates.

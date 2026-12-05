@@ -1,18 +1,11 @@
 //! `comparison-width-mismatch` — comparisons whose operand widths differ.
 //!
-//! Verilog zero-extends the narrower side of a comparison to the wider
-//! width, so a size mismatch is silently legal but rarely intended: the
-//! classic shapes are comparing a small counter against a full-width
-//! constant (a bit-growth typo like `4'd15` vs `8'd15`) or against a wider
-//! signal.  The rule reports every comparison whose two operands both have
-//! computable self-determined widths that differ (`==`, `!=`, `<`, `<=`,
-//! `>`, `>=`, the case equalities `===`/`!==`, and the wildcard equalities
-//! `==?`/`!=?`), positioned at the operation, with both widths in the
-//! message.
-//!
-//! Best-effort by design: when either width is unknown (unsized literals,
-//! function calls, array elements, structure members, …) the comparison is
-//! skipped.
+//! Verilog zero-extends the narrower operand, so a width mismatch is legal but rarely
+//! intended: a bit-growth typo such as `4'd15` against `8'd15`, or a small counter against a
+//! wider signal. Reported are `==`, `!=`, `<`, `<=`, `>`, `>=`, `===`, `!==`, `==?` and `!=?`
+//! whose operands both have computable self-determined widths that differ, positioned at the
+//! operation, with both widths in the message. Best-effort: an unknown width (unsized literal,
+//! call, array element, member) skips the comparison.
 
 use crate::core::db::Operation;
 use crate::core::db::{ExprKind, NodeKind};
