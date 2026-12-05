@@ -1,32 +1,17 @@
 #!/bin/sh
-# clean.sh — reclaim disk space from llg build/cache artifacts.
+# clean.sh — reclaim disk space from llg build and cache artifacts.
 #
-# What accumulates and why: cargo keys the Slang CMake build under
-# target/slang/<triple>/<profile>/<workspace-path-key>/ so switching triples,
-# profiles, or container mount paths can accumulate full copies (gigabytes
-# each); simulator model outputs pile up one directory per design under
-# build/sim/ (llg's default --out-dir, plus the legacy target/sim/). None of
-# these are garbage-collected by cargo.
+# Removes, by default, Slang CMake trees under target/slang/<triple>/<profile>/
+# except the selected triple and profile, and generated model trees under build/sim/
+# and target/sim/ (cargo collects neither). Cargo's profile trees, vendor/, tests/
+# and docs/ are never touched; every rm path is derived from this script's location
+# and fixed names.
 #
-# Removes, by default:
-#   (a) target/slang/<triple>/<profile>/     for every triple/profile EXCEPT the
-#       currently selected one ($CARGO_BUILD_TARGET, else the uncommented
-#       `[build] target` from .cargo/config.toml, else `rustc -vV` host
-#       triple; $CARGO_BUILD_PROFILE, else "debug")
-#   (b) build/sim/<design>/, target/sim/<design>/
-#                                           generated simulator model trees
 # Options:
 #   --dry-run   list what would be removed (with sizes); delete nothing
-#   --all       also remove the currently selected target/slang tree
-#               (forces a full Slang rebuild on next build)
-#   --logs      additionally remove stale *.log files at depth <= 2 under the
-#               repo root and target/
+#   --all       also remove the selected target/slang tree (forces a Slang rebuild)
+#   --logs      also remove stale *.log files at depth <= 2 under the repo root and target/
 #   --help      this text
-#
-# Never touched: cargo's own profile trees (target/debug, target/release,
-# target/<triple>/...), vendor/, tests/, docs/.  Every path handed to rm is
-# derived from this script's location plus fixed names and must resolve inside
-# the repository; no user-supplied paths ever reach rm.
 #
 # Usage: scripts/clean.sh [--dry-run] [--all] [--logs]
 
