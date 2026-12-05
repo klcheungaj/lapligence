@@ -83,27 +83,8 @@ fn sim_monitor_reenable_forces_equal_values() {
     );
 }
 
-/// (a) $monitor of a counter: queues a report at registration (printed at the
-/// settled t=0 observation point) and then prints only when the displayed
-/// value changes.
-///
-/// Hand-simulation:
-///   t=0  clk=X count=X.  Spawn order: always@(posedge clk) registers its
-///        waiter (last-seen clk=X), always#5 waits t=5, initial: clk=0,
-///        count=0, $monitor queues "count=0" (snapshot=0), #30.
-///   t=5  always#5: clk=1 -> 0->1 POSEDGE -> counter wakes; count<=1 commits
-///        in the NBA region; monitor check: 1 != 0 -> "count=1".
-///   t=10 clk=0 (negedge).
-///   t=15 clk=1 posedge -> count<=2 -> "count=2".
-///   t=20 clk=0.
-///   t=25 clk=1 posedge -> count<=3 -> "count=3".
-///   t=30 initial: $finish (no print: value unchanged at this step).
-///
-/// Expected stdout (exactly):
-///   count=0
-///   count=1
-///   count=2
-///   count=3
+/// (a) `$monitor` of a counter: the t=0 registration prints the settled value, then the
+/// monitor prints only when the displayed value changes, so each new count appears once.
 #[test]
 fn sim_monitor_change_detection() {
     if !llg::sim::build::cmake_available() {
@@ -126,28 +107,8 @@ endmodule
     assert_stdout("mon", sv, "count=0\ncount=1\ncount=2\ncount=3\n");
 }
 
-/// (b) $monitoroff suspends printing (snapshot kept); $monitoron resumes and
-/// re-prints when the value changed while suspended.
-///
-/// Hand-simulation:
-///   t=0  registration queues "count=0"; the settled observation prints it;
-///        #10.
-///   t=5  posedge -> count=1 -> "count=1".
-///   t=10 initial: $monitoroff; #10.
-///   t=15 posedge -> count=2 (monitor off -> no print).
-///   t=20 initial: $monitoron -> count=2 differs from last printed (1) ->
-///        "count=2"; #20.  (The always#5 at t=20 is a negedge: no wake.)
-///   t=25 posedge -> count=3 -> "count=3".
-///   t=30 negedge.
-///   t=35 posedge -> count=4 -> "count=4".
-///   t=40 initial: $finish.
-///
-/// Expected stdout (exactly):
-///   count=0
-///   count=1
-///   count=2
-///   count=3
-///   count=4
+/// (b) `$monitoroff` suspends printing and keeps the snapshot; `$monitoron` prints again
+/// because the value changed while suspended (count=2 at t=20).
 #[test]
 fn sim_monitor_off_on() {
     if !llg::sim::build::cmake_available() {
@@ -176,22 +137,8 @@ endmodule
     );
 }
 
-/// (c) $strobe prints at the END of the time step (post-NBA) while a plain
-/// $display at the same time sees the PRE-NBA value.
-///
-/// Hand-simulation:
-///   t=0  clk=0, count=0 (blocking).  always@(posedge) registers its waiter;
-///        always#5 waits t=5; initial waits #5 -> t=5.
-///   t=5  wake order (both registered at t=0): always#5 first -> clk=1
-///        (0->1 POSEDGE wakes the counter); then the initial: $display reads
-///        count=0 (NBA not yet committed) -> "disp=0"; $strobe queued; #5.
-///        Counter runs: count<=1; NBA region commits count=1; the strobe is
-///        flushed with the committed value -> "stro=1".
-///   t=10 always#5: clk=0 (negedge); initial: $finish.
-///
-/// Expected stdout (exactly):
-///   disp=0
-///   stro=1
+/// (c) `$strobe` prints at the END of the time step (post-NBA), while a plain `$display`
+/// at the same time sees the PRE-NBA value; the posedge at t=5 makes the difference visible.
 #[test]
 fn sim_strobe_sees_nba() {
     if !llg::sim::build::cmake_available() {
@@ -217,22 +164,8 @@ endmodule
     assert_stdout("stro", sv, "disp=0\nstro=1\n");
 }
 
-/// (d) A 3-part hierarchical READ (`u_mid.u_child.inner`) from the top; the
-/// value is updated by the child on posedge and reset through the 2-part path
-/// from the middle instance.
-///
-/// Hand-simulation:
-///   t=0  mid's initial: u_child.inner = 0 (2-part write from mid's scope);
-///        tb: clk=0.
-///   t=5  posedge (clk 0->1) -> inner<=1 -> inner=1.
-///   t=15 posedge -> inner=2.
-///   t=25 posedge -> inner=3.
-///   t=34 tb: $display("inner=3"); #6.
-///   t=35 posedge -> inner=4 (not printed).
-///   t=40 tb: $finish.
-///
-/// Expected stdout (exactly):
-///   inner=3
+/// (d) A 3-part hierarchical READ (`u_mid.u_child.inner`) from the top. The child updates
+/// `inner` on each posedge, and the read at t=34 follows the third posedge, so 3 is shown.
 #[test]
 fn sim_hierarchical_read() {
     if !llg::sim::build::cmake_available() {
@@ -263,20 +196,8 @@ endmodule
     assert_stdout("hier", sv, "inner=3\n");
 }
 
-/// (e) Signed %d: the runtime honours `is_signed` and prints negative values
-/// for a signed variable whose sign bit is set, and for a negated unsized
-/// decimal literal.
-///
-///   neg = 8'hff  -> 0xFF as a signed 8-bit value = -1.
-///   neg = 8'h80  -> 0x80 as a signed 8-bit value = -128.
-///   neg = 8'h7f  -> 127.
-///   -3           -> unary minus of the (LRM-signed) unsized decimal literal.
-///
-/// Expected stdout (exactly):
-///   neg=-1
-///   min=-128
-///   pos=127
-///   lit=-3
+/// (e) Signed `%d`: the runtime honours `is_signed`, printing a signed value with its sign
+/// bit set as negative (0xFF is -1, 0x80 is -128), and a negated unsized decimal literal too.
 #[test]
 fn sim_signed_display() {
     if !llg::sim::build::cmake_available() {
@@ -324,17 +245,8 @@ endmodule
     assert_stdout("write", sv, "value=42 hex=2a done\ntail");
 }
 
-/// (f) A bare event control (`always @(posedge clk);` — a statement with only
-/// the wait) must compile and the process must wait without erroring.
-///
-/// Hand-simulation:
-///   t=0  clk=0 (blocking); the bare always registers its posedge waiter;
-///        always#5 waits t=5; initial waits #25.
-///   t=25 ns initial: default `%t` reports 25000 design-precision ticks;
-///        $finish.
-///
-/// Expected stdout (exactly):
-///   done at 25000
+/// (f) A bare event control (`always @(posedge clk);`, a statement with only the wait) must
+/// compile, and the process must wait without error; the t=25 display prints 25000 ticks.
 #[test]
 fn sim_bare_event_control() {
     if !llg::sim::build::cmake_available() {

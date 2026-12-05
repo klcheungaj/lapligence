@@ -1,16 +1,10 @@
-//! End-to-end simulator tests for unpacked arrays and memories: Slang
-//! compile → codegen → CMake build → run.
+//! End-to-end simulator tests for unpacked arrays and memories: Slang compile → codegen
+//! → CMake build → run. Covers RAM element writes (including the read-before-write
+//! hazard), out-of-range index semantics, multi-dimensional row-major layout, wide
+//! indices that must not alias through their low 64 bits, and declaration initializers.
 //!
-//! Covers: single-dimension RAM with non-blocking element writes (including
-//! the read-before-write hazard of a same-block `rdata <= mem[addr]`),
-//! out-of-range index semantics (read → X, write → no-op), multi-dimensional
-//! arrays (row-major linearization, leftmost dimension slowest), wide index
-//! values that must not alias through their low 64 bits, and
-//! declaration initializers (`'{…}` patterns on variables and nets).
-//!
-//! These tests temporarily change the process working directory, so the test
-//! runs with the CWD pointed at a fresh temp dir (serialized through a mutex,
-//! to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir
+//! while holding a mutex that serializes CWD changes.
 
 use crate::sim_harness;
 
@@ -20,35 +14,9 @@ fn run_sim(name: &str, sv: &str) -> String {
     sim_harness::run_sim(sv, "tb", name).expect("simulation should run")
 }
 
-/// (a) A byte-wide RAM driven by `always @(posedge clk)` with non-blocking
-/// element writes and a registered read.  The testbench writes `mem[5]` and
-/// `mem[9]` and reads them back on later posedges.
-///
-/// Hand-simulation (all signals X at t=0; spawn order: always@(posedge clk),
-/// always#5, initial):
-///
-///   t=0  initial: clk=0, we=0, addr=0, wdata=0; #3.
-///   t=3  initial: we=1, addr=5, wdata=a5; #10.
-///   t=5  clk 0->1 posedge: we==1 -> mem[5]<=a5 (NBA); rdata<=mem[5] (still X,
-///        read-before-write); NBA region commits mem[5]=a5, rdata=X.
-///   t=10 clk 1->0 (negedge, not watched).
-///   t=13 initial: we=0, addr=5; #10.
-///   t=15 clk 0->1 posedge: we==0 -> no write; rdata<=mem[5]=a5 -> rdata=a5.
-///   t=20 clk 1->0.
-///   t=23 initial: $display("rdata=a5"); #10.
-///   t=25 clk 0->1 posedge: rdata<=mem[5]=a5 (unchanged).
-///   t=30 clk 1->0.
-///   t=33 initial: we=1, addr=9, wdata=5a; #10.
-///   t=35 clk 0->1 posedge: we==1 -> mem[9]<=5a; rdata<=mem[9]=X.
-///   t=40 clk 1->0.
-///   t=43 initial: we=0, addr=9; #10.
-///   t=45 clk 0->1 posedge: rdata<=mem[9]=5a -> rdata=5a.
-///   t=50 clk 1->0.
-///   t=53 initial: $display("rdata=5a"); $finish.
-///
-/// Expected stdout (exactly):
-///   rdata=a5
-///   rdata=5a
+/// (a) A byte-wide RAM with non-blocking element writes and a registered read. The
+/// testbench writes `mem[5]` and `mem[9]`; each read sees the element written one
+/// posedge earlier, so the displayed values are `a5` then `5a`.
 #[test]
 fn sim_mem_ram_nba() {
     if !llg::sim::build::cmake_available() {
@@ -88,25 +56,9 @@ endmodule
     assert_eq!(run_sim("ram", sv), "rdata=a5\nrdata=5a\n");
 }
 
-/// (b) Read-before-write hazard: `rdata <= mem[addr]` in the same always block
-/// as `mem[addr] <= wdata` reads the OLD element value when `we` is set (NBA
-/// semantics — the write commits after the read was sampled).
-///
-/// Hand-simulation:
-///
-///   t=0  initial: mem[0]=55, mem[1]=66, clk=0, we=0, addr=0, wdata=0; #1.
-///   t=1  initial: we=1, addr=0, wdata=77; #9.
-///   t=5  clk 0->1 posedge: we==1 -> mem[0]<=77; rdata<=mem[0] — reads the OLD
-///        value 55 (read-before-write); commit mem[0]=77, rdata=55.
-///   t=10 clk 1->0; initial: we=0, addr=1; #3.
-///   t=13 initial: $display("t=13 rdata=55") — rdata still holds the
-///        pre-write value sampled at t=5.
-///   t=15 clk 0->1 posedge: we==0; rdata<=mem[1]=66 -> rdata=66.
-///   t=20 initial: $display("t=20 rdata=66"); $finish.
-///
-/// Expected stdout (exactly):
-///   t=13 rdata=55
-///   t=20 rdata=66
+/// (b) Read-before-write hazard: `rdata <= mem[addr]` in the same always block as
+/// `mem[addr] <= wdata` samples the OLD element when `we` is set (NBA semantics), so
+/// `rdata` shows 55 at t=13 and the new element 66 only after the read at t=15.
 #[test]
 fn sim_mem_read_before_write() {
     if !llg::sim::build::cmake_available() {
