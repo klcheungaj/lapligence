@@ -1,10 +1,10 @@
-//! FIN-002 step 4: allocation failure matrix on generated models. Each `alloc_*` fixture is
-//! built with the fault injection of `src/sim/rt/llg_alloc_fault.h` and run with one allocation
-//! request failing (`LLG_ALLOC_FAULT=<n>`). The defined result is a fatal `SIM-031` abort, except
-//! `alloc_waves` (`SIM-018`, exit 1); `tests/readme.md` lists the subsystem results.
-//! Other signals, uncatalogued stderr, output that is not a prefix of the fault-free transcript
-//! and hangs fail the test. The checked-in run fails a bounded set of requests per model;
-//! `LLG_ALLOC_FAULT_ALL=1` fails every one. Commands: `tests/readme.md`, "Allocation fault injection".
+//! FIN-002 step 4: allocation failure matrix on generated models. Each `alloc_*` fixture is built
+//! with the fault injection of `src/sim/rt/llg_alloc_fault.h` and run with one allocation request
+//! failing (`LLG_ALLOC_FAULT=<n>`). The defined result is a fatal `SIM-031` abort, except
+//! `alloc_waves` (`SIM-018`, exit 1); `tests/readme.md` lists the subsystem results. Other signals,
+//! uncatalogued stderr, output that is not a prefix of the fault-free transcript and hangs fail the
+//! test. The checked-in run fails a bounded set of requests per model; `LLG_ALLOC_FAULT_ALL=1`
+//! fails every one. Commands: `tests/readme.md`, "Allocation fault injection".
 use super::{sim_cli, sim_harness};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

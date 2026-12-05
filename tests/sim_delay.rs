@@ -568,8 +568,9 @@ fn sim_delay_opt_parity() {
 endmodule
 "#;
 
-    // The inertial `a=#5 b` captures b at evaluation, and `y` is X at t=5 because src rises
-    // only at t=5 and the continuous assign commits 1 at t=7; both optimizer settings print the same.
+    // The inertial `a=#5 b` captures b at evaluation, and `y` is X at t=5 because src rises only at
+    // t=5 and the continuous assign commits 1 at t=7; at t=5 y is 4'b000x, which `%0d` prints as
+    // `X` (IEEE 1800-2009 21.2.1.4). Both optimizer settings print the same.
 
     fn build_and_run(
         dir: &std::path::Path,

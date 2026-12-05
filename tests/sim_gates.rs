@@ -1,8 +1,9 @@
-//! End-to-end simulator tests for structural gate primitives (IEEE 1364-1995 §7.1–7.2): n-input gates,
-//! `buf`/`not`, enable gates (`bufif0/1`, `notif0/1`), `pullup`/`pulldown`, gate delays, strength-aware
-//! drivers, a sequential UDP instance, and the documented switch and transistor rejects.
-//! Expected traces come from the LRM gate tables and the runtime's X/Z semantics: Z acts as X in
-//! expressions (LRM 11.4.5), a disabled enable gate drives Z, and an enabled one turns a data Z into X.
+//! End-to-end simulator tests for structural gate primitives (IEEE 1364-1995 §7.1–7.2): n-input
+//! gates, `buf`/`not`, enable gates (`bufif0/1`, `notif0/1`), `pullup`/`pulldown`, gate delays,
+//! strength-aware drivers, a sequential UDP instance, and the documented switch and transistor
+//! rejects. Expected traces come from the LRM gate tables and the runtime's X/Z semantics: Z acts
+//! as X in expressions (LRM 11.4.5), a disabled enable gate drives Z, and an enabled one turns a
+//! data Z into X.
 //!
 //! Each test uses a fresh temp dir; the process-wide mutex serializes process-CWD changes.
 

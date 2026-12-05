@@ -1,10 +1,11 @@
 //! SIM-030 acceptance for the solver runtime: problems with units (objects reached through `rand`
-//! handles, arrays, `foreach`, reductions, random array indices) expanded per call (`constraints/expand.c`).
-//! The probe checks hand-built template problems: cross-object and per-object constraints, object
-//! deduplication (an object reached twice is one instance), sizes solved first (S30-D5), random indices
-//! excluding out-of-range positions (S30-D11), null handles as errors that a guard eliminates, empty
-//! reductions as identities (S30-D6), per-object `randc` cycles, function calls, promotion of non-random
-//! state reached through a random handle, and the expansion budgets.
+//! handles, arrays, `foreach`, reductions, random array indices) expanded per call
+//! (`constraints/expand.c`). The probe checks hand-built template problems: cross-object and
+//! per-object constraints, object deduplication (an object reached twice is one instance), sizes
+//! solved first (S30-D5), random indices excluding out-of-range positions (S30-D11), null handles
+//! as errors that a guard eliminates, empty reductions as identities (S30-D6), per-object `randc`
+//! cycles, function calls, promotion of non-random state reached through a random handle, and the
+//! expansion budgets.
 
 use super::*;
 use std::collections::BTreeSet;

@@ -1,11 +1,11 @@
 //! A port whose sink shares its source's storage has no link process: an input variable formal of a
 //! whole variable actual (A21-D1), a `wire` sink that only its port drives (A21-D2), and an output
 //! variable actual of a variable formal (A21-D3). A net port whose sink has drivers or its own type
-//! merges with its source into one resolved net (A21-D4), as does a net port whose actual is a constant
-//! select, a net-array element or a net concatenation (A21-D5). Where sharing or merging would be
-//! observable, the link is kept.
-//! The checks count link processes in the generated C (`"<instance>.link"`) and the resolved nets, so
-//! they are cheap and independent of host timing; behaviour is covered by the A21-D1..D5 cases.
+//! merges with its source into one resolved net (A21-D4), as does a net port whose actual is a
+//! constant select, a net-array element or a net concatenation (A21-D5). Where sharing or merging
+//! would be observable, the link is kept. The checks count link processes in the generated C
+//! (`"<instance>.link"`) and the resolved nets, so they are cheap and independent of host timing;
+//! behaviour is covered by the A21-D1..D5 cases.
 
 use crate::sim_cli;
 use llg::core::compile::{compile_sources_checked, CompileOpts, OwnedSource};

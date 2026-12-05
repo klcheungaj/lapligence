@@ -1,8 +1,8 @@
 //! End-to-end simulator tests for hierarchical WRITES (3+ parts, e.g. `tb.dut.sig = 8'h2a;`):
-//! compile → codegen → CMake build → run, like `tests/sim_counter.rs`. Covered: whole-signal blocking
-//! and NBA writes from a parent scope into a child's reg, part-, bit- and indexed-part-select writes,
-//! and wake-on-write of a child process watching the target. Implicit named (`.name`) and wildcard
-//! (`.*`) port connections are pinned after Slang resolves them.
+//! compile → codegen → CMake build → run, like `tests/sim_counter.rs`. Covered: whole-signal
+//! blocking and NBA writes from a parent scope into a child's reg, part-, bit- and
+//! indexed-part-select writes, and wake-on-write of a child process watching the target. Implicit
+//! named (`.name`) and wildcard (`.*`) port connections are pinned after Slang resolves them.
 //!
 //! These tests change the process working directory, so each runs in a fresh temp dir while holding
 //! a mutex that serializes CWD changes.

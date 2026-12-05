@@ -3,10 +3,10 @@
 use super::*;
 
 // ── Macro-usage hover: resolved values from committed data ───────────────────
-// Contract: hovering a macro use shows its resolved value (`macro WIDTH = 8`), taken only from committed
-// data: the root's `[compile] defines` plus in-source `define/`undef directives in file order. Hovering an
-// undefined macro names the checked config file instead of giving a wrong value. Repeat hovers are
-// byte-identical and served from the request memoization cache.
+// Contract: hovering a macro use shows its resolved value (`macro WIDTH = 8`), taken only from
+// committed data: the root's `[compile] defines` plus in-source `define/`undef directives in file
+// order. Hovering an undefined macro names the checked config file instead of giving a wrong value.
+// Repeat hovers are byte-identical and served from the request memoization cache.
 
 const MACRO_TOP_TOML: &str = "\
 schema_version = 1

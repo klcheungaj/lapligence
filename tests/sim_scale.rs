@@ -1,8 +1,8 @@
-//! Generation cost grows linearly with the instance count of a netlist and the class count of a class
-//! library. Gate-level netlists hold 10^5..10^6 cells, so each generation stage must stay near O(n);
-//! a whole-design scan per net once quadrupled the time for doubled instances. The guard generates one
-//! netlist shape at two sizes, bounds the time ratio, requires cell process bodies to stay shared, and
-//! checks that per-instance netlist data is emitted as compact table rows.
+//! Generation cost grows linearly with the instance count of a netlist and the class count of a
+//! class library. Gate-level netlists hold 10^5..10^6 cells, so each generation stage must stay
+//! near O(n); a whole-design scan per net once quadrupled the time for doubled instances. The guard
+//! generates one netlist shape at two sizes, bounds the time ratio, requires cell process bodies to
+//! stay shared, and checks that per-instance netlist data is emitted as compact table rows.
 
 use crate::sim_harness;
 

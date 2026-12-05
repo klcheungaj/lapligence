@@ -2,7 +2,8 @@
 //! `do … while` (IEEE 1800-2005 §12.7), checked against exact stdout. Covered: disabling an
 //! enclosing named block mid-loop, `disable` of a task as an early return (plain and inlined
 //! wait-bearing forms), break/continue in each loop kind, nesting rules (break exits the innermost
-//! loop; disable exits the named level), post-test loops, and cross-process and named-fork cancellation.
+//! loop; disable exits the named level), post-test loops, and cross-process and named-fork
+//! cancellation.
 //!
 //! These tests change the process working directory, so each runs in a fresh temp dir while
 //! holding a mutex that serializes CWD changes.

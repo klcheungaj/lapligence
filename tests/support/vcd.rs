@@ -1,10 +1,9 @@
 //! Independent four-state VCD reader for waveform acceptance. The grammar is IEEE 1364-2001 Syntax
-//! 18-8 (IEEE 1800-2009 Syntax 21-20) with the value formats of 18.2.2 / 21.7.2.2; it shares nothing
-//! with the runtime writer, and left-extends vectors by Table 83.
-//! Checks are stricter than the standard, so a malformed llg file fails here rather than in a viewer:
-//! timestamps strictly increase; a reference is declared once per scope and every use of an
-//! identifier code has the same type and width; a `$dumpoff` checkpoint holds only `x` values (18.1.3)
-//! and no timestamp.
+//! 18-8 (IEEE 1800-2009 Syntax 21-20) with the value formats of 18.2.2 / 21.7.2.2; it shares
+//! nothing with the runtime writer, and left-extends vectors by Table 83. Checks are stricter than
+//! the standard, so a malformed llg file fails here rather than in a viewer: timestamps strictly
+//! increase; a reference is declared once per scope and every use of an identifier code has the
+//! same type and width; a `$dumpoff` checkpoint holds only `x` values (18.1.3) and no timestamp.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;

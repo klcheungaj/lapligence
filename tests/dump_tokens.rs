@@ -2,10 +2,11 @@
 //! `tests/fixtures/dump/proj` and asserts targeted facts about the emitted rows, since Slang gives
 //! one typed lexical record per occurrence. The facts also check navigation: labels bind to the
 //! child port declaration (`via=label`), actuals to their own declaration in the parent scope
-//! (`via=connection`), and unbound occurrences print `bind=-`.
-//! The golden tests pin the whole dump as JSON (`llg.tokenDump/v1`): `tests/fixtures/dump/expected.json`
-//! and `expected.module_inst.json`. Regenerate with `LLG_DUMP_BLESS=1 cargo test --test general dump_tokens::`;
-//! the `_comment` key in each golden explains the fields.
+//! (`via=connection`), and unbound occurrences print `bind=-`. The golden tests pin the whole dump
+//! as JSON (`llg.tokenDump/v1`): `tests/fixtures/dump/expected.json` and
+//! `expected.module_inst.json`. Regenerate with
+//! `LLG_DUMP_BLESS=1 cargo test --test general dump_tokens::`; the `_comment` key in each golden
+//! explains the fields.
 #![cfg(feature = "lsp")]
 
 use std::collections::HashMap;

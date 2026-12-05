@@ -1,10 +1,9 @@
 //! FIN-002 step 4: conditional operator chains (IEEE 1800-2009 11.4.11) and deeply nested designs.
-//! A `?:` chain must not emit C that doubles with every level; the fixtures run chains 4 to 32 levels
-//! deep with known, X and Z predicates at each position. `fin_002e/readme.md` states where each
-//! expected transcript comes from.
-//! Fixtures cover packed priority chains, evaluation order, wide, signed, real, string and packed-structure
-//! types, conditionals nested in each position, `deep_nesting`, and call and task diamonds that reach the
-//! last function along 2^30 call paths.
+//! A `?:` chain must not emit C that doubles with every level; the fixtures run chains 4 to 32
+//! levels deep with known, X and Z predicates at each position. `fin_002e/readme.md` states where
+//! each expected transcript comes from. Fixtures cover packed priority chains, evaluation order,
+//! wide, signed, real, string and packed-structure types, conditionals nested in each position,
+//! `deep_nesting`, and call and task diamonds that reach the last function along 2^30 call paths.
 use super::{sim_cli, sim_harness};
 use std::path::Path;
 use std::process::Command;

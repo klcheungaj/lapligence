@@ -1,9 +1,10 @@
 //! Native lowering of narrow packed expressions (`emit_c/owned/narrow.rs`), tested at every width
-//! from 1 to 64 through the whole pipeline. The expected text comes from plain Rust integer arithmetic
-//! following IEEE 1800-2009 11.6 and 11.8, independent of the simulator's evaluator. A second model
-//! compares each narrow result, with known or X/Z operands, against the same operation on operands
-//! widened past 64 bits, which only the exact wide routines compute.
-//! `tests/runtime_value_storage/narrow_differential_probe.c` checks the macros against those routines.
+//! from 1 to 64 through the whole pipeline. The expected text comes from plain Rust integer
+//! arithmetic following IEEE 1800-2009 11.6 and 11.8, independent of the simulator's evaluator. A
+//! second model compares each narrow result, with known or X/Z operands, against the same operation
+//! on operands widened past 64 bits, which only the exact wide routines compute.
+//! `tests/runtime_value_storage/narrow_differential_probe.c` checks the macros against those
+//! routines.
 
 use std::fmt::Write as _;
 

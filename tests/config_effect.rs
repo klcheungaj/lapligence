@@ -1,9 +1,9 @@
-//! Integration tests proving that configuration-driven compile inputs reach elaboration: preprocessor
-//! defines select `` `ifdef `` branches, and `[compile.param_overrides]` entries drive parameter-conditioned
-//! generate selection. They mirror the LSP per root: `config::compile_opts` maps `llg.toml` to Slang
-//! options (unit-tested in `src/bin/llg_ls/config.rs`), and the owned `DesignModel` must change.
-//! Each test runs in a fresh temp dir (which also hosts the designs) and restores the CWD; a mutex
-//! serializes them.
+//! Integration tests proving that configuration-driven compile inputs reach elaboration:
+//! preprocessor defines select `` `ifdef `` branches, and `[compile.param_overrides]` entries drive
+//! parameter-conditioned generate selection. They mirror the LSP per root: `config::compile_opts`
+//! maps `llg.toml` to Slang options (unit-tested in `src/bin/llg_ls/config.rs`), and the owned
+//! `DesignModel` must change. Each test runs in a fresh temp dir (which also hosts the designs) and
+//! restores the CWD; a mutex serializes them.
 
 use std::path::{Path, PathBuf};
 

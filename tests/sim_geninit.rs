@@ -18,7 +18,8 @@ fn run_sim(sv: &str, tag: &str) -> Result<String, String> {
 
 /// A generate loop with one always process per iteration, each writing its own array
 /// element on `posedge clk` with the genvar inlined. `arr=  0   1   2   3` holds because
-/// every iteration records `arr[i] <= i` and the NBAs commit before the display at t=16.
+/// every iteration records `arr[i] <= i` and the NBAs commit before the display at t=16;
+/// `%d` of an 8-bit value is three columns wide (SV 21.2.1.3).
 #[test]
 fn sim_gen_loop_processes() {
     if !llg::sim::build::cmake_available() {

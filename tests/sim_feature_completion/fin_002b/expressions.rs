@@ -1,12 +1,14 @@
-//! FIN-002 step 3d: random well-typed integral expressions checked against an independent evaluator.
-//! Each case generates one module from the fixed corpus seed; variables of mixed width, signedness and
-//! state take new values each round (from another process), and each expression is used as a blocking
-//! RHS, a `$display` argument, an `if` condition, a function actual or a continuous assign. The `constant`
-//! variant uses parameters, so the same expressions go through constant evaluation.
-//! The oracle follows IEEE 1800-2009 bit by bit (types and sizes 11.6.1 and 11.8, operators 11.4) and
-//! shares nothing with the simulator. A difference is minimized by hand into `fin_002b/fuzz_expr_*.sv`,
-//! which stays in the tree as a fixture. Every module runs through the command line in both optimizer
-//! modes on the legacy, compact/portable and compact/GMP value backends.
+//! FIN-002 step 3d: random well-typed integral expressions checked against an independent
+//! evaluator. Each case generates one module from the fixed corpus seed; variables of mixed width,
+//! signedness and state take new values each round (from another process), and each expression is
+//! used as a blocking RHS, a `$display` argument, an `if` condition, a function actual or a
+//! continuous assign. The `constant` variant uses parameters, so the same expressions go through
+//! constant evaluation. The oracle follows IEEE 1800-2009 bit by bit (expression sizes and types
+//! 11.6.1 Table 11-21 and 11.8.1, context propagation 11.8.2, assignment extension and truncation
+//! 11.8.3 and 10.7, operators 11.4) and shares nothing with the simulator. A difference is
+//! minimized by hand into `fin_002b/fuzz_expr_*.sv`, which stays in the tree as a fixture. Every
+//! module runs through the command line in both optimizer modes on the legacy, compact/portable
+//! and compact/GMP value backends.
 use crate::fuzz::Fuzz;
 use crate::{sim_cli, sim_harness};
 use std::fmt::Write as _;

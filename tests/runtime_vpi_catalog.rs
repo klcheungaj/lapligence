@@ -1,13 +1,14 @@
 //! VPI header parity and catalog gate (ADV-019 A03, ADV-020 A01).
 //!
 //! - Header parity: `tests/fixtures/runtime/vpi_annex_kml.tsv` lists the constants, structures and
-//!   routines of IEEE 1800-2009 Annexes K, L and M with their source lines. The runtime headers must
-//!   define each Annex K and M constant with its value, declare each structure and routine, and define
-//!   no Annex L compatibility renames.
-//! - Catalog gate: every row of `src/sim/rt/vpi_catalog.txt` has a status and either a test (implemented,
-//!   extension and error rows) or a reason. The catalog names every property, relation, iteration,
-//!   callback reason and `vpi_control` operation the runtime dispatch handles, and the ADV-019 walker
-//!   probes each property, relation and iteration name (`adv_019::catalog_walk_matches_the_vpi_catalog`).
+//!   routines of IEEE 1800-2009 Annexes K, L and M with their source lines. The runtime headers
+//!   must define each Annex K and M constant with its value, declare each structure and routine,
+//!   and define no Annex L compatibility renames.
+//! - Catalog gate: every row of `src/sim/rt/vpi_catalog.txt` has a status and either a test
+//!   (implemented, extension and error rows) or a reason. The catalog names every property,
+//!   relation, iteration, callback reason and `vpi_control` operation the runtime dispatch handles,
+//!   and the ADV-019 walker probes each property, relation and iteration name
+//!   (`adv_019::catalog_walk_matches_the_vpi_catalog`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

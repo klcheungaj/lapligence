@@ -1,9 +1,11 @@
 //! Semantic tokens around text macros, in both serving paths. Contract:
-//! * both paths see the same macros: in-source `` `define ``s, admitted headers (`[compile] include_dirs`)
-//!   and `[compile] defines`; a macro defined only in another project file is unknown in both.
+//! * both paths see the same macros: in-source `` `define ``s, admitted headers
+//!   (`[compile] include_dirs`) and `[compile] defines`; a macro defined only in another project
+//!   file is unknown in both.
 //! * a macro use `` `NAME `` is one `keyword` token; the expansion is not painted over it, and
 //!   arguments keep their own kind, also through nested macros.
-//! * directives are `keyword` (conditional ones `controlFlow`); inactive `ifdef` branches carry no token.
+//! * directives are `keyword` (conditional ones `controlFlow`); inactive `ifdef` branches carry no
+//!   token.
 //! * an unknown macro is a diagnostic with no token; the rest of the buffer is still tokenized.
 
 use super::*;

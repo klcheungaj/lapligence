@@ -1,9 +1,10 @@
 //! Property tests for `core::elab` 4-state value math, pinned against naive per-bit reference
 //! implementations. Inputs come from proptest strategies through a fixed-seed `TestRunner`; each
-//! property runs twice over the same inputs and must produce identical result fingerprints.
-//! The C runtime twin (`sv4_t` in `src/sim/rt/llg_value.c`) is cross-checked by the vector table in
-//! `src/sim/rt/llg_rt_selftest.c`, regenerated with `cargo test --test general property_elab::gen_c_vectors
-//! -- --ignored --nocapture` and pasted into its `VECTORS[]` body.
+//! property runs twice over the same inputs and must produce identical result fingerprints. The C
+//! runtime twin (`sv4_t` in `src/sim/rt/llg_value.c`) is cross-checked by the vector table in
+//! `src/sim/rt/llg_rt_selftest.c`, regenerated with
+//! `cargo test --test general property_elab::gen_c_vectors -- --ignored --nocapture` and pasted
+//! into its `VECTORS[]` body.
 
 use llg::core::elab::{
     add, bit_and, bit_or, bit_xor, casex_eq, casez_eq, concat, cond, div, eq, ge, gt, le, lt, mul,

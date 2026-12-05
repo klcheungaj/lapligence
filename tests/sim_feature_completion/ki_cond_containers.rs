@@ -1,10 +1,10 @@
-//! Conditional operators over queues, dynamic and associative arrays, and records with string, handle
-//! or container members (IEEE 1800-2009 11.4.11), nested 4 to 32 deep. Nested conditionals of these
-//! types once lowered to code that doubled with every level. `ki_cond_containers/readme.md` states where
-//! each expected transcript comes from.
-//! Fixtures: `chain_containers`, `chain_effects` (predicate and alternative evaluation order),
-//! `chain_shapes`, `chain_records*` (nonblocking, element and continuous targets), `chain_arguments`,
-//! `chain_late_reads`, `chain_predicates` and `chain_patterns`.
+//! Conditional operators over queues, dynamic and associative arrays, and records with string,
+//! handle or container members (IEEE 1800-2009 11.4.11), nested 4 to 32 deep. Nested conditionals
+//! of these types once lowered to code that doubled with every level.
+//! `ki_cond_containers/readme.md` states where each expected transcript comes from. Fixtures:
+//! `chain_containers`, `chain_effects` (predicate and alternative evaluation order),
+//! `chain_shapes`, `chain_records*` (nonblocking, element and continuous targets),
+//! `chain_arguments`, `chain_late_reads`, `chain_predicates` and `chain_patterns`.
 use super::{sim_cli, sim_harness};
 use std::path::Path;
 use std::process::Command;

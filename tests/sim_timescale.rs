@@ -1,8 +1,8 @@
 //! End-to-end simulator tests for timescale-aware delays: `#N` scales by the calling module's
 //! `timescale` unit, `$time`/`$stime` return time in that unit, and `%t` uses the design-wide
 //! `$timeformat` unit. The scheduler runs in design-precision ticks (the finest precision in the
-//! design): codegen scales `#N` up to ticks and `$time` down to the module's unit. Modules without a
-//! `timescale` directive default to 1ns/1ps (TIMESCALEMOD).
+//! design): codegen scales `#N` up to ticks and `$time` down to the module's unit. Modules without
+//! a `timescale` directive default to 1ns/1ps (TIMESCALEMOD).
 
 use crate::sim_harness;
 use std::sync::Mutex;

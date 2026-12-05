@@ -1,11 +1,10 @@
-//! Native stack bounds of generated models. Generated code passes packed results and operands through
-//! pointers, so a generated function's native frame does not grow with its body. The frame-size probe
-//! compiles the model with each GCC/Clang that supports `-fstack-usage` and reads the frame sizes; it
-//! skips only when no such compiler exists. The CLI runs execute the same fixtures against
-//! independent Python-derived values.
-//! Recursive subprograms run as stackless coroutines whose recursive calls use the chain arena, so
-//! recursion depth does not use native stack; the deep-recursion fixture is also rerun under a small
-//! POSIX stack limit.
+//! Native stack bounds of generated models. Generated code passes packed results and operands
+//! through pointers, so a generated function's native frame does not grow with its body. The
+//! frame-size probe compiles the model with each GCC/Clang that supports `-fstack-usage` and reads
+//! the frame sizes; it skips only when no such compiler exists. The CLI runs execute the same
+//! fixtures against independent Python-derived values. Recursive subprograms run as stackless
+//! coroutines whose recursive calls use the chain arena, so recursion depth does not use native
+//! stack; the deep-recursion fixture is also rerun under a small POSIX stack limit.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

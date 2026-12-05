@@ -2,8 +2,9 @@
 //! optimizer and with the same passes minus `unused_storage`. The pass may only drop declarations:
 //! a model that generates without it must generate with it, a differing optimized model must still
 //! compile, and a deterministic sample of the differing fixtures is built and run in both forms
-//! (`LLG_STORAGE_DIFF_EXEC=all` runs all of them). A DPI-C fixture whose imports no companion source
-//! defines is not run; every other build failure fails the sweep. Targeted cases: `fixtures/sim/opt_storage`.
+//! (`LLG_STORAGE_DIFF_EXEC=all` runs all of them). A DPI-C fixture whose imports no companion
+//! source defines is not run; every other build failure fails the sweep. Targeted cases:
+//! `fixtures/sim/opt_storage`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

@@ -67,7 +67,8 @@ endmodule
 }
 
 /// A variable initializer referencing a localparam (`int y = P + 1;`) folds to the parameter's
-/// resolved value: the RHS is folded with `eval_bits` after the instance's parameters are collected.
+/// resolved value: the RHS is folded with `eval_bits` after the instance's parameters are
+/// collected.
 #[test]
 fn sim_var_init_param_expr() {
     if !llg::sim::build::cmake_available() {

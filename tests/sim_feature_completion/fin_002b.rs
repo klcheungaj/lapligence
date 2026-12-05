@@ -1,10 +1,10 @@
 //! FIN-002 steps 3c and 3d on generated models: adversarial input for the run-time readers
-//! (`fin_002b/expressions.rs` holds the random-expression half).
-//! `fuzz_inputs.sv` sends one file and the plusargs through `$readmemh`, `$readmemb`, `$fscanf`,
-//! `$fgets`, `$fgetc`, `$fread`, `$sscanf` and `$value$plusargs`. Well-formed images are checked against
-//! their expected content; mutated or random bytes must still end normally: exit 0, the last line
-//! printed, ASCII output, and only catalogued stderr messages. Memory safety comes from the
-//! generated-runtime sanitizer run in `tests/readme.md`. The corpora share `support/fuzz.rs`.
+//! (`fin_002b/expressions.rs` holds the random-expression half). `fuzz_inputs.sv` sends one file
+//! and the plusargs through `$readmemh`, `$readmemb`, `$fscanf`, `$fgets`, `$fgetc`, `$fread`,
+//! `$sscanf` and `$value$plusargs`. Well-formed images are checked against their expected content;
+//! mutated or random bytes must still end normally: exit 0, the last line printed, ASCII output,
+//! and only catalogued stderr messages. Memory safety comes from the generated-runtime sanitizer
+//! run in `tests/readme.md`. The corpora share `support/fuzz.rs`.
 use crate::fuzz::{self, Fuzz};
 use crate::{sim_cli, sim_harness};
 use std::path::{Path, PathBuf};

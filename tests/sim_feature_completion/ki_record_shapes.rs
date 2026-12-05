@@ -1,11 +1,11 @@
-//! Record storage forms agree: a record with a 16-cell member array (one column) and one with 3 cells
-//! (one leaf per cell) print the same for every record transfer in a covering subset of sources and
-//! targets (`gen_record_shapes.py`, [readme](../fixtures/sim/feature_completion/ki_record_shapes/readme.md)).
-//! The full grid is the ignored `sim_record_shape_grid` test.
-//! The default tier runs the optimized mode only (user decision 2026-11-07, an exception to the
-//! both-modes rule in `tests/AGENTS.md`); the oracle is the other storage form in the same mode.
-//! The runs pass `--no-index-checks`, so a row such as `rf(q[0], q.pop_back())` compares the text's
-//! result at both sizes (S07-D15).
+//! Record storage forms agree: a record with a 16-cell member array (one column) and one with 3
+//! cells (one leaf per cell) print the same for every record transfer in a covering subset of
+//! sources and targets (`gen_record_shapes.py`,
+//! [readme](../fixtures/sim/feature_completion/ki_record_shapes/readme.md)). The full grid is the
+//! ignored `sim_record_shape_grid` test. The default tier runs the optimized mode only (user
+//! decision 2026-11-07, an exception to the both-modes rule in `tests/AGENTS.md`); the oracle is
+//! the other storage form in the same mode. The runs pass `--no-index-checks`, so a row such as
+//! `rf(q[0], q.pop_back())` compares the text's result at both sizes (S07-D15).
 
 use super::sim_cli;
 use std::process::{Command, Output};

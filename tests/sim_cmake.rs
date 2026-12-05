@@ -1,7 +1,7 @@
 //! Integration tests for the CMake-based model builder (`sim::build`, the only supported build
 //! path) and the `llg` driver's build-time generator, output-directory and toolchain options.
-//! Library cases run with the CWD in a fresh harness temp dir; driver cases spawn `llg` with its own.
-//! One shared mutex serializes CWD changes and the process-global `$LLG_CMAKE` mutation in
+//! Library cases run with the CWD in a fresh harness temp dir; driver cases spawn `llg` with its
+//! own. One shared mutex serializes CWD changes and the process-global `$LLG_CMAKE` mutation in
 //! `missing_cmake_error`. cmake is probed once (`sim::build::cmake_available`); when absent, cases
 //! print `SKIP: cmake not available` and return early. The explicit-generator case also skips when
 //! cmake lacks that generator. `missing_cmake_error` needs no cmake and always runs.

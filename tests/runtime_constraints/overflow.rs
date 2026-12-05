@@ -1,12 +1,13 @@
 //! Foreseen exact-engine overflows (`cr_overflow_foreseen` in `constraints/solve.c`) and cached
 //! search encodings (`cr_search_cached`).
 //!
-//! A component whose exact model overflowed `LLG_RAND_BDD_NODES` is skipped for later states when its
-//! state-free cone alone exceeds the bound. The shortcut must not change a drawn value: a build that
-//! would succeed (other `?:` branch, inactive variable, disabled block) still runs the exact engine.
-//! The search fallback reuses an encoding only for the same cone and known values, so a changed state,
-//! `rand_mode` or `constraint_mode` needs a new one. The probe runs one site under a scripted state
-//! sequence with `LLG_RAND_OVERFLOW_MEMO=0` and `LLG_RAND_SEARCH_CACHE=0` and requires identical output.
+//! A component whose exact model overflowed `LLG_RAND_BDD_NODES` is skipped for later states when
+//! its state-free cone alone exceeds the bound. The shortcut must not change a drawn value: a build
+//! that would succeed (other `?:` branch, inactive variable, disabled block) still runs the exact
+//! engine. The search fallback reuses an encoding only for the same cone and known values, so a
+//! changed state, `rand_mode` or `constraint_mode` needs a new one. The probe runs one site under a
+//! scripted state sequence with `LLG_RAND_OVERFLOW_MEMO=0` and `LLG_RAND_SEARCH_CACHE=0` and
+//! requires identical output.
 
 use super::*;
 

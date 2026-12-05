@@ -1,9 +1,9 @@
-//! Variable-shadowing navigation contract tests: an inner declaration shadows an outer one of the same
-//! name. Covered inner scopes: named `begin : blk … end` blocks, function and task locals, named
-//! generate blocks, two-level nesting, nested module instances, a cross-file variant and an opened
-//! buffer with a client-side inner block.
-//! They speak only framed LSP JSON-RPC over the server's stdio (like `lsp_stdio.rs`) and write their
-//! own inline temp workspace. Former `#[ignore = "known gap"]` cases are ordinary tests now.
+//! Variable-shadowing navigation contract tests: an inner declaration shadows an outer one of the
+//! same name. Covered inner scopes: named `begin : blk … end` blocks, function and task locals,
+//! named generate blocks, two-level nesting, nested module instances, a cross-file variant and an
+//! opened buffer with a client-side inner block. They speak only framed LSP JSON-RPC over the
+//! server's stdio (like `lsp_stdio.rs`) and write their own inline temp workspace. Former
+//! `#[ignore = "known gap"]` cases are ordinary tests now.
 #![cfg(feature = "lsp")]
 
 use crate::support;

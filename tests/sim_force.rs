@@ -4,7 +4,8 @@
 //! dropped at NBA commit. Procedural `assign`/`deassign` is unsupported by design: the frontend
 //! rejects its net and select targets, and the ADV-032 rejections of legal forms are pinned here.
 //!
-//! Each test runs in a fresh temp dir and serializes process-CWD changes with the other native tests.
+//! Each test runs in a fresh temp dir and serializes process-CWD changes with the other native
+//! tests.
 
 use crate::sim_cli;
 use crate::sim_harness;

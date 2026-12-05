@@ -1,10 +1,10 @@
 //! Gate-path differential: randomized gate and UDP netlists run on the default runtime and on the
-//! earlier gate path kept behind the development-only `LLG_DEV_LEGACY_GATE_PATH` define; the two builds
-//! of one model must print byte-identical traces. The netlists mix every gate kind, combinational and
-//! sequential UDPs, delays, strengths, multiply driven and wired nets, gate arrays on vector nets, and
-//! X/Z stimulus with same-slot glitches. An `always @*` observer prints on every wake, so wake order and
-//! glitches are compared, not only settled values. A fixed-seed xorshift generator makes every run check
-//! the same netlists.
+//! earlier gate path kept behind the development-only `LLG_DEV_LEGACY_GATE_PATH` define; the two
+//! builds of one model must print byte-identical traces. The netlists mix every gate kind,
+//! combinational and sequential UDPs, delays, strengths, multiply driven and wired nets, gate
+//! arrays on vector nets, and X/Z stimulus with same-slot glitches. An `always @*` observer prints
+//! on every wake, so wake order and glitches are compared, not only settled values. A fixed-seed
+//! xorshift generator makes every run check the same netlists.
 
 use std::fmt::Write as _;
 use std::path::Path;

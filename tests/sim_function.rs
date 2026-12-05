@@ -1,7 +1,8 @@
 //! End-to-end simulator tests for function/task support: compile → codegen → CMake build → run,
 //! checked against exact stdout. Regression coverage: empty bodies, non-blocking writes to output
-//! formals, function-call sensitivity for combinational processes, formal defaults referencing earlier
-//! formals, writes to input formals, and assignment-like width contexts (IEEE 1800-2009 10.8).
+//! formals, function-call sensitivity for combinational processes, formal defaults referencing
+//! earlier formals, writes to input formals, and assignment-like width contexts (IEEE 1800-2009
+//! 10.8).
 //!
 //! These tests change the process working directory, so each runs in a fresh temp dir while holding
 //! a mutex that serializes CWD changes.

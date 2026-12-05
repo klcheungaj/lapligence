@@ -1,9 +1,10 @@
 //! Portability scan of the checked-in VPI application C sources.
 //!
-//! IEEE 1800-2009 38.2: the VPI error status is reset by any VPI routine call except `vpi_chk_error()`.
-//! In C11 the arguments of one call are indeterminately sequenced, so a call such as
-//! `vpi_printf("%s %d", vpi_get_str(...), vpi_chk_error(NULL))` depends on the compiler's evaluation
-//! order. The sources must read the status into a variable first (decisions A19-D7, A19-D8).
+//! IEEE 1800-2009 38.2: the VPI error status is reset by any VPI routine call except
+//! `vpi_chk_error()`. In C11 the arguments of one call are indeterminately sequenced, so a call
+//! such as `vpi_printf("%s %d", vpi_get_str(...), vpi_chk_error(NULL))` depends on the compiler's
+//! evaluation order. The sources must read the status into a variable first (decisions A19-D7,
+//! A19-D8).
 
 use std::path::Path;
 

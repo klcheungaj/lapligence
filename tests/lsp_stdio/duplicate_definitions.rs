@@ -2,10 +2,10 @@
 //! (`docs/config.md#lsp-duplicate-definitions`):
 //! * each file declaring `dup_top` navigates within its own body: definition, hover, references and
 //!   rename of a name the body declares stay in that file;
-//! * a use before the declaration has no token, definition, hover or reference, like any name with no
-//!   declaration in effect;
-//! * the frontend elaborates one definition and warns on the other (`DuplicateDefinition`); both keep
-//!   their declaration symbols and semantic tokens;
+//! * a use before the declaration has no token, definition, hover or reference, like any name with
+//!   no declaration in effect;
+//! * the frontend elaborates one definition and warns on the other (`DuplicateDefinition`); both
+//!   keep their declaration symbols and semantic tokens;
 //! * the project stream and the isolated open-buffer parse agree token for token.
 
 use super::*;

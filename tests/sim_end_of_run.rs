@@ -1,7 +1,8 @@
 //! End-of-run report: a run with no future events ends normally when only permanent processes
 //! (continuous assignments, gates, links, `always*`) still wait, and reports a deadlock when an
 //! `initial`, a fork branch it started or a task it called can never finish. The expected outputs
-//! follow IEEE 1800-2009 9.2 and 9.6.1; the fixtures in `tests/fixtures/sim/end_of_run/` quote them.
+//! follow IEEE 1800-2009 9.2 and 9.6.1; the fixtures in `tests/fixtures/sim/end_of_run/` quote
+//! them.
 
 use crate::sim_cli;
 

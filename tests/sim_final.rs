@@ -1,9 +1,9 @@
-//! End-to-end simulator tests for `final begin … end` blocks (SV 1800-2005 §10.7): compile → codegen →
-//! CMake build → run, checked against exact stdout. Finals run once after the scheduler exits, observe
-//! NBA-committed values and the end-of-run time, run after a deadlock, in source order, and `$finish`
-//! inside a final ends the final phase. Timing controls, task calls, NBAs and deferred output tasks in
-//! finals are rejected (by the frontend or by lowering); optimizer on/off runs agree.
-//! `final` is a SystemVerilog construct, so every design here uses `.sv`.
+//! End-to-end simulator tests for `final begin … end` blocks (SV 1800-2005 §10.7): compile →
+//! codegen → CMake build → run, checked against exact stdout. Finals run once after the scheduler
+//! exits, observe NBA-committed values and the end-of-run time, run after a deadlock, in source
+//! order, and `$finish` inside a final ends the final phase. Timing controls, task calls, NBAs and
+//! deferred output tasks in finals are rejected (by the frontend or by lowering); optimizer on/off
+//! runs agree. `final` is a SystemVerilog construct, so every design here uses `.sv`.
 
 use crate::sim_harness;
 
@@ -73,7 +73,8 @@ fn sim_final_runs_after_finish() {
 endmodule
 "#;
 
-    // The final block runs after `$finish` ends the run, so it sees x=11 as committed before the stop.
+    // The final block runs after `$finish` ends the run, so it sees x=11 as committed before the
+    // stop.
     let (stdout, _stderr) = run_sim(sv, "afterfinish").expect("simulation should run");
     assert_eq!(stdout, "mid x=5a\nend x=11\nfinal sees x=11\n");
 }
@@ -102,7 +103,8 @@ fn sim_final_sees_nba_values_and_end_time() {
 endmodule
 "#;
 
-    // Two posedges (t=5 and t=15) each commit one NBA increment before $finish at t=22, so the final reads cnt=2.
+    // Two posedges (t=5 and t=15) each commit one NBA increment before $finish at t=22, so the
+    // final reads cnt=2.
     let (stdout, _stderr) = run_sim(sv, "nba").expect("simulation should run");
     assert_eq!(stdout, "cnt=2 at t=22000\n");
 }
@@ -166,7 +168,8 @@ fn sim_final_runs_after_deadlock() {
 endmodule
 "#;
 
-    // No event can fire, so the scheduler reports a deadlock on stderr and returns; the final still prints on stdout.
+    // No event can fire, so the scheduler reports a deadlock on stderr and returns; the final still
+    // prints on stdout.
     let (stdout, stderr) = run_sim(sv, "deadlock").expect("simulation should run");
     assert_eq!(stdout, "final ran after deadlock\n");
     assert!(
