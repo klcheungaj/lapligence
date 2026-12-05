@@ -43,21 +43,8 @@ fn sim_casez_priority_encoder() {
     end
 endmodule
 "#;
-    // Hand-simulation:
-    //   t=0  spawn order: comb(o) -> initial.  sel=X -> comb: casez(4'bxxxx)
-    //        vs 4'b1??? (bit3 item 1 vs sel x -> no), 4'b01?? (no), 4'b001?
-    //        (no) -> default -> o=0.  initial sets sel=4'b1000 (wakes comb,
-    //        queued), then #1.
-    //        comb: 4'b1000 matches 4'b1??? (bits 2..0 are ?) -> o=3.
-    //   t=1  $display("sel=1000 o=3"); sel=4'b0100 wakes comb: 4'b01?? bit3=0
-    //        vs sel bit3=0, bit2=1 vs 1 -> o=2; then #1.
-    //   t=2  $display("sel=0100 o=2"); sel=4'b0010 -> 4'b001? matches -> o=1.
-    //   t=3  $display("sel=0010 o=1"); sel=4'b0001: bit1 of 4'b001? is 1 vs
-    //        sel bit1=0 -> no; 4'b1???/4'b01?? no -> default -> o=0.
-    //   t=4  $display("sel=0001 o=0"); sel=4'b0000 -> default -> o=0.
-    //   t=5  $display("sel=0000 o=0"); sel=4'b1x00: bit3=1 matches 4'b1???,
-    //        bits 2..0 are ? -> o=3.
-    //   t=6  $display("sel=1x00 o=3"); $finish.
+    // The casez priority encoder re-evaluates after each `sel` change, so each `o` printed
+    // at t=1..6 is the first item whose pattern matches the current `sel`.
     let stdout = run_sim("llg_casez", sv).expect("casez simulation should run");
     assert_eq!(
         stdout,

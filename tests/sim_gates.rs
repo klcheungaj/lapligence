@@ -157,26 +157,16 @@ endmodule
 
 // ── buf / bufif0 / bufif1 / notif0 / notif1 enable semantics ────────────────
 
-// LRM 1364-1995 §7.4 Table 7-5: an ENABLED gate acts like `buf`/`not`
-// (Tables 7-3/7-4), so a data Z reaches the output as X; a DISABLED gate
-// drives Z; an unknown enable yields X unless both possible outputs agree
-// (the runtime mux resolves that case to the shared value).
-//
+// LRM 1364-1995 §7.4 Table 7-5: output of the bufif/notif gates for each enable and data value.
 //   en data | bufif1 bufif0 notif1 notif0
 //   1  0    |  0      z      1      z
 //   1  1    |  1      z      0      z
 //   0  0    |  z      0      z      1
 //   0  1    |  z      1      z      0
-//   x  1    |  x      x      x      x    (driven vs Z disagree under en=x)
-//   0  z    |  z      x      z      x    (bufif1/notif1 disabled -> z;
-//                                           bufif0/notif0 enabled: data z
-//                                           becomes x, ~x = x)
-//   1  z    |  x      z      x      z    (mirror: bufif1/notif1 enabled,
-//                                           bufif0/notif0 disabled)
-//
-// Lowering normalizes the passing arm with `data|data` (per-bit z→x per
-// llg_value.c sv4_bitwise OR) before the mux/invert so an enabled gate cannot
-// leak a data Z through the copy-context mux.
+//   x  1    |  x      x      x      x
+//   0  z    |  z      x      z      x
+//   1  z    |  x      z      x      z
+// Lowering passes the data through `data|data` so an enabled gate cannot leak a data Z.
 #[test]
 fn sim_gates_enable_gates_table_7_5() {
     if !llg::sim::build::cmake_available() {

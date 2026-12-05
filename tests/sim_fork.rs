@@ -34,22 +34,8 @@ const JOIN_SV: &str = r#"module tb;
 endmodule
 "#;
 
-// Hand-simulation (the only spawned process is the initial; its fork children
-// run on the scheduler like any other coroutine):
-//
-//   t=0  initial: forks child b0 (#5 a=1) and child b1 (#10 b=2), both
-//        enqueued ready; `join` suspends the parent (W_FORK on the group).
-//        b0 runs: waits #5.  b1 runs: waits #10.
-//   t=5  b0 wakes: a=1 (blocking), default `%t` displays 5000,
-//        proc_done -> remaining 2 -> 1 (join not complete yet).
-//   t=10 b1 wakes: b=2, default `%t` displays 10000, proc_done ->
-//        remaining 0 -> parent woken.
-//        parent: `%t` displays 10000; $finish.
-//
-// Expected stdout (exactly):
-//   branch a at t=5000 a=1
-//   branch b at t=10000 b=2
-//   parent after join at t=10000 a=1 b=2
+// The join resumes the parent only after both children complete, at t=10 (10000 ticks),
+// so the parent's display shows both a=1 and b=2.
 
 #[test]
 fn fork_join_waits_for_all_children() {
@@ -82,20 +68,8 @@ const JOIN_ANY_SV: &str = r#"module tb;
 endmodule
 "#;
 
-// Hand-simulation:
-//
-//   t=0  initial forks b0 (#10 a=1) and b1 (#20 b=2); `join_any` suspends
-//        the parent.  b0 waits #10, b1 waits #20.
-//   t=10 b0 wakes: a=1, proc_done -> first completion wakes the parent
-//        (the group stays live: b1 is still pending).
-//        parent: default `%t` displays 10000; `wait fork;`
-//        (group still live) suspends (W_FORK_ALL).
-//   t=20 b1 wakes: b=2, proc_done -> group done -> parent woken.
-//        parent: default `%t` displays 20000; $finish.
-//
-// Expected stdout (exactly):
-//   first branch done at t=10000 a=1
-//   both branches done at t=20000 a=1 b=2
+// `join_any` resumes the parent at the first completion (t=10), and `wait fork` then
+// waits for the remaining child, so the second display shows both a and b (t=20).
 
 #[test]
 fn fork_join_any_resumes_on_first_branch() {
@@ -128,20 +102,8 @@ const JOIN_NONE_WAIT_SV: &str = r#"module tb;
 endmodule
 "#;
 
-// Hand-simulation:
-//
-//   t=0  initial creates b0 (#5 a=1) and b1 (#10 b=2); `join_none` returns
-//        immediately; `%t` displays 0; `wait fork;`
-//        is the first parent suspension, making both children eligible before
-//        the parent waits on their live group.
-//        b0 waits #5, b1 waits #10.
-//   t=5  b0 wakes: a=1, proc_done (group stays live: b1 pending).
-//   t=10 b1 wakes: b=2, proc_done -> group done -> parent woken.
-//        parent: default `%t` displays 10000; $finish.
-//
-// Expected stdout (exactly):
-//   after join_none at t=0
-//   after wait fork at t=10000 a=1 b=2
+// `join_none` returns at t=0 before either child runs, and `wait fork` resumes the parent
+// only after both children finish at t=10.
 
 #[test]
 fn fork_join_none_then_wait_fork() {
@@ -182,22 +144,8 @@ const DISABLE_FORK_SV: &str = r#"module tb;
 endmodule
 "#;
 
-// Hand-simulation:
-//
-//   t=0  initial creates one pending child; `join_none` returns.  The parent
-//        registers @(posedge ev) with last-seen ev=X and suspends, making the
-//        child eligible.  The child runs (same active pass): records NBA a<=7,
-//        writes ev=1
-//        (X->1 = posedge, wakes the parent), then waits #10.
-//        parent runs (same pass): `disable fork;` kills the child while it is
-//        suspended; its update stays queued. $display prints a=x.
-//   t=1  the NBA region of t=0 committed a=7.
-//   t=21 the killed child never reached its second assignment.
-//
-// Expected stdout (exactly, times in the 1 ps default unit):
-//   after disable at t=0 a=x
-//   after the NBA region at t=1000 a=7
-//   later at t=21000 a=7
+// The parent's `$display` runs before the child's NBA commits (a=x), and `disable fork`
+// kills the child before its later statement, so `a` stays 7 afterwards.
 
 #[test]
 fn disable_fork_keeps_the_updates_of_killed_children() {
@@ -232,17 +180,8 @@ const FORK_IN_FOR_SV: &str = r#"module tb;
 endmodule
 "#;
 
-// Hand-simulation:
-//
-//   t=0  acc=0.  Iteration 0: fork child0 (#1), join -> parent suspends;
-//        child0 waits #1.
-//   t=1  child0: acc=1 (blocking), done -> parent woken.
-//        Iteration 1: fork child1, join; child1 waits #1.
-//   t=2  child1: acc=2, done.  Iteration 2: fork child2, join; child2 waits #1.
-//   t=3  child2: acc=3, done.  Parent: default `%t` displays 3000; $finish.
-//
-// Expected stdout (exactly):
-//   acc=3 at t=3000
+// Each iteration forks one child that finishes after #1, so each join returns in its own
+// time step and `acc` accumulates to 3 at t=3.
 
 #[test]
 fn fork_join_inside_for_loop() {

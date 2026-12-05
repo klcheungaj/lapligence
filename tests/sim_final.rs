@@ -81,15 +81,7 @@ fn sim_final_runs_after_finish() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  x=5a; display "mid x=5a".
-    //   t=10 x=11; display "end x=11"; $finish stops the scheduler.
-    //   THEN the finals phase runs: "final sees x=11".
-    //
-    // Expected stdout (exactly):
-    //   mid x=5a
-    //   end x=11
-    //   final sees x=11
+    // The final block runs after `$finish` ends the run, so it sees x=11 as committed before the stop.
     let (stdout, _stderr) = run_sim(sv, "afterfinish").expect("simulation should run");
     assert_eq!(stdout, "mid x=5a\nend x=11\nfinal sees x=11\n");
 }
@@ -118,13 +110,7 @@ fn sim_final_sees_nba_values_and_end_time() {
 endmodule
 "#;
 
-    // Hand-simulation: clk toggles at t=5/10/15/20, so the POSEDGES are at
-    // t=5 and t=15 only; each commits one NBA increment -> cnt=2.  $finish
-    // fires at t=22.  The final reads the committed cnt=2 and the end-of-run
-    // time 22.
-    //
-    // Expected stdout (exactly):
-    //   cnt=2 at t=22
+    // Two posedges (t=5 and t=15) each commit one NBA increment before $finish at t=22, so the final reads cnt=2.
     let (stdout, _stderr) = run_sim(sv, "nba").expect("simulation should run");
     assert_eq!(stdout, "cnt=2 at t=22000\n");
 }
@@ -188,12 +174,7 @@ fn sim_final_runs_after_deadlock() {
 endmodule
 "#;
 
-    // Hand-simulation: nobody ever triggers `ev`, no timed events remain ->
-    // the scheduler reports a deadlock on STDERR and returns; the finals
-    // phase then prints the final line on stdout.
-    //
-    // Expected stdout (exactly):
-    //   final ran after deadlock
+    // No event can fire, so the scheduler reports a deadlock on stderr and returns; the final still prints on stdout.
     let (stdout, stderr) = run_sim(sv, "deadlock").expect("simulation should run");
     assert_eq!(stdout, "final ran after deadlock\n");
     assert!(

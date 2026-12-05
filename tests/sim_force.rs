@@ -132,17 +132,8 @@ fn sim_force_wakes_waiters() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the always process registers an @(w) wait (w=0); the initial
-    //        delays #2.
-    //   t=2  force w = 1: 0->1, the change wakes the always process, which
-    //        prints "consumer at 2000 w=1" in the default design-precision
-    //        units and re-registers on w.
-    //   t=4  release w retains 1, so no second event is generated.
-    //   t=6  $finish.
-    //
-    // Expected stdout (exactly):
-    //   consumer at 2000 w=1
+    // The forced 1 wakes the consumer at t=2, and `release` keeps w at 1 without a second
+    // event, so one line prints.
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "wake").expect("simulation should run");
     assert_eq!(stdout, "consumer at 2000 w=1\n");
 }
@@ -172,17 +163,8 @@ fn sim_force_nba_dropped() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  force x = ff.  The clock toggler and the posedge waiter suspend;
-    //        the initial delays
-    //        #4.
-    //   t=1  clk 0->1 wakes the posedge process, which records x <= 5a.  The
-    //        NBA commit drops it because x is forced: x stays ff.
-    //   t=3  second posedge: same, x stays ff.
-    //   t=4  $display -> "x=ff", then $finish.
-    //
-    // Expected stdout (exactly):
-    //   x=ff
+    // The force holds x at ff: the NBA commits from the posedges at t=1 and t=3 are dropped,
+    // so the display at t=4 shows ff.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "nbadrop").expect("simulation should run");
     assert_eq!(stdout, "x=ff\n");

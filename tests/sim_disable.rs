@@ -253,18 +253,8 @@ fn disable_inlined_task_early_return() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  call(3): inline expansion: v != 0 -> suspend #2.
-    //   t=2  r=3, print "wait assigned 3".  Second call's expansion: v == 0
-    //        -> print "skip zero" then `disable wait_set` jumps to that
-    //        expansion's done label, skipping ITS #2 and display.  No time
-    //        passes for the skipped delay.
-    //        Then print r=3 at t=2.
-    //
-    // Expected stdout (exactly):
-    //   wait assigned 3
-    //   skip zero
-    //   r=3 t=2000
+    // `disable wait_set` skips the second call's delay and display (v == 0), so no time
+    // passes for it and `r=3` is printed at t=2 (2000 ticks).
 
     let (stdout, _warnings) = run_sim(sv, "tb", "inlret").expect("simulation should run");
     assert_eq!(stdout, "wait assigned 3\nskip zero\nr=3 t=2000\n");
@@ -326,20 +316,8 @@ fn break_continue_all_loop_shapes() {
 endmodule
 "#;
 
-    // Hand-simulation (all at t=0):
-    //   for:     i=0,1,2 increment b (b=3); i=3 continue; i=4,5,6 increment
-    //            (b=6); i=7 break (increment skipped) -> b=6, i stays 7.
-    //   while:   i=1..3 count c (c=3); i=4 continue; i=5..7 count (c=6);
-    //            i=8 break -> c=6, i=8.
-    //   repeat:  iterations produce c=1,2,3 (no jump); c=4 continue ends
-    //            iteration four; c=5 break during iteration five -> c=5.
-    //   forever: i reaches 5 -> break.
-    //
-    // Expected stdout (exactly):
-    //   for: b=6 i=7
-    //   while: c=6 i=8
-    //   repeat: c=5
-    //   forever: i=5
+    // Each loop's break or continue stops at the stated iteration, which fixes the final
+    // b, c and i values checked below.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "jumpshapes").expect("simulation should run");
     assert_eq!(
@@ -380,18 +358,8 @@ fn nested_break_vs_disable_levels() {
 endmodule
 "#;
 
-    // Hand-simulation (all at t=0):
-    //   i=0: j=0 hits=1; j=1 hits=2 (guards need i>=1); j=2 hits=3. Inner
-    //        completes -> out=16.
-    //   i=1: j=0 hits=4 (`i==1 && j==1` needs j==1 too). j=1 -> break exits
-    //        the INNER loop only; out=32; the mid loop continues with i=2.
-    //   i=2: j=0 `disable outer_blk` -> jumps past the WHOLE named block,
-    //        skipping the mid-loop's out update and all further iterations.
-    //        Display runs (it sits outside the disabled block): hits=4,
-    //        out=32.
-    //
-    // Expected stdout (exactly):
-    //   hits=4 out=32
+    // `disable outer_blk` at i=2 skips the rest of the named block, so the display sees
+    // hits=4 and out=32; the inner break leaves only the inner loop.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "nested").expect("simulation should run");
     assert_eq!(stdout, "hits=4 out=32\n");
@@ -499,20 +467,8 @@ fn disable_loop_body_block_is_iteration_scoped() {
 endmodule
 "#;
 
-    // Hand-simulation (all at t=0):
-    //   i=0: count=1, print "iter 0".
-    //   i=1: count=2, print "iter 1".
-    //   i=2: count=3, `disable body` ends THIS block execution -> "iter 2"
-    //        skipped, but the increment still runs.
-    //   i=3,4,5: count=4,5,6, each prints.
-    //
-    // Expected stdout (exactly):
-    //   iter 0
-    //   iter 1
-    //   iter 3
-    //   iter 4
-    //   iter 5
-    //   count=6
+    // `disable body` ends the current iteration of the block: the increment still runs,
+    // so "iter 2" is skipped and the loop goes on to count=6.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "bodyblock").expect("simulation should run");
     assert_eq!(stdout, "iter 0\niter 1\niter 3\niter 4\niter 5\ncount=6\n");

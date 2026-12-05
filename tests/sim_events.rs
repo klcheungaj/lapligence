@@ -60,19 +60,8 @@ fn sim_events_handshake() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  both consumers register on ev's waiter table (c1 first, then
-    //        c2, matching the process spawn order); the producer delays #5.
-    //   t=5  producer executes `-> ev`: every current waiter is detached and
-    //        scheduled in registration order, so c1 resumes before c2 and
-    //        both print at t=5.  The producer's own display follows (it ran
-    //        first in the active region).
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   triggered at 5
-    //   c1 woken at 5
-    //   c2 woken at 5
+    // `-> ev` detaches every current waiter and schedules them in registration order, so c1
+    // prints before c2 and both print at t=5.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "handshake").expect("simulation should run");
@@ -122,18 +111,8 @@ fn sim_events_multiple_waiters_woken_once() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  c1/c2/c3 register (spawn order c1 < c2 < c3).
-    //   t=3  trigger: all three detach and print-count once each; they then
-    //        re-register.  Wake order is registration order, but each
-    //        increments only its own counter, so the final totals pin the
-    //        "exactly once per waiter" contract regardless of ordering.
-    //   t=10 trigger: again all three count their second wakeup.
-    //   t=12 producer displays the counters.
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   counts: 2 2 2
+    // Each waiter wakes once per trigger and re-registers, so the two triggers give 2 counts
+    // each and `counts: 2 2 2` holds whatever the wake order.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "multiwaiter").expect("simulation should run");
@@ -173,18 +152,8 @@ fn sim_events_mixed_list_atomic() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  consumer registers ONE wait covering both `a` (any change) and
-    //        `ev` (trigger).
-    //   t=4  producer triggers ev: the consumer wakes with a still 0 and
-    //        prints "first wake (0) at 4", then re-registers both sources.
-    //   t=8  producer sets a=1: the change wakes the consumer, which prints
-    //        "second wake (1) at 8".
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   first wake (0) at 4
-    //   second wake (1) at 8
+    // The combined wait fires on either source: the `ev` trigger at t=4 wakes it with a=0,
+    // and the change to a at t=8 wakes it again.
 
     let (stdout, _warnings, model) = run_sim(sv, "tb", "mixed").expect("simulation should run");
     assert_eq!(stdout, "first wake (0) at 4000\nsecond wake (1) at 8000\n");

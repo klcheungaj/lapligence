@@ -132,18 +132,8 @@ fn sim_ca_delay_lags_by_d() {
 endmodule
 "#;
 
-    // Hand-simulation (captured inertial driver updates):
-    //   t=0  Display y=xxxx. src X->1 schedules 0001 for t=2.
-    //   t=2  CA commits the captured value 0001.
-    //   t=3  src 1->0 schedules 0000 for t=5.
-    //   t=4  display y=0001 (change has not landed yet).
-    //   t=5  CA commits 0000.
-    //   t=6  display y=0000.
-    //
-    // Expected stdout (exactly):
-    //   t=0 y=xxxx
-    //   t=4 y=0001
-    //   t=6 y=0000
+    // Each inertial update lands after its delay (t=2 and t=5), so the display at t=4 still
+    // shows the previous value 0001.
     let stdout = run_sim(sv, "calag").expect("simulation should run");
     assert_eq!(
         stdout, "t=0 y=xxxx\nt=4000 y=0001\nt=6000 y=0000\n",
@@ -267,19 +257,8 @@ module tb;
 endmodule
 "#;
 
-    // Hand-simulation (unit=10ns, precision=1ns → 1 unit = 10 ticks):
-    //   t=0     CA schedules an update after scaled #2 = 20 ticks (= 2 units).
-    //           src=1.
-    //   t=10    (plain #1): display y=x (CA write due tick 20 — if the CA
-    //           delay failed to scale, y would already be 1 here).
-    //   t=30    (plain #2 after it): CA wrote y=1 at tick 20 → display y=1.
-    //   t=50    display y=1.
-    //   %t shows the design-precision value: ticks*1ns/1ns.
-    //
-    // Expected stdout (exactly):
-    //   t=10 y=x
-    //   t=30 y=1
-    //   t=50 y=1
+    // The continuous assign's `#2` scales to 20 ticks (unit=10ns), so `y` is still x at t=10
+    // and is 1 from tick 20 on.
     let stdout = run_sim(sv, "cats").expect("simulation should run");
     assert_eq!(stdout, "t=10 y=x\nt=30 y=1\nt=50 y=1\n", "stdout: {stdout}");
 }
@@ -625,20 +604,8 @@ fn sim_delay_opt_parity() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  b=1; `a=#5 b` captures b==1 and suspends; src stays X, so the CA
-    //        commits y=4'b000x at t=2: partially unknown, which %0d prints `X`
-    //        (IEEE 1800-2009 21.2.1.4).
-    //   t=5  a:=1; b=2; display "t=5 a=1 b=2 y=X"; src=1 wakes the CA
-    //        (captures 1 for propagation at t=7).
-    //   t=7  CA commits the captured value 1.
-    //   t=9  display y=1.
-    //   t=11 display y=1.
-    //
-    // Expected stdout (both optimizer settings, byte-identical):
-    //   t=5 a=1 b=2 y=X
-    //   t=9 y=1
-    //   t=11 y=1
+    // The inertial `a=#5 b` captures b at evaluation, and `y` is X at t=5 because src rises
+    // only at t=5 and the continuous assign commits 1 at t=7; both optimizer settings print the same.
 
     fn build_and_run(
         dir: &std::path::Path,

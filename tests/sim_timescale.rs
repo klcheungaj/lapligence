@@ -259,17 +259,9 @@ fn timescale_sub_unit_delay_jumps() {
     assert_eq!(stdout, "big t=30000\ntiny t=30000\ntb t=40000\n");
 }
 
-/// (d) `$unit` time scale (SV 3.14.2.3, decision F2-D2): a `timescale
-/// directive does not set it. Without `timeunit`/`timeprecision` it has the
-/// default unit 1ns and the finest declared precision, never coarser than
-/// 1ns; a declared one counts like any other.
-///
-/// Undeclared, under `timescale 10ns/10ns: `$unit` is 1ns/1ns, so the tick is
-/// 1ns. The class's `#1.4` rounds to 1 ns ($realtime 1.0 in ns); tb's `#1`
-/// adds 10 ns: `%t` = 11 ticks, tb's $realtime = 1.1 (10ns units).
-///
-/// Declared `timeunit 1ns; timeprecision 1ps;`: the tick is 1 ps. `#1.4` is
-/// 1.4 ns; tb's `#1` adds 10 ns: `%t` = 11400 ticks, $realtime = 1.14.
+/// (d) `$unit` time scale (SV 3.14.2.3, decision F2-D2): a `timescale` directive does not set it.
+/// Undeclared, the unit is 1ns, so the class's `#1.4` rounds to 1ns and `%t` is 11 ticks;
+/// with `timeunit 1ns; timeprecision 1ps;` the same delay gives 11400 ticks.
 #[test]
 fn unit_scope_takes_only_declared_time_units() {
     if !llg::sim::build::cmake_available() {
