@@ -1,34 +1,18 @@
 /* llg_co.h - stackless coroutines for generated llg simulation models.
  *
- * A coroutine is an ordinary C function over an explicit frame:
- *     llg_co_status_t fn(llg_co_frame_t* co, llg_co_chain_t* ch);
- * Every value live across a resume point is a frame field. Suspension stores a
- * resume-point number in `co->state` and returns; resumption dispatches through
- * a dense `switch` to a function-scoped `goto` label. No stack switching,
- * assembly, ucontext, setjmp or TLS is used, so the same C11 source builds
- * unmodified with the supported compilers.
+ * A coroutine is a C function over an explicit frame that resumes through a
+ * dense switch to a goto label; live values are frame fields, so no stack
+ * switching or TLS is used. Static callees resume at their computed frame
+ * address, and anchored frames (the root, recursion, indirect calls, oversized
+ * frames) carry a 16-byte llg_co_anchor_t prefix, so one body serves polled and
+ * anchored calls. Native stack stays bounded under unbounded recursion.
  *
- * Resumption polls from an anchor. Each frame has an 8-byte header holding its
- * resume state, and a static callee is resumed at its computed frame address
- * without loading that address from memory. An anchor is a frame resumed
- * directly: the chain root, recursion, virtual or indirect calls, oversized
- * frames, and static paths deeper than the poll-depth limit. Each anchored call
- * site reserves a 16-byte llg_co_anchor_t prefix, so frame types and function
- * code are the same polled or anchored. A resume walks at most the static frames
- * below one anchor, so native stack use stays bounded under unbounded logical
- * recursion.
+ * Frames hold plain data; cancellation drains cleanup scopes and runs no
+ * coroutine code. A chain may migrate between threads under release/acquire
+ * ownership transfer but is never resumed by two threads at once.
  *
- * Frames hold plain data only. Cancellation never runs coroutine code: the owner
- * drains its cleanup scopes, then releases the arena and root allocation.
- *
- * Threading: a chain may migrate between threads under release/acquire
- * ownership transfer and must never be resumed by two threads at once.
- * Descriptors are immutable and shareable.
- *
- * Invariant for the code generator: no C local is live across a resume point.
- * Macro temporaries live inside `do { } while (0)` blocks that no label is
- * inside; GCC's -Werror=jump-misses-init checks the declaration half.
- */
+ * Invariant: no C local is live across a resume point (GCC
+ * -Werror=jump-misses-init checks the declarations). */
 #ifndef LLG_CO_H
 #define LLG_CO_H
 
@@ -212,18 +196,10 @@ struct llg_co_desc {
 #endif
 
 /* ── LIFO frame arena ────────────────────────────────────────────────────
- * Storage for dynamic callee frames. Chunks never move, so frame addresses
- * stay stable while suspended. Allocation is strictly LIFO, so a pop needs no
- * per-allocation header: the popped pointer is the chunk's previous fill
- * level. A chunk is released as soon as it empties, so an idle chain retains
- * no arena memory. The first chunk is allocated on the first push only;
- * chains that use only embedded frames never allocate one.
- *
- * Chunk memory comes from malloc/free, or from host functions when llg_co.c
- * is compiled with LLG_CO_HOST_ALLOC. The runtime uses that to serve all
- * chains from one bounded per-thread chunk cache, which makes a release and
- * re-acquire at a call boundary a free-list operation and keeps the
- * allocation counters.
+ * Dynamic callee frames. Chunks never move, so suspended frame addresses stay
+ * stable; LIFO allocation needs no per-allocation header, and an empty chunk is
+ * released at once. Chunks come from malloc/free or from the host functions of
+ * LLG_CO_HOST_ALLOC. */
  */
 /* MSVC declares max_align_t only in its C++ library, not in C11 mode. The
  * union spans the fundamental types and matches MSVC's C++ definition
@@ -553,20 +529,12 @@ size_t llg_co_backtrace(const llg_co_chain_t* ch, llg_co_visit_fn visit,
     } while (0)
 
 /* ── Synchronous driver ──────────────────────────────────────────────────
- * Runs one coroutine that never suspends to completion from ordinary C code.
- * Generated models lower recursive (non-suspending) subprograms to such
- * coroutines: their recursive calls are LLG_CO_CALL_ARENA anchors, so the
- * native stack holds this driver and the innermost frame's call only, for
- * any recursion depth.
- *
- * The driver is a private chain, normally on the caller's stack, whose root
- * is a small trampoline frame. The callee frame lives in the chain arena:
- * llg_co_sync_begin returns it with state 0 for the caller to fill with the
- * arguments, and llg_co_sync_run enters it as an anchor and returns once the
- * root finished, with the arena empty. Drivers nest (a coroutine may call
- * ordinary C that starts another driver); each has its own chain and arena.
- * `owner` is stored in the chain unchanged. The callee must not return
- * PENDING; that is reported through LLG_CO_BAD_STATE. */
+ * Runs one non-suspending coroutine to completion from ordinary C. Recursive
+ * subprograms lower to such coroutines, so the native stack holds the driver and
+ * the innermost call only, at any depth. The driver is a private chain whose
+ * root is a trampoline; llg_co_sync_begin and llg_co_sync_run enter the callee
+ * as an anchor, and drivers nest. A callee must not return PENDING
+ * (LLG_CO_BAD_STATE). */
 #define llg_co_sync_begin LLG_CO_SYM(llg_co_sync_begin, LLG_CO_ABI_VERSION)
 #define llg_co_sync_run LLG_CO_SYM(llg_co_sync_run, LLG_CO_ABI_VERSION)
 

@@ -1,23 +1,13 @@
 /* Property engine (IEEE 1800-2009 16.12-16.14, 16.15.8, Annex F).
  *
- * Each evaluation attempt is a tree of live node instances built from the
- * assertion's static program. Each clock event is delivered top-down: a node
- * advances its children, starts the children due at this event, then settles
- * its result. A node resolves once, to true or false with the 16.15.8
- * nonvacuity of that evaluation, and frees its subtree. Results are decided as
- * soon as they are determined. Asynchronous accept_on/reject_on conditions are
- * checked between ticks, once per time step (16.13.14).
- *
- * A node starts at the point of its parent's launch (llg_property_launch_t).
- * Nodes with their own clock first evaluate at the nearest tick at or after the
- * point, strictly after it for |=> (16.14.2, F.5.1). A recursive instance (CALL)
- * starts its target when reached, so recursion unfolds one time advance at a
- * time (16.13.17, F.7); an operator whose remaining result is one operand's
- * collapses into that operand, which keeps a recursion such as
- * `p and (1 |=> r)` bounded.
- *
- * Every live instance counts against LLG_SEQUENCE_THREAD_LIMIT, like a
- * sequence thread. */
+ * An evaluation attempt is a tree of live node instances built from the
+ * assertion's static program. Each clock event is delivered top-down; a node
+ * resolves once, true or false with its 16.15.8 nonvacuity, and frees its
+ * subtree. Asynchronous accept_on/reject_on are checked between ticks (16.13.14).
+ * A node starts at its parent's launch point (llg_property_launch_t) and first
+ * evaluates at the nearest tick (16.14.2, F.5.1). A recursive CALL instance
+ * starts when reached (16.13.17, F.7). Live instances count against
+ * LLG_SEQUENCE_THREAD_LIMIT. */
 
 enum { LLG_PROP_PENDING = 0, LLG_PROP_TRUE = 1, LLG_PROP_FALSE = 2 };
 

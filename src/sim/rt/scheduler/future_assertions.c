@@ -1,25 +1,12 @@
 /* Global clocking future sampled value functions (IEEE 1800-2009 16.9.4).
  *
- * `$future_gclk(v)` reads `v` at the next global clock tick, so an assertion
- * that uses these functions evaluates each clock event one global clock tick
- * late, with the operands of that event's own time step.
- *
- * - Each Observed pass with clock events queues one entry holding the operands
- *   the generated `capture` callback stores, the attempts a leading-clock event
- *   begins, and the step's clock history for multiclock alignment.
- * - In the Observed region of the first global clock tick after the entry's
- *   time step, its events run through the ordinary engines. Predicates read
- *   captured operands through llg_assertion_captured.
- * - Disable iff and $assertkill act only within an attempt's interval (16.9.4):
- *   queued entries append a marker, so they discard exactly the attempts running
- *   at their point in the queue. The action controls (20.12) apply as they stood
- *   at the event that decides a result.
- * - An entry after the last global clock tick needs a value that does not exist
- *   (F.6.3) and is dropped at the end of the run.
- *
- * Entries count against LLG_SEQUENCE_THREAD_LIMIT, so a global clock that stops
- * ticking cannot grow the queue silently. Assertions without these functions
- * reach this file only through one branch per Observed pass. */
+ * $future_gclk(v) reads at the next global clock tick, so an assertion using
+ * these functions evaluates each clock event one tick late. Each Observed pass
+ * queues an entry with its captured operands and clock history; the entry runs
+ * in the Observed region of the next global clock tick. Disable iff and
+ * $assertkill act only on attempts in their interval (16.9.4). An entry with no
+ * following tick needs a value that does not exist (F.6.3) and is dropped at end
+ * of run. Entries count against LLG_SEQUENCE_THREAD_LIMIT. */
 
 static void future_event_list_recycle(llg_assertion_clock_event_t* event) {
     while (event) {

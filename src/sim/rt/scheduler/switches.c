@@ -1,28 +1,13 @@
 
 // ── Bidirectional pass switches (IEEE 1800-2009 4.9.5, 28.8, 28.13-28.14) ──
 //
-// A node is one bit of one net group; tran, tranif0/1, rtran and rtranif0/1
-// join two nodes. Member nets take their network's value and %v strength
-// (`switch_overlay_value`, `switch_overlay_strength`), so readers, force
-// overlays, net delays and alias refresh see the network result.
-//
-// A solve covers one dynamic component: the nodes reachable from a dirty node
-// through switches that are not off. Each node starts from its resolution input
-// as known and possible 0 and 1 levels (K0, K1, P0, P1; see nets.c). Levels are
-// processed from supply down through one FIFO bucket per level. A node passes
-// on a level only if no stronger known opposite value is present (L >= K_!v).
-// Across tran* the level reduces to strong (Table 28-8 across rtran*); across a
-// switch of unknown state it arrives as possible only, which gives the union of
-// the conducting and nonconducting cases of 4.9.5. A forced bit is a fixed
-// source at strong strength and takes no arrivals.
-//
-// Each node lists its non-off switches first (`n_active`), so a state change
-// moves a switch across that boundary in O(1). A direct control
-// (llg_switch_control_t) updates only the switches whose control bit changed.
-//
-// Termination: levels only rise, and each of a node's four entries is raised at
-// most once after its own value, so a solve costs O(nodes + switches) of its
-// component.
+// A node is one bit of one net group; tran, tranif0/1, rtran and rtranif0/1 join
+// two nodes. A solve covers one dynamic component: each node starts from its
+// resolution input as known and possible 0/1 levels, and levels propagate from
+// supply downward, reduced across tran* (Table 28-8 for rtran*). Across a switch
+// of unknown state a level arrives as possible only (4.9.5). Each node lists its
+// non-off switches first (`n_active`), so a state change is O(1). Levels only
+// rise, so a solve costs O(nodes + switches) of its component.
 
 #define LLG_SWITCH_ENTRIES 4u
 #define LLG_SWITCH_ITEMS_PER_NODE 8u
