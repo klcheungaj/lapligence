@@ -1110,9 +1110,11 @@ pub enum IrContainerStmt {
     },
     /// Declare lexical `container` as an alias of the queue or array nested in the element
     /// `root` locates (or the member at item path `items`): no copy, and changes apply in
-    /// place. The alias pins the array, so it stays valid if the element is replaced; a
-    /// `live` alias also forwards its changes to the waiters of that container, since a
-    /// task bound to a `ref` may suspend.
+    /// place. The alias pins the array, so it stays valid if the element is deleted or
+    /// replaced while the statement runs; a read locator of a missing element binds an
+    /// empty array. A `live` alias (an array an element of container storage holds whole,
+    /// bound to a task's `ref` formal) also forwards its changes to the waiters of that
+    /// container while bound, since the task may suspend.
     BindElement {
         root: IrValueItemRoot,
         items: Vec<u32>,

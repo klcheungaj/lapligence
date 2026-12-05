@@ -4,9 +4,10 @@
 //! is a resolved net group delayed by its paths, so every reader sees the delayed value
 //! (decision A7-D2); a hidden process records when the source bits last changed
 //! ([`IrStmt::ModulePathStamp`]). State-dependent and edge-sensitive paths carry their
-//! condition and edge (30.4.3, 30.4.4); pulse limits (30.7) come from `PATHPULSE$` or the
-//! global percentages ([`IrPathPulseOptions`]). The system timing checks of one instance
-//! form one [`IrTimingCheckSet`].
+//! condition, evaluated when a destination transition is scheduled, and edge (30.4.3,
+//! 30.4.4); pulse limits (30.7) come from `PATHPULSE$` or the global percentages
+//! ([`IrPathPulseOptions`]). The system timing checks (IEEE 1364-2001 15, IEEE 1800-2009
+//! 31) of one instance form one [`IrTimingCheckSet`].
 //!
 //! [`IrStmt::ModulePathStamp`]: super::IrStmt::ModulePathStamp
 
@@ -683,10 +684,12 @@ pub struct IrTimingCheckSet {
 }
 
 /// A `$setuphold` or `$recrem` whose limits an SDF annotation rewrites with negative
-/// timing checks enabled. `before` (setup, removal) and `after` (hold, recovery) are the
-/// limits before settlement; the rows hold the settled limits (`None`: no row), and
-/// `text`/`text_after` report the part before the reference event while a limit stays
-/// negative (31.3.3, 31.3.6, 31.9.1).
+/// timing checks enabled; the runtime then settles every pair's limits and solves its
+/// delayed signal delays again as lowering does (31.3.3, 31.3.6, 31.9.1). `before`
+/// (setup, removal) and `after` (hold, recovery) are the limits before settlement; the
+/// rows hold the settled limits (`None`: no row) and, in `limit2`, the other part's. A row
+/// reports `text` (the part before the reference event) or `text_after` while a limit
+/// stays negative, else its own text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IrTimingPair {
     pub reference: u32,

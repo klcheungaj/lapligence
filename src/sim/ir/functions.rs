@@ -86,8 +86,9 @@ pub struct IrFormal {
     pub(in crate::sim) string: bool,
     /// For an output/inout formal shared with a detached fork branch (packed or real), or a
     /// string or handle formal any branch names: the local naming the shared frame cell that
-    /// holds its value. The callee creates it at entry and copies it back at return; a
-    /// container or native record formal gets the same shared capture, with its companions.
+    /// holds its value. The callee creates it from `o{idx}` at entry, outside the body's
+    /// scopes, and copies it back at return; a container or native record formal gets the
+    /// same shared capture, with its companions.
     pub(in crate::sim) shared_local: Option<String>,
     /// For a shared string formal: a wait can observe it, so its shared
     /// frame owns a change marker (see [`super::IrStmt::SharedString`]).

@@ -2,9 +2,11 @@
 //! 4.9.5).
 //!
 //! A node is one bit of one net group; a switch joins two nodes. The nodes and switches of
-//! one static network are numbered contiguously ([`IrSwitchNetwork`]). `tran` and `rtran` are
-//! always on. A `tranif` whose undelayed control is one bit of a signal reads it directly
-//! ([`IrSwitchControl`]); any other `tranif` sets its state through [`IrStmt::SwitchControl`].
+//! one static network are numbered contiguously ([`IrSwitchNetwork`]), so the runtime's
+//! per-node state of a network is adjacent. `tran` and `rtran` are always on. A `tranif`
+//! whose undelayed control is one bit of a signal reads it directly ([`IrSwitchControl`],
+//! watched by the runtime); any other `tranif` sets its state through
+//! [`IrStmt::SwitchControl`] in a process.
 //!
 //! [`IrStmt::SwitchControl`]: super::IrStmt::SwitchControl
 

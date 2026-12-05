@@ -155,8 +155,11 @@ pub enum IrMemoryAddressingPolicy {
 }
 
 /// A fixed unpacked memory view captured at the system-task call site: `origin` and
-/// `strides` address the flat storage, `dims` the remaining unpacked dimensions. Selectors
-/// are kept as owned expressions, so a generated model never retains a frontend expression.
+/// `strides` address the flat storage, `dims` the unpacked dimensions left after higher
+/// selectors and an optional slice of the lowest specified one. The runtime uses the
+/// first remaining dimension for file addresses and walks the lower ones row-major.
+/// Selectors are kept as owned expressions, so a generated model never retains a
+/// frontend expression.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IrMemoryView {
     pub array: usize,

@@ -101,9 +101,14 @@ pub enum IrInterfaceStorage {
 
 /// Bind the view `view` (an array marked `bound`, or an activation container) to the
 /// storage of descriptor slot `slot` of the interface instance `handle` (SV 25.9). A
-/// `refresh` view rebinds from the handle at each use, so a call or assignment in the
-/// statement is seen (decision VM-D1); a null handle leaves it unbound and a use
-/// reports at `site` (decision S99-D8).
+/// statement binds each view it uses once, before it runs (a timed blocking assignment
+/// rebinds its target's views after the control), and an expression evaluated more
+/// than once binds before each evaluation. A view of one use through a computed handle
+/// that a call or assignment operator precedes is bound where that use starts, in an
+/// `IrExprKind::Sequence` (decision VM-D1). A `refresh` view rebinds from the handle at
+/// each use, so a use names the instance bound after the operands before it
+/// (`v.a[f()]`). Binding never fails: a null handle leaves the view unbound, and each
+/// use of it reports at `site` and ends the run (decision S99-D8).
 #[derive(Clone, Debug, PartialEq)]
 pub struct IrInterfaceBinding {
     pub(in crate::sim) view: IrInterfaceStorage,
