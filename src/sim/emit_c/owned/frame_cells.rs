@@ -530,16 +530,10 @@ impl Frame<'_, '_> {
         name
     }
 
-    /// Whether the proven cell of a local of `width` (0: a real) owns
-    /// nothing a value scope must release, so it needs no scope node. A
-    /// compact descriptor of at most 64 bits keeps its value in the
-    /// descriptor and a real is a `double`; every store converts to the
-    /// declared width first. The proof already excludes every retainer of
-    /// the cell's address, and with no VPI catalog a packed cell is written
-    /// only by `llg_ba_local`, which neither publishes nor pins. A model with
-    /// the catalog exposes its automatics to the application (publishing
-    /// stores, VPI frames), so its cells keep their nodes; the legacy
-    /// descriptor always owns heap planes.
+    /// Whether the proven cell of a local of `width` (0: a real) owns nothing a value
+    /// scope must release, so it needs no scope node. Without the VPI catalog a packed
+    /// cell is written only by `llg_ba_local`; a catalog model keeps its nodes, and the
+    /// legacy descriptor always owns heap planes.
     pub(super) fn cell_owns_nothing(&self, width: u32) -> bool {
         width <= 64
             && !self.ctx.model.vpi_catalog

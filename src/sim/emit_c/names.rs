@@ -125,13 +125,10 @@ pub(crate) fn function_ident(value: &str) -> String {
 
 /// Compose raw source components without encoding an encoded fragment again.
 ///
-/// A multi-component path uses token `Zp`, which never occurs at a token
-/// boundary inside an encoded source component: a source Z is always `ZZ`.
-/// Scanning the prefix-free tokens (rather than splitting substrings such as
-/// the `Zp` inside `ZZp`) therefore recovers the exact component sequence,
-/// including empty components and dots inside escaped identifiers. Single
-/// components retain `ident`'s readable form; multi-component paths always
-/// occupy the encoded namespace, so `a.b` cannot collide with `a_b`.
+/// Token `Zp` never occurs at a token boundary inside an encoded component (a source
+/// Z is `ZZ`), so the components are recovered exactly, including empty ones and dots
+/// in escaped identifiers. Multi-component paths always occupy the encoded namespace,
+/// so `a.b` cannot collide with `a_b`.
 pub(crate) fn path_ident(components: &[&str]) -> String {
     if let [component] = components {
         return ident(component);

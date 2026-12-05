@@ -1,25 +1,11 @@
 //! C-local copies of resume-stable coroutine frame fields (design §13.2 rule 2).
 //!
-//! A frame field that is written only where it is initialized and read
-//! afterwards costs GCC a possibly-aliased load at every read. Such a field is
-//! mirrored by a C local of the same name. The local is declared without an
-//! initializer before the resume dispatch, assigned together with the field,
-//! and reloaded from the frame right after every suspension point: a resume
-//! jumps into the middle of a suspension macro, so the local is indeterminate
-//! there and the frame is the only state that survives a return.
-//!
-//! Why the candidates are stable:
-//! - `_llg_t` and `_llg_frame_base` are assigned once by the prologue, which
-//!   the resume dispatch skips. `llg_value_scope_values` returns the scope's
-//!   fixed array; no runtime path reallocates it or reassigns the field, and a
-//!   frame re-entered at state 0 (a repeated call) runs the prologue again.
-//! - A cell pointer (`_llg_local_N`) is assigned at its declaration and points
-//!   into a scope that lives until its block ends. The declaration reassigns
-//!   both copies on every execution, so a loop body stays consistent.
-//!
-//! Emission still verifies this from the final text instead of trusting it: a
-//! candidate with any write besides its declaration, or whose address is taken,
-//! stays in the frame.
+//! A field written only where it is initialized costs GCC a possibly-aliased load
+//! at every read, so it is mirrored by a C local. The local is reloaded from the
+//! frame after every suspension point, since a resume jumps into the middle of a
+//! suspension macro and the frame is the only state that survives a return.
+//! Emission verifies stability from the final text: a candidate with any write
+//! besides its declaration, or whose address is taken, stays in the frame.
 
 use std::collections::{HashMap, HashSet};
 

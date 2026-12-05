@@ -16,14 +16,9 @@ pub struct RenderedExpr {
 }
 
 /// The signals generated code reads through the runtime's Preponed snapshot
-/// (`llg_sampled_copy`, `llg_sampled_real`), recorded where each read is
-/// rendered. It is the single source of the model's value-only sampled
-/// registrations (`owned/assertions/registration.rs`), so the snapshot each
-/// time step copies holds exactly the storage some sampled context reads:
-/// assertion, sequence and property operands, sampled clocking and history
-/// samples, sampled value functions in procedural code, and the bodies of
-/// functions those evaluate over sampled values. The registrations are
-/// rendered after every body, so the set is complete when they read it.
+/// (`llg_sampled_copy`, `llg_sampled_real`), recorded where each read is rendered.
+/// These feed the value-only sampled registrations (`owned/assertions/registration.rs`),
+/// which are rendered after every body, so the set is complete when they read it.
 #[derive(Debug, Default)]
 pub struct SampledReads {
     signals: std::cell::RefCell<std::collections::BTreeSet<usize>>,
