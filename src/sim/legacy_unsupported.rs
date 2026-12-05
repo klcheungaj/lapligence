@@ -1,11 +1,13 @@
 //! Legacy constructs `llg` rejects by design (user decisions 2026-10-08/09 and
-//! 2026-10-27): procedural `assign`/`deassign` (force/release and module continuous
-//! assignments stay), MOS and resistive switches, `trireg`, charge and delay-mode
-//! directives, `$dumpports*`, stochastic-queue forms beyond `$q_*`, PLA tasks, legacy
-//! driver/pattern/scale/scope tasks and PLI 1.0 TF/ACC. Each stops the run before C
-//! generation with one source-located [`diagnostic`]; [`scan`] finds the constructs the
-//! owned database exposes and lowering classifies the rest. Protected envelopes are
-//! rejected earlier, by `core::compile`.
+//! 2026-10-27): procedural `assign`/`deassign` in every form (force/release and module
+//! continuous assignments, hierarchical ones included, stay), MOS and resistive switches,
+//! `trireg`, the optional charge and delay-mode directives, `$dumpports*`,
+//! stochastic-queue forms beyond `$q_*`, PLA tasks, legacy driver/pattern/scale/scope
+//! tasks and PLI 1.0 TF/ACC. Each stops the run before C generation with one
+//! source-located message, never a no-op or generic failure; [`diagnostic`] is the single
+//! message shape. [`scan`] finds the constructs the owned database exposes and lowering
+//! classifies the rest. Protected envelopes use the same shape but are rejected earlier,
+//! by `core::compile`.
 
 use super::semantic::SemanticModel;
 use crate::core::db::{NetType, NodeKind, PrimitiveType, StmtKind};

@@ -2,7 +2,8 @@
 //!
 //! [`codegen::generate`] lowers a frontend-neutral [`semantic`] model into typed
 //! [`execution`] blocks, applies [`opt`] and renders them through [`emit_c`]; [`rt`]
-//! is the embedded C runtime. The model builder is [`build::build_model_cmake`].
+//! is the embedded C runtime. The single model builder is [`build::build_model_cmake`],
+//! run right after C emission (environment variables and generators: the `build` docs).
 //!
 //! Supported constructs and limits are in `docs/sim_features.md`.
 
