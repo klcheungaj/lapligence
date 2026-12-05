@@ -49,3 +49,18 @@ the snapshot of the signals it names.
 - 16.9.4 L22916: "$future_gclk(v) is the sampled value of v at the next global
   clocking tick."
 
+## `sampled_cells.sv`: array cells in sampled contexts
+
+`$sampled` and `$past` of an element at a run-time index read the array's
+Preponed cell image, which covers every cell. The bodies of functions in
+sampled value function arguments reduce a whole array (`sum`), search one
+(`inside`) and loop over a row; each takes the image too. Before this task a
+reduction or search read its cells through the signal snapshot lookup (a
+run-time error, "sampled value requested for an unregistered signal"), and a
+loop in such a body jumped to a label its callback did not define (a C build
+failure). Every call has an actual that changes at each clock, as the
+trusted simulator evaluates such a call again only when an actual changes
+(decision AC-D1).
+
+- 16.9.3 L22669-22670 (above).
+

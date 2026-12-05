@@ -99,6 +99,7 @@ impl Frame<'_, '_> {
         } else if self.cancellation_return {
             // A caller can own the disabled activation. Do not continue a
             // callee or copy its outputs back after a cooperative wake-up.
+            self.exits_to_return = true;
             self.line("if (llg_activation_cancelled()) goto _llg_return;");
         }
         Ok(())

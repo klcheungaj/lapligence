@@ -73,10 +73,9 @@ fn predicate(
     frame.line("llg_value_scopes_end_since(_llg_frame_base);");
     frame.line(format!("return {result};"));
     Ok(format!(
-        "static int {}(void* data) {{\n{}{}\n}}\n\n",
+        "static int {}(void* data) {{\n{}\n}}\n\n",
         assertion_predicate_name(index, role),
-        frame.prologue(),
-        frame.body()
+        frame.callback_code("return 0;")
     ))
 }
 
@@ -97,9 +96,8 @@ fn sampled_value(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Result<Str
     frame.discard(value);
     frame.line("llg_value_scopes_end_since(_llg_frame_base);");
     Ok(format!(
-        "static void {name}(void* data, sv4_t* out) {{\n{}{}\n}}\n\n",
-        frame.prologue(),
-        frame.body()
+        "static void {name}(void* data, sv4_t* out) {{\n{}\n}}\n\n",
+        frame.callback_code("return;")
     ))
 }
 
@@ -151,10 +149,9 @@ fn future_capture(
     }
     frame.line("llg_value_scopes_end_since(_llg_frame_base);");
     Ok(format!(
-        "static void {}(void* data, sv4_t* slots) {{\n{}{}\n}}\n\n",
+        "static void {}(void* data, sv4_t* slots) {{\n{}\n}}\n\n",
         assertion_capture_name(index),
-        frame.prologue(),
-        frame.body()
+        frame.callback_code("return;")
     ))
 }
 
@@ -176,9 +173,8 @@ fn sampled_clock_gate(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Resul
     frame.line("llg_value_scopes_end_since(_llg_frame_base);");
     frame.line(format!("return {result};"));
     Ok(format!(
-        "static int {name}(void* data) {{\n{}{}\n}}\n\n",
-        frame.prologue(),
-        frame.body()
+        "static int {name}(void* data) {{\n{}\n}}\n\n",
+        frame.callback_code("return 0;")
     ))
 }
 

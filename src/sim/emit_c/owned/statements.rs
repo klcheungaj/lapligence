@@ -55,10 +55,26 @@ impl Frame<'_, '_> {
             )
         );
         if self.plain_exits() {
+            self.exits_to_return = true;
             self.line(format!("if (LLG_CO_UNLIKELY({call})) goto _llg_return;"));
         } else {
             self.line(format!("if (LLG_CO_UNLIKELY({call})) return LLG_CO_EXIT;"));
         }
+    }
+    /// The code of a read-only callback (assertion predicates, sequence and
+    /// property callbacks, sampled values) after its declarations. A loop of
+    /// a function it inlines leaves at a budget point or when the run stops
+    /// through `_llg_return`: the body then becomes a block, so that the jump
+    /// skips no initialization in the label's scope, and the label returns
+    /// with `fallback` after releasing the frame's scopes.
+    pub(super) fn callback_code(&self, fallback: &str) -> String {
+        let (prologue, body) = (self.prologue(), self.body());
+        if !self.exits_to_return {
+            return format!("{prologue}{body}");
+        }
+        format!(
+            "{prologue}    {{\n{body}    }}\n    _llg_return: ;\n    llg_value_scopes_end_since(_llg_frame_base);\n    {fallback}"
+        )
     }
     pub(super) fn condition(&mut self, expr: &IrExpr) -> Result<String, String> {
         if let Some(result) = self.narrow_condition(expr)? {
@@ -272,6 +288,7 @@ impl Frame<'_, '_> {
             nested_mark,
         ) {
             if self.plain_exits() {
+                self.exits_to_return = true;
                 self.line("if (LLG_CO_UNLIKELY(llg_rt_exiting())) goto _llg_return;");
             } else {
                 self.line("LLG_CO_EXIT_CHECK(ch);");

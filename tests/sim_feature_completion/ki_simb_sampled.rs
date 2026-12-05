@@ -31,3 +31,18 @@ fn default_and_global_clocking_read_registered_snapshots() {
         &[],
     );
 }
+
+/// Array cells under sampled value functions, at a run-time index and in the
+/// bodies of functions that reduce, search or loop over a whole array (each
+/// failed before: a reduction read its cells through the signal snapshot
+/// lookup, and a loop in an inlined body jumped to a missing label).
+#[test]
+fn sampled_cell_reads_take_the_preponed_images() {
+    sim_cli::run_case(
+        SUITE,
+        "sampled_cells",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_sampled/sampled_cells.out"),
+        "INFO: sampled_cells.sv:52:5: [SIM-001] (tb @ 235 ns) $finish called\n",
+        &[],
+    );
+}
