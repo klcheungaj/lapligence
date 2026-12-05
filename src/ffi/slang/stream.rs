@@ -12,10 +12,13 @@
 //! forward reference is checked against the announced count, and closing a table checks its
 //! record count and the window ownership that only a complete parent shows.
 //!
-//! Records are borrowed for their callback only; receivers copy what they keep. A receiver error
-//! is recorded by the trampoline, which turns a panic into an internal error (no unwind crosses C)
-//! and aborts the stream; [`compile`] then reports it. Count limits and the byte budget are
-//! checked from the header before any reservation.
+//! Records are borrowed for their callback only; receivers copy and validate what they keep. The
+//! builder lives on the caller's stack for one blocking `llg_slang_compile` call and is reached
+//! only through the sink context pointer on the calling thread. A receiver error is recorded by
+//! the trampoline, which turns a panic into an internal error (no unwind crosses C) and aborts
+//! the stream; [`compile`] then reports it. Native failures never reach the sink and keep their
+//! own status. Count limits and the byte budget are checked from the header before any
+//! reservation.
 //!
 //! [`compile`]: super::compile
 

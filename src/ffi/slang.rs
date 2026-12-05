@@ -89,7 +89,8 @@ const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 // They are structural, not resource budgets: only memory bounds a compile that reaches them.
 /// Native ceiling on every capture record count (nodes, edges, UDP rows, constants, types,
 /// instances, parameters, diagnostics, tokens, ranges and members). Snapshot references are
-/// 32-bit compact IDs; a larger semantic-edge budget is rejected rather than clamped.
+/// 32-bit compact IDs. A larger semantic-edge budget is rejected rather than clamped, because
+/// the decoder validates UDP rows against the caller's edge limit.
 pub const NATIVE_MAX_RECORDS: u64 = u32::MAX as u64;
 /// Native ceiling on admitted source buffers. Slang's 28-bit buffer IDs are
 /// shared with macro-expansion locations and wrap silently, so admitted
