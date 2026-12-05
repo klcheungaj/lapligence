@@ -1,16 +1,11 @@
 /*
  * mimalloc_shim.c — redirect C allocator symbols to mimalloc via --wrap.
  *
- * The linker flag -Wl,--wrap=malloc renames every unresolved reference to
- * `malloc` in every input object/archive to `__wrap_malloc`, and makes the
- * original definition available as `__real_malloc`.  These shims forward to
- * the mi_* functions so that every C/C++ allocation in the binary — including
- * Slang and fmt — goes through mimalloc without touching operator new/delete
- * (avoiding the duplicate-symbol conflict with static libstdc++).
- *
- * Forward-declarations of the mi_* functions are inlined here so that this
- * file compiles without needing the mimalloc include path. build.rs compiles
- * mimalloc's static.c beside this file in one shared allocator archive.
+ * With -Wl,--wrap=malloc, every unresolved `malloc` reference becomes `__wrap_malloc`,
+ * forwarded here to the mi_* functions, so C and C++ allocations (Slang, fmt) use mimalloc
+ * without touching operator new/delete (which would clash with the static libstdc++). The
+ * mi_* prototypes are declared locally, so no mimalloc include path is needed; build.rs
+ * compiles mimalloc's static.c beside this file.
  */
 
 #include <stddef.h>
