@@ -15,6 +15,10 @@ use llg::core::compile;
 use llg::sim;
 
 static CWD_LOCK: Mutex<()> = Mutex::new(());
+/// The `llg` option that runs the design's `$dump*` tasks, which do nothing
+/// by default (decision S47-D16).
+const DUMP_TASKS: &str = "--wave-tasks";
+
 fn run_waveform(
     sv: &str,
     tag: &str,
@@ -46,6 +50,7 @@ fn run_waveform_with_opts(
             &sim::codegen::CodegenOptions {
                 optimization: *opts,
                 value_config,
+                wave_tasks: true,
                 ..Default::default()
             },
         )
@@ -106,7 +111,9 @@ fn run_checked_in_fixture_with_files(
             .map_err(|error| format!("write {name}: {error}"))?;
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
-    command.current_dir(dir.path()).args(["--top", "tb"]);
+    command
+        .current_dir(dir.path())
+        .args(["--top", "tb", DUMP_TASKS]);
     if !optimized {
         command.arg("--no-opt");
     }
@@ -472,7 +479,9 @@ fn read_fixture_vcd_with_defines(
     let dir = sim_harness::TempDir::new(&format!("waveform-{fixture}"))
         .unwrap_or_else(|error| panic!("{fixture}: {error}"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
-    command.current_dir(dir.path()).args(["--top", "tb"]);
+    command
+        .current_dir(dir.path())
+        .args(["--top", "tb", DUMP_TASKS]);
     for define in defines {
         command.args(["--define", define]);
     }
@@ -1384,4 +1393,247 @@ fn cli_wave_writes_fst_and_follows_the_config_file() {
     std::fs::remove_file(dir.path().join("cfg.vcd")).expect("remove configured waveform");
     let cancelled = run_fixture_with_args("cli_wave", true, &["--config", &config, "--no-wave"]);
     assert!(!dir.path().join("cfg.vcd").exists() && !cancelled.path().join("cfg.vcd").exists());
+}
+
+/// The portable decision case of S47-D16: every `$dump*` task, no file
+/// option, stdout independent of dumping.
+const TASKS_CASE: &str = "S47-D16_dump_tasks_need_switch";
+
+/// One `llg` run of [`TASKS_CASE`] in a fresh directory with `args`.
+fn run_tasks_case(
+    tag: &str,
+    optimized: bool,
+    args: &[&str],
+) -> (sim_harness::TempDir, std::process::Output) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sim/lrm_decisions")
+        .join(format!("{TASKS_CASE}.sv"));
+    let dir = sim_harness::TempDir::new(&format!("waveform-tasks-{tag}"))
+        .unwrap_or_else(|error| panic!("{tag}: {error}"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
+    command
+        .current_dir(dir.path())
+        .args(["--top", "tb"])
+        .args(args);
+    if !optimized {
+        command.arg("--no-opt");
+    }
+    command.arg(source);
+    let output = sim_harness::run_command(&mut command, Duration::from_secs(180))
+        .unwrap_or_else(|error| panic!("run {tag}: {error}"));
+    assert!(
+        output.status.success(),
+        "{tag} {args:?}, optimized={optimized}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        include_str!("fixtures/sim/lrm_decisions/S47-D16_dump_tasks_need_switch.out"),
+        "{tag} {args:?}, optimized={optimized}: the design's output never depends on dumping"
+    );
+    (dir, output)
+}
+
+/// The SIM-024 notes a run printed.
+fn ignored_task_notes(output: &std::process::Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter(|line| line.contains("[SIM-024]"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// How the model `llg` built in `dir` supports waveforms: whether its
+/// sources define `LLG_WAVEFORM` and carry the writer, and the waveform key
+/// of the runtime archive it links (`-wave0-` none, `-wave1-` end-of-step,
+/// `-wave2-` per delta; `sim::build::runtime_cache_key`).
+fn model_wave_support(dir: &sim_harness::TempDir) -> (bool, bool, String) {
+    let project = dir.path().join("build/sim/tb");
+    let model = std::fs::read_to_string(project.join("model.c")).expect("generated model.c");
+    let cache = std::fs::read_to_string(project.join("build/CMakeCache.txt"))
+        .expect("the model's CMake cache");
+    let archive = cache
+        .lines()
+        .find_map(|line| line.strip_prefix("LLG_RUNTIME_LIBRARY:"))
+        .and_then(|rest| rest.split_once('='))
+        .map(|(_, path)| path.to_owned())
+        .expect("the model links a runtime archive");
+    let key = ["-wave0-", "-wave1-", "-wave2-"]
+        .into_iter()
+        .find(|key| archive.contains(key))
+        .unwrap_or_else(|| panic!("runtime archive without a waveform key: {archive}"));
+    (
+        model.contains("#define LLG_WAVEFORM 1"),
+        project.join("llg_wave.c").exists(),
+        key.to_owned(),
+    )
+}
+
+/// Decision S47-D16: without a request the design's `$dump*` tasks do
+/// nothing, the model is built without waveform support (no `LLG_WAVEFORM`,
+/// no writer sources, the archive without waveforms), and the first task
+/// prints one note naming the switch.
+#[test]
+fn dump_tasks_are_off_by_default_and_say_so_once() {
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    for optimized in [true, false] {
+        for (tag, args) in [
+            ("default", &[][..]),
+            // The per-delta mode alone requests no dump.
+            ("deltas", &["--wave-deltas"][..]),
+        ] {
+            let (dir, output) = run_tasks_case(tag, optimized, args);
+            let label = format!("{tag}, optimized={optimized}");
+            assert!(
+                !dir.path().join("S47-D16.vcd").exists() && !dir.path().join("dump.vcd").exists(),
+                "{label}: no dump file"
+            );
+            let notes = ignored_task_notes(&output);
+            assert_eq!(notes.len(), 1, "{label}: {notes:?}");
+            assert!(
+                notes[0].starts_with("INFO: ")
+                    && notes[0].contains("[SIM-024] (tb @ 0 ")
+                    && notes[0].contains("$dumpfile and every other waveform dump task")
+                    && notes[0].contains("--wave-tasks")
+                    && notes[0].contains("waveform.tasks = true"),
+                "{label}: {notes:?}"
+            );
+            assert_eq!(
+                model_wave_support(&dir),
+                (false, false, "-wave0-".to_owned()),
+                "{label}: the model has no waveform support"
+            );
+        }
+    }
+}
+
+/// Every request runs the design's tasks exactly as before S47-D16:
+/// `--wave-tasks`, `waveform.tasks = true` (identical files), the switch's
+/// negation over the config, `--wave` (whose file replaces the design's),
+/// and `--no-wave`, which cancels only a configured file.
+#[test]
+fn each_request_runs_the_dump_tasks_and_negations_turn_them_off() {
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    let (switch, output) = run_tasks_case("switch", true, &[DUMP_TASKS]);
+    assert!(ignored_task_notes(&output).is_empty(), "{output:?}");
+    assert_eq!(
+        model_wave_support(&switch),
+        (true, true, "-wave1-".to_owned())
+    );
+    let dumped = read_text(&switch.path().join("S47-D16.vcd"));
+    let declarations = assert_vcd_names(&dumped, &["tb.v"]);
+    assert_eq!(
+        vcd_changes(&dumped, &declarations["tb.v"].2),
+        [
+            (0, "0001".to_owned()),
+            (1, "0010".to_owned()),
+            (1, "0010".to_owned()),
+            (2, "0011".to_owned()),
+            (2, "0011".to_owned()),
+        ],
+        "records and $dumpall blocks: {dumped}"
+    );
+
+    let config_dir = sim_harness::TempDir::new("waveform-tasks-config").expect("config directory");
+    let write_config = |name: &str, text: &str| {
+        let path = config_dir.path().join(name);
+        std::fs::write(&path, text).expect("write config");
+        path.to_string_lossy().into_owned()
+    };
+    let on = write_config("on.toml", "schema_version = 1\n[waveform]\ntasks = true\n");
+    let (configured, output) = run_tasks_case("config", true, &["--config", &on]);
+    assert!(ignored_task_notes(&output).is_empty(), "{output:?}");
+    assert_eq!(
+        read_text(&configured.path().join("S47-D16.vcd")),
+        dumped,
+        "the config key and the switch give the same file"
+    );
+
+    for (tag, args) in [
+        ("negated", vec!["--config", on.as_str(), "--no-wave-tasks"]),
+        ("last", vec![DUMP_TASKS, "--no-wave-tasks"]),
+    ] {
+        let (dir, output) = run_tasks_case(tag, true, &args);
+        assert!(!dir.path().join("S47-D16.vcd").exists(), "{tag}");
+        assert_eq!(ignored_task_notes(&output).len(), 1, "{tag}: {output:?}");
+        assert_eq!(
+            model_wave_support(&dir),
+            (false, false, "-wave0-".to_owned()),
+            "{tag}"
+        );
+    }
+
+    // `--wave` runs the controls with its own file and selection.
+    let (wave, output) = run_tasks_case("wave", true, &["--wave", "cli.vcd"]);
+    assert!(ignored_task_notes(&output).is_empty(), "{output:?}");
+    assert!(!wave.path().join("S47-D16.vcd").exists());
+    assert_vcd_names(&read_text(&wave.path().join("cli.vcd")), &["tb.v"]);
+
+    // `--no-wave` cancels the configured file, not the configured tasks.
+    let both = write_config(
+        "both.toml",
+        "schema_version = 1\n[waveform]\nfile = \"cfg.vcd\"\ntasks = true\n",
+    );
+    let (cancelled, output) = run_tasks_case("no-wave", true, &["--config", &both, "--no-wave"]);
+    assert!(ignored_task_notes(&output).is_empty(), "{output:?}");
+    assert!(!config_dir.path().join("cfg.vcd").exists());
+    assert_eq!(read_text(&cancelled.path().join("S47-D16.vcd")), dumped);
+
+    // The per-delta mode applies to the design's tasks with the switch.
+    let (deltas, output) = run_tasks_case("switch-deltas", true, &[DUMP_TASKS, "--wave-deltas"]);
+    assert!(ignored_task_notes(&output).is_empty(), "{output:?}");
+    assert_eq!(model_wave_support(&deltas).2, "-wave2-");
+    assert!(deltas.path().join("S47-D16.vcd").exists());
+}
+
+/// The library default matches the driver's: generated without
+/// `wave_tasks`, a model with `$dump*` calls has no waveform support and
+/// reports the ignored tasks; with it, it dumps.
+#[test]
+fn the_library_default_ignores_dump_tasks() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/sim/lrm_decisions")
+        .join(format!("{TASKS_CASE}.sv"));
+    let output = compile::compile_checked(&compile::CompileOpts {
+        files: vec![source.to_string_lossy().into_owned()],
+        top: Some("tb".to_string()),
+        ..Default::default()
+    })
+    .expect("compile");
+    let db = llg::core::db::Db::from_slang(&output.snapshot).expect("db");
+    let generate = |wave_tasks| {
+        sim::codegen::generate_from_db_with_codegen_options(
+            &db,
+            &sim::codegen::CodegenOptions {
+                wave_tasks,
+                ..Default::default()
+            },
+        )
+        .expect("codegen")
+        .model_c
+    };
+    let off = generate(false);
+    assert!(!off.contains("#define LLG_WAVEFORM 1") && !off.contains("llg_wave_"));
+    for task in [
+        "$dumpfile",
+        "$dumpvars",
+        "$dumplimit",
+        "$dumpoff",
+        "$dumpon",
+        "$dumpall",
+        "$dumpflush",
+    ] {
+        assert!(
+            off.contains(&format!("llg_rt_wave_ignored(\"{task}\", ")),
+            "{task}"
+        );
+    }
+    let on = generate(true);
+    assert!(on.contains("#define LLG_WAVEFORM 1") && !on.contains("llg_rt_wave_ignored"));
 }

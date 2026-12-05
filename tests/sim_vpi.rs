@@ -357,6 +357,8 @@ fn vpi_partitioned_net_arrays_keep_declared_shapes_and_values() {
                     optimization: options,
                     value_config,
                     vpi: true,
+                    // The fixture's own dump runs too (decision S47-D16).
+                    wave_tasks: true,
                     ..Default::default()
                 },
             )

@@ -1283,6 +1283,11 @@ fn render_stmt_scoped(
             "    llg_wave_limit(sv4_to_u64({}), llg_time());\n",
             render_expr(ctx, limit)?.code
         ),
+        IrStmt::WaveIgnored { task, location } => format!(
+            "    llg_rt_wave_ignored({}, {});\n",
+            c_string_literal(task),
+            c_string_literal(location)
+        ),
         IrStmt::Finish => "    llg_rt_finish();\n".to_string(),
         IrStmt::FinishControl {
             verbosity,

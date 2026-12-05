@@ -345,14 +345,18 @@ pub struct SimulatorConfig {
     pub plusargs: Option<Vec<String>>,
 }
 
-/// Waveform dumping requested without `$dumpfile`/`$dumpvars`, and the dump
-/// mode of every dump. Driver only.
+/// Waveform dumping requested without `$dumpfile`/`$dumpvars`, whether the
+/// design's own `$dump*` tasks run, and the dump mode of every dump. Driver
+/// only.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WaveformConfig {
     /// Normalized absolute `.vcd` or `.fst` output file.
     pub file: Option<PathBuf>,
     /// Hierarchy levels below each top instance; 0 dumps every level.
     pub depth: Option<u32>,
+    /// Run the design's `$dump*` tasks; without it or `file` they do nothing
+    /// (decision S47-D16).
+    pub tasks: Option<bool>,
     /// Record every value change, not end-of-step values; also applies to
     /// `$dumpvars` dumps, so it needs no `file`.
     pub deltas: Option<bool>,

@@ -198,6 +198,25 @@ void llg_rt_finish(void) {
     llg_rt_finish_with_level(0, NULL);
 }
 
+void llg_rt_wave_ignored(const char* task, const char* location) {
+    static int32_t reported;
+    if (reported) return;
+    reported = 1;
+    char text[160];
+    int32_t len = snprintf(text, sizeof text,
+                           "%s and every other waveform dump task are ignored: the model was "
+                           "generated without waveform dumping",
+                           task);
+    if (len < 0) return;
+    size_t text_len = (size_t)len < sizeof text ? (size_t)len : sizeof text - 1u;
+    llg_report_t report;
+    llg_report_init(&report);
+    llg_rt_framed(&report, LLG_MSG_WAVE_TASKS_IGNORED,
+                  llg_msg_default_severity(LLG_MSG_WAVE_TASKS_IGNORED), location, NULL, text,
+                  text_len, "enable with llg --wave-tasks, waveform.tasks = true or --wave <file>");
+    llg_report_emit(&report, stderr);
+}
+
 void llg_rt_request_finish(void) {
     g.finish = 1;
     if (g.current) g.current->chain.exiting = LLG_EXIT_COMPLETE;

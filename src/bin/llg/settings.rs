@@ -62,6 +62,9 @@ pub(crate) struct DriverOptions {
     pub lint_config: llg::core::lint::LintConfig,
     /// Waveform dumping from time 0 (`--wave`, `[waveform]`).
     pub wave: Option<sim::codegen::WaveformOptions>,
+    /// The design's `$dump*` tasks run (`--wave-tasks`, `waveform.tasks`;
+    /// off by default, decision S47-D16).
+    pub wave_tasks: bool,
     /// Every change of a dumped variable is recorded (`--wave-deltas`,
     /// `waveform.deltas`).
     pub wave_deltas: bool,
@@ -477,6 +480,7 @@ pub(crate) fn resolve(
         lint_json_path,
         lint_config: config.lint.clone(),
         wave,
+        wave_tasks: cli.wave_tasks.or(config.waveform.tasks).unwrap_or(false),
         wave_deltas: cli.wave_deltas.or(config.waveform.deltas).unwrap_or(false),
         generator: layered(
             cli.generator,
@@ -710,6 +714,10 @@ files = ["a.sv"]
         assert!(!options.no_opt && !options.gen_only);
         assert!(!options.lint_only && !options.warnings_as_errors && !options.lint_json_mode);
         assert_eq!(options.wave, None);
+        assert!(
+            !options.wave_tasks,
+            "the design's dump tasks are off by default (S47-D16)"
+        );
         assert!(
             !options.wave_deltas,
             "the default dump records end-of-step values"
@@ -1360,6 +1368,34 @@ files = ["a.sv"]
         let options =
             resolve_no_env(cli(&["--wave-deltas", "--no-wave-deltas", "x.sv"]), None).unwrap();
         assert!(!options.wave_deltas, "the last flag wins");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_design_dump_tasks_switch_follows_the_precedence_rules() {
+        let dir = temp("wave_tasks");
+        let on = config(&dir, "schema_version = 1\n[waveform]\ntasks = true\n");
+        let off = config(&dir, "schema_version = 1\n[waveform]\ntasks = false\n");
+        let options = resolve_no_env(cli(&["x.sv"]), Some(&on)).unwrap();
+        assert!(options.wave_tasks, "the config turns the tasks on");
+        assert_eq!(options.wave, None, "the tasks need no file");
+        let options = resolve_no_env(cli(&["--no-wave-tasks", "x.sv"]), Some(&on)).unwrap();
+        assert!(!options.wave_tasks, "--no-wave-tasks overrides the config");
+        let options = resolve_no_env(cli(&["--wave-tasks", "x.sv"]), Some(&off)).unwrap();
+        assert!(options.wave_tasks, "--wave-tasks overrides the config");
+        let options = resolve_no_env(cli(&["--no-wave", "x.sv"]), Some(&on)).unwrap();
+        assert!(options.wave_tasks, "--no-wave cancels only the file");
+        let options = resolve_no_env(cli(&["--wave", "w.vcd", "x.sv"]), None).unwrap();
+        assert!(
+            !options.wave_tasks && options.wave.is_some(),
+            "--wave is its own request; lowering runs the tasks with it"
+        );
+        let options =
+            resolve_no_env(cli(&["--wave-tasks", "--no-wave-tasks", "x.sv"]), None).unwrap();
+        assert!(!options.wave_tasks, "the last flag wins");
+        let options =
+            resolve_no_env(cli(&["--no-wave-tasks", "--wave-tasks", "x.sv"]), None).unwrap();
+        assert!(options.wave_tasks, "the last flag wins");
         let _ = std::fs::remove_dir_all(dir);
     }
 

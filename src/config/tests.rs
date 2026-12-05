@@ -725,6 +725,7 @@ plusargs = ["+seed=1"]
 [waveform]
 file = "waves/run.FST"
 depth = 2
+tasks = true
 deltas = true
 [build]
 gen_only = true
@@ -787,6 +788,7 @@ runtime_cache = "../cache"
         WaveformConfig {
             file: Some(native(&base, "waves/run.FST")),
             depth: Some(2),
+            tasks: Some(true),
             deltas: Some(true),
         }
     );
@@ -850,9 +852,28 @@ fn the_per_delta_dump_mode_needs_no_waveform_file() {
         WaveformConfig {
             file: None,
             depth: None,
+            tasks: None,
             deltas: Some(true),
         }
     );
+}
+
+#[test]
+fn the_design_dump_tasks_switch_needs_no_waveform_file() {
+    // Dumping is off by default (S47-D16); `tasks` alone turns the design's
+    // `$dump*` tasks on, and `false` keeps them off explicitly.
+    for (text, tasks) in [("true", Some(true)), ("false", Some(false))] {
+        let config = parse(&format!("schema_version = 1\n[waveform]\ntasks = {text}\n"))
+            .unwrap()
+            .config;
+        assert_eq!(
+            config.waveform,
+            WaveformConfig {
+                tasks,
+                ..WaveformConfig::default()
+            }
+        );
+    }
 }
 
 #[test]
@@ -932,6 +953,7 @@ fn invalid_driver_values_name_their_key() {
         ("[waveform]\nfile = \"\"\n", "waveform.file"),
         ("[waveform]\ndepth = 1\n", "waveform.depth"),
         ("[waveform]\ndeltas = \"yes\"\n", "waveform.deltas"),
+        ("[waveform]\ntasks = 1\n", "waveform.tasks"),
         (
             "[waveform]\nfile = \"d.vcd\"\ndepth = 4294967296\n",
             "waveform.depth",

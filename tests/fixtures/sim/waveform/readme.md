@@ -32,7 +32,10 @@ These file-backed designs cover the ordinary Verilog waveform tasks in IEEE
   output and reads `$readmemh` input, so one built model can be rerun with
   `LLG_SIM_OUT_DIR`, `LLG_SIM_WAVE_FILE` and `LLG_SIM_LOG_FILE`.
 
-The owning Rust suite runs every fixture in optimized and `--no-opt` modes and
+The owning Rust suite runs every fixture in optimized and `--no-opt` modes,
+with `--wave-tasks` where the design's own tasks dump (dumping is off by
+default, decision S47-D16; `S47-D16_dump_tasks_need_switch` in
+`lrm_decisions` covers the default and each switch), and
 uses independent VCD/FST metadata and value oracles; every VCD it reads must
 also parse with the independent reader `tests/support/vcd.rs`. Values are
 recorded at most once per time step with their end-of-step value, not at all

@@ -871,6 +871,7 @@ fn walk_stmt_mut(s: &mut IrStmt, f: &mut impl FnMut(&mut IrExpr)) {
         | IrStmt::WaveOff
         | IrStmt::WaveDumpAll
         | IrStmt::WaveFlush
+        | IrStmt::WaveIgnored { .. }
         | IrStmt::Finish
         | IrStmt::FinishControl { .. }
         | IrStmt::ProgramExit

@@ -30,7 +30,7 @@ macro_rules! usage_error {
 pub(crate) const USAGE: &str = "usage: llg [generate options] [build options] <file.sv>... [-- <plusargs>...]
 generate: --config <file>  --top <module>  --edition <v2001|sv2009>  --compilation-units <separate|merged>  --delay-select <min|typ|max>  --timescale <unit>/<precision>  --include-dir <path>  --define <NAME[=VALUE]>  --param-override <NAME=VALUE>  --define-system-task <prototype>  --libmap <file>  --libfile [<library>=]<file>  --library-order <library>[,<library>...]  --default-library <library>  --gen-only  --no-gen-only  --no-opt  --opt  --vpi  --vpi-port-delays
 lint:     --lint-only  --no-lint-only  --lint-json [<path>]  -Werror  -Wno-error  # lint always runs
-wave:     --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas
+wave:     --wave-tasks  --no-wave-tasks  --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas  # off by default
 build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --cmake <program>  --build-jobs <N>
 output:   --out-dir <dir>  --runtime-cache <dir>
 append:   --append-<list> <value>  # adds to the list instead of replacing it; see --help
@@ -90,6 +90,8 @@ pub(crate) struct Cli {
     /// `Some(None)` after `--no-wave`, which cancels a configured waveform.
     pub wave_file: Option<Option<PathBuf>>,
     pub wave_depth: Option<u32>,
+    /// `--wave-tasks` / `--no-wave-tasks`.
+    pub wave_tasks: Option<bool>,
     /// `--wave-deltas` / `--no-wave-deltas`.
     pub wave_deltas: Option<bool>,
     pub generator: Option<String>,
@@ -168,6 +170,7 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<Cli, i32> {
     let mut lint_json_path: Option<PathBuf> = None;
     let mut wave_file: Option<Option<PathBuf>> = None;
     let mut wave_depth: Option<u32> = None;
+    let mut wave_tasks: Option<bool> = None;
     let mut wave_deltas: Option<bool> = None;
     let mut generator: Option<String> = None;
     let mut dpi_libraries: Vec<PathBuf> = Vec::new();
@@ -263,11 +266,18 @@ Options:
                               handle array assigned to a base-class array
                               and $warning elaboration tasks as errors
       -Wno-error             Keep lint warnings as warnings (overrides llg.toml)
+      --wave-tasks           Run the design's $dumpfile, $dumpvars, $dumpon,
+                              $dumpoff, $dumpall, $dumpflush and $dumplimit;
+                              without it or --wave they do nothing (the
+                              model is built without waveform support)
+      --no-wave-tasks        Ignore the design's $dump tasks (overrides
+                              llg.toml waveform.tasks)
       --wave <file>          Dump every signal from time 0 into this .vcd or .fst
                               file; replaces the $dumpfile name and $dumpvars
-                              selection
+                              selection, and runs the other $dump tasks
       --wave-depth <N>       Dump N hierarchy levels below each top (default: 0, all)
-      --no-wave              Do not dump (overrides llg.toml [waveform])
+      --no-wave              Cancel a configured waveform file (llg.toml
+                              waveform.file)
       --wave-deltas          Record every value change of a dumped variable, in
                               execution order, instead of its end-of-step value
                               (several records per time step; larger and slower
@@ -660,6 +670,8 @@ Options:
                 }
             },
             "--no-wave" => wave_file = Some(None),
+            "--wave-tasks" => wave_tasks = Some(true),
+            "--no-wave-tasks" => wave_tasks = Some(false),
             "--wave-deltas" => wave_deltas = Some(true),
             "--no-wave-deltas" => wave_deltas = Some(false),
             "--gen-only" | "-gen-only" => gen_only = Some(true),
@@ -804,6 +816,7 @@ Options:
         lint_json_path,
         wave_file,
         wave_depth,
+        wave_tasks,
         wave_deltas,
         generator,
         dpi_libraries,

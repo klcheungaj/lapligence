@@ -15,6 +15,16 @@ fn run_decision(case: &str, expected: &str) {
     sim_cli::run_case_backend_parity(SUITE, case, expected, &[], &[]);
 }
 
+/// The `llg` option a case needs for its `$dump*` tasks to dump: dumping is
+/// off by default (decision S47-D16).
+const DUMP_TASKS: &str = "--wave-tasks";
+
+/// [`run_decision`] for a case whose dump file or dump report is part of the
+/// decision, with [`DUMP_TASKS`].
+fn run_dumping_decision(case: &str, expected: &str) {
+    sim_cli::run_case_backend_parity(SUITE, case, expected, &[DUMP_TASKS], &[]);
+}
+
 #[test]
 fn t1_d2_event_compare_wait_rejected() {
     // Negative case: the expected stdout is empty because compilation fails.
@@ -4646,7 +4656,7 @@ fn s44_d4_type_without_instances() {
 
 #[test]
 fn s47_d1_dumpvars_end_of_step() {
-    run_decision(
+    run_dumping_decision(
         "S47-D1_dumpvars_end_of_step",
         include_str!("fixtures/sim/lrm_decisions/S47-D1_dumpvars_end_of_step.out"),
     );
@@ -4654,7 +4664,7 @@ fn s47_d1_dumpvars_end_of_step() {
 
 #[test]
 fn s47_d2_one_record_per_step() {
-    run_decision(
+    run_dumping_decision(
         "S47-D2_one_record_per_step",
         include_str!("fixtures/sim/lrm_decisions/S47-D2_one_record_per_step.out"),
     );
@@ -4662,7 +4672,7 @@ fn s47_d2_one_record_per_step() {
 
 #[test]
 fn s47_d3_dumpvars_calls_combine() {
-    run_decision(
+    run_dumping_decision(
         "S47-D3_dumpvars_calls_combine",
         include_str!("fixtures/sim/lrm_decisions/S47-D3_dumpvars_calls_combine.out"),
     );
@@ -4670,7 +4680,7 @@ fn s47_d3_dumpvars_calls_combine() {
 
 #[test]
 fn s47_d4_dumpvars_levels_without_scope() {
-    run_decision(
+    run_dumping_decision(
         "S47-D4_dumpvars_levels_without_scope",
         include_str!("fixtures/sim/lrm_decisions/S47-D4_dumpvars_levels_without_scope.out"),
     );
@@ -4678,7 +4688,7 @@ fn s47_d4_dumpvars_levels_without_scope() {
 
 #[test]
 fn s47_d5_dump_controls_by_state() {
-    run_decision(
+    run_dumping_decision(
         "S47-D5_dump_controls_by_state",
         include_str!("fixtures/sim/lrm_decisions/S47-D5_dump_controls_by_state.out"),
     );
@@ -4686,7 +4696,7 @@ fn s47_d5_dump_controls_by_state() {
 
 #[test]
 fn s47_d6_dumpoff_real_nan() {
-    run_decision(
+    run_dumping_decision(
         "S47-D6_dumpoff_real_nan",
         include_str!("fixtures/sim/lrm_decisions/S47-D6_dumpoff_real_nan.out"),
     );
@@ -4694,7 +4704,7 @@ fn s47_d6_dumpoff_real_nan() {
 
 #[test]
 fn s47_d7_dumpfile_name() {
-    run_decision(
+    run_dumping_decision(
         "S47-D7_dumpfile_name",
         include_str!("fixtures/sim/lrm_decisions/S47-D7_dumpfile_name.out"),
     );
@@ -4702,7 +4712,7 @@ fn s47_d7_dumpfile_name() {
 
 #[test]
 fn s47_d8_dumplimit_header_whole() {
-    run_decision(
+    run_dumping_decision(
         "S47-D8_dumplimit_header_whole",
         include_str!("fixtures/sim/lrm_decisions/S47-D8_dumplimit_header_whole.out"),
     );
@@ -4710,7 +4720,7 @@ fn s47_d8_dumplimit_header_whole() {
 
 #[test]
 fn s47_d9_dynamic_objects_not_dumped() {
-    run_decision(
+    run_dumping_decision(
         "S47-D9_dynamic_objects_not_dumped",
         include_str!("fixtures/sim/lrm_decisions/S47-D9_dynamic_objects_not_dumped.out"),
     );
@@ -4718,7 +4728,7 @@ fn s47_d9_dynamic_objects_not_dumped() {
 
 #[test]
 fn s47_d10_loop_generate_scope_names() {
-    run_decision(
+    run_dumping_decision(
         "S47-D10_loop_generate_scope_names",
         include_str!("fixtures/sim/lrm_decisions/S47-D10_loop_generate_scope_names.out"),
     );
@@ -4726,7 +4736,7 @@ fn s47_d10_loop_generate_scope_names() {
 
 #[test]
 fn s47_d12_value_formats() {
-    run_decision(
+    run_dumping_decision(
         "S47-D12_value_formats",
         include_str!("fixtures/sim/lrm_decisions/S47-D12_value_formats.out"),
     );
@@ -4734,7 +4744,7 @@ fn s47_d12_value_formats() {
 
 #[test]
 fn s47_d13_catalog_encoding() {
-    run_decision(
+    run_dumping_decision(
         "S47-D13_catalog_encoding",
         include_str!("fixtures/sim/lrm_decisions/S47-D13_catalog_encoding.out"),
     );
@@ -4742,7 +4752,7 @@ fn s47_d13_catalog_encoding() {
 
 #[test]
 fn s47_d14_restored_value_no_record() {
-    run_decision(
+    run_dumping_decision(
         "S47-D14_restored_value_no_record",
         include_str!("fixtures/sim/lrm_decisions/S47-D14_restored_value_no_record.out"),
     );
@@ -4750,7 +4760,7 @@ fn s47_d14_restored_value_no_record() {
 
 #[test]
 fn s47_d15_per_delta_dump() {
-    run_decision(
+    run_dumping_decision(
         "S47-D15_per_delta_dump",
         include_str!("fixtures/sim/lrm_decisions/S47-D15_per_delta_dump.out"),
     );
@@ -4760,35 +4770,70 @@ fn s47_d15_per_delta_dump() {
 fn s47_d9_named_string_rejected() {
     // Negative case: the expected stdout is empty because compilation fails.
     assert!(include_str!("fixtures/sim/lrm_decisions/S47-D9_named_string_rejected.out").is_empty());
-    sim_cli::reject_case(
+    sim_cli::reject_case_with_args(
         SUITE,
         "S47-D9_named_string_rejected",
         "`$dumpvars` argument `tb.label` in `tb` has no VCD/FST representation",
+        &[DUMP_TASKS],
     );
 }
 
 #[test]
 fn s47_d11_dump_open_error() {
     let expected = include_str!("fixtures/sim/lrm_decisions/S47-D11_dump_open_error.out");
-    sim_cli::run_case_checked_matrix(SUITE, "S47-D11_dump_open_error", &[], &|label, output| {
-        assert_eq!(output.status.code(), Some(1), "{label}: {output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{label}");
-        let reports = String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .filter(|line| line.starts_with("ERROR: [SIM-018] "))
-            .count();
-        assert_eq!(
-            reports,
-            1,
-            "{label}: one output-error report: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains("[SIM-018] cannot open `S47-D11-missing/dump.vcd`: "),
-            "{label}"
-        );
-    });
+    sim_cli::run_case_checked_matrix(
+        SUITE,
+        "S47-D11_dump_open_error",
+        &[DUMP_TASKS],
+        &|label, output| {
+            assert_eq!(output.status.code(), Some(1), "{label}: {output:?}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{label}");
+            let reports = String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .filter(|line| line.starts_with("ERROR: [SIM-018] "))
+                .count();
+            assert_eq!(
+                reports,
+                1,
+                "{label}: one output-error report: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("[SIM-018] cannot open `S47-D11-missing/dump.vcd`: "),
+                "{label}"
+            );
+        },
+    );
+}
+
+/// Without `--wave-tasks` the design's dump tasks do nothing and the first
+/// one prints a single SIM-024 note naming the switch (S47-D16); the case's
+/// own output is unchanged. `sim_waveform` checks the files and the build.
+#[test]
+fn s47_d16_dump_tasks_need_switch() {
+    let expected = include_str!("fixtures/sim/lrm_decisions/S47-D16_dump_tasks_need_switch.out");
+    sim_cli::run_case_checked_matrix(
+        SUITE,
+        "S47-D16_dump_tasks_need_switch",
+        &[],
+        &|label, output| {
+            assert_eq!(output.status.code(), Some(0), "{label}: {output:?}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{label}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let notes: Vec<&str> = stderr
+                .lines()
+                .filter(|line| line.contains("[SIM-024]"))
+                .collect();
+            assert_eq!(notes.len(), 1, "{label}: one note: {stderr}");
+            assert!(
+                notes[0].starts_with("INFO: ")
+                    && notes[0].contains("$dumpfile")
+                    && notes[0].contains("--wave-tasks"),
+                "{label}: {stderr}"
+            );
+        },
+    );
 }
 
 #[test]
@@ -5899,7 +5944,7 @@ fn s26_d17_string_variable_data() {
 
 #[test]
 fn s26_d23_integral_file_names() {
-    run_decision(
+    run_dumping_decision(
         "S26-D23_integral_file_names",
         include_str!("fixtures/sim/lrm_decisions/S26-D23_integral_file_names.out"),
     );

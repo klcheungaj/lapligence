@@ -13,6 +13,10 @@ use std::time::Duration;
 
 const SUITE: &str = "feature_completion/sim_047";
 
+/// Every fixture runs the design's own `$dump*` tasks, which are off by
+/// default (decision S47-D16).
+const TASKS: &str = "--wave-tasks";
+
 /// The writer's reversible escape of one name component: ASCII letters,
 /// digits and `_` stay, every other byte is `$` and two hex digits.
 fn escape(component: &str) -> String {
@@ -321,7 +325,7 @@ fn check_trace_values(label: &str, dir: &sim_harness::TempDir, output: &Output) 
 fn vcd_header_aliases_values_and_times_follow_independent_traces() {
     for optimized in [true, false] {
         let (dir, output) =
-            sim_cli::run_case_keeping_dir(SUITE, "trace_values", optimized, &[], &[]);
+            sim_cli::run_case_keeping_dir(SUITE, "trace_values", optimized, &[TASKS], &[]);
         check_trace_values(
             &format!("trace_values, optimized={optimized}"),
             &dir,
@@ -344,7 +348,8 @@ fn vcd_bytes_are_identical_on_every_value_backend() {
             ("LLG_DEV_COMPACT_KERNELS", kernel),
             ("GMP_ROOT", gmp.as_str()),
         ];
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "trace_values", true, &[], &envs);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "trace_values", true, &[TASKS], &envs);
         let label = format!("trace_values, {backend}/{kernel}");
         check_trace_values(&label, &dir, &output);
         let text = std::fs::read_to_string(dir.path().join("trace.vcd")).expect("read VCD");
@@ -359,7 +364,8 @@ fn vcd_bytes_are_identical_on_every_value_backend() {
 fn dumpvars_calls_of_one_step_add_up_and_later_calls_are_ignored() {
     for optimized in [true, false] {
         let label = format!("targets, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "targets", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "targets", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -425,7 +431,8 @@ fn dumpvars_calls_of_one_step_add_up_and_later_calls_are_ignored() {
 fn dumpvars_levels_without_scopes_count_from_the_top_instance() {
     for optimized in [true, false] {
         let label = format!("depth_only, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "depth_only", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "depth_only", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -445,7 +452,7 @@ fn dynamic_objects_are_excluded_while_the_collector_reclaims_them() {
             SUITE,
             "excluded",
             optimized,
-            &[],
+            &[TASKS],
             &[("LLG_GC_STRESS", "1")],
         );
         assert_success(
@@ -495,11 +502,11 @@ fn dynamic_objects_are_excluded_while_the_collector_reclaims_them() {
 #[test]
 fn naming_storage_without_a_vcd_encoding_is_rejected() {
     let reason = "has no VCD/FST representation";
-    sim_cli::reject_case(SUITE, "reject_string", reason);
-    sim_cli::reject_case(SUITE, "reject_handle", reason);
-    sim_cli::reject_case(SUITE, "reject_dynamic", reason);
-    sim_cli::reject_case(SUITE, "reject_event_array", reason);
-    sim_cli::reject_case(SUITE, "reject_block_array", reason);
+    sim_cli::reject_case_with_args(SUITE, "reject_string", reason, &[TASKS]);
+    sim_cli::reject_case_with_args(SUITE, "reject_handle", reason, &[TASKS]);
+    sim_cli::reject_case_with_args(SUITE, "reject_dynamic", reason, &[TASKS]);
+    sim_cli::reject_case_with_args(SUITE, "reject_event_array", reason, &[TASKS]);
+    sim_cli::reject_case_with_args(SUITE, "reject_block_array", reason, &[TASKS]);
 }
 
 /// The variables of `containers.sv` a scope dump writes, derived from the
@@ -572,7 +579,8 @@ fn vcd_and_fst_dump_the_same_variables_and_no_container_cell() {
     let stdout = include_str!("../fixtures/sim/feature_completion/sim_047/containers.out");
     for optimized in [true, false] {
         let label = format!("containers, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "containers", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "containers", optimized, &[TASKS], &[]);
         assert_success(&label, &output, stdout);
         let vcd = read_vcd(&label, &dir, "containers.vcd");
         let vcd_paths: Vec<String> = vcd.paths().into_iter().map(str::to_owned).collect();
@@ -580,7 +588,7 @@ fn vcd_and_fst_dump_the_same_variables_and_no_container_cell() {
             SUITE,
             "containers",
             optimized,
-            &["--define", "FILE=\"containers.fst\""],
+            &[TASKS, "--define", "FILE=\"containers.fst\""],
             &[],
         );
         assert_success(&label, &output, stdout);
@@ -609,7 +617,7 @@ fn naming_a_container_is_the_same_located_error_in_both_formats() {
             SUITE,
             "neg_container_dumpvars",
             diagnostic,
-            &["--define", file],
+            &[TASKS, "--define", file],
         );
     }
 }
@@ -636,7 +644,7 @@ const BLOCK_STATICS: &[(&str, &str, u32)] = &[
 
 #[test]
 fn dumpvars_names_block_statics_and_events() {
-    let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "named_statics", true, &[], &[]);
+    let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "named_statics", true, &[TASKS], &[]);
     assert_success(
         "named_statics",
         &output,
@@ -654,7 +662,7 @@ fn dumpvars_names_block_statics_and_events() {
 /// it, and an automatic subroutine adds no variable.
 #[test]
 fn dumpvars_takes_block_and_subroutine_scopes() {
-    let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "scope_args", true, &[], &[]);
+    let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "scope_args", true, &[TASKS], &[]);
     assert_success(
         "scope_args",
         &output,
@@ -682,7 +690,7 @@ fn block_and_subroutine_statics_and_events_are_dumped() {
     for optimized in [true, false] {
         let label = format!("block_statics, optimized={optimized}");
         let (dir, output) =
-            sim_cli::run_case_keeping_dir(SUITE, "block_statics", optimized, &[], &[]);
+            sim_cli::run_case_keeping_dir(SUITE, "block_statics", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -735,7 +743,7 @@ fn block_and_subroutine_statics_and_events_are_dumped() {
             SUITE,
             "block_statics",
             optimized,
-            &["--define", "FILE=\"statics.fst\""],
+            &[TASKS, "--define", "FILE=\"statics.fst\""],
             &[],
         );
         assert_success(
@@ -762,7 +770,8 @@ fn block_and_subroutine_statics_and_events_are_dumped() {
 fn dump_controls_record_end_of_step_values() {
     for optimized in [true, false] {
         let label = format!("controls, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "controls", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "controls", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -863,7 +872,8 @@ fn dump_controls_record_end_of_step_values() {
 fn controls_before_the_first_dumpvars_have_no_effect() {
     for optimized in [true, false] {
         let label = format!("pending, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "pending", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "pending", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -891,7 +901,7 @@ fn controls_before_the_first_dumpvars_have_no_effect() {
 
         let label = format!("no_dumpvars, optimized={optimized}");
         let (dir, output) =
-            sim_cli::run_case_keeping_dir(SUITE, "no_dumpvars", optimized, &[], &[]);
+            sim_cli::run_case_keeping_dir(SUITE, "no_dumpvars", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -909,7 +919,7 @@ fn dump_file_names_without_the_fst_extension_are_vcd() {
     for optimized in [true, false] {
         let label = format!("dump_extension, optimized={optimized}");
         let (dir, output) =
-            sim_cli::run_case_keeping_dir(SUITE, "dump_extension", optimized, &[], &[]);
+            sim_cli::run_case_keeping_dir(SUITE, "dump_extension", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -924,7 +934,8 @@ fn dump_file_names_without_the_fst_extension_are_vcd() {
 fn an_unwritable_dump_file_is_reported_and_the_run_still_completes() {
     for optimized in [true, false] {
         let label = format!("open_error, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "open_error", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "open_error", optimized, &[TASKS], &[]);
         assert_eq!(output.status.code(), Some(1), "{label}: {output:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
@@ -945,7 +956,7 @@ fn an_unwritable_dump_file_is_reported_and_the_run_still_completes() {
 fn dump_limit_keeps_the_declarations_and_appends_a_comment() {
     for optimized in [true, false] {
         let label = format!("limit, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "limit", optimized, &[], &[]);
+        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "limit", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -981,7 +992,7 @@ fn a_flushed_dump_is_readable_while_the_simulation_runs() {
             SUITE,
             "flush_read",
             optimized,
-            &["--define", "FILE=\"trace.vcd\"", "--define", &copy],
+            &[TASKS, "--define", "FILE=\"trace.vcd\"", "--define", &copy],
             &[("LLG_ALLOW_SYSTEM", "1")],
         );
         assert_success(
@@ -1012,7 +1023,7 @@ fn a_flushed_dump_is_readable_while_the_simulation_runs() {
         SUITE,
         "flush_read",
         true,
-        &["--define", "FILE=\"trace.fst\"", "--define", &copy],
+        &[TASKS, "--define", "FILE=\"trace.fst\"", "--define", &copy],
         &[("LLG_ALLOW_SYSTEM", "1")],
     );
     assert_success(
@@ -1204,7 +1215,8 @@ pub(super) fn fst_dump(dir: &Path, file: &str) -> Result<FstDump, String> {
 fn fst_values_activity_and_size_limit_through_the_official_reader() {
     for optimized in [true, false] {
         let label = format!("fst_trace, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "fst_trace", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "fst_trace", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -1250,7 +1262,7 @@ fn fst_values_activity_and_size_limit_through_the_official_reader() {
             SUITE,
             "fst_trace",
             optimized,
-            &["--define", "LIMIT=400"],
+            &[TASKS, "--define", "LIMIT=400"],
             &[],
         );
         assert_success(
@@ -1273,7 +1285,8 @@ fn fst_values_activity_and_size_limit_through_the_official_reader() {
 fn storage_the_design_never_uses_is_dumped_with_its_value() {
     for optimized in [true, false] {
         let label = format!("pruning, optimized={optimized}");
-        let (dir, output) = sim_cli::run_case_keeping_dir(SUITE, "pruning", optimized, &[], &[]);
+        let (dir, output) =
+            sim_cli::run_case_keeping_dir(SUITE, "pruning", optimized, &[TASKS], &[]);
         assert_success(
             &label,
             &output,
@@ -1336,6 +1349,7 @@ fn library_run(
         &db,
         &llg::sim::codegen::CodegenOptions {
             optimization: opts,
+            wave_tasks: true,
             ..Default::default()
         },
     )
@@ -1370,6 +1384,7 @@ fn models_with_and_without_storage_pass(source: &Path) -> Result<(String, String
             &db,
             &llg::sim::codegen::CodegenOptions {
                 optimization,
+                wave_tasks: true,
                 ..Default::default()
             },
         )
@@ -1392,7 +1407,7 @@ fn models_with_and_without_storage_pass(source: &Path) -> Result<(String, String
 #[test]
 fn the_storage_pass_never_changes_a_dump() {
     // The public CLI acceptance of the task fixture this sweep covers.
-    let (_dir, output) = sim_cli::run_case_keeping_dir(SUITE, "pruning", true, &[], &[]);
+    let (_dir, output) = sim_cli::run_case_keeping_dir(SUITE, "pruning", true, &[TASKS], &[]);
     assert!(output.status.success(), "{output:?}");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sim");
     let mut sources = Vec::new();
@@ -1472,7 +1487,7 @@ fn values_restored_within_a_step_write_no_record_with_or_without_the_merge() {
         let mut files = Vec::new();
         for (variant, define) in [("merged", None), ("kept", Some("KEEP"))] {
             let label = format!("restored {variant}, optimized={optimized}");
-            let mut args = Vec::new();
+            let mut args = vec![TASKS];
             if let Some(define) = define {
                 args.extend(["--define", define]);
             }
@@ -1543,7 +1558,7 @@ fn values_restored_within_a_step_write_no_record_with_or_without_the_merge() {
         let mut dumps = Vec::new();
         for (variant, define) in [("merged", None), ("kept", Some("KEEP"))] {
             let label = format!("restored {variant} FST, optimized={optimized}");
-            let mut args = vec!["--define", "FILE=\"restored.fst\""];
+            let mut args = vec![TASKS, "--define", "FILE=\"restored.fst\""];
             if let Some(define) = define {
                 args.extend(["--define", define]);
             }
@@ -1579,8 +1594,13 @@ fn the_per_delta_dump_records_every_change_in_order() {
     let stdout = include_str!("../fixtures/sim/feature_completion/sim_047/restored.out");
     for optimized in [true, false] {
         let label = format!("restored --wave-deltas, optimized={optimized}");
-        let (dir, output) =
-            sim_cli::run_case_keeping_dir(SUITE, "restored", optimized, &["--wave-deltas"], &[]);
+        let (dir, output) = sim_cli::run_case_keeping_dir(
+            SUITE,
+            "restored",
+            optimized,
+            &[TASKS, "--wave-deltas"],
+            &[],
+        );
         assert_success(&label, &output, stdout);
         assert!(runtime_stderr(&output).is_empty(), "{label}: {output:?}");
         assert_eq!(nba_updates_of(dir.path(), "G_tb_q"), 4, "{label}");
@@ -1637,7 +1657,7 @@ fn the_per_delta_dump_records_every_change_in_order() {
             SUITE,
             "restored",
             optimized,
-            &["--wave-deltas", "--define", "FILE=\"restored.fst\""],
+            &[TASKS, "--wave-deltas", "--define", "FILE=\"restored.fst\""],
             &[],
         );
         assert_success(&label, &output, stdout);
@@ -1708,7 +1728,7 @@ fn checkpoints_follow_the_records_of_their_step() {
     for optimized in [true, false] {
         let label = format!("checkpoint_timing, optimized={optimized}");
         let (dir, output) =
-            sim_cli::run_case_keeping_dir(SUITE, "checkpoint_timing", optimized, &[], &[]);
+            sim_cli::run_case_keeping_dir(SUITE, "checkpoint_timing", optimized, &[TASKS], &[]);
         assert_success(&label, &output, stdout);
         let vcd = read_vcd(&label, &dir, "timing.vcd");
         assert_eq!(
@@ -1773,7 +1793,7 @@ fn checkpoints_follow_the_records_of_their_step() {
             SUITE,
             "checkpoint_timing",
             optimized,
-            &["--define", "FILE=\"timing.fst\""],
+            &[TASKS, "--define", "FILE=\"timing.fst\""],
             &[],
         );
         assert_success(&label, &output, stdout);
@@ -1807,7 +1827,7 @@ fn checkpoints_follow_the_records_of_their_step() {
             SUITE,
             "checkpoint_timing",
             optimized,
-            &["--wave-deltas"],
+            &[TASKS, "--wave-deltas"],
             &[],
         );
         assert_success(&label, &output, stdout);

@@ -1090,6 +1090,16 @@ pub enum IrStmt {
     WaveFlush,
     /// `$dumplimit(expr)`; lowering guarantees a packed expression.
     WaveLimit(IrExpr),
+    /// A `$dump*` task of a model generated without waveform dumping
+    /// (`CodegenOptions::wave_tasks` off and no driver file, decision
+    /// S47-D16): it dumps nothing, and the first one a run executes prints
+    /// one SIM-024 note naming the task and how to enable dumping.
+    WaveIgnored {
+        /// The task name, such as `$dumpvars`.
+        task: String,
+        /// The message site (`finish_location` form).
+        location: String,
+    },
     /// `$finish`.
     Finish,
     /// `$finish` with its validated diagnostic level and source call site.

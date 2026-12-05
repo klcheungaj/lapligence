@@ -182,8 +182,10 @@ fn vcd_histories(vcd: &str) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn alias_identity_covers_writes_force_release_and_dumps() {
     let expected = include_str!("../fixtures/sim/feature_completion/rtl_011/alias_identity.out");
-    sim_cli::run_case(SUITE, "alias_identity", expected, "", &[]);
-    sim_cli::run_case_backend_parity(SUITE, "alias_identity", expected, &[], &[]);
+    // The design's `$dump*` tasks run only on request (decision S47-D16).
+    let tasks = ["--wave-tasks"];
+    sim_cli::run_case_with_args(SUITE, "alias_identity", expected, "", &[], &tasks);
+    sim_cli::run_case_backend_parity(SUITE, "alias_identity", expected, &tasks, &[]);
     // No Db-drop run: that helper executes the model in the test process's
     // working directory, where `$dumpfile` would leave a waveform behind.
 
@@ -202,7 +204,10 @@ fn alias_identity_covers_writes_force_release_and_dumps() {
     for optimized in [false, true] {
         let directory = sim_harness::TempDir::new("rtl_011_alias_vcd").expect("VCD directory");
         let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
-        command.current_dir(directory.path()).args(["--top", "tb"]);
+        command
+            .current_dir(directory.path())
+            .args(["--top", "tb"])
+            .args(tasks);
         if !optimized {
             command.arg("--no-opt");
         }

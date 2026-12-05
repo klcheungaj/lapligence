@@ -6,7 +6,7 @@
 //! llg [generate options] [lint options] [wave options] [build options] [<file.sv>...] [-- <plusargs>...]
 //! generate: --config <file>  --top <module>  --edition <v2001|sv2009>  --compilation-units <separate|merged>  --delay-select <min|typ|max>  --timescale <unit>/<precision>  --include-dir <path>  --define <NAME[=VALUE]>  --param-override <NAME=VALUE>  --define-system-task <prototype>  --libmap <file>  --libfile [<library>=]<file>  --library-order <library>[,<library>...]  --default-library <library>  --gen-only  --no-gen-only  --no-opt  --opt  --vpi  --vpi-port-delays  --stop-policy <resume|exit>  --pulse-reject <0-100>  --pulse-error <0-100>  --pulse-style <onevent|ondetect>  --show-cancelled  --no-show-cancelled  --no-timing-checks  --timing-checks  --no-notifiers  --notifiers  --no-timing-check-messages  --timing-check-messages  --neg-timing-checks  --no-neg-timing-checks  --index-checks  --no-index-checks  --code-coverage[=statement,toggle]  --no-code-coverage  --sdf [min:|typ:|max:][<scope>=]<file.sdf>
 //! lint:     --lint-only  --no-lint-only  --lint-json [<path>]  -Werror  -Wno-error
-//! wave:     --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas
+//! wave:     --wave-tasks  --no-wave-tasks  --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas
 //! build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --cmake <program>  --build-jobs <N>
 //! output:   --out-dir <dir>  --runtime-cache <dir>
 //! append:   --append-<list> <value>  (source, include-dir, define, param-override, define-system-task, libmap, libfile, library-order, dpi-lib, plusarg)
@@ -47,10 +47,16 @@
 //! design needs no `$coverage_*` call; `--no-code-coverage` cancels the
 //! configured kinds.
 //!
+//! Waveform dumping is off by default (decision S47-D16): the design's
+//! `$dump*` tasks do nothing, the model is built without waveform support,
+//! and the first such task a run executes prints one `SIM-024` note.
+//! `--wave-tasks` (`waveform.tasks`) runs the design's tasks.
 //! `--wave <file>` makes the model dump every signal (or `--wave-depth N`
 //! levels below each top) into a `.vcd` or `.fst` file from time 0, without
 //! `$dumpfile`/`$dumpvars` in the design; the file replaces any `$dumpfile`
-//! name and the design's `$dumpvars` selections are ignored.
+//! name, the design's `$dumpvars` selections are ignored and its other
+//! `$dump*` tasks run. `--no-wave` cancels a configured file and
+//! `--no-wave-tasks` a configured `waveform.tasks`.
 //! `--wave-deltas` (`waveform.deltas`) records every value change of a dumped
 //! variable in execution order instead of its end-of-step value, for `--wave`
 //! and `$dumpvars` dumps alike; it is compiled into the model and its runtime.
@@ -326,6 +332,7 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
         lint_json_path,
         lint_config,
         wave,
+        wave_tasks,
         wave_deltas,
         generator,
         dpi_libraries,
@@ -523,6 +530,7 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
             optimization,
             value_config,
             waveform: wave,
+            wave_tasks,
             wave_deltas,
             vpi,
             vpi_port_delays,

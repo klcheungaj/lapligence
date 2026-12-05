@@ -152,7 +152,15 @@ fn uniform_default_patterns_use_one_snapshot() {
 
 #[test]
 fn descriptor_waveform_registration_preserves_escaped_names() {
-    sim_cli::run_case(SUITE, "waveform", "PASS rtl002 waveform\n", "", &[]);
+    // The design's `$dump*` tasks run only on request (decision S47-D16).
+    sim_cli::run_case_with_args(
+        SUITE,
+        "waveform",
+        "PASS rtl002 waveform\n",
+        "",
+        &[],
+        &["--wave-tasks"],
+    );
 }
 
 #[test]

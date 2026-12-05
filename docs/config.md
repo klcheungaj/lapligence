@@ -103,15 +103,17 @@ option or key, so no precedence applies to it.
 - Booleans have explicit opposites so the command line can override either
   value: `--gen-only`/`--no-gen-only`, `--no-opt`/`--opt`,
   `--lint-only`/`--no-lint-only`, `-Werror`/`-Wno-error`,
-  `--wave-deltas`/`--no-wave-deltas`. `--no-lint-only` also
+  `--wave-tasks`/`--no-wave-tasks`, `--wave-deltas`/`--no-wave-deltas`.
+  `--no-lint-only` also
   cancels `lint.json`. `--lint-json [<path>]` chooses its own destination
   (stdout without a path) instead of the file's `lint.json_file`.
 - `--code-coverage[=<kinds>]` replaces `simulator.code_coverage` and
   `--no-code-coverage` cancels it.
 - `--wave <file>` replaces `waveform.file` and `--no-wave` cancels it;
   `--wave-depth` replaces `waveform.depth` and needs a file from either layer.
-  `--no-wave` leaves `waveform.deltas` in effect for the design's own
-  `$dumpvars` dumps.
+  `--no-wave` cancels only the file: `waveform.tasks` and `waveform.deltas`
+  stay in effect for the design's own `$dump*` tasks (`--no-wave-tasks`
+  turns those off).
 - Every `llg` run lints. The `[lint]` rule settings (`enabled`, `rules.<id>`)
   of the `--config` file apply to it; without `--config` every rule runs with
   its default severity.
@@ -182,6 +184,7 @@ server, accepted and ignored by `llg`.
 | `simulator.plusargs` | strings | llg | arguments after `--` (they replace; `--append-plusarg` adds) |
 | `waveform.file` | `.vcd`/`.fst` path | llg | `--wave` |
 | `waveform.depth` | integer 0 to 4294967295 | llg | `--wave-depth`; requires `file` |
+| `waveform.tasks` | bool | llg | `--wave-tasks` / `--no-wave-tasks` |
 | `waveform.deltas` | bool | llg | `--wave-deltas` / `--no-wave-deltas` |
 | `build.gen_only` | bool | llg | `--gen-only` |
 | `build.generator`, `build.launcher`, `build.cc`, `build.cmake` | strings | llg | `--generator`, `--launcher`, `--cc`, `--cmake` |
@@ -195,7 +198,7 @@ server, accepted and ignored by `llg`.
 Command-line-only: `--config`, `--help`, `--version`, `--vpi`,
 `--vpi-port-delays`, `--dpi-import-lib`, and the negations
 `--no-gen-only`, `--opt`, `--no-lint-only`, `-Wno-error`, `--no-wave`,
-`--no-wave-deltas`, `--no-code-coverage`.
+`--no-wave-tasks`, `--no-wave-deltas`, `--no-code-coverage`.
 
 ```toml
 schema_version = 1
@@ -486,13 +489,21 @@ optional process-wide guard.
 
 ## `[waveform]` — waveform dumping (`llg` only)
 
+Dumping is off by default (decision S47-D16): without `tasks` or `file` the
+design's `$dumpfile`, `$dumpvars`, `$dumpon`, `$dumpoff`, `$dumpall`,
+`$dumpflush` and `$dumplimit` do nothing (their arguments are not evaluated),
+the model is built without waveform support, and the first such task a run
+executes prints one `SIM-024` note naming the switch.
+
+- `tasks` (bool, default false) — run the design's own `$dump*` tasks
+  (`--wave-tasks` / `--no-wave-tasks`); needs no `file`.
 - `file` (string) — dump waveforms from time 0 into this `.vcd` or `.fst` file
   (`--wave`); the extension picks the format and a relative path resolves
   from the config directory. The design needs no `$dumpfile`/`$dumpvars`: the
   file replaces any `$dumpfile` name and the design's `$dumpvars` selections
   are ignored, while `$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush` and
-  `$dumplimit` still apply. `LLG_SIM_WAVE_FILE` replaces the name when a
-  built model is rerun.
+  `$dumplimit` still apply, with or without `tasks`. `LLG_SIM_WAVE_FILE`
+  replaces the name when a model built with waveform support is rerun.
 - `depth` (integer, default 0) — hierarchy levels dumped below each top
   instance, as `$dumpvars(depth, top)`; 0 dumps every level (`--wave-depth`).
 - `deltas` (bool, default false) — record every value change of a dumped
@@ -501,7 +512,8 @@ optional process-wide guard.
   records of one variable, which shows delta-cycle activity, and lowering
   keeps every overridden nonblocking update of the model so none is hidden.
   It applies to `--wave` and to the design's `$dumpvars` dumps alike and
-  needs no `file`. Dumps grow and simulation slows by the extra records; the
+  needs no `file`; without `file` or `tasks` nothing is dumped and the mode
+  has no effect. Dumps grow and simulation slows by the extra records; the
   mode is compiled into the model and links its own runtime archive, so a
   model without it pays nothing. By default a variable gets at most one
   record per step, none when its end-of-step value equals its last record

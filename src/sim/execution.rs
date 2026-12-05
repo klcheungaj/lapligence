@@ -1275,6 +1275,7 @@ fn collect_effects(
             | IrStmt::WaveOff
             | IrStmt::WaveDumpAll
             | IrStmt::WaveFlush
+            | IrStmt::WaveIgnored { .. }
             | IrStmt::WaveLimit(_)
             | IrStmt::PrintTimescale { .. }
             | IrStmt::SdfAnnotate { .. }

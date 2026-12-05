@@ -814,6 +814,9 @@ a switch. MOS, CMOS and resistive MOS switches stay unsupported by design.
 Clause lines are in `SystemVerilog-1800-2009.txt`; IEEE 1364-2001 18.1-18.2 has
 the same wording. Each case also writes a dump file to compare by hand: VCD
 headers differ between simulators, so the `.out` files hold `$display` values.
+`tests/sim_lrm_decisions.rs` runs these cases, and S26-D23, which reads its
+dump back, with `llg --wave-tasks`; S47-D16 runs without it. On another
+simulator, enable its dump tasks if it needs an option for them.
 
 | ID | Decision | Clause (SV) | Case | Kind |
 | --- | --- | --- | --- | --- |
@@ -832,6 +835,7 @@ headers differ between simulators, so the `.out` files hold `$display` values.
 | S47-D13 | **Catalog encoding**: packed storage is `wire` of its width, reals `real 64`; fixed array elements are variables `name[i]`; unpacked structure members are variables of a `module` scope named after the structure; nets merged through inout ports share one identifier code. | 21.7.2.1 L38066, L38010-38015; 23.3.3.7 L41595-41597 | `S47-D13_catalog_encoding` | llg choice (memories are "not dumped" by the text; merging is permitted) |
 | S47-D14 | **A value restored within a step writes no record**: a variable whose end-of-step value equals the value last written for it (by a record or a checkpoint) is not recorded, whether it was undone within a process turn, a nonblocking assignment batch or a later delta; four-state values compare x and z bits, reals compare bit for bit, an event records each step it triggers. A step's records follow the registration order of the variables, not the order of the writes, so lowering may merge overridden nonblocking updates (FIN-001 O2) without changing the file. | 21.7.1.4 L37887-37888 | `S47-D14_restored_value_no_record` | user decision 2026-11-17. Industry-standard behaviour also writes no record for a value undone within a turn or batch, but writes one for each value a later delta or a print sees and keeps the order of the changes; llg keeps one record per step (S47-D2) |
 | S47-D15 | **Per-delta dump on request**: `llg --wave-deltas` (`waveform.deltas`) records every change of a dumped variable in execution order, several per step, for `--wave` and `$dumpvars` dumps alike; no lowering step removes a write in such a model. It is compiled into the model and its runtime archive; the default model carries no cost for it. | 21.7.1.4 L37887-37888 (silent on the number of records) | `S47-D15_per_delta_dump` | llg option; the design's output does not depend on it |
+| S47-D16 | **Dumping runs only on request.** Without `llg --wave-tasks` (`waveform.tasks = true`) or `--wave <file>` (`waveform.file`), `$dumpfile`, `$dumpvars`, `$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush` and `$dumplimit` do nothing: their arguments are not evaluated (their argument counts are still checked), no file is written, the model is built without waveform support, and the first such task a run executes prints one note, `SIM-024`, naming the switch. With either request the tasks behave as S47-D1 to S47-D15 describe; the design's own output is the same either way. | 21.7.1 L37707-37710; 21.7.1.2 L37767 | `S47-D16_dump_tasks_need_switch` (compare by hand: no `S47-D16.vcd` without the switch) | user decision 2026-12-04 (the text makes the tasks dump; llg requires the switch, like other compiled simulators, so a model pays nothing for dumping it was not asked for). The case's `.out` holds the design's lines only |
 
 ## Coverpoint bins, transitions, crosses and options (SIM-045)
 

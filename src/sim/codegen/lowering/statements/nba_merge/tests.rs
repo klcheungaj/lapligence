@@ -307,7 +307,13 @@ fn a_model_with_waveforms_merges() {
            initial $dumpvars;
            always @(posedge clk) begin q <= 4'd1; q <= 4'd2; end
          endmodule";
-    let (_, count) = merged(source);
+    let (_, count) = merged_with(
+        source,
+        &super::super::super::CodegenOptions {
+            wave_tasks: true,
+            ..Default::default()
+        },
+    );
     assert_eq!(count, 1);
     let (_, count) = merged_with(
         source,
@@ -330,11 +336,21 @@ fn the_per_delta_dump_keeps_each_update() {
            always @(posedge clk) begin q <= 4'd1; q <= 4'd2; end
          endmodule";
     let deltas = super::super::super::CodegenOptions {
+        wave_tasks: true,
         wave_deltas: true,
         ..Default::default()
     };
     let (_, count) = merged_with(source, &deltas);
     assert_eq!(count, 0);
+    // Ignored dump tasks (S47-D16) dump nothing, so the mode keeps nothing.
+    let (_, count) = merged_with(
+        source,
+        &super::super::super::CodegenOptions {
+            wave_deltas: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(count, 1);
     // Without dumping the mode has no record to keep.
     let (_, count) = merged_with(
         "module tb; logic clk; logic [3:0] q;

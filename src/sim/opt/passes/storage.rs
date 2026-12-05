@@ -1188,6 +1188,7 @@ fn collect_stmt_rw<R: StorageRefs>(s: &IrStmt, model: &IrModel, rw: &mut R) {
         | IrStmt::WaveOff
         | IrStmt::WaveDumpAll
         | IrStmt::WaveFlush
+        | IrStmt::WaveIgnored { .. }
         | IrStmt::Finish
         | IrStmt::FinishControl { .. }
         | IrStmt::ProgramExit

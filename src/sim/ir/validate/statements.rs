@@ -1970,6 +1970,7 @@ impl Validator<'_> {
             | IrStmt::WaveOff
             | IrStmt::WaveDumpAll
             | IrStmt::WaveFlush
+            | IrStmt::WaveIgnored { .. }
             | IrStmt::Finish
             | IrStmt::FinishControl { .. }
             | IrStmt::ProgramExit

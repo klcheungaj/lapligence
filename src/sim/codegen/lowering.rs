@@ -404,8 +404,16 @@ pub struct CodegenOptions {
     pub execution: crate::sim::execution::ExecutionAnalysisOptions,
     /// Compile-time value descriptor and compact kernel selection.
     pub value_config: crate::sim::value_backend::ValueConfig,
-    /// Dump waveforms from time zero without design system tasks.
+    /// Dump waveforms from time zero without design system tasks. The
+    /// design's `$dump*` tasks then run too (its `$dumpvars` selections are
+    /// ignored, its controls apply).
     pub waveform: Option<WaveformOptions>,
+    /// Run the design's `$dumpfile`, `$dumpvars`, `$dumpon`, `$dumpoff`,
+    /// `$dumpall`, `$dumpflush` and `$dumplimit` (`--wave-tasks`). Off by
+    /// default (decision S47-D16): without it or `waveform` the tasks do
+    /// nothing, the model is built without waveform support, and the first
+    /// task a run executes prints one SIM-024 note.
+    pub wave_tasks: bool,
     /// Record every change of a dumped variable, in execution order, instead
     /// of its end-of-step value (`--wave-deltas`, decision S47-D15). Applies
     /// to `$dumpvars` dumps too; a model without dumping ignores it.
@@ -838,11 +846,17 @@ fn lower_model_with(
     record_columns: &HashSet<TypeId>,
 ) -> Result<LoweredModel, String> {
     let waveform = options.waveform.as_ref();
+    let dump_tasks = options.wave_tasks || waveform.is_some();
+    // Without any dump the per-delta mode has nothing to record and must not
+    // cost the model its plain nets or merged updates.
+    let wave_deltas = options.wave_deltas && dump_tasks;
     let semantic = checked_semantic(db)?;
     let lowering_stage = crate::profile::Stage::new("lowering");
     let mut cg = Codegen::new(&semantic);
+    cg.dump_tasks = dump_tasks;
     // A dumped static function shows its result like any other variable.
-    cg.vpi_return_signals = options.vpi || waveform.is_some() || db_dumps_waveforms(db);
+    cg.vpi_return_signals =
+        options.vpi || waveform.is_some() || (dump_tasks && db_dumps_waveforms(db));
     cg.user_system_functions = options.user_system_functions.iter().cloned().collect();
     cg.collapse_ports = sharing == PortSharing::All;
     cg.alias_net_ports = matches!(sharing, PortSharing::All | PortSharing::Nets);
@@ -852,7 +866,7 @@ fn lower_model_with(
     // A net is plain storage only where nothing can tell it from its
     // driver: no VPI catalog (its sharing keeps variable ports apart) and
     // no per-delta waveform (`collection/nets/plain_nets.rs`).
-    cg.plain_nets.enabled = sharing == PortSharing::All && !options.wave_deltas;
+    cg.plain_nets.enabled = sharing == PortSharing::All && !wave_deltas;
     cg.plain_nets.excluded = ports.resolved.clone();
     cg.record_column_types = record_columns.clone();
     cg.check_fsm_pragmas()?;
@@ -875,7 +889,7 @@ fn lower_model_with(
             crate::sim::ir::IrWaveDumpVars::new(waveform.depth, scopes),
         ));
     }
-    cg.model.wave_deltas = options.wave_deltas;
+    cg.model.wave_deltas = wave_deltas;
     let compilation_units = cg.compilation_unit_scopes();
     lower_timing_metadata(&mut cg, &tops, options)?;
     cg.collapse_variable_ports()?;
@@ -2498,6 +2512,10 @@ struct Codegen<'a> {
     /// names, in emission order; `collection/final_order.rs` orders them into
     /// [`IrModel::final_spawns`] instead of the t=0 spawn list.
     final_procs: Vec<(NodeId, String)>,
+    /// The design's `$dump*` tasks dump (`CodegenOptions::wave_tasks` or a
+    /// driver waveform file); otherwise each lowers to
+    /// [`IrStmt::WaveIgnored`] (decision S47-D16).
+    dump_tasks: bool,
     /// `$dumpvars` arguments naming a variable, net or array element, checked
     /// against the finished storage catalog.
     wave_variable_targets: Vec<WaveVariableTarget>,
@@ -3004,6 +3022,7 @@ impl<'a> Codegen<'a> {
             sdf: None,
             sdf_logs: Vec::new(),
             final_procs: Vec::new(),
+            dump_tasks: false,
             wave_variable_targets: Vec::new(),
             wave_subroutine_statics: Vec::new(),
             wave_block_records: Vec::new(),

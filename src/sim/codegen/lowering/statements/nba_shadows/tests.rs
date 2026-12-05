@@ -221,7 +221,11 @@ fn model_wide_consumers_of_each_write_keep_every_record() {
            always_ff @(posedge clk) q <= d;
          endmodule";
     // The default dump writes end-of-step values (S47-D14).
-    assert_eq!(shadowed(source), names(&["tb.q"]));
+    let tasks = CodegenOptions {
+        wave_tasks: true,
+        ..Default::default()
+    };
+    assert_eq!(shadowed_with(source, &tasks), names(&["tb.q"]));
     assert_eq!(
         shadowed_with(
             source,
@@ -237,6 +241,7 @@ fn model_wide_consumers_of_each_write_keep_every_record() {
     );
     // The per-delta dump records each write (S47-D15).
     let deltas = CodegenOptions {
+        wave_tasks: true,
         wave_deltas: true,
         ..Default::default()
     };
@@ -364,8 +369,13 @@ fn model_wide_consumers_keep_every_element_record() {
            always_ff @(posedge clk) m[i] <= d;
          endmodule";
     // The default dump writes end-of-step values (S47-D14).
-    assert_eq!(element_shadowed(source), names(&["tb.m"]));
+    let tasks = CodegenOptions {
+        wave_tasks: true,
+        ..Default::default()
+    };
+    assert_eq!(element_shadowed_with(source, &tasks), names(&["tb.m"]));
     let deltas = CodegenOptions {
+        wave_tasks: true,
         wave_deltas: true,
         ..Default::default()
     };
