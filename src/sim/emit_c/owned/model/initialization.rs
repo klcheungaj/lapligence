@@ -30,9 +30,10 @@ struct StorageBlock {
     index: HashMap<StorageKind, usize>,
 }
 
-impl StorageBlock {
-    fn push(&mut self, name: &str, width: u32, signed: bool, two_state: bool) {
-        let kind = if width == 0 {
+impl StorageKind {
+    /// The representation of a value of `width` bits; width 0 is `real`.
+    fn of(width: u32, signed: bool, two_state: bool) -> Self {
+        if width == 0 {
             StorageKind::Real
         } else {
             StorageKind::Packed {
@@ -40,7 +41,13 @@ impl StorageBlock {
                 signed,
                 two_state,
             }
-        };
+        }
+    }
+}
+
+impl StorageBlock {
+    fn push(&mut self, name: &str, width: u32, signed: bool, two_state: bool) {
+        let kind = StorageKind::of(width, signed, two_state);
         let groups = &mut self.groups;
         let slot = *self.index.entry(kind).or_insert_with(|| {
             groups.push((kind, Vec::new()));
@@ -101,12 +108,152 @@ impl StorageBlock {
     }
 }
 
+/// Fixed unpacked arrays of packed model storage whose startup (the default
+/// of every cell and of its change marker, both dependency bindings, the
+/// contents marker) and teardown run as one loop over a table of
+/// [`ARRAY_STORAGE_TYPE`] rows per element representation, rather than one
+/// loop per array: a large design has thousands of arrays, and a loop each
+/// made the run-once storage functions the longest compile of its model.
+/// Like [`StorageBlock`], a group of one array keeps its own loop, and the
+/// arrays of a block are independent, so their relative order does not
+/// matter.
+#[derive(Default)]
+struct ArrayBlock {
+    groups: Vec<(StorageKind, Vec<(String, u64)>)>,
+    index: HashMap<StorageKind, usize>,
+}
+
+/// The row type of the array tables: an array's cells, its per-cell change
+/// markers, its contents marker and its cell count.
+const ARRAY_STORAGE_TYPE: &str = "typedef struct { sv4_t* cells; sv4_t* deps; sv4_t* contents; uint64_t total; } llg_array_storage_t;\n";
+
+impl ArrayBlock {
+    fn push(&mut self, name: &str, total: u64, width: u32, signed: bool, two_state: bool) {
+        let kind = StorageKind::of(width, signed, two_state);
+        let groups = &mut self.groups;
+        let slot = *self.index.entry(kind).or_insert_with(|| {
+            groups.push((kind, Vec::new()));
+            groups.len() - 1
+        });
+        self.groups[slot].1.push((name.to_owned(), total));
+    }
+
+    fn flush(&mut self, tables: &mut StorageTables, init: &mut String, destroy: &mut String) {
+        for (kind, arrays) in std::mem::take(&mut self.groups) {
+            let StorageKind::Packed {
+                width,
+                signed,
+                two_state,
+            } = kind
+            else {
+                continue;
+            };
+            if arrays.len() < 2 {
+                for (name, total) in &arrays {
+                    array_loop(init, destroy, name, *total, width, signed, two_state, "");
+                }
+                continue;
+            }
+            let table = tables.array_table(&arrays);
+            let marker = super::super::super::expressions::packed_default(1, false, true);
+            let default =
+                super::super::super::expressions::packed_default(width, signed, two_state);
+            init.push_str(&format!(
+                "    {} {{
+        const llg_array_storage_t* _llg_a = &{table}[_llg_n];
+        {}
+        for (uint64_t _i = 0; _i < _llg_a->total; ++_i) {{
+            {}
+            {}
+            llg_dependency_bind(&_llg_a->cells[_i], &_llg_a->deps[_i]);
+            llg_dependency_bind(&_llg_a->cells[_i], _llg_a->contents);
+        }}
+    }}
+",
+                table_loop(&table),
+                assign("_llg_a->contents", &marker),
+                assign("&_llg_a->cells[_i]", &default),
+                assign("&_llg_a->deps[_i]", &marker),
+            ));
+            destroy.push_str(&format!(
+                "    {} {{
+        const llg_array_storage_t* _llg_a = &{table}[_llg_n];
+        sv4_destroy(_llg_a->contents);
+        for (uint64_t _i = 0; _i < _llg_a->total; ++_i) {{
+            sv4_destroy(&_llg_a->cells[_i]);
+            sv4_destroy(&_llg_a->deps[_i]);
+        }}
+    }}
+",
+                table_loop(&table)
+            ));
+        }
+        self.index.clear();
+    }
+}
+
+/// The startup and teardown of one fixed unpacked array as its own loop.
+/// `element_default` is the statement that gives every cell (`{name}[_i]`)
+/// its fixed default after its plain one, if any.
+#[allow(clippy::too_many_arguments)]
+fn array_loop(
+    init: &mut String,
+    destroy: &mut String,
+    name: &str,
+    total: u64,
+    width: u32,
+    signed: bool,
+    two_state: bool,
+    element_default: &str,
+) {
+    defaults(
+        init,
+        destroy,
+        &format!("{name}_llg_contents_dep"),
+        1,
+        false,
+        true,
+    );
+    init.push_str(&format!(
+        "    for (uint64_t _i = 0; _i < {total}ULL; ++_i) {{\n"
+    ));
+    destroy.push_str(&format!(
+        "    for (uint64_t _i = 0; _i < {total}ULL; ++_i) {{\n"
+    ));
+    defaults(
+        init,
+        destroy,
+        &format!("{name}[_i]"),
+        width,
+        signed,
+        two_state,
+    );
+    init.push_str(element_default);
+    defaults(
+        init,
+        destroy,
+        &format!("{name}_llg_element_deps[_i]"),
+        1,
+        false,
+        true,
+    );
+    let bind = if width == 0 {
+        "llg_dependency_bind_real"
+    } else {
+        "llg_dependency_bind"
+    };
+    init.push_str(&format!("    {bind}(&{name}[_i], &{name}_llg_element_deps[_i]);\n    {bind}(&{name}[_i], &{name}_llg_contents_dep);\n    }}\n"));
+    destroy.push_str("    }\n");
+}
+
 /// File-scope pointer tables referenced by the storage lifecycle loops.
 #[derive(Default)]
 struct StorageTables {
     source: String,
     count: usize,
     constants: usize,
+    array_type: bool,
+    fill_type: bool,
 }
 
 impl StorageTables {
@@ -124,6 +271,53 @@ impl StorageTables {
         let table = format!("llg_storage_{}", self.count);
         self.count += 1;
         self.named_pointer_table(element, &table, names);
+        table
+    }
+
+    /// A table of [`ARRAY_FILL_TYPE`] rows for `rows`, in their order.
+    fn fill_table(&mut self, rows: &[FillRow]) -> String {
+        if !self.fill_type {
+            self.source.push_str(ARRAY_FILL_TYPE);
+            self.fill_type = true;
+        }
+        let table = format!("llg_storage_{}", self.count);
+        self.count += 1;
+        self.source.push_str(&format!(
+            "static const llg_array_fill_t {table}[{}] = {{\n",
+            rows.len()
+        ));
+        for row in rows {
+            self.source.push_str(&format!(
+                "    {{ {}, {}ULL, {}u, {}u, {} }},\n",
+                row.name,
+                row.total,
+                row.width,
+                row.fill,
+                u8::from(row.signed)
+            ));
+        }
+        self.source.push_str("};\n");
+        table
+    }
+
+    /// A table of [`ARRAY_STORAGE_TYPE`] rows for `arrays` (name, cells).
+    fn array_table(&mut self, arrays: &[(String, u64)]) -> String {
+        if !self.array_type {
+            self.source.push_str(ARRAY_STORAGE_TYPE);
+            self.array_type = true;
+        }
+        let table = format!("llg_storage_{}", self.count);
+        self.count += 1;
+        self.source.push_str(&format!(
+            "static const llg_array_storage_t {table}[{}] = {{\n",
+            arrays.len()
+        ));
+        for (name, total) in arrays {
+            self.source.push_str(&format!(
+                "    {{ {name}, {name}_llg_element_deps, &{name}_llg_contents_dep, {total}ULL }},\n"
+            ));
+        }
+        self.source.push_str("};\n");
         table
     }
 
@@ -626,7 +820,39 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     initialize.push_str(&super::super::native_values::native_type_tables(model)?.1);
     initialize.push_str(&super::super::patterns::pattern_setup(model));
     destroy.push_str(&super::super::native_values::native_value_teardown(model));
+    let mut arrays = ArrayBlock::default();
     for array in model.arrays.iter().filter(|array| array.is_model_storage()) {
+        let width = if array.real { 0 } else { array.elem_width };
+        // A `real` array keeps its own loop: the pruning of unread `real`
+        // record columns removes that loop's lines (`model.rs`). So does an
+        // array whose cells take a fixed default, which differs per array.
+        if !array.sparse() {
+            match &array.element_default {
+                None if !array.real => arrays.push(
+                    &array.c_name,
+                    array.total,
+                    width,
+                    array.signed,
+                    array.two_state,
+                ),
+                default => {
+                    let element_default = default.as_ref().map_or_else(String::new, |value| {
+                        tables.fixed_default(&format!("{}[_i]", array.c_name), value)
+                    });
+                    array_loop(
+                        &mut initialize,
+                        &mut destroy,
+                        &array.c_name,
+                        array.total,
+                        width,
+                        array.signed,
+                        array.two_state,
+                        &element_default,
+                    );
+                }
+            }
+            continue;
+        }
         defaults(
             &mut initialize,
             &mut destroy,
@@ -635,69 +861,33 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             false,
             true,
         );
-        if array.sparse() {
-            let value = array
-                .element_default
-                .as_ref()
-                .map(emit_const)
-                .unwrap_or_else(|| {
-                    super::super::super::expressions::packed_default(
-                        array.elem_width,
-                        array.signed,
-                        array.two_state,
-                    )
-                });
-            initialize.push_str(&format!(
-                "    llg_fixed_array_init(&{}, {}ULL, {value}, &{}_llg_contents_dep);\n",
-                array.c_name, array.total, array.c_name
-            ));
-            if let Some(cells) = super::super::super::expressions::fixed_array_initial_cells(
-                array,
-                &format!("&{}", array.c_name),
-            ) {
-                initialize.push_str(&format!("    {cells}\n"));
-            }
-            destroy.push_str(&format!(
-                "    llg_fixed_array_destroy(&{});\n",
-                array.c_name
-            ));
-            continue;
-        }
+        let value = array
+            .element_default
+            .as_ref()
+            .map(emit_const)
+            .unwrap_or_else(|| {
+                super::super::super::expressions::packed_default(
+                    array.elem_width,
+                    array.signed,
+                    array.two_state,
+                )
+            });
         initialize.push_str(&format!(
-            "    for (uint64_t _i = 0; _i < {}ULL; ++_i) {{\n",
-            array.total
+            "    llg_fixed_array_init(&{}, {}ULL, {value}, &{}_llg_contents_dep);\n",
+            array.c_name, array.total, array.c_name
         ));
-        destroy.push_str(&format!(
-            "    for (uint64_t _i = 0; _i < {}ULL; ++_i) {{\n",
-            array.total
-        ));
-        defaults(
-            &mut initialize,
-            &mut destroy,
-            &format!("{}[_i]", array.c_name),
-            if array.real { 0 } else { array.elem_width },
-            array.signed,
-            array.two_state,
-        );
-        if let Some(value) = &array.element_default {
-            initialize.push_str(&tables.fixed_default(&format!("{}[_i]", array.c_name), value));
+        if let Some(cells) = super::super::super::expressions::fixed_array_initial_cells(
+            array,
+            &format!("&{}", array.c_name),
+        ) {
+            initialize.push_str(&format!("    {cells}\n"));
         }
-        defaults(
-            &mut initialize,
-            &mut destroy,
-            &format!("{}_llg_element_deps[_i]", array.c_name),
-            1,
-            false,
-            true,
-        );
-        let bind = if array.real {
-            "llg_dependency_bind_real"
-        } else {
-            "llg_dependency_bind"
-        };
-        initialize.push_str(&format!("    {bind}(&{}[_i], &{}_llg_element_deps[_i]);\n    {bind}(&{}[_i], &{}_llg_contents_dep);\n    }}\n", array.c_name, array.c_name, array.c_name, array.c_name));
-        destroy.push_str("    }\n");
+        destroy.push_str(&format!(
+            "    llg_fixed_array_destroy(&{});\n",
+            array.c_name
+        ));
     }
+    arrays.flush(&mut tables, &mut initialize, &mut destroy);
     let array_aliases = model
         .arrays
         .iter()
@@ -845,8 +1035,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     if !model.classes.is_empty() {
         destroy.push_str("    llg_class_storage_destroy();\n");
     }
-    out.push_str(&tables.source);
-    out.push_str(&format!("static void llg_model_storage_defaults(void) {{\n{initialize}}}\n\nstatic void llg_model_storage_destroy(void) {{\n{destroy}    llg_model_constants_destroy();\n}}\n\n"));
+    let storage = format!("static void llg_model_storage_defaults(void) {{\n{initialize}}}\n\nstatic void llg_model_storage_destroy(void) {{\n{destroy}    llg_model_constants_destroy();\n}}\n\n");
     let mut frame = Frame::new(ctx);
     frame.static_initialization = true;
     // SV static initialization may call legal zero-time user functions. The
@@ -860,7 +1049,13 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     // A failing step is located at its declaration: an initializer's own
     // origin, or the variable whose static initialization scope holds it.
     let mut scope_location = None;
+    let mut fills = FillRun::default();
     for step in &model.init_steps {
+        if let Some(row) = fill_row(model, step) {
+            fills.push(step, row);
+            continue;
+        }
+        fills.flush(&mut frame, dispatch, &mut tables)?;
         match step {
             IrInitStep::StaticScopeEnter { location, .. } => scope_location = Some(location),
             IrInitStep::StaticScopeLeave => scope_location = None,
@@ -876,6 +1071,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             }
         })?;
     }
+    fills.flush(&mut frame, dispatch, &mut tables)?;
     for object in &model.objects {
         if let Some(initial) = &object.initial {
             frame.string_assign(&format!("&{}", object.c_name), initial)?;
@@ -905,6 +1101,8 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
         frame.line("llg_rng_initializer_scope_end();");
     }
     frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    out.push_str(&tables.source);
+    out.push_str(&storage);
     out.push_str(&format!(
         "static void llg_model_initializers(void) {{\n{}{}\n}}\n\n",
         frame.prologue(),
@@ -956,6 +1154,128 @@ fn set_initial(frame: &mut Frame<'_, '_>, target: Binding, value: Value) {
         frame.line(format!("sv4_move({}, &{});", target.address, value.code));
     }
     frame.discard(value);
+}
+
+/// Consecutive `FillArrayX`/`FillArrayZ` steps of plain packed arrays, which
+/// run as one loop over a table of [`ARRAY_FILL_TYPE`] rows in step order
+/// instead of one loop each: a large design fills thousands of arrays, and a
+/// loop each made `llg_model_initializers` a long compile. A run of one step
+/// keeps its own loop.
+#[derive(Default)]
+struct FillRun<'m> {
+    steps: Vec<&'m IrInitStep>,
+    rows: Vec<FillRow>,
+}
+
+/// One array fill: the array, its cell count, element width and signedness,
+/// and the `sv4_fill` digit of its value (0 two-state zero, 2 X, 3 Z).
+struct FillRow {
+    name: String,
+    total: u64,
+    width: u32,
+    signed: bool,
+    fill: u8,
+}
+
+/// The row type of the fill tables.
+const ARRAY_FILL_TYPE: &str = "typedef struct { sv4_t* cells; uint64_t total; uint32_t cell_width; uint8_t fill; int8_t cell_signed; } llg_array_fill_t;\n";
+
+/// The constructor of each fill digit, as the per-array loop writes it.
+fn fill_value(fill: u8, width: &str, signed: &str) -> String {
+    match fill {
+        0 => format!("sv4_from_u64(0, {width}, {signed})"),
+        2 => format!("sv4_x({width}, {signed})"),
+        _ => format!("sv4_fill(3, {width}, {signed})"),
+    }
+}
+
+/// The table row of a fill step whose array has nothing but its cells to
+/// fill: packed, dense, without a fixed element default, net views or
+/// constant net cells.
+fn fill_row(model: &IrModel, step: &IrInitStep) -> Option<FillRow> {
+    let (IrInitStep::FillArrayX(index) | IrInitStep::FillArrayZ(index)) = step else {
+        return None;
+    };
+    let array = model.array(*index);
+    let z = matches!(step, IrInitStep::FillArrayZ(_));
+    if array.real
+        || array.sparse()
+        || !array.net_elements.is_empty()
+        || array.net.iter().any(|net| !net.constant_cells.is_empty())
+        || (!z && array.element_default.is_some())
+    {
+        return None;
+    }
+    let fill = if z {
+        3
+    } else if array.two_state {
+        0
+    } else {
+        2
+    };
+    Some(FillRow {
+        name: array.c_name.clone(),
+        total: array.total,
+        width: array.elem_width,
+        signed: array.signed,
+        fill,
+    })
+}
+
+impl<'m> FillRun<'m> {
+    fn push(&mut self, step: &'m IrInitStep, row: FillRow) {
+        self.steps.push(step);
+        self.rows.push(row);
+    }
+
+    fn flush(
+        &mut self,
+        frame: &mut Frame<'_, '_>,
+        dispatch: &VirtualDispatch,
+        tables: &mut StorageTables,
+    ) -> Result<(), String> {
+        let rows = std::mem::take(&mut self.rows);
+        let steps = std::mem::take(&mut self.steps);
+        if rows.len() < 2 {
+            for step in steps {
+                initialization_step(frame, dispatch, step)?;
+            }
+            return Ok(());
+        }
+        let table = tables.fill_table(&rows);
+        frame.line(format!("{} {{", table_loop(&table)));
+        frame.line(format!(
+            "const llg_array_fill_t* _llg_f = &{table}[_llg_n];"
+        ));
+        frame.line("for (uint64_t _i = 0; _i < _llg_f->total; ++_i) {");
+        let mut fills = rows.iter().map(|row| row.fill).collect::<Vec<_>>();
+        fills.sort_unstable();
+        fills.dedup();
+        let assign_fill = |frame: &mut Frame<'_, '_>, fill: u8| {
+            frame.assign(
+                "&_llg_f->cells[_i]",
+                &fill_value(fill, "_llg_f->cell_width", "_llg_f->cell_signed"),
+            );
+        };
+        if let [fill] = fills.as_slice() {
+            assign_fill(frame, *fill);
+        } else {
+            frame.line("switch (_llg_f->fill) {");
+            for (position, fill) in fills.iter().enumerate() {
+                if position + 1 == fills.len() {
+                    frame.line("default:");
+                } else {
+                    frame.line(format!("case {fill}:"));
+                }
+                assign_fill(frame, *fill);
+                frame.line("break;");
+            }
+            frame.line("}");
+        }
+        frame.line("}");
+        frame.line("}");
+        Ok(())
+    }
 }
 
 fn initialization_step(
@@ -1239,7 +1559,70 @@ fn narrow_driven_run(value: &IrConst, net_width: u32) -> Option<(u32, IrConst)> 
 
 #[cfg(test)]
 mod storage_table_tests {
-    use super::{StorageBlock, StorageTables};
+    use super::{fill_value, ArrayBlock, FillRow, StorageBlock, StorageTables};
+
+    #[test]
+    fn fill_rows_keep_their_order_and_each_fill_digit() {
+        let row = |name: &str, total, width, signed, fill| FillRow {
+            name: name.to_owned(),
+            total,
+            width,
+            signed,
+            fill,
+        };
+        let mut tables = StorageTables::default();
+        let table = tables.fill_table(&[row("G_b", 3, 8, true, 2), row("G_a", 2, 70, false, 0)]);
+        let again = tables.fill_table(&[row("G_z", 4, 1, false, 3), row("G_y", 1, 1, false, 3)]);
+        let source = &tables.source;
+        assert_eq!(source.matches("} llg_array_fill_t;").count(), 1, "{source}");
+        assert!(source.contains(&format!(
+            "static const llg_array_fill_t {table}[2] = {{\n    {{ G_b, 3ULL, 8u, 2u, 1 }},\n    {{ G_a, 2ULL, 70u, 0u, 0 }},\n}};"
+        )));
+        assert_ne!(table, again);
+        // The digits build exactly the values the per-array loops build.
+        assert_eq!(fill_value(0, "w", "s"), "sv4_from_u64(0, w, s)");
+        assert_eq!(fill_value(2, "w", "s"), "sv4_x(w, s)");
+        assert_eq!(fill_value(3, "w", "s"), "sv4_fill(3, w, s)");
+    }
+
+    #[test]
+    fn arrays_of_one_representation_share_a_table_loop() {
+        let mut block = ArrayBlock::default();
+        block.push("G_a", 4, 8, false, false);
+        block.push("G_one", 3, 70, true, true);
+        block.push("G_b", 2, 8, false, false);
+        let mut tables = StorageTables::default();
+        let (mut init, mut destroy) = (String::new(), String::new());
+        block.flush(&mut tables, &mut init, &mut destroy);
+        let source = &tables.source;
+        assert_eq!(
+            source.matches("} llg_array_storage_t;").count(),
+            1,
+            "{source}"
+        );
+        assert!(source.contains(
+            "static const llg_array_storage_t llg_storage_0[2] = {\n    { G_a, G_a_llg_element_deps, &G_a_llg_contents_dep, 4ULL },\n    { G_b, G_b_llg_element_deps, &G_b_llg_contents_dep, 2ULL },\n};"
+        ));
+        assert!(
+            init.contains("sv4_x_to(&_llg_a->cells[_i], 8, 0);"),
+            "{init}"
+        );
+        assert!(init.contains("llg_dependency_bind(&_llg_a->cells[_i], _llg_a->contents);"));
+        assert!(
+            destroy.contains("sv4_destroy(&_llg_a->deps[_i]);"),
+            "{destroy}"
+        );
+        // A representation of one array keeps the array's own loop.
+        assert!(
+            init.contains("for (uint64_t _i = 0; _i < 3ULL; ++_i) {"),
+            "{init}"
+        );
+        assert!(init.contains("llg_dependency_bind(&G_one[_i], &G_one_llg_contents_dep);"));
+        assert!(destroy.contains("sv4_destroy(&G_one[_i]);"), "{destroy}");
+        let (mut again_init, mut again_destroy) = (String::new(), String::new());
+        block.flush(&mut tables, &mut again_init, &mut again_destroy);
+        assert!(again_init.is_empty() && again_destroy.is_empty());
+    }
 
     #[test]
     fn groups_of_two_or_more_become_loops_and_singletons_stay_direct() {

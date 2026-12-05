@@ -33,7 +33,10 @@ A model whose function text exceeds one unit (`LLG_MODEL_UNIT_BYTES`, 512 KiB
 by default) is built from several translation units compiled in parallel: a
 shared `model.h` with the types, foreign prototypes, copied constant data and
 `static inline` helpers, and units balanced by size, with the symbols one unit
-defines and another names given hidden external linkage ([units](units.rs)).
+defines and another names given hidden external linkage. Packed unpacked
+arrays of one element representation start and tear down from one table loop,
+so no run-once startup function grows with the array count
+([units](units.rs) and `owned/model/initialization.rs`).
 
 Packed arithmetic borrows signal/local operands when subsequent evaluation cannot
 write or suspend, pools wide constants for each model lifetime, and skips
