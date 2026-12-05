@@ -950,10 +950,15 @@ int32_t llg_fixed_order_sort(llg_fixed_order_t* order, int32_t descending);
 void llg_fixed_order_destroy(void* order);
 
 struct llg_queue_t {
+    // The elements are data[0..size), with their identities in
+    // element_ids[0..size). Both arrays are blocks of `capacity` slots that
+    // begin `head` slots before them: popping the front element moves
+    // `data` and `element_ids` on (container/queues.c, llg_queue_reserve).
     sv4_t* data;
     uint64_t* element_ids;
     size_t size;
     size_t capacity;
+    size_t head;
     // Maximum element count; SIZE_MAX denotes an unbounded queue.
     size_t limit;
     uint32_t element_width;

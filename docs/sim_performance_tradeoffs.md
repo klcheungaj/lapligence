@@ -1889,6 +1889,28 @@ processes or clock edges, at the cost of a few bytes per object.
   are 1.9% and 1.1% smaller (record fields merged, no model constants in
   generate bodies).
 
+### Queue front pops without moving the elements
+
+- **Trade-off:** a packed queue kept its elements at the start of its block,
+  so `pop_front` moved every remaining element and identity down one slot:
+  a queue used as a FIFO of n elements cost O(n) per pop. In `axi_rd_dma`
+  78% of the samples were in `llg_queue_pop_front_into`. A gap before the
+  elements makes the pop O(1) but leaves slots unused until they are taken
+  back.
+- **Decision:** a front pop moves `data` and `element_ids` on and counts the
+  slot in `head` (`src/sim/rt/container/queues.c`); every reader keeps
+  indexing `data[0..size)`. When the queue needs room at its end, the
+  elements move back to the start of the block; a gap at least as long as
+  the elements has paid for that move with its pops, and a shorter one would
+  soon be taken back again, so the block then also grows by doubling as
+  without a gap (unless it is at the queue's bound). `delete()` takes the gap
+  back at once. A queue never pops from the front costs nothing new; the
+  descriptor is 8 bytes larger. Value queues (`llg_queue_value_array_t`) are
+  unchanged.
+- **Evidence:** one run of `axi_rd_dma` (generation, C build and run) took
+  26.5 s of CPU instead of 91.6 s, with the same output; the final pass of
+  the simb-hybrid task is recorded with the task's other changes.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |

@@ -1,8 +1,51 @@
+/* A front pop leaves its slot before the elements (`head`): the elements stay
+ * where they are, so popping the front of a queue costs what popping its back
+ * does. The slots of that gap are empty. When the queue next needs room at its
+ * end, the elements move back to the start of the block; a gap at least as long
+ * as the elements has paid for that move with its pops, and a shorter one would
+ * soon be taken back again, so the block then also grows as without a gap
+ * (unless it is at the queue's bound). Every slot behind the elements is empty
+ * as well. */
+static sv4_t* llg_queue_block(const llg_queue_t* queue) {
+    return queue->head ? queue->data - queue->head : queue->data;
+}
+
+static uint64_t* llg_queue_id_block(const llg_queue_t* queue) {
+    return queue->head ? queue->element_ids - queue->head : queue->element_ids;
+}
+
+static void llg_queue_compact(llg_queue_t* queue) {
+    size_t head = queue->head;
+    if (!head) return;
+    sv4_t* block = llg_queue_block(queue);
+    uint64_t* ids = llg_queue_id_block(queue);
+    if (queue->size) {
+        memmove(block, queue->data, queue->size * sizeof(*block));
+        memmove(ids, queue->element_ids, queue->size * sizeof(*ids));
+    }
+    // The moved elements' old slots and the gap: their values moved on or
+    // were destroyed.
+    for (size_t i = queue->size; i < queue->size + head; ++i) block[i] = (sv4_t)SV4_EMPTY;
+    queue->data = block;
+    queue->element_ids = ids;
+    queue->head = 0;
+}
+
+// Free both blocks; the caller installs new storage or clears the queue.
+static void llg_queue_free_blocks(llg_queue_t* queue) {
+    free(llg_queue_block(queue));
+    free(llg_queue_id_block(queue));
+    queue->head = 0;
+}
 
 static void llg_queue_reserve(llg_queue_t* queue, size_t needed) {
-    if (needed <= queue->capacity) return;
+    if (needed <= queue->capacity - queue->head) return;
+    size_t gap = queue->head;
+    llg_queue_compact(queue);
+    if (needed <= queue->capacity && (gap >= queue->size || queue->capacity >= queue->limit))
+        return;
     size_t capacity = queue->capacity ? queue->capacity : 4;
-    while (capacity < needed) {
+    while (capacity < needed || capacity <= queue->capacity) {
         if (capacity > SIZE_MAX / 2) {
             capacity = needed;
             break;
@@ -12,6 +55,7 @@ static void llg_queue_reserve(llg_queue_t* queue, size_t needed) {
     if (capacity > queue->limit) capacity = queue->limit;
     if (capacity < needed)
         llg_container_fatal("queue capacity exceeds declared bound");
+    if (capacity <= queue->capacity) return;
     queue->data = llg_realloc_items(queue->data, capacity, sizeof(*queue->data));
     queue->element_ids = llg_realloc_items(
         queue->element_ids, capacity, sizeof(*queue->element_ids));
@@ -77,8 +121,7 @@ void llg_queue_destroy(llg_queue_t* queue) {
     }
     llg_queue_disconnect(queue, 0);
     sv4_destroy_array(queue->data, queue->size);
-    free(queue->data);
-    free(queue->element_ids);
+    llg_queue_free_blocks(queue);
     memset(queue, 0, sizeof(*queue));
 }
 
@@ -87,6 +130,7 @@ void llg_queue_delete(llg_queue_t* queue) {
     int32_t changed = queue->size != 0;
     sv4_destroy_array(queue->data, queue->size);
     queue->size = 0;
+    llg_queue_compact(queue);
     llg_notify(queue->notify, queue->contents_dependency,
                queue->shape_dependency,
                changed ? LLG_CONTAINER_CHANGED_CONTENTS |
@@ -134,8 +178,7 @@ void llg_queue_assign_values(llg_queue_t* dst, const sv4_t* values,
     sv4_t* shape_dependency = dst->shape_dependency;
     llg_queue_disconnect(dst, 0);
     sv4_destroy_array(dst->data, dst->size);
-    free(dst->data);
-    free(dst->element_ids);
+    llg_queue_free_blocks(dst);
     dst->data = data;
     dst->element_ids = llg_alloc_items(retained, sizeof(*dst->element_ids));
     dst->size = retained;
@@ -318,8 +361,7 @@ void llg_queue_assign_sources(llg_queue_t* dst,
     sv4_t* shape_dependency = dst->shape_dependency;
     llg_queue_disconnect(dst, 0);
     sv4_destroy_array(dst->data, dst->size);
-    free(dst->data);
-    free(dst->element_ids);
+    llg_queue_free_blocks(dst);
     dst->data = data;
     dst->element_ids = llg_alloc_items(retained, sizeof(*dst->element_ids));
     dst->size = retained;
@@ -507,11 +549,11 @@ void llg_queue_pop_front_into(llg_queue_t* queue, sv4_t* out) {
     if (queue->size) {
         llg_queue_disconnect(queue, queue->element_ids[0]);
         sv4_destroy(&queue->data[0]);
+        // Its slot joins the gap before the elements (llg_queue_reserve).
         if (queue->size > 1) {
-            for (size_t i = 0; i + 1 < queue->size; ++i)
-                sv4_move(&queue->data[i], &queue->data[i + 1]);
-            memmove(queue->element_ids, queue->element_ids + 1,
-                    (queue->size - 1) * sizeof(*queue->element_ids));
+            ++queue->data;
+            ++queue->element_ids;
+            ++queue->head;
         }
         --queue->size;
         llg_notify(queue->notify, queue->contents_dependency,
