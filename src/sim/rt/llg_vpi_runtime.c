@@ -385,7 +385,7 @@ static int32_t rts_simple_expr(int32_t object_type) {
  * the bridge keeps per process (llg_vpi_frame_enter/exit, emitted only in
  * catalog models). Handles copy those names and are checked at every use,
  * so a handle to an ended thread or frame fails with an error and nothing
- * points into scheduler or model memory (ADV-019-A02). */
+ * points into scheduler or model memory. */
 
 int32_t llg_vpi_frames_on;
 uint32_t llg_vpi_next_origin;
