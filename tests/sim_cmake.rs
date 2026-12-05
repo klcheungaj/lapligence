@@ -34,9 +34,7 @@ mod sim_harness;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// The counter design + hand-simulated trace from `tests/sim_counter.rs`
-/// (`sim_counter_end_to_end`): reset at t=1, then two posedges increment
-/// count to 8 by t=34 and 9 by t=44.
+/// The counter design from `tests/sim_counter.rs` (`sim_counter_end_to_end`).
 const COUNTER_SV: &str = r#"module counter #(parameter WIDTH = 8, parameter [3:0] INIT = 4'h5) (
     input  logic clk, input logic rst_n,
     output logic [WIDTH-1:0] count, output logic done

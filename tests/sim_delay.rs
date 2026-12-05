@@ -59,14 +59,8 @@ fn sim_intra_delay_blocking_ordering() {
 endmodule
 "#;
 
-    // Hand-simulation (LRM 1364-1995 §9.7.4):
-    //   t=0  b=1; `a = #5 b` evaluates the RHS (b==1) into a temp and
-    //        SUSPENDS the process until t=5.
-    //   t=5  a := 1 (the captured value); the process continues: b=2;
-    //        $display shows a=1 (early RHS), b=2.
-    //
-    // Expected stdout (exactly; default `%t` uses the 1ps design precision):
-    //   t=5000 a=1 b=2
+    // The RHS is sampled at t=0 (b==1) and the delayed assignment lands at t=5, so the display
+    // shows a=1 with b=2 at t=5000.
     let stdout = run_sim(sv, "blk").expect("simulation should run");
     assert_eq!(stdout, "t=5000 a=1 b=2\n", "stdout: {stdout}");
 }
@@ -164,15 +158,7 @@ fn sim_ca_delay_parameter_scales() {
 endmodule
 "#;
 
-    // Hand-simulation (P=2, 1ns/1ps default timescale):
-    //   t=0  src=1; CA schedules its first update for t=P.
-    //   t=1  display y=x (write due at t=P).
-    //   t=2  CA writes y=1.
-    //   t=3  display y=1.
-    //
-    // Expected stdout (exactly):
-    //   t=1 y=x
-    //   t=3 y=1
+    // The continuous assign's update is due at t=P=2, so `y` is still x at t=1 and 1 from t=2.
     let stdout = run_sim(sv, "capar").expect("simulation should run");
     assert_eq!(stdout, "t=1000 y=x\nt=3000 y=1\n", "stdout: {stdout}");
 }
@@ -201,16 +187,8 @@ fn sim_ca_delay_t0_evaluation_delayed() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  src=1 schedules the first CA update for t=3. Display
-    //        y=x (an UNDELAYED assign would already print 1 here).
-    //   t=2  still x (write due at t=3).
-    //   t=3  CA commits captured value 1; display y=1.
-    //
-    // Expected stdout (exactly):
-    //   t=0 y=x
-    //   t=2 y=x
-    //   t=3 y=1
+    // The first update is due at t=3, so `y` is x at t=0 and t=2 and 1 from t=3; an undelayed
+    // assign would already show 1 at t=0.
     let stdout = run_sim(sv, "cat0").expect("simulation should run");
     assert_eq!(
         stdout, "t=0 y=x\nt=2000 y=x\nt=3000 y=1\n",
@@ -290,22 +268,8 @@ fn sim_intra_delay_zero_delay() {
 endmodule
 "#;
 
-    // Hand-simulation (IEEE 1800 §4: the inactive region drains every #0
-    // continuation BEFORE the NBA region runs):
-    //   active:           temp_a=5a; wait_time(0) reschedules inactive.
-    //   inactive pass 1:  a := 5a; display "t=0 a=5a"; RECORD NBA(c=1);
-    //                     display "d1 c=x"; wait_time(0) again.
-    //   inactive pass 2:  display "d2 c=x" — still pre-NBA, since all #0
-    //                     continuations drain first; then #1 moves the
-    //                     process to the timed queue, ending the drain.
-    //   NBA region:       commit c=1.
-    //   t=1 ns:            display "t=1000 c=1"; then #1 $finish.
-    //
-    // Expected stdout (exactly):
-    //   t=0 a=5a
-    //   d1 c=x
-    //   d2 c=x
-    //   t=1000 c=1
+    // Inactive-region `#0` continuations drain before the NBA region commits, so `c` reads x
+    // in both inactive passes and 1 at t=1000 (IEEE 1800 §4).
     let stdout = run_sim(sv, "zero").expect("simulation should run");
     assert_eq!(
         stdout, "t=0 a=5a\nd1 c=x\nd2 c=x\nt=1000 c=1\n",

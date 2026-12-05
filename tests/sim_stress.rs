@@ -366,13 +366,8 @@ endmodule
     );
 }
 
-/// The SAME UART design with the shifted-out bit read through a plain
-/// bit-select (`shreg[0]`) instead of a part-select.  The hand-simulated
-/// trace is identical to `stress_uart_shift_baud_ps`:
-///   t=12 idle: tx=1 busy=0
-///   t=17 start: tx=0 busy=1
-///   t=57 bit0: tx=1 busy=1
-///   … (identical to the part-select variant)
+/// The same UART design with the shifted-out bit read through a plain bit-select (`shreg[0]`)
+/// instead of a part-select; its expected output is identical to `stress_uart_shift_baud_ps`.
 #[test]
 fn stress_uart_shift_baud() {
     if !llg::sim::build::cmake_available() {

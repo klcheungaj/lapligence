@@ -239,15 +239,8 @@ fn sim_events_trigger_before_wait_does_not_latch() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=2  producer triggers ev: no waiters are registered, so the trigger
-    //        is simply lost.
-    //   t=5  the second process registers on ev — nothing wakes it (events
-    //        carry no value; there is nothing to observe).
-    //   t=10 $finish ends the simulation while the waiter is suspended.
-    //
-    // Expected stdout (exactly):
-    //   triggered at 2
+    // The trigger at t=2 is lost because nothing waits on `ev` yet, and the later waiter is
+    // never woken, so only "triggered at 2" prints.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "nolatch").expect("simulation should run");
     assert_eq!(stdout, "triggered at 2000\n");
@@ -275,16 +268,8 @@ fn sim_events_zero_delay_trigger_loop_guard() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the three processes form a trigger cycle: each #0 pass makes
-    //        one process trigger an event whose waiter immediately triggers
-    //        the next event, so the region loop never reaches quiescence.
-    //        The scheduler's per-resume region-pass counter exceeds
-    //        LLG_ZERO_LOOP_LIMIT, the runtime prints the guard message to
-    //        stderr and stops with a nonzero status (empty stdout).
-    //
-    // Expected stdout: (empty)
-    // Expected stderr contains: "ERROR: [SIM-010] zero-delay loop detected at time 0"
+    // The three processes form a trigger cycle that never quiesces, so the zero-delay guard
+    // (SIM-010) stops the run with a nonzero status and empty stdout.
 
     let run = sim_harness::run_generated_sim_allow_failure(sv, "tb", "events-guard")
         .expect("simulation should terminate via the guard");
@@ -324,16 +309,8 @@ fn sim_events_gen_scope_instances() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  per iteration i: a waiter registers on g[i].gev (a distinct
-    //        event global per elaborated scope).
-    //   t=3  each iteration's trigger fires its own event; both waiters
-    //        wake at t=3, iteration 0 first (spawn order).
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   gen 0 woken at 3000
-    //   gen 1 woken at 3000
+    // Each generate iteration has its own event, so each waiter wakes only on its own
+    // trigger, at t=3, in spawn order.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "genscope").expect("simulation should run");
     assert_eq!(stdout, "gen 0 woken at 3000\ngen 1 woken at 3000\n");
@@ -605,15 +582,8 @@ fn sim_events_opt_parity() {
 endmodule
 "#;
 
-    // Hand-simulation (both configurations):
-    //   t=0  consumer parks on the mixed wait (a, ev); `dead` drives nothing.
-    //   t=5  trigger: consumer wakes, data=2a printed.
-    //   t=9  a set: display "a set at 9".
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   data=2a at 5
-    //   a set at 9
+    // The mixed wait (a, ev) wakes on the trigger at t=5 and on the change to a at t=9,
+    // giving one line for each.
 
     // House pattern (sim_opt_differential): ONE Slang compile and owned DB;
     // both configurations generate from that immutable snapshot.

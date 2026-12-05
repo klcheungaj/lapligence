@@ -99,13 +99,7 @@ fn sim_wait_immediate_constant() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the initial's wait loop evaluates 1'b1 -> true -> breaks
-    //        immediately; the display prints at t=0.
-    //   t=10 $finish.
-    //
-    // Expected stdout (exactly):
-    //   immediate at 0
+    // `wait (1'b1)` does not block, so the display prints at t=0.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "immediate").expect("simulation should run");
@@ -139,16 +133,8 @@ fn sim_wait_then_body() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  consumer: wait(go) with go=0 -> suspends on go.
-    //   t=3  producer: go 0->1, prints "go set at 3".  The change wakes the
-    //        consumer, which breaks out of the wait loop, assigns data=8'h2a
-    //        and prints "data=2a at 3" (the body runs only after t=3).
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   go set at 3000
-    //   data=2a at 3000
+    // The consumer resumes when `go` rises at t=3 and assigns `data` after the wait, so the
+    // second line also prints at t=3.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "thenbody").expect("simulation should run");
     assert_eq!(stdout, "go set at 3000\ndata=2a at 3000\n");

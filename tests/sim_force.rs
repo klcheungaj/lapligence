@@ -53,16 +53,8 @@ fn sim_force_overrides_process_write() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  x = 1 (blocking).  force x = ff -> x=ff.  The initial delays #2.
-    //   t=2  x = 2 is a procedural write to a FORCED signal -> dropped (LRM
-    //        10.6.2).  $display reads x -> "x=ff".  release x retains the
-    //        forced value, so the second display is also "x=ff".
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   x=ff
-    //   x=ff
+    // The procedural write `x = 2` to the forced signal is dropped (LRM 10.6.2), and `release`
+    // keeps the forced value, so both displays print ff.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "procwrite").expect("simulation should run");
@@ -93,15 +85,8 @@ fn sim_force_overrides_continuous_assign() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the continuous-assign comb process evaluates w = a = 1.
-    //   t=1  force w = 0 -> w=0 while the driver's current value remains 1.
-    //   t=2  $display -> "w=0".  release w resolves the current driver -> "w=1".
-    //   t=3  $finish.
-    //
-    // Expected stdout (exactly):
-    //   w=0
-    //   w=1
+    // The force holds w at 0 until `release`, which re-resolves the driver's value 1, so the
+    // display sees 0 and then 1.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "netforce").expect("simulation should run");
     assert_eq!(stdout, "w=0\nw=1\n");
