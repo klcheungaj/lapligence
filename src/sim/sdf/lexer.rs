@@ -8,7 +8,8 @@
 //! * [`Mode::Expression`] splits conditions into identifiers, constants and operators.
 //!
 //! A peeked token can be returned ([`Lexer::unread`]) so the parser can switch modes.
-//! C and C++ comments are accepted between any two tokens.
+//! The specification leaves the legal places of C comments open, so C (`/* */`, not
+//! nested) and C++ comments are accepted between any two tokens.
 
 use super::{SdfError, SdfLimits, SdfPos};
 use std::io::BufRead;

@@ -1,12 +1,16 @@
 //! Valuing a resolved [`SdfPlan`] for one `$sdf_annotate` call (IEEE 1800-2009
 //! 32.5-32.9, IEEE 1364-2001 16.3-16.6 and 17.2.9).
 //!
-//! The plan keeps the file's exact numbers; the call selects the min:typ:max member,
-//! the scale factors and TIMESCALE. Each value is rounded once, half away from zero,
-//! to the precision of the module it lands in, and stored in design-precision ticks.
-//! Delay lists expand to the twelve transitions of Table 32-4 for paths and
-//! interconnect, and to rise, fall and turn-off for primitives (Table 28-9). Missing
-//! source values keep the old value; pulse limits follow 32.7.
+//! The plan keeps the file's exact numbers; the call selects the min:typ:max member
+//! (`mtm_spec`), the scale factors and the member they scale, and TIMESCALE. Each value
+//! is rounded once, half away from zero, to the precision of the module it lands in, and
+//! stored in design-precision ticks. Delay lists expand to the twelve transitions of
+//! Table 32-4 for paths and interconnect, and to rise, fall and turn-off for primitives
+//! (Table 28-9; extra values ignored). A transition whose source values are missing (`()`
+//! or an absent triple member) keeps its value. Pulse limits follow 32.7: a plain delval
+//! derives them from the pulse percentages, `(d () ())` keeps them, `(d r)` and `(d r e)`
+//! give them. The result names [`SdfTargets`] declarations and ports; the caller maps
+//! them to model rows.
 
 use super::number::{SdfNumber, SdfValue};
 use super::plan::{SdfDelayOp, SdfLimitSlot, SdfMode, SdfOpKind, SdfPlan, SdfPortTarget};

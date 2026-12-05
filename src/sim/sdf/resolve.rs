@@ -5,10 +5,18 @@
 //! A malformed file yields its first error and no plan; an unmatched record is a warning.
 //! Names are compared only with the in-memory targets, never the file system.
 //!
-//! A CELL's INSTANCE walks down from the annotation scope; its module name must equal
-//! CELLTYPE (OVI SDF 3.0 3-9). IOPATH edges must match the path edge when given; COND and
-//! CONDELSE select conditioned and `ifnone` paths (32.4.1). SCOND and CCOND take precedence
-//! over COND for timing checks (3-27).
+//! * A CELL's INSTANCE walks down from the annotation scope (`[n]` selects an array or
+//!   loop generate element; `*` takes every CELLTYPE instance at or below it); its module
+//!   or primitive name must equal CELLTYPE (OVI SDF 3.0 3-9).
+//! * IOPATH (32.4.1): names and bit specs select path terminals; an SDF edge must equal
+//!   the path's, and none matches any. COND matches the same `if` condition tree, CONDELSE
+//!   `ifnone` paths, no condition every path between the ports; PATHPULSE ignores edge
+//!   and condition.
+//! * Timing checks follow Table 32-2: SDF edges and COND must equal the declared ones,
+//!   and what SDF leaves out matches anything (32.4.2). SCOND and CCOND take precedence
+//!   over COND (3-27).
+//! * PORT and INTERCONNECT name input/inout loads and output/inout sources (32.4.4); an
+//!   INTERCONNECT whose source is not found still annotates its load, with a warning.
 
 use super::expr::SdfBits;
 use super::parser::SdfReader;

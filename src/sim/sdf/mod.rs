@@ -6,8 +6,10 @@
 //! define how records map to specify paths, timing checks and interconnect.
 //!
 //! * [`SdfReader`] and [`parse`] read a file cell by cell or whole ([`SdfLimits`]).
-//! * [`resolve`] matches each record to [`SdfTargets`] as an [`SdfPlan`]; it never
-//!   changes the model or opens a file.
+//! * [`SdfTargets`] describes what a model can annotate.
+//! * [`resolve`] matches each record to its targets in file order as an [`SdfPlan`]
+//!   (unmatched records warn; a malformed file gives no plan); it never changes the
+//!   model or opens a file.
 //! * [`apply`] values a plan for one `$sdf_annotate` call ([`SdfCallOptions`]).
 
 mod apply;

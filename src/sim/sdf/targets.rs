@@ -1,9 +1,11 @@
 //! What a generated model can annotate: its instance tree with cell types and ports, and
 //! per instance the declared specify paths and timing checks with their model rows.
 //!
-//! Lowering builds the targets; the resolver only reads them. Rows are model indices
-//! (`IrModel::module_paths`, `IrModel::timing_checks`). A declaration whose rows lowering
-//! dropped keeps its entry with fewer rows, so an annotation still matches it.
+//! Lowering builds the targets from the owned database and the model's
+//! [`IrModulePathSet`]s and [`IrTimingCheckSet`]s; the resolver only reads them. Rows are
+//! model indices (`IrModel::module_paths`, `IrModel::timing_checks`). A declaration whose
+//! rows lowering dropped (an undriven destination, a duplicate or never-reporting check)
+//! keeps its entry with fewer rows, so an annotation still matches it.
 //!
 //! [`IrModulePathSet`]: crate::sim::ir::IrModulePathSet
 //! [`IrTimingCheckSet`]: crate::sim::ir::IrTimingCheckSet
