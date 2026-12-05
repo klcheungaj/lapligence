@@ -5,6 +5,7 @@
 //! - `foreign_chandle`: the value is passed on unchanged (6.14); `event_storm`: a member of the set the readme derives.
 //! - `wrong_cast`, `wrong_plusargs`: industry-standard behaviour; `wrong_readmem`, `wrong_mailbox`,
 //!   `wrong_vpi_formats`: LRM (readme); `reject_*`: exactly the marked lines are refused.
+//!
 //! SDF values are in `adv_012` and the `adversarial_inputs` corpora; the language-server row is `lsp_stdio::storms`.
 use super::{fuzz, sim_041, sim_cli, sim_harness};
 use std::collections::BTreeSet;

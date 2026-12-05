@@ -5,9 +5,11 @@
 //!   `-Wunreachable-code-aggressive`, since MSVC `/O2` inlines `abort()`-ending helpers.
 //! - C4244, C4267, C4701, C4703 (narrowing, uninitialized locals): Clang's conversion and
 //!   uninitialized-use warnings, see [`MSVC_W4_FLOW_ERRORS`].
-//! - C4310 (truncating casts) and platform-width integer types: source scans, since no
-//!   compiler warning covers them.
-//! The compiler checks are skipped without a Clang driver and on Windows, where MSVC builds the sources.
+//! - C4310 (truncating casts) and platform-width integer types (`long` is 32-bit under MSVC):
+//!   source scans, since no compiler warning covers them.
+//!
+//! The compiler checks are skipped without a Clang driver and on Windows, where MSVC builds
+//! the sources.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
