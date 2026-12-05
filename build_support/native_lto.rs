@@ -51,8 +51,13 @@ pub fn request(setting: &str, cargo_profile: &str) -> Result<Request, String> {
 
 /// Final-link arguments for the compiler family CMake recorded (`CMAKE_CXX_COMPILER_ID`,
 /// or `off`) on a target with Cargo's `CARGO_CFG_TARGET_OS`/`CARGO_CFG_TARGET_ENV`.
-/// GNU slim GIMPLE objects need the linker plugin, which rustc's bundled lld ignores,
-/// so GNU ld is selected. MSVC gets `/LTCG` up front; Clang adds nothing.
+/// - GNU: slim GIMPLE objects need GCC's linker plugin, which rustc's bundled lld (the
+///   Linux GNU default) ignores, so GNU ld is selected; a later `-fuse-ld` (mold's) still
+///   wins. `-flto=auto` states the parallel backend instead of relying on the objects.
+/// - MSVC: `/LTCG` tells link.exe up front that `/GL` objects follow, so it does not
+///   restart the link.
+/// - Clang: the linker reads ThinLTO bitcode itself and the `cc` driver may be GCC, which
+///   rejects `-flto=thin`, so nothing is added.
 pub fn link_args(mode: &str, target_os: &str, target_env: &str) -> &'static [&'static str] {
     match mode.trim() {
         "GNU" if target_os == "linux" && target_env == "gnu" => &["-flto=auto", "-fuse-ld=bfd"],
@@ -65,9 +70,13 @@ pub fn link_args(mode: &str, target_os: &str, target_env: &str) -> &'static [&'s
 /// Compile options for Slang, fmt and the wrapper when GCC builds them for LTO, for
 /// Cargo's `CARGO_CFG_TARGET_ENV` (passed as `LLG_SLANG_GNU_LTO_OPTIONS`).
 ///
-/// musl: Alpine's GCC defines `_FORTIFY_SOURCE`, and its `always_inline` fortify wrappers
-/// cannot be inlined under LTO (the link fails), so fortification is turned off for the
-/// frontend on musl only. Other targets need nothing.
+/// musl: Alpine's GCC defines `_FORTIFY_SOURCE` whenever it optimizes, and its
+/// `always_inline` `gnu_inline` fortify wrappers cannot be inlined under LTO once the
+/// static libc's definition prevails (the link fails), so fortification is turned off
+/// for the frontend on musl only. `-U` removes an earlier definition and `=0` satisfies a
+/// driver default that yields only to an explicit `-D_FORTIFY_SOURCE`; fortify-headers and
+/// glibc both test `> 0`. Other targets need nothing: glibc's wrappers call `__*_chk`
+/// builtins, which link under GCC LTO.
 pub fn gnu_lto_compile_options(target_env: &str) -> &'static [&'static str] {
     match target_env {
         "musl" => &["-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"],
@@ -80,9 +89,11 @@ pub fn gnu_lto_compile_options(target_env: &str) -> &'static [&'static str] {
 const STATIC_CXX_RUNTIME: [&str; 4] = ["stdc++", "supc++", "gcc_eh", "gcc"];
 
 /// `cargo:rustc-link-lib` values for the static C++ runtime archives in `available`,
-/// in `STATIC_CXX_RUNTIME` order. They are unbundled and follow the frontend archives
-/// on the link line: GNU ld does not return to an archive it has passed, so libstdc++
-/// members needed by the LTRANS objects would never be extracted.
+/// in `STATIC_CXX_RUNTIME` order. They are unbundled so they follow the frontend archives
+/// on the link line (a bundled runtime would sit inside the rlib, before `-lsvlang`):
+/// GNU ld does not return to an archive it has passed outside `--start-group`, so
+/// libstdc++ members needed by the LTRANS objects would never be extracted. glibc builds
+/// link libstdc++ dynamically and never meet this.
 pub fn static_cxx_runtime_link_libs(available: impl Fn(&str) -> bool) -> Vec<String> {
     STATIC_CXX_RUNTIME
         .iter()

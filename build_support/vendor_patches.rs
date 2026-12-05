@@ -451,9 +451,13 @@ impl RestoreSource {
 }
 
 /// Restore vendor files that an earlier build applied from an older patch set, so the
-/// preparer accepts the tree again. Only files whose digest is an applied digest of a
-/// committed earlier revision of the same manifest are restored; anything unidentified,
-/// or a tree without usable Git metadata, changes nothing and fails with a manual hint.
+/// preparer accepts the tree again. A file whose digest is an applied digest of a
+/// committed earlier revision of the same manifest was written by the preparer; when
+/// every non-clean, non-current file is identified that way, all non-clean patch targets
+/// are restored to their authenticated base content (the tree becomes entirely clean)
+/// and the normal apply follows. Anything unidentified, or a tree without usable Git
+/// metadata, changes nothing and fails with a manual hint: edits the build did not
+/// write are never discarded.
 #[allow(clippy::too_many_arguments)]
 fn restore_build_written_files(
     label: &str,
