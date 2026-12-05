@@ -327,20 +327,12 @@ impl DocumentIdentifiers {
     }
 }
 
-/// Parse one open document in isolation.
-///
-/// This path deliberately does not build or update an [`Analysis`]. Slang
-/// receives the admitted in-memory buffer, preprocessed with the configured
-/// defines and the include context of the root's committed project compile,
-/// so macros from the buffer itself, its admitted headers and the
-/// configuration expand exactly as in the project stream. The committed units
-/// that declare the packages and definitions the buffer names join the parse
-/// as library units ([`PackageContext::sources_for`]), so imported and
-/// scope-qualified package items, instances, interface ports and hierarchical
-/// names resolve as in the project stream. Frontend diagnostics do not make
-/// this return an error and do not empty the table: the tokens the frontend
-/// recovered stay (missing and skipped tokens are never captured), so a syntax
-/// error or an unknown macro degrades it per token. `cancel` stops the parse.
+/// Parse one open document in isolation, without building or updating an
+/// [`Analysis`]. Slang gets the admitted buffer with the root's defines and
+/// include context, and the committed units that declare the names it uses join
+/// as library units ([`PackageContext::sources_for`]). Frontend diagnostics never
+/// fail this: recovered tokens stay, so errors degrade per token. `cancel` stops
+/// the parse.
 pub(crate) fn open_document_identifiers(
     file: &str,
     defines: &[String],
@@ -394,20 +386,12 @@ pub(crate) fn open_document_identifiers(
 
 // ── Hover ─────────────────────────────────────────────────────────────────────
 
-/// Elaborated value shown for a parameter/localparam declaration, read ONLY
-/// from the committed model ([`Analysis::model`] — the root's last-good
-/// snapshot): instance parameters, generate-scope parameters, or package
-/// parameters.  Nothing is parsed or elaborated in the request path; when the
-/// value is not in the committed model the line is omitted.
-///
-/// Scoping: the declaration position selects the enclosing module definition
-/// (span containment) and every elaborated instance of that module
-/// contributes its same-named parameter (direct or generate-scope).  All
-/// resolved values must agree on one distinct constant — divergent per-
-/// instance overrides make the value ambiguous at module granularity (the
-/// binding map keys source positions shared by every clone), and ambiguity
-/// omits rather than guesses.  Positions outside any module resolve against
-/// same-file packages.  `None` when unresolved.
+/// Elaborated value shown for a parameter or localparam declaration, read only
+/// from the committed model ([`Analysis::model`]); nothing is elaborated per
+/// request. The declaration's enclosing module contributes its same-named
+/// parameter from every instance, and all values must agree on one constant,
+/// since per-instance overrides make it ambiguous. Positions outside any module
+/// resolve against same-file packages. `None` when unresolved.
 pub(super) fn param_elab_value<'a>(
     a: &'a Analysis,
     file: &str,
@@ -578,17 +562,11 @@ impl HoverText {
     }
 }
 
-/// The hover of the symbol at the 0-based `(line, col)` position, if any.
-///
-/// A macro name is described from the analysis' macro table. Every other name
-/// follows its definition ([`definitions_at`]): the hover describes the one
-/// declaration it is bound to, or the declaration the cursor is on, as a
-/// SystemVerilog code block (e.g. `input logic [7:0] count`). A name with
-/// several definitions has no hover. Parameter/localparam hovers additionally
-/// show the elaborated value from the committed model as a `value = <const>`
-/// line (omitted when unresolved/ambiguous). Function/task declarations
-/// additionally show the instance scope and the `automatic`/`static` storage
-/// class from the model's per-instance clone.
+/// The hover of the symbol at the 0-based `(line, col)` position, if any. A macro
+/// name is described from the macro table; any other name follows its single
+/// definition ([`definitions_at`]) as a SystemVerilog code block. Parameter hovers
+/// add the elaborated value from the committed model, omitted when unresolved or
+/// ambiguous; several definitions give no hover.
 pub(crate) fn hover_text_at(a: &Analysis, file: &str, line: u32, col: u32) -> Option<HoverText> {
     if let Some(hover) = macro_hover_at(a, file, line, col) {
         return Some(hover);
@@ -663,18 +641,11 @@ pub(crate) fn token_range(token: &TokenInfo) -> Range {
     )
 }
 
-/// Hover of a written macro name, rendered from the committed macro table
-/// ([`macros::MacroTable`]).
-///
-/// House style mirrors parameter hovers: a fenced SystemVerilog block with
-/// one short detail line — `macro WIDTH = 8`, `macro MAX(a, b) = …`, or
-/// `macro ENABLE` for a body-less macro — plus a `defined at <file>:<line>`
-/// line for source-origin definitions (config defines name no site; the
-/// shared-file hover annotation already labels config-derived text), one
-/// block per definition the name stands for. A use of a macro that is not
-/// defined renders an explicit message naming the configuration source
-/// instead of any value; the operand of a conditional directive or `` `undef ``
-/// that is not defined, and a macro of the language, have no hover.
+/// Hover of a written macro name, rendered from the committed macro table: a
+/// SystemVerilog block per definition (`macro WIDTH = 8`, `macro ENABLE`) with a
+/// `defined at` line for source definitions. An undefined use gets a message that
+/// names the configuration source; an undefined conditional or `undef` operand and
+/// language macros have no hover.
 fn macro_hover_at(a: &Analysis, file: &str, line: u32, col: u32) -> Option<HoverText> {
     let site = a.macros.site_at(file, line, col)?;
     let mut blocks: Vec<HoverBlock> = a
@@ -723,15 +694,10 @@ fn undefined_macro_hover(name: &str, config_note: Option<&str>) -> String {
     format!("`{name}` is not defined under the current configuration.\n\n{origin}")
 }
 
-/// Hover for the declaration a name is bound to.
-///
-/// Detail precedence: the indexed declaration entry at the target position
-/// (carries model data for functions/classes/instances), then the
-/// position-accurate snippet captured during the semantic walk
-/// ([`Analysis::decl_details`]). Parameter targets additionally gain the
-/// elaborated-value line from the committed model (omitted when
-/// unresolved/ambiguous). `None` when no detail can be produced. `range` is
-/// the clicked name.
+/// Hover for the declaration a name is bound to. Detail precedence: the indexed
+/// declaration entry at the target (model data for functions, classes and
+/// instances), then the position-accurate snippet from the semantic walk. Parameter
+/// targets add the elaborated value; `None` when no detail can be produced.
 fn hover_for_target(a: &Analysis, target: &DeclTarget, range: Range) -> Option<HoverText> {
     let entry = a.index.decl_at(&target.file, target.line0, target.col0);
     let detail = entry.and_then(|entry| entry.detail.clone()).or_else(|| {
@@ -1175,16 +1141,10 @@ pub(super) fn sym_kind_to_lsp(kind: SymKind) -> SymbolKind {
 // ── Document symbols ──────────────────────────────────────────────────────────
 
 /// Hierarchical symbols for `file`: one `DocumentSymbol` per module definition
-/// (with its ports/signals/parameters as type-detail children and its
-/// instantiation sites as Object-kind leaf children whose `detail` is the
-/// instantiated module type), one per package, one per class definition (with
-/// its methods and fields as children), plus one per function/task declared
-/// in the file (the per-instance clones all point at the same definition
-/// site, so the symbols dedupe by position in the LSP client).
-///
-/// v1 keeps package symbols flat: package parameters/enum constants are not
-/// emitted as document children — they surface through completion (after
-/// `pkg::`), hover, and goto-definition instead.
+/// (ports, signals and parameters as children, instantiation sites as leaves), per
+/// package, per class (methods and fields as children), and per function or task.
+/// Per-instance clones share a definition site, so the client dedupes them.
+/// Package symbols stay flat; their items surface through completion and hover.
 pub fn document_symbols(a: &Analysis, file: &str) -> Vec<DocumentSymbol> {
     let nodes = tokens_of(a, file);
     let mut out = Vec::new();
@@ -1741,19 +1701,10 @@ pub(super) fn child_symbol(
 
 // ── Completion ────────────────────────────────────────────────────────────────
 
-/// Completion items for the position, filtered by the identifier prefix before
-/// the cursor on `line_text`.
-///
-/// After a `pkg::` scope prefix the candidates are the named package's items
-/// only (parameters as constants, enum constants as enum members); after a
-/// `Class::` prefix the candidates are the named class's members (methods as
-/// functions, fields as variables).  Otherwise the candidates are: module
-/// names (kind Module), package names (kind Module), instance names (kind
-/// Keyword), function/task names from the model (kind Function), every indexed
-/// declaration (functions, tasks, classes, typedefs, enum constants, ports,
-/// signals, parameters — kind mapped from the symbol kind), the `unsaved` names
-/// that the document declares and the analysis has not seen, and a curated list
-/// of SystemVerilog keywords.
+/// Completion items at the position, filtered by the identifier prefix before the
+/// cursor. After `pkg::` or `Class::` the candidates are only that scope's members;
+/// otherwise they are the model's modules, packages, instances, functions and
+/// indexed declarations, the names the open buffer declares, and the keywords.
 pub fn completion_at(
     a: &Analysis,
     unsaved: &[DeclaredName],

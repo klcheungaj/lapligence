@@ -1,20 +1,12 @@
-//! Conformance corpus for conditional-compilation directives.
+//! Conformance corpus for conditional-compilation directives (test-only).
 //!
-//! Test-only module (compiled under `cfg(test)` only): it feeds ONE table of
-//! tricky snippets through the preprocessor of a compile, whose macro table
-//! (`llg::core::macros`) backs macro hover and definition, and through the
-//! bin's inactive-range scanner (`crate::inactive_ranges`, backing editor
-//! dimming), and asserts they agree on whether the probe region is LIVE.
-//!
-//! Agreement is measured mechanically: every snippet ends with a
-//! `` `CORPUS_PROBE `` usage line. The table reports liveness as "the probe
-//! usage was recorded at all" (dead regions record nothing); the dimmer
-//! reports liveness as "no range covers the probe line". Both must equal the
-//! expected value AND each other. Sources are always fully terminated so the
-//! dimmer's whole-file fail-active rule stays out of the picture. A dead probe
-//! never comes first after a parenthesized condition (an error before IEEE
-//! 1800-2023): Slang reads that token, in search of an operator, before it
-//! decides the branch.
+//! One table of snippets runs through the preprocessor (macro hover and
+//! definition) and the inactive-range scanner (editor dimming); both must agree
+//! on whether the probe line is live. Every snippet ends with a `CORPUS_PROBE`
+//! usage line and is fully terminated, so the scanner's fail-active rule stays
+//! out of the comparison. A dead probe never directly follows a parenthesized
+//! condition: Slang reads that token before it decides the branch (an error
+//! before IEEE 1800-2023).
 
 use llg::core::compile::parse_source;
 

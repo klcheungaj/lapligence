@@ -133,15 +133,10 @@ pub(super) async fn register_watchers_with<C: WatcherClient>(
     }
 }
 
-/// Debounced analysis task for ONE armed root (free-standing because spawned
-/// commit tasks re-arm follow-ups without a `&Backend`).
-///
-/// After the delay it claims the root's running slot (`Pending→Running`),
-/// builds exactly one job from the latest state, runs and commits it; when
-/// triggers arrived during the run the root is dirty and this function re-arms
-/// itself once.  While the run executes no further job can be created for the
-/// root — the first new trigger cancels the run and sets the dirty flag — so
-/// a burst of N events yields at most two runs instead of N racing jobs.
+/// Debounced analysis task for ONE armed root (free-standing because spawned commit
+/// tasks re-arm follow-ups without a `&Backend`). It claims the running slot, builds
+/// one job from the latest state and commits it; triggers during the run mark the root
+/// dirty and cancel it, so a burst of N events yields at most two runs.
 pub(super) fn spawn_debounced_run(client: Client, state: Arc<Mutex<BackendState>>, key: RootKey) {
     tokio::spawn(async move {
         let timer_started = std::time::Instant::now();
@@ -731,15 +726,10 @@ impl Backend {
         }
     }
 
-    /// Release a root's running slot after its claimed run ended, with a
-    /// result or `cancelled`.  Returns `true` when triggers arrived during the
-    /// run and one debounced follow-up must be armed now.  A vanished or
-    /// shutting-down root never owes a follow-up.
-    ///
-    /// Only the job holding the root's current `generation` releases the slot.
-    /// A job that outlived its root (folder removed and added again while it
-    /// ran) shares the key with the new root; letting it finish would free the
-    /// new root's running slot and allow two concurrent jobs.
+    /// Release a root's running slot after its claimed run ended. Returns `true` when
+    /// triggers arrived during the run and one follow-up must be armed now. Only the job
+    /// holding the root's current `generation` releases the slot: a job that outlived
+    /// its root would otherwise free the slot of a re-added root with the same key.
     pub(super) fn finish_root_run(
         state: &Arc<Mutex<BackendState>>,
         key: &RootKey,

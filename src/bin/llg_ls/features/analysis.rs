@@ -283,13 +283,9 @@ impl Analysis {
 
     /// Attach the declaration snippets captured during the semantic token walk.
     ///
-    /// Every indexed DECLARATION entry whose position matches a captured
-    /// snippet gets its hover text replaced by the position-accurate one —
-    /// under inner-scope shadowing the name-based model lookup would describe
-    /// the outer same-named object.  The map is also retained on the analysis
-    /// so hover can render bound targets whose declaration has no indexed
-    /// entry.  Production pipeline only; hand-built analyses have no semantic DB
-    /// behind them and keep the model-derived details.
+    /// Position-accurate snippets matter under inner-scope shadowing, where the
+    /// name-based model lookup describes the outer object. The map is retained so
+    /// hover can render targets with no indexed entry. Production pipeline only.
     pub(super) fn with_decl_details(mut self, details: tokens::DeclDetails) -> Analysis {
         // Ports/nets/vars only: their model detail is a NAME-only lookup and
         // is exactly what breaks under inner-scope shadowing.  Parameters
@@ -342,23 +338,11 @@ impl Analysis {
 
     /// Whether this analysis carries servable navigation data.
     ///
-    /// Feature-serving gate for hover, definition, references, document/
-    /// workspace symbols, completion and semantic tokens: an analysis serves
-    /// features whenever its outcome is not [`AnalysisOutcome::Fatal`] AND it
-    /// produced any servable data at all (index declarations, model modules,
-    /// or semantic tokens).  [`AnalysisOutcome::Fatal`] means no usable semantic DB
-    /// existed (poisoned database, preflight aborts), so those analyses stay
-    /// feature-less; a partial analysis — some files failed to parse or
-    /// compile while Slang still elaborated the surviving set — serves
-    /// best-effort navigation, and a syntax-broken project (Slang skipped
-    /// its whole compile/semantic DB stage) serves declaration-level data through the
-    /// lexical fallback built from [`module_graph_from_slang`]. An analysis whose
-    /// db built but yielded no data (e.g. an empty project) legitimately has
-    /// none.  Diagnostics are always published regardless of this predicate.
-    ///
-    /// Strict validity ([`Analysis::is_valid`]) remains the replacement
-    /// criterion for full-fidelity snapshots; this predicate only decides
-    /// whether *something* is servable.
+    /// An analysis serves features unless its outcome is [`AnalysisOutcome::Fatal`]
+    /// (no usable semantic DB) and it produced some data. A partial analysis
+    /// serves best-effort navigation; a syntax-broken project serves
+    /// declaration-level data from the lexical fallback
+    /// ([`module_graph_from_slang`]). Diagnostics are always published.
     pub fn has_feature_data(&self) -> bool {
         self.outcome != AnalysisOutcome::Fatal
             && (!self.index.decls.is_empty()
@@ -1138,27 +1122,10 @@ pub(super) fn empty_design() -> DesignModel {
 // ── Lint settings ─────────────────────────────────────────────────────────────
 
 /// Build a [`LintConfig`] from an LSP settings payload (`initializationOptions`
-/// or the `workspace/didChangeConfiguration` `settings` field).
-///
-/// The documented shape mirrors `llg-lint.toml`:
-///
-/// ```json
-/// {
-///   "lint": {
-///     "enabled": true,
-///     "rules": {
-///       "unused-signal": { "enabled": false, "severity": "error" }
-///     }
-///   }
-/// }
-/// ```
-///
-/// `enabled` is the global switch: `false` disables every known rule (per-rule
-/// entries below it can re-enable individual rules).  Each `rules.<id>` entry
-/// accepts `enabled` (bool) and `severity` (`"error"`, `"warning"` or
-/// `"info"`).  A bare `{"rules": ...}` / `{"enabled": ...}` object is also
-/// accepted as a shorthand for the `lint` wrapper.  Rules not mentioned keep
-/// their defaults (enabled, rule's own severity).
+/// or the `workspace/didChangeConfiguration` `settings` field), shaped like
+/// `llg-lint.toml`: `lint.enabled` and `lint.rules.<id>.{enabled, severity}`.
+/// A bare `rules` or `enabled` object is shorthand for `lint`. Unmentioned rules
+/// keep their defaults; a per-rule `enabled` overrides the global switch.
 #[allow(dead_code)] // public API entry point (tests / external consumers)
 pub fn settings_to_lint_config(settings: &LSPAny) -> LintConfig {
     let mut cfg = LintConfig::default();
@@ -1237,15 +1204,10 @@ pub(super) fn parse_severity(value: &str) -> Option<LintSeverity> {
 // ── Shadow paths ──────────────────────────────────────────────────────────────
 
 /// The deterministic shadow path for a real source file, used by the LSP to
-/// compile unsaved editor buffers without touching the on-disk file.
-///
-/// The mirror keeps the full absolute layout under the private per-process
-/// shadow base (a directory under the OS temp dir): `<base>/<real minus
-/// its root>`, with a Windows drive or share encoded as leading directories
-/// (see `ffi::platform::mirror_relative`).  `real` must be absolute (the LSP
-/// only feeds `Url::to_file_path` results).  The mapping is a bijection over
-/// any absolute path — workspace or external — so [`real_path`] always
-/// recovers the original path, and a shadow never aliases its real file.
+/// compile unsaved buffers without touching the file. The mirror keeps the
+/// absolute layout under the process shadow base (a Windows drive or share is a
+/// leading directory, see `ffi::platform::mirror_relative`). `real` must be
+/// absolute; the mapping is a bijection, so [`real_path`] recovers the original.
 pub fn shadow_path(real: &Path, base: &Path) -> PathBuf {
     base.join(llg::ffi::platform::mirror_relative(real))
 }
@@ -1275,15 +1237,10 @@ fn staging_root() -> std::path::PathBuf {
 }
 
 /// The process-global private shadow base: `<staging root>/llg-<pid>-<rand>`,
-/// where the staging root is `--staging-dir` or the OS temp dir.
-///
-/// Created once per process and reused by every root.  All staged copies live
-/// here, never in the project tree, so compilation and reloads never create,
-/// modify, or delete any configured project/external file.  The directory is
-/// created eagerly and exclusively (`create_dir`), retrying with a fresh
-/// `rand` component on collision, so a pathological PID reuse + identical
-/// timestamp can never silently share — or let `cleanup_process_shadow` delete
-/// — another process's base.
+/// where the staging root is `--staging-dir` or the OS temp dir. Created once
+/// per process and shared by all roots; staged copies never touch the project
+/// tree. It is created exclusively and retried with a fresh `rand` on collision,
+/// so PID reuse can never share, or let cleanup delete, another process's base.
 pub fn process_shadow_base() -> std::path::PathBuf {
     use std::sync::OnceLock;
     static BASE: OnceLock<std::path::PathBuf> = OnceLock::new();

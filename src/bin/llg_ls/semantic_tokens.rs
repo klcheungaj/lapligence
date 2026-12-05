@@ -254,29 +254,11 @@ enum KeywordClass {
     Other,
 }
 
-/// Classify by keyword text, so words that are keywords in some editions only
-/// (for example `uwire`) need no edition knowledge here. The words keep the
-/// standard `keyword` type and gain an llg modifier instead of a custom type,
-/// so clients without a mapping still see a keyword. Words that are control
-/// flow only at some syntax positions (a case item `default`, an if/case
-/// `unique`/`unique0`/`priority`, a disable statement's `disable`) arrive as
-/// `TOKEN_SLANG_CONTROL_KEYWORD` there and are never classified; elsewhere
-/// they keep their text class. VS Code styles a plain `keyword` from
-/// `keyword.control`; a client maps `keyword` and `keyword.<modifier>`
-/// selectors to its own scopes (the llg_ls readme has the contract).
-///
-/// The control-flow words are the statement keywords of IEEE 1800-2009
-/// A.6.5-A.6.8 that choose, repeat, leave or wait for execution: conditional
-/// and case statements (also as conditional generate constructs, A.4.2,
-/// property statements, A.2.10, and constraint `if`/`foreach`, A.1.10, which
-/// select or iterate the same way), loops, jump statements and wait
-/// statements. The assertion statement words `assert assume cover restrict
-/// expect` (A.6.10, A.2.10; user decision, 2026-10-28) are control flow too:
-/// each statement checks its expression and runs its action block or fails.
-/// Block delimiters (`begin`/`end`, `fork`/`join*`), event qualifiers
-/// (`iff`), set membership (`inside`), pattern words (`matches`) and the
-/// `property`/`sequence` of a declaration or assertion statement stay plain
-/// keywords, as `function` does.
+/// Classify by keyword text, so no edition knowledge is needed. Control-flow
+/// statement words (IEEE 1800-2009 A.6.5-A.6.8, `assert assume cover restrict
+/// expect`) take a control modifier on the `keyword` type. Words that are
+/// control flow only at some syntax positions arrive as
+/// `TOKEN_SLANG_CONTROL_KEYWORD` there and are not classified here.
 fn keyword_class(name: &str) -> KeywordClass {
     match name {
         "typedef" | "struct" | "union" | "enum" => KeywordClass::TypeDefinition,
@@ -468,17 +450,10 @@ mod tests {
         out
     }
 
-    /// Text macros in every capture profile: each use site is one `keyword`
-    /// token, no expansion token is painted over it, and text written in
-    /// the actual arguments keeps its own kind at its written position,
-    /// through nested macros, a macro argument that is itself a macro, a
-    /// declaration whose name is an argument, and an unknown macro (whose
-    /// diagnostic leaves the rest of the stream intact).
-    /// `define formals are parameters, body names take the kind their
-    /// expansions bind (none when the expansions disagree or there is none),
-    /// the `default_nettype operand is a primitive keyword, and static class
-    /// methods add `static`, also through a class specialization whose value
-    /// assignment is written at the use site, in every capture profile.
+    /// Text macros in every capture profile. Each use site is one `keyword` token and
+    /// no expansion token paints over it; text in the actual arguments keeps its own
+    /// kind at its written position. `define` formals are parameters, and body names
+    /// take the kind their expansions agree on.
     #[test]
     fn macro_bodies_formals_directive_operands_and_static_methods_in_every_profile() {
         let source = "`define ADD(a, b) ((a) + (b))\n\

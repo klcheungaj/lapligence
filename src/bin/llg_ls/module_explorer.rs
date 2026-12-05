@@ -1,12 +1,8 @@
 //! Read-only module hierarchy snapshots for the HDL Modules explorer.
 //!
-//! The snapshot is deliberately built from a committed [`DesignModel`].  It
-//! does not parse, touch the filesystem, or inspect a live Slang handle, so
-//! requests are cheap and cannot race an analysis job.  The model contains
-//! elaborated instances (including concrete parameterized types), while the
-//! analysis also retains a source definition/instance graph for definitions
-//! omitted by configured elaboration.  Source-only nodes carry declaration
-//! contents and remain useful even when no elaborated instance exists.
+//! Built from a committed [`DesignModel`]: it never parses, touches the filesystem
+//! or a live Slang handle, so requests are cheap and cannot race an analysis job.
+//! Definitions omitted by elaboration come from the analysis' source graph.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
