@@ -95,6 +95,24 @@ fn blocking_stores_to_frame_cells_keep_values_and_observed_locals_wake() {
 }
 
 #[test]
+fn locals_of_bodies_that_read_array_elements_get_frame_cells() {
+    sim_cli::run_case(
+        "frame_cells",
+        "array_reads",
+        "sum 176 bits 0110\nsum 380 bits 0110\nfetch 44 xx ff\ncolumn 0101 xxxx\n",
+        "",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("array_reads", &options);
+        // An element read takes no local's address: every local is a cell,
+        // none a heap value scope.
+        assert!(source.contains("llg_ba_local("));
+        assert!(!source.contains("llg_value_scope_begin(1)"));
+    }
+}
+
+#[test]
 fn automatic_nba_followed_by_return_preserves_frontend_rejection() {
     sim_cli::reject_case_with_args(
         "frame_cells",

@@ -40,3 +40,19 @@ statement shall be executed before the execution of the statements that
 follow it in a sequential block (see 9.3.1)."; 12.4 L17130: "If it evaluates
 to false (that is, has a zero value or the value is x or z), the first
 statement shall not execute."
+
+`array_reads.sv` checks locals of functions that read unpacked array
+elements: a loop index and an accumulator over two tables (called from a
+clocked procedure), locals that index an array and select a bit of the
+element, an index with an unknown bit and a bit select out of range. An
+element read copies the cell out of the array's storage and reads locals only
+as its indices and selects, so every local is a frame cell (`llg_ba_local`)
+rather than a heap value scope. The expected output is that of a trusted
+commercial simulator.
+`SystemVerilog-1800-2009.txt` 7.4.6 L8235-8236: "If an index expression is
+out of the address bounds or if any bit in the address is X or Z, then the
+index shall be invalid. The result of reading from an array with an invalid
+index shall return the default uninitialized value for the array element
+type."; 11.5.1 L15738-15740: "If the bit-select is out of the address bounds
+or the bit-select is x or z, then the value returned by the reference shall be
+x."

@@ -168,6 +168,34 @@ fn unknown_expression_cannot_silently_admit_a_cell() {
     assert!(!policy(&model, &statements).permits("private"));
 }
 
+// A delay line's `for (int i ...)` reads an array element per iteration: the
+// element read takes no address of a local, so the loop variable keeps its
+// cell; a local read in an index or element select stays an operand.
+#[test]
+fn array_element_reads_keep_their_locals_cells() {
+    let model = numeric_model();
+    let local = |name: &str| IrExpr::new(IrExprKind::LocalRead(name.into()), 32, false, None);
+    let element = IrExpr::new(
+        IrExprKind::ArrayRead {
+            arr: 0,
+            indices: vec![local("i")],
+            elem_sel: IrElemSel::Bit(Box::new(local("bit"))),
+        },
+        1,
+        false,
+        None,
+    );
+    let statements = [IrStmt::Assign {
+        lhs: target("result"),
+        rhs: element,
+        nba: false,
+    }];
+    let eligibility = policy(&model, &statements);
+    for name in ["i", "bit", "result"] {
+        assert!(eligibility.permits(name), "{name}");
+    }
+}
+
 #[test]
 fn even_pure_dpi_and_spawning_callees_are_unproven() {
     let mut model = numeric_model();
