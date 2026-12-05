@@ -3,7 +3,8 @@
 These designs qualify ordinary VCD/FST output after native values, the
 collector, the storage pass and the generate naming changes. The Rust module
 `tests/sim_feature_completion/sim_047.rs` runs each through the public CLI in
-both optimizer modes, reads every VCD with the independent reader
+both optimizer modes with `--wave-tasks` (dumping is off by default, decision
+S47-D16), reads every VCD with the independent reader
 `tests/support/vcd.rs` (IEEE 1800-2009 Syntax 21-20 and Table 21-9; it shares
 no code with the writer) and every FST with GTKWave's reader built from the
 bundled libfst. The expected traces below are derived by hand from the

@@ -90,7 +90,7 @@ All platforms require:
 
 Waveform support needs no system zlib. `llg` embeds the zlib sources it needs
 from the `vendor/zlib` submodule (v1.3.2) and compiles them, with prefixed
-symbols, only into generated models that use waveform tasks. Likewise, models'
+symbols, only into generated models that dump waveforms. Likewise, models'
 packed values use GMP kernels without an installed GMP: `llg` writes the
 generic-C GMP subset they use from the `vendor/gmp` submodule (6.3.0) beside
 every model and compiles it with CMake; `GMP_ROOT` may name an installation
@@ -215,8 +215,9 @@ Common options:
   `--append-libfile`, `--append-library-order`, `--append-dpi-lib`,
   `--append-plusarg`).
 - `--param-override <NAME=VALUE>` / `-G`: override a top-level parameter.
-- `--no-lint-only`, `-Wno-error`, `--no-wave`, `--no-gen-only`, `--opt`: undo
-  `lint.only`, `lint.warnings_as_errors`, `[waveform]`, `build.gen_only` and
+- `--no-lint-only`, `-Wno-error`, `--no-wave`, `--no-wave-tasks`,
+  `--no-gen-only`, `--opt`: undo `lint.only`, `lint.warnings_as_errors`,
+  `waveform.file`, `waveform.tasks`, `build.gen_only` and
   `simulator.optimize = false` from the config file.
 
 - `--top <module>`: select the top-level module by name (no library prefix or
@@ -246,6 +247,11 @@ Common options:
 - `--lint-only`: lint and exit without generating, building or running.
 - `--lint-json [<path>]`: write a JSON lint report and exit (implies `--lint-only`).
 - `-Werror`: treat lint warnings as errors.
+- Waveform dumping is off by default: the design's `$dumpfile`, `$dumpvars`,
+  `$dumpon`, `$dumpoff`, `$dumpall`, `$dumpflush` and `$dumplimit` do nothing
+  and the model is built without waveform support; the first such task a run
+  executes prints one `SIM-024` note naming the switch.
+- `--wave-tasks`: run the design's own `$dump*` tasks (`waveform.tasks`).
 - `--wave <file>`: dump waveforms from time 0 into a `.vcd` or `.fst` file
   (the extension picks the format) without `$dumpfile`/`$dumpvars` in the
   design. It replaces the design's `$dumpfile` name and `$dumpvars` selection;
@@ -376,7 +382,8 @@ target/release/llg --gen-only --top hello hello.sv
 ```
 
 To generate waveforms, pass `--wave trace.vcd` (or `.fst`), or use
-`$dumpfile("trace.vcd")` with `$dumpvars` in the HDL source.
+`$dumpfile("trace.vcd")` with `$dumpvars` in the HDL source and pass
+`--wave-tasks`; without either, nothing is dumped.
 
 ### Rerunning a built model
 
@@ -412,7 +419,7 @@ environment through):
 | Variable | Effect |
 | --- | --- |
 | `LLG_SIM_OUT_DIR` | Directory for relative files the simulation writes: the waveform, `$fopen` in write/append mode, `$writememh`/`$writememb` and `LLG_SIM_LOG_FILE`. Created if missing. Files the simulation reads stay relative to the current directory. |
-| `LLG_SIM_WAVE_FILE` | Waveform file (`.vcd` or `.fst`). Replaces the `$dumpfile` name and the default `dump.vcd`. |
+| `LLG_SIM_WAVE_FILE` | Waveform file (`.vcd` or `.fst`) of a model built with waveform support (`--wave` or `--wave-tasks`). Replaces the `$dumpfile` name and the default `dump.vcd`. |
 | `LLG_SIM_LOG_FILE` | Copy of stdout and stderr (Linux and macOS). |
 | `LLG_STOP_POLICY` | `$stop` handling, `resume` (default) or `exit`. `llg` sets it from `--stop-policy`. |
 | `LLG_ZERO_LOOP_LIMIT` | Maximum region passes at one time step (default 10000000). |

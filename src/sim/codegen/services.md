@@ -188,13 +188,17 @@ handles), a virtual-interface member or `%p` of a class object sets
 argument that computes only from `$time`, `$stime` or `$realtime` is listed in
 `time_args`: it prints but never triggers a report (SV 21.2.3,
 `LLG_MONITOR_TIME_ARG`).
-Deferred callbacks need owned environments. Waveform controls preserve source/depth
+Deferred callbacks need owned environments. The `$dump*` tasks dump only when
+`CodegenOptions::wave_tasks` or a driver file (`waveform`) asks for it
+(S47-D16); otherwise each lowers, after its argument-count check, to
+`IrStmt::WaveIgnored` (one run-time `SIM-024` note, arguments not evaluated)
+and the model stays without waveform support. Waveform controls preserve source/depth
 identity against the fixed catalog; a `$dumpvars` argument naming a variable must
 match waveform storage after lowering (S47-D9), and waveform names drop the loop
 generate construct level (`tb.g[0]`, S47-D10). Static block and subroutine
 variables and events go in `IrModel::wave_variables`, built once at the end of
 lowering in waveform models only, so they reach neither the VPI catalog nor
-`hdl_name` diagnostics; a `$dumpvars` anywhere gives static functions result
+`hdl_name` diagnostics; a dumping `$dumpvars` anywhere gives static functions result
 signals so the result can be dumped; omit waveform/libfst when unused, reject
 `$dumpports`, warn/skip `$displayon`/`$displayoff`. Packed string literals remain
 unsigned MSB-first byte vectors (empty is one zero byte), with normal pad/truncate;

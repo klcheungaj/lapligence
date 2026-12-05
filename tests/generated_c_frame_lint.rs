@@ -324,7 +324,17 @@ fn electrical_net_partition_fixtures() {
             ("default", sim::opt::OptConfig::default()),
             ("no-opt", sim::opt::OptConfig::none()),
         ] {
-            let model = sim::codegen::generate_from_db_with_opts(&database, &options).unwrap();
+            // The design's `$dump*` tasks run, so their emission is linted
+            // too (they do nothing by default, decision S47-D16).
+            let model = sim::codegen::generate_from_db_with_codegen_options(
+                &database,
+                &sim::codegen::CodegenOptions {
+                    optimization: options,
+                    wave_tasks: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
             generated_c_lint::lint_generated_coroutine_c(&model.model_c).unwrap();
             generated_c_lint::lint_standard_identifiers(&model.model_c).unwrap();
             for compiler in &compilers {

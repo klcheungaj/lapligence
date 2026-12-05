@@ -48,6 +48,57 @@ impl EmitCtx<'_, '_> {
         )))
     }
 
+    /// The argument counts of the `$dump*` tasks, checked whether or not
+    /// the model dumps, so a malformed call never compiles silently.
+    fn check_dump_task_arity(&self, name: &str, count: usize) -> Result<(), String> {
+        match name {
+            "$dumpfile" if count > 1 => Err(format!(
+                "$dumpfile takes at most one file name in `{}`",
+                self.path
+            )),
+            "$dumpon" | "$dumpoff" | "$dumpall" | "$dumpflush" if count != 0 => {
+                Err(format!("{name} takes no arguments in `{}`", self.path))
+            }
+            "$dumplimit" if count != 1 => Err(format!(
+                "$dumplimit requires exactly one packed expression in `{}`",
+                self.path
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// One `$dump*` task of a dumping model; the arity is already checked.
+    fn lower_dump_task(&mut self, name: &str, args: &[NodeId]) -> Result<IrStmt, String> {
+        Ok(match name {
+            // The file name is optional and defaults to `dump.vcd`
+            // (IEEE 1800-2009 21.7.1.1). A `.fst` name selects FST at run
+            // time; any other name is a VCD file (S47-D7).
+            "$dumpfile" => match args.first() {
+                None => IrStmt::WaveFile("dump.vcd".to_owned()),
+                Some(argument) => match self.literal_string(*argument, "$dumpfile path")? {
+                    Some(path) => IrStmt::WaveFile(path),
+                    None => IrStmt::WaveFileValue(self.cg.lower_string(&self.path, *argument)?),
+                },
+            },
+            "$dumpvars" => self.lower_dumpvars(args)?,
+            "$dumpon" => IrStmt::WaveOn,
+            "$dumpoff" => IrStmt::WaveOff,
+            "$dumpall" => IrStmt::WaveDumpAll,
+            "$dumpflush" => IrStmt::WaveFlush,
+            "$dumplimit" => {
+                let limit = self.cg.lower_expr(&self.path, args[0])?;
+                if limit.is_real() {
+                    return Err(format!(
+                        "$dumplimit requires a packed expression, not real, in `{}`",
+                        self.path
+                    ));
+                }
+                IrStmt::WaveLimit(limit)
+            }
+            _ => return Err(format!("{name} is not a waveform dump task")),
+        })
+    }
+
     fn assertion_control_target_scope(&self, target: NodeId, task: &str) -> Result<String, String> {
         if !matches!(
             self.cg.kind(target),
@@ -586,59 +637,20 @@ impl EmitCtx<'_, '_> {
             }
             "$monitoron" => Ok(vec![IrStmt::MonitorEnable(true)]),
             "$monitoroff" => Ok(vec![IrStmt::MonitorEnable(false)]),
-            "$dumpfile" => {
-                // The file name is optional and defaults to `dump.vcd`
-                // (IEEE 1800-2009 21.7.1.1). A `.fst` name selects FST at
-                // run time; any other name is a VCD file (S47-D7).
-                let statement = match args.as_slice() {
-                    [] => IrStmt::WaveFile("dump.vcd".to_owned()),
-                    [argument] => match self.literal_string(*argument, "$dumpfile path")? {
-                        Some(path) => IrStmt::WaveFile(path),
-                        None => IrStmt::WaveFileValue(self.cg.lower_string(&self.path, *argument)?),
-                    },
-                    _ => {
-                        return Err(format!(
-                            "$dumpfile takes at most one file name in `{}`",
-                            self.path
-                        ))
-                    }
-                };
-                self.cg.model.waveform = true;
-                Ok(vec![statement])
-            }
-            "$dumpvars" => {
-                self.cg.model.waveform = true;
-                Ok(vec![self.lower_dumpvars(&args)?])
-            }
-            "$dumpon" | "$dumpoff" | "$dumpall" | "$dumpflush" => {
-                if !args.is_empty() {
-                    return Err(format!("{name} takes no arguments in `{}`", self.path));
+            "$dumpfile" | "$dumpvars" | "$dumpon" | "$dumpoff" | "$dumpall" | "$dumpflush"
+            | "$dumplimit" => {
+                self.check_dump_task_arity(name, args.len())?;
+                if !self.cg.dump_tasks {
+                    // Dumping is off by default (S47-D16): the task does
+                    // nothing, its arguments are not evaluated, and the
+                    // model carries no waveform support.
+                    return Ok(vec![IrStmt::WaveIgnored {
+                        task: name.to_owned(),
+                        location: self.finish_location(h),
+                    }]);
                 }
                 self.cg.model.waveform = true;
-                Ok(vec![match name {
-                    "$dumpon" => IrStmt::WaveOn,
-                    "$dumpoff" => IrStmt::WaveOff,
-                    "$dumpall" => IrStmt::WaveDumpAll,
-                    "$dumpflush" => IrStmt::WaveFlush,
-                    _ => unreachable!(),
-                }])
-            }
-            "$dumplimit" => {
-                if args.len() != 1 {
-                    return Err(format!(
-                        "$dumplimit requires exactly one packed expression in `{}`",
-                        self.path
-                    ));
-                }
-                let limit = self.cg.lower_expr(&self.path, args[0])?;
-                if limit.is_real() {
-                    return Err(format!(
-                        "$dumplimit requires a packed expression, not real, in `{}`",
-                        self.path
-                    ));
-                }
-                self.cg.model.waveform = true;
-                Ok(vec![IrStmt::WaveLimit(limit)])
+                Ok(vec![self.lower_dump_task(name, &args)?])
             }
             "$finish" => {
                 let verbosity = self.lower_control_verbosity(h, "$finish", &args)?;

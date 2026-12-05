@@ -1753,6 +1753,11 @@ void llg_rt_skip_finals(void);
 // test llg_rt_exiting() and branch to their unwind return label.
 void llg_rt_finish(void);
 void llg_rt_finish_with_level(int32_t verbosity, const char* location);
+// A `$dump*` task of a model generated without waveform dumping (decision
+// S47-D16): does nothing but report SIM-024 at the first such call of the
+// run, naming `task` and how to turn dumping on. `location` is a message
+// site like `llg_rt_finish_with_level`'s.
+void llg_rt_wave_ignored(const char* task, const char* location);
 // True only while the current process or transient final record has a pending
 // COMPLETE/ABANDON exit, or, during static initialization (no current
 // process), once the run is finishing. This out-of-line query is for plain

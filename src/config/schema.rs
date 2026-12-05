@@ -124,6 +124,7 @@ pub(super) struct RawSimulator {
 pub(super) struct RawWaveform {
     pub file: Option<String>,
     pub depth: Option<u64>,
+    pub tasks: Option<bool>,
     pub deltas: Option<bool>,
 }
 

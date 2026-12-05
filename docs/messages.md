@@ -185,7 +185,7 @@ No messages.
 
 ## SIM
 
-A model message whose check can be turned off, or whose limit raised, says how in its hint: an index-check stop (`SIM-009`, `simulator.index_checks`, `--no-index-checks`), a timing violation (`SIM-015`, `simulator.timing_check_messages`, `--no-timing-check-messages`), a refused `$system` (`LLG_ALLOW_SYSTEM`), a sequence thread budget (`LLG_SEQUENCE_THREAD_LIMIT`), a constraint solver budget (the `LLG_RAND_*` variable it names) and a VPI plugin loaded by a model without the object catalog (`--vpi`).
+A model message whose check can be turned off, or whose limit raised, says how in its hint: an index-check stop (`SIM-009`, `simulator.index_checks`, `--no-index-checks`), a timing violation (`SIM-015`, `simulator.timing_check_messages`, `--no-timing-check-messages`), a refused `$system` (`LLG_ALLOW_SYSTEM`), a sequence thread budget (`LLG_SEQUENCE_THREAD_LIMIT`), a constraint solver budget (the `LLG_RAND_*` variable it names), a VPI plugin loaded by a model without the object catalog (`--vpi`) and a `$dump*` task of a model built without waveform dumping (`SIM-024`, `--wave-tasks`, `waveform.tasks`; decision S47-D16).
 
 A model message that stops the run is an error or a fatal; a warning never stops it. The deadlock warning (`SIM-019`) and the `SIM-022` info report a run that ended because nothing was left to run.
 
@@ -215,6 +215,7 @@ A model message that stops the run is an error or a fatal; a warning never stops
 | `SIM-021` | info | runtime information (randomize statistics, stack limit notes) | - |
 | `SIM-022` | info | the run ended without $finish because no process remains | - |
 | `SIM-023` | warning | a run-time warning the simulator detects in the design; the run continues (a $cast destination element that does not exist while index checks are off) | - |
+| `SIM-024` | info | a $dump* waveform task ran in a model generated without waveform dumping, so every $dump* task does nothing; printed once per run at the first one | --wave-tasks or --wave, which turn dumping on |
 | `SIM-030` | fatal | an internal runtime invariant failed; the model aborts | - |
 | `SIM-031` | fatal | the model could not allocate memory; it aborts | - |
 | `SIM-032` | error | a runtime self-test result (a failed check is an error, a passed group an info); only the runtime C self-tests print it, never a model | - |

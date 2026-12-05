@@ -9,10 +9,13 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
 
-fn run_source(source: &Path, optimized: bool) -> (Output, sim_harness::TempDir) {
+fn run_source(source: &Path, optimized: bool, args: &[&str]) -> (Output, sim_harness::TempDir) {
     let directory = sim_harness::TempDir::new("physical-time-cli").expect("temp dir");
     let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
-    command.current_dir(directory.path()).args(["--top", "tb"]);
+    command
+        .current_dir(directory.path())
+        .args(["--top", "tb"])
+        .args(args);
     if !optimized {
         command.arg("--no-opt");
     }
@@ -25,7 +28,8 @@ fn run_source(source: &Path, optimized: bool) -> (Output, sim_harness::TempDir) 
 fn run_waveform_fixture(optimized: bool) -> (String, String) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim/physical_time/waveform_femtoseconds.sv");
-    let (output, directory) = run_source(&source, optimized);
+    // The design's `$dump*` tasks run only on request (decision S47-D16).
+    let (output, directory) = run_source(&source, optimized, &["--wave-tasks"]);
     assert!(
         output.status.success(),
         "waveform fixture failed: {}",
@@ -62,7 +66,7 @@ fn physical_time_large_second_scopes_do_not_collapse() {
 fn physical_time_first_fix_probe_runs_in_both_modes() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/Femtosecond_Delay.sv");
     for optimized in [false, true] {
-        let (output, _directory) = run_source(&source, optimized);
+        let (output, _directory) = run_source(&source, optimized, &[]);
         assert!(
             output.status.success(),
             "first-fix probe failed, optimized={optimized}: {}",

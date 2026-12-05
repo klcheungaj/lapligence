@@ -400,7 +400,8 @@ fn allocation_failure_files_memories_plusargs() {
 fn allocation_failure_waveform() {
     check_each_mode(
         "alloc_waves",
-        &[],
+        // The design's `$dump*` tasks run only on request (S47-D16).
+        &["--wave-tasks"],
         &[],
         expected!("alloc_waves"),
         Also::WaveformError,
@@ -490,8 +491,13 @@ fn allocation_fault_build_renames_every_runtime_allocation() {
         return;
     }
     let cflags = fault_cflags();
-    let built =
-        sim_cli::run_case_keeping_dir(SUITE, "alloc_waves", true, &["--cflags", &cflags], &[]);
+    let built = sim_cli::run_case_keeping_dir(
+        SUITE,
+        "alloc_waves",
+        true,
+        &["--cflags", &cflags, "--wave-tasks"],
+        &[],
+    );
     built_model("alloc_waves", &built);
     let project = built.0.path().join("build/sim/tb");
     let cache = std::fs::read_to_string(project.join("build/CMakeCache.txt"))

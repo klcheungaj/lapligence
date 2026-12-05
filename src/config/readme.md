@@ -21,6 +21,10 @@ Design notes:
   rejects the whole file atomically in either.
 - Optional driver settings stay `None` when unset, so the driver can apply
   command line > environment > config > built-in precedence (see `src/bin/llg/settings.rs`).
+- `[waveform]` holds the driver's dump requests: `file` (with `depth`),
+  `tasks` for the design's own `$dump*` tasks and the `deltas` mode. Dumping
+  is off unless `file` or `tasks` asks for it (decision S47-D16), so `tasks`
+  stays an explicit opt-in like every other key.
 - `toml` and `serde` are regular dependencies; the schema is not behind the
   `lsp` feature because the simulator driver needs it too.
 - This module may depend on `core` and `sim` (for validated enums such as

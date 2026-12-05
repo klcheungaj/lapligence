@@ -605,7 +605,12 @@ compares the VCD bytes on every value backend, FST goes through GTKWave's
 reader built from the bundled libfst, `excluded` runs under `LLG_GC_STRESS=1`,
 `flush_read` needs `LLG_ALLOW_SYSTEM=1` (set by the test), and
 `the_storage_pass_never_changes_a_dump` builds and runs any model the
-unused-storage pass changes. Decisions S47-D1-D13 are in `sim_lrm_decisions`.
+unused-storage pass changes. Decisions S47-D1-D16 are in `sim_lrm_decisions`.
+Dumping is off by default (S47-D16), so these suites pass `--wave-tasks`
+(`CodegenOptions::wave_tasks` in library runs); `sim_waveform`'s
+`dump_tasks_are_off_by_default_and_say_so_once` and
+`each_request_runs_the_dump_tasks_and_negations_turn_them_off` cover the
+default, every enabling path and the negations.
 Under ASan run the set with `LLG_CC=gcc LLG_CFLAGS='-fsanitize=address,undefined
 -fno-omit-frame-pointer'`.
 

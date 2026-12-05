@@ -1232,6 +1232,11 @@ impl Frame<'_, '_> {
                     _ => unreachable!("waveform control classification"),
                 }
             }
+            IrStmt::WaveIgnored { task, location } => self.line(format!(
+                "llg_rt_wave_ignored({}, {});",
+                c_string_literal(task),
+                c_string_literal(location)
+            )),
             IrStmt::Finish => self.line("llg_rt_finish();"),
             IrStmt::FinishControl {
                 verbosity,

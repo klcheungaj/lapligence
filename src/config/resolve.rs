@@ -388,6 +388,7 @@ fn resolve_waveform(base_dir: &Path, raw: &RawWaveform) -> Result<WaveformConfig
     Ok(WaveformConfig {
         file,
         depth,
+        tasks: raw.tasks,
         deltas: raw.deltas,
     })
 }

@@ -2574,7 +2574,12 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
 
 ### Waveforms
 
-- 🟨 **VCD/FST** — `$dumpfile` names the file (`.fst` selects FST, any other
+- 🟨 **VCD/FST** — dumping runs only on request (decision S47-D16):
+  `llg --wave-tasks` (`waveform.tasks`) runs the design's `$dump*` tasks and
+  `--wave <file>` (`waveform.file`) dumps the whole design with them; by
+  default the tasks do nothing, the model is built without waveform support
+  and the first such task prints one `SIM-024` note. `$dumpfile` names the
+  file (`.fst` selects FST, any other
   name VCD; default `dump.vcd`); `$dumpvars` calls of one time step combine
   their depth, scope and variable selections, and the dump starts at the end
   of that step. Each changed variable is recorded at most once per time step
@@ -2598,7 +2603,7 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   `$dumpall` checkpoints are written at the end of their time step, after its
   records and with its final values, also with `--wave-deltas` (S47-D5); an
   output error is reported, stops the
-  dump and fails the run (decisions S47-D1..D15; [SIM-047
+  dump and fails the run (decisions S47-D1..D16; [SIM-047
   fixtures](../tests/fixtures/sim/feature_completion/sim_047/readme.md), read
   by an independent VCD reader and GTKWave's FST reader). Remaining gaps are
   listed in [known issues](known_issues.md#waveform-dump-coverage-limits-sim-047).
