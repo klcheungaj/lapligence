@@ -1,17 +1,11 @@
-//! End-to-end simulator tests for named events (`event ev;` / `-> ev;` /
-//! `@(ev)`): Slang compile → codegen → CMake build → run, asserting exact
-//! stdout against hand-simulated traces.
+//! End-to-end simulator tests for named events (`event ev;`, `-> ev;`, `@(ev)`): compile → codegen →
+//! CMake build → run, checked against exact stdout. Covered: producer/consumer handshakes, all-current-
+//! waiters wake semantics (each waiter woken once, in registration order), mixed signal/event or-lists
+//! lowered as one atomic wait, non-latching triggers, the zero-delay guard on trigger loops, generate-scope
+//! and hierarchical events, and event handle identity across reassignment, arrays, hierarchy and task arguments.
 //!
-//! Producer/consumer handshake, all-current-waiters
-//! wake semantics (each waiter woken exactly once, registration order),
-//! mixed signal/event or-lists lowered as ONE atomic wait, edge-triggered
-//! (non-latching) event semantics, the zero-delay guard tripping on trigger
-//! loops, generate-scope and hierarchical events, and event handle identity
-//! across reassignment, arrays, hierarchy, and task arguments.
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while holding a
+//! mutex that serializes CWD changes.
 
 use crate::sim_harness;
 
@@ -60,19 +54,8 @@ fn sim_events_handshake() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  both consumers register on ev's waiter table (c1 first, then
-    //        c2, matching the process spawn order); the producer delays #5.
-    //   t=5  producer executes `-> ev`: every current waiter is detached and
-    //        scheduled in registration order, so c1 resumes before c2 and
-    //        both print at t=5.  The producer's own display follows (it ran
-    //        first in the active region).
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   triggered at 5
-    //   c1 woken at 5
-    //   c2 woken at 5
+    // `-> ev` detaches every current waiter and schedules them in registration order, so c1
+    // prints before c2 and both print at t=5.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "handshake").expect("simulation should run");
@@ -122,18 +105,8 @@ fn sim_events_multiple_waiters_woken_once() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  c1/c2/c3 register (spawn order c1 < c2 < c3).
-    //   t=3  trigger: all three detach and print-count once each; they then
-    //        re-register.  Wake order is registration order, but each
-    //        increments only its own counter, so the final totals pin the
-    //        "exactly once per waiter" contract regardless of ordering.
-    //   t=10 trigger: again all three count their second wakeup.
-    //   t=12 producer displays the counters.
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   counts: 2 2 2
+    // Each waiter wakes once per trigger and re-registers, so the two triggers give 2 counts
+    // each and `counts: 2 2 2` holds whatever the wake order.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "multiwaiter").expect("simulation should run");
@@ -173,18 +146,8 @@ fn sim_events_mixed_list_atomic() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  consumer registers ONE wait covering both `a` (any change) and
-    //        `ev` (trigger).
-    //   t=4  producer triggers ev: the consumer wakes with a still 0 and
-    //        prints "first wake (0) at 4", then re-registers both sources.
-    //   t=8  producer sets a=1: the change wakes the consumer, which prints
-    //        "second wake (1) at 8".
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   first wake (0) at 4
-    //   second wake (1) at 8
+    // The combined wait fires on either source: the `ev` trigger at t=4 wakes it with a=0,
+    // and the change to a at t=8 wakes it again.
 
     let (stdout, _warnings, model) = run_sim(sv, "tb", "mixed").expect("simulation should run");
     assert_eq!(stdout, "first wake (0) at 4000\nsecond wake (1) at 8000\n");
@@ -270,15 +233,8 @@ fn sim_events_trigger_before_wait_does_not_latch() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=2  producer triggers ev: no waiters are registered, so the trigger
-    //        is simply lost.
-    //   t=5  the second process registers on ev — nothing wakes it (events
-    //        carry no value; there is nothing to observe).
-    //   t=10 $finish ends the simulation while the waiter is suspended.
-    //
-    // Expected stdout (exactly):
-    //   triggered at 2
+    // The trigger at t=2 is lost because nothing waits on `ev` yet, and the later waiter is
+    // never woken, so only "triggered at 2" prints.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "nolatch").expect("simulation should run");
     assert_eq!(stdout, "triggered at 2000\n");
@@ -306,16 +262,8 @@ fn sim_events_zero_delay_trigger_loop_guard() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the three processes form a trigger cycle: each #0 pass makes
-    //        one process trigger an event whose waiter immediately triggers
-    //        the next event, so the region loop never reaches quiescence.
-    //        The scheduler's per-resume region-pass counter exceeds
-    //        LLG_ZERO_LOOP_LIMIT, the runtime prints the guard message to
-    //        stderr and stops with a nonzero status (empty stdout).
-    //
-    // Expected stdout: (empty)
-    // Expected stderr contains: "ERROR: [SIM-010] zero-delay loop detected at time 0"
+    // The three processes form a trigger cycle that never quiesces, so the zero-delay guard
+    // (SIM-010) stops the run with a nonzero status and empty stdout.
 
     let run = sim_harness::run_generated_sim_allow_failure(sv, "tb", "events-guard")
         .expect("simulation should terminate via the guard");
@@ -355,16 +303,8 @@ fn sim_events_gen_scope_instances() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  per iteration i: a waiter registers on g[i].gev (a distinct
-    //        event global per elaborated scope).
-    //   t=3  each iteration's trigger fires its own event; both waiters
-    //        wake at t=3, iteration 0 first (spawn order).
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   gen 0 woken at 3000
-    //   gen 1 woken at 3000
+    // Each generate iteration has its own event, so each waiter wakes only on its own
+    // trigger, at t=3, in spawn order.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "genscope").expect("simulation should run");
     assert_eq!(stdout, "gen 0 woken at 3000\ngen 1 woken at 3000\n");
@@ -636,15 +576,8 @@ fn sim_events_opt_parity() {
 endmodule
 "#;
 
-    // Hand-simulation (both configurations):
-    //   t=0  consumer parks on the mixed wait (a, ev); `dead` drives nothing.
-    //   t=5  trigger: consumer wakes, data=2a printed.
-    //   t=9  a set: display "a set at 9".
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   data=2a at 5
-    //   a set at 9
+    // The mixed wait (a, ev) wakes on the trigger at t=5 and on the change to a at t=9,
+    // giving one line for each.
 
     // House pattern (sim_opt_differential): ONE Slang compile and owned DB;
     // both configurations generate from that immutable snapshot.

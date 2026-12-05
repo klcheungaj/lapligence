@@ -1,29 +1,12 @@
 //! Opt-in per-phase timings of model builds.
 //!
-//! When `$LLG_BUILD_TIMINGS` names a file, every model build appends one
-//! tab-separated `name=value` line to it: wall time per phase in
-//! milliseconds (`generate`, `probe`, `runtime`, `seed`, `configure`,
-//! `build`, `total`) and what each cache did (`runtime=hit|built`,
-//! `seed=applied|unseeded|existing-tree`, `configure_retry=0|1`), plus
-//! `result=ok|error` and the wall-clock end of the build in Unix
-//! milliseconds (`end_unix_ms`, so a long run can be split into time
-//! windows). `generate` is split into the sub-phases `gen_check` (model
-//! ABI, value-build and DPI library checks), `gen_write` (writing the source
-//! set) and `gen_prune` (removing stale entries; absent when the directory
-//! was new), with the counts `gen_files`, `gen_bytes`, `gen_model_bytes` (the
-//! generated model sources alone) and `gen_dir_calls` and the outcome
-//! `gen_tree=new|existing`. Processes running in parallel append to the same file;
-//! each line is one write. Under cargo-nextest each line also names the test
-//! that ran the build (`test=<binary id> <test name>`, from nextest's
-//! `NEXTEST_BINARY_ID` and `NEXTEST_TEST_NAME`), so slow builds can be traced
-//! to their tests. CI uses it to show where model-build time goes on each
-//! platform (`scripts/ci_build_timings.py`). Write failures are ignored:
-//! the timings are diagnostics and never change a build's outcome.
+//! When `$LLG_BUILD_TIMINGS` names a file, each model build appends `name=value` lines:
+//! per-phase milliseconds (`generate` splits into `gen_check`, `gen_write` and `gen_prune`),
+//! cache outcomes, `result` and `end_unix_ms`. Write failures are ignored: timings never
+//! change a build's outcome (see `scripts/ci_build_timings.py`).
 //!
-//! When `$LLG_CMAKE_PROFILE_DIR` names a directory, every model and runtime
-//! configure also writes a CMake `--profiling-format=google-trace` file there
-//! (CMake 3.18 or newer), so a slow configure shows which CMake commands took
-//! the time. Profiles do not change the configured tree.
+//! When `$LLG_CMAKE_PROFILE_DIR` names a directory, each configure also writes a CMake
+//! `--profiling-format=google-trace` file there (CMake 3.18 or newer), without changing the tree.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

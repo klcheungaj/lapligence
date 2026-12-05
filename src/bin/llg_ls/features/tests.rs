@@ -141,14 +141,9 @@ fn hover_text(hover: Option<Hover>) -> String {
     }
 }
 
-/// Hand-built model + tokens for /x/top.sv:
-/// - module `m` (line 1..3) with input port `clk` and parameter `W` = 32'sd8,
-/// - instance `top.u0` of type `m`,
-/// - package `p`,
-/// - function `add` (line 4) and task `run` (line 5) on `u0`,
-/// - tokens for `clk`, `u0`, `W`, `add`, and `run`.
-///
-/// Returned as parts so tests can assemble the analysis with or without
+/// Hand-built model and tokens for `/x/top.sv`: module `m` with port `clk` and
+/// parameter `W`, instance `top.u0`, package `p`, function `add` and task `run` on
+/// `u0`. Returned as parts so tests can assemble the analysis with or without
 /// synthetic semantic bindings.
 fn sample_parts() -> (DesignModel, Vec<FileTokens>) {
     let module = ModuleDef {

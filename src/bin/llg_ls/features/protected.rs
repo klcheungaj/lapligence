@@ -1,25 +1,10 @@
 //! Protected (encrypted) source as opaque regions (IEEE 1800-2009 clause 34).
 //!
-//! The frontend skips every key, digest and data block of a decryption
-//! envelope and parses the text around it; the capture reports each envelope
-//! with the declaration that holds it ([`ProtectedEnvelope`]). Editing a
-//! design that uses encrypted IP must not light up errors the user cannot
-//! fix, so the analysis treats the protected text as a black box:
-//!
-//! - The frontend's per-block "cannot be decrypted" warnings are replaced by
-//!   one hint per decryption envelope.
-//! - A declaration whose text holds an envelope is protected. Its plaintext
-//!   header (name, parameters, ports) stays an ordinary definition; Slang
-//!   analysis findings and lint findings inside it are dropped because the
-//!   hidden text may use or drive anything it declares.
-//! - Errors caused by the hidden text become hints that say so: the missing
-//!   end keyword of a declaration that the envelope finishes, a hierarchical
-//!   name that continues into an instance of a protected definition, and,
-//!   when an envelope lies outside every declaration (whole definitions are
-//!   protected), an unknown module that such an envelope may define.
-//!
-//! Encryption envelopes (`pragma protect begin`/`end`) hold plaintext and need
-//! no special handling. Everything here reads the owned snapshot.
+//! The frontend skips each decryption envelope; the capture reports it with its
+//! declaration ([`ProtectedEnvelope`]). Protected text is a black box: findings
+//! it causes become hints, and findings inside a declaration that holds an
+//! envelope are dropped, so encrypted IP cannot raise errors the user cannot
+//! fix. The plaintext header of such a declaration stays an ordinary definition.
 
 use super::*;
 use llg::ffi::slang::{

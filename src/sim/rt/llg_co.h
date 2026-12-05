@@ -1,17 +1,10 @@
 /* llg_co.h - stackless coroutines for generated llg simulation models.
  *
  * A coroutine is a C function over an explicit frame that resumes through a
- * dense switch to a goto label; live values are frame fields, so no stack
- * switching or TLS is used. Static callees resume at their computed frame
- * address, and anchored frames (the root, recursion, indirect calls, oversized
- * frames) carry a 16-byte llg_co_anchor_t prefix, so one body serves polled and
- * anchored calls. Native stack stays bounded under unbounded recursion.
- *
- * Frames hold plain data; cancellation drains cleanup scopes and runs no
- * coroutine code. A chain may migrate between threads under release/acquire
- * ownership transfer but is never resumed by two threads at once.
- *
- * Invariant: no C local is live across a resume point (GCC
+ * dense switch to a goto label, so no stack switching or TLS is used. Frames
+ * hold plain data and cancellation runs no coroutine code. A chain may migrate
+ * between threads under release/acquire ownership transfer, never resumed by
+ * two threads at once. No C local may be live across a resume point (GCC
  * -Werror=jump-misses-init checks the declarations). */
 #ifndef LLG_CO_H
 #define LLG_CO_H
@@ -200,7 +193,6 @@ struct llg_co_desc {
  * stable; LIFO allocation needs no per-allocation header, and an empty chunk is
  * released at once. Chunks come from malloc/free or from the host functions of
  * LLG_CO_HOST_ALLOC. */
- */
 /* MSVC declares max_align_t only in its C++ library, not in C11 mode. The
  * union spans the fundamental types and matches MSVC's C++ definition
  * (double, 8-byte aligned) on every MSVC target. */
@@ -478,15 +470,10 @@ size_t llg_co_backtrace(const llg_co_chain_t* ch, llg_co_visit_fn visit,
         if (LLG_CO_UNLIKELY((ch)->exiting)) return LLG_CO_EXIT; \
     } while (0)
 
-/* Enter a callee as an anchor through the trampoline: `slot` is the
- * llg_co_anchor_t* prefix of caller-owned storage (an embedded
- * LLG_CO_ANCHORED member, or pushed with LLG_CO_ARENA_ENTER) whose frame,
- * at LLG_CO_ANCHOR_FRAME(slot), already holds the arguments. Every static frame
- * up to the current anchor records its state and returns CALLED; llg_co_run
- * then runs the callee. When it finishes, the current anchor is resumed,
- * polls back to this call site and continues after the label. Constant
- * native stack for any recursion depth, for about one extra dispatch per
- * enclosing static level. */
+/* Enter a callee as an anchor: `slot` is caller-owned llg_co_anchor_t storage
+ * whose frame already holds the arguments. Static frames up to the anchor
+ * return CALLED and llg_co_run drives the callee, keeping native stack constant
+ * under any recursion depth. */
 #define LLG_CO_CALL_ANCHOR(co, ch, n, dsc, slot)                     \
     do {                                                             \
         llg_co_anchor_t* llg_co_a_ = (slot);                         \

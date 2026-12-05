@@ -2153,20 +2153,11 @@ static void path_queue_advance(llg_inertial_t* driver) {
     path_head_schedule(driver, time, state);
 }
 
-// Schedule destination bit `bit` toward `state` (30.7). Two consecutive
-// scheduled transitions form a pulse whose width is the difference of their
-// times; the limits of the trailing transition's path decide it: below the
-// reject limit the pulse vanishes, below the error limit its leading edge
-// turns into x (on-detect: at once), otherwise both transitions remain. A
-// trailing edge due no later than the leading one cancels the leading
-// edge, or with showcancelled turns the interval into x. With the default
-// limits (both equal to the delay) every overlap is rejected, which is the
-// inertial update: a changed value replaces the pending one and a return
-// to the committed value cancels it. The new transition is timed once, from
-// the last scheduled value: when that update is cancelled or rejected and
-// the new value still differs from the one before it, the transition stays
-// where it was scheduled (30.7.4.2 cancels the leading edge only; decision
-// CS-D1).
+// Schedules destination bit `bit` toward `state` (30.7): a pulse narrower than
+// the reject limit of its trailing transition vanishes, narrower than the error
+// limit its leading edge turns to x; default limits reject every overlap
+// (inertial). A transition is timed from the last scheduled value (30.7.4.2,
+// decision CS-D1).
 static void path_bit_schedule(llg_module_path_set_t* set,
                               llg_module_path_dest_t* dest, uint32_t bit,
                               llg_inertial_t* driver, uint32_t state,

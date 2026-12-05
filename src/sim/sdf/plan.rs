@@ -1,15 +1,10 @@
-//! The owned annotation plan: every SDF record matched to its targets, in
-//! file order, ready to be applied as one unit.
+//! The owned annotation plan: every SDF record matched to its targets, in file order,
+//! applied as one unit.
 //!
-//! Order matters: "annotation of an SDF construct can be changed by
-//! annotation of a subsequent construct" (IEEE 1800-2009 32.5), so ops are
-//! applied first to last. Values stay as written (exact decimals with their
-//! min:typ:max members, delay lists with their length), because selecting a
-//! data set, scaling and expanding a list to twelve transitions (Table
-//! 32-4) take the annotation call's arguments and happen when the plan is
-//! applied. Delay lists are stored once and shared by the ops of every
-//! instance a record matched, so a wildcard cell entry costs one small op
-//! per instance.
+//! Order matters (IEEE 1800-2009 32.5), so ops apply first to last. Values stay as written
+//! (exact decimals, min:typ:max members, delay lists) because selecting a data set, scaling
+//! and expanding to twelve transitions (Table 32-4) take the call's arguments at apply time.
+//! Delay lists are shared by the ops of every instance a record matched.
 
 use super::number::{fmt_optional, SdfValue};
 use super::syntax::{SdfDelvalList, SdfTimescale, SdfVersion};

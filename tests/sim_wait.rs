@@ -1,15 +1,10 @@
-//! End-to-end simulator tests for `wait (cond) stmt;` support: Slang compile
-//! → codegen → CMake build → run, asserting exact stdout against hand-simulated
-//! traces.
+//! End-to-end simulator tests for `wait (cond) stmt;`: compile → codegen → CMake build → run,
+//! checked against exact stdout. Covered: level-sensitive handshakes with multiple waiters on one
+//! change, immediate constant-true conditions, data writes after the wait, wait-bearing task
+//! inlining, and compound conditions that wake only when the whole expression becomes true.
 //!
-//! Level-sensitive handshake with multiple waiters waking
-//! on the same change, immediate constant-true conditions, wait-then-body data
-//! writes, wait-bearing task inlining, and compound conditions waking only
-//! when the whole expression becomes true.
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while holding
+//! a mutex that serializes CWD changes.
 
 use llg::core::compile;
 use llg::sim;
@@ -73,19 +68,8 @@ fn sim_wait_handshake_two_consumers() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  both consumers evaluate wait(ready): ready=0 (declaration
-    //        initializer) -> false; each registers a level waiter on ready.
-    //        The producer delays #5.
-    //   t=5  producer: ready 0->1.  The change wakes both consumers (level
-    //        trigger); each re-evaluates ready -> true and prints.  The
-    //        runtime wakes the waiters in reverse registration order, so the
-    //        second consumer (registered after the first) prints first.
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   c2 at 5000
-    //   c1 at 5000
+    // Both level-sensitive waiters wake on the same change, and the runtime wakes them in
+    // reverse registration order, so c2 prints before c1.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "handshake").expect("simulation should run");
@@ -110,13 +94,7 @@ fn sim_wait_immediate_constant() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the initial's wait loop evaluates 1'b1 -> true -> breaks
-    //        immediately; the display prints at t=0.
-    //   t=10 $finish.
-    //
-    // Expected stdout (exactly):
-    //   immediate at 0
+    // `wait (1'b1)` does not block, so the display prints at t=0.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "immediate").expect("simulation should run");
@@ -150,16 +128,8 @@ fn sim_wait_then_body() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  consumer: wait(go) with go=0 -> suspends on go.
-    //   t=3  producer: go 0->1, prints "go set at 3".  The change wakes the
-    //        consumer, which breaks out of the wait loop, assigns data=8'h2a
-    //        and prints "data=2a at 3" (the body runs only after t=3).
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   go set at 3000
-    //   data=2a at 3000
+    // The consumer resumes when `go` rises at t=3 and assigns `data` after the wait, so the
+    // second line also prints at t=3.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "thenbody").expect("simulation should run");
     assert_eq!(stdout, "go set at 3000\ndata=2a at 3000\n");
@@ -194,17 +164,8 @@ fn sim_wait_task_uses_native_coroutine_call() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the caller's initial calls wait_for, whose coroutine suspends on
-    //        the wait loop while go=0.
-    //   t=2  producer: go 0->1, prints "go set at 2".  The caller wakes,
-    //        breaks out of the inlined wait loop and prints
-    //        "task wait done at 2".
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   go set at 2000
-    //   task wait done at 2000
+    // The task's wait loop suspends until `go` rises at t=2, and the caller then runs the rest
+    // of the task body, so both lines print at 2000 ticks.
 
     let (stdout, _warnings, model) = run_sim(sv, "tb", "taskwait").expect("simulation should run");
     assert_eq!(stdout, "go set at 2000\ntask wait done at 2000\n");
@@ -247,19 +208,8 @@ fn sim_wait_compound_condition() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  wait(a && b): a=0, b=0 -> false; suspends on the read set {a, b}.
-    //   t=3  producer: a 0->1, prints "a set at 3".  The change wakes the
-    //        waiter, which re-evaluates a && b = 1 && 0 = false and waits
-    //        again on {a, b}.
-    //   t=7  producer: b 0->1, prints "b set at 7".  The waiter wakes,
-    //        re-evaluates a && b = 1 && 1 = true and prints "compound at 7".
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   a set at 3000
-    //   b set at 7000
-    //   compound at 7000
+    // `wait (a && b)` re-evaluates on each change of `a` or `b`, so "compound" prints only at
+    // t=7, when both are 1.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "compound").expect("simulation should run");
     assert_eq!(stdout, "a set at 3000\nb set at 7000\ncompound at 7000\n");

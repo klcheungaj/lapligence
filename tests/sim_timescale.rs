@@ -1,14 +1,8 @@
-//! End-to-end simulator tests for timescale-aware delays: `#N` delays scale by
-//! the calling module's `timescale` unit, `$time`/`$stime` return the current
-//! time in the calling module's unit, and `%t` uses the design-wide default
-//! `$timeformat` unit.
-//!
-//! The scheduler runs in design-precision ticks (the finest precision across
-//! the design); the codegen scales `#N` up to ticks and `$time` down to the
-//! calling module's unit, so observable behavior matches Verilator's
-//! per-module timescale practice. Modules without a `timescale` directive
-//! default to 1ns/1ps (TIMESCALEMOD behavior). `%t` defaults to the finest
-//! design precision, as specified by `$timeformat`.
+//! End-to-end simulator tests for timescale-aware delays: `#N` scales by the calling module's
+//! `timescale` unit, `$time`/`$stime` return time in that unit, and `%t` uses the design-wide
+//! `$timeformat` unit. The scheduler runs in design-precision ticks (the finest precision in the
+//! design): codegen scales `#N` up to ticks and `$time` down to the module's unit. Modules without a
+//! `timescale` directive default to 1ns/1ps (TIMESCALEMOD).
 
 use crate::sim_harness;
 use std::sync::Mutex;
@@ -79,29 +73,9 @@ fn run_design(name: &str, files: &[(&str, &str)]) -> Result<String, String> {
     })
 }
 
-/// (a) Two modules with DIFFERENT timescales: `#5` in a `10ns/1ns` module is
-/// 50 ns while `#50` in a `1ns/1ps` module is 50 ns — both wake at the same
-/// wall time and each `%t` shows the design-precision-scaled value.
-///
-/// Timescales: slow (10ns/1ns → unit 10000 ps, precision 1000 ps), fast
-/// (1ns/1ps → unit 1000 ps, precision 1 ps), tb (no directive → default
-/// 1ns/1ps).  Design precision = min(1000, 1, 1) = 1 ps → 1 tick = 1 ps.
-///
-/// Hand-simulation (ticks in design-precision units):
-///   t=0  three initial processes spawn (slow's, fast's, then tb's).
-///        slow #5  → 5 * 10000 / 1   = 50000 ticks (50 ns)
-///        fast #50 → 50 * 1000 / 1   = 50000 ticks (50 ns)
-///        tb   #95 → 95 * 1000 / 1   = 95000 ticks (95 ns)
-///   t=50 ns (50000 ticks):
-///        slow `%t`: 50000 ticks → "slow t=50000"
-///        fast `%t`: 50000 ticks → "fast t=50000"
-///   t=95 ns (95000 ticks):
-///        tb `%t`: 95000 ticks → "tb t=95000"; $finish.
-///
-/// Expected stdout (exactly):
-///   slow t=50000
-///   fast t=50000
-///   tb t=95000
+/// (a) Two modules with different timescales: `#5` in a `10ns/1ns` module and `#50` in a
+/// `1ns/1ps` module both wake at 50 ns, and each `%t` shows the design-precision value
+/// (1 tick = 1 ps, so 50000 ticks).
 #[test]
 fn timescale_cross_module_units() {
     if !llg::sim::build::cmake_available() {
@@ -149,24 +123,9 @@ fn timescale_cross_module_units() {
     assert_eq!(stdout, "slow t=50000\nfast t=50000\ntb t=95000\n");
 }
 
-/// (b) No timescale → default 1ns/1ps (TIMESCALEMOD): `#5` still produces a
-/// local `$time` of 5, while default `%t` is rendered in the 1ps design
-/// precision. Also exercises `$printtimescale`, which prints the calling
-/// module's unit/precision in the SV 20.4.1 format.
-///
-/// Timescales: tb (no directive → default unit 1000 ps, precision 1 ps).
-/// Design precision = 1 ps → 1 tick = 1 ps.
-///
-/// Hand-simulation:
-///   t=0  always#5 waits 5000 ticks; initial prints the timescale then waits
-///        #5 → 5000 ticks.
-///   t=5 ns (5000 ticks): initial wakes and `%t` reports 5000; waits #10.
-///   t=15 ns (15000 ticks): `%t` reports 15000; $finish.
-///
-/// Expected stdout (exactly):
-///   Time scale of (tb) is 1ns / 1ps
-///   t=5000
-///   t=15000
+/// (b) No timescale → default 1ns/1ps: `#5` gives a local `$time` of 5, and `%t` is in the
+/// 1ps design precision, so the displays show 5000 and 15000. `$printtimescale` prints the
+/// unit and precision (SV 20.4.1).
 #[test]
 fn timescale_default_1ns_1ps() {
     if !llg::sim::build::cmake_available() {
@@ -194,26 +153,8 @@ fn timescale_default_1ns_1ps() {
     assert_eq!(stdout, "Time scale of (tb) is 1ns / 1ps\nt=5000\nt=15000\n");
 }
 
-/// (c) Sub-unit delays: `#3` with `timescale 10ns/1ns` (unit 10000 ps) in a
-/// design whose overall precision is 1 ps (from the 1ns/1ps module) jumps
-/// 30 ns in one step.
-///
-/// Timescales: big (10ns/1ns → unit 10000 ps), tiny (1ns/1ps → unit 1000 ps,
-/// precision 1 ps), tb (default 1ns/1ps).  Design precision = 1 ps.
-///
-/// Hand-simulation:
-///   t=0  big #3  → 3 * 10000 / 1 = 30000 ticks (30 ns)
-///        tiny #30 → 30 * 1000 / 1 = 30000 ticks (30 ns)
-///        tb   #40 → 40 * 1000 / 1 = 40000 ticks (40 ns)
-///   t=30 ns (30000 ticks):
-///        big and tiny `%t` arguments both report 30000.
-///   t=40 ns (40000 ticks):
-///        tb `%t` reports 40000; $finish.
-///
-/// Expected stdout (exactly):
-///   big t=30000
-///   tiny t=30000
-///   tb t=40000
+/// (c) Sub-unit delays: `#3` with `timescale 10ns/1ns` is 30 ns, the same as `#30` in a
+/// 1ns/1ps module, so both `%t` show 30000 ticks (design precision 1 ps).
 #[test]
 fn timescale_sub_unit_delay_jumps() {
     if !llg::sim::build::cmake_available() {
@@ -259,17 +200,9 @@ fn timescale_sub_unit_delay_jumps() {
     assert_eq!(stdout, "big t=30000\ntiny t=30000\ntb t=40000\n");
 }
 
-/// (d) `$unit` time scale (SV 3.14.2.3, decision F2-D2): a `timescale
-/// directive does not set it. Without `timeunit`/`timeprecision` it has the
-/// default unit 1ns and the finest declared precision, never coarser than
-/// 1ns; a declared one counts like any other.
-///
-/// Undeclared, under `timescale 10ns/10ns: `$unit` is 1ns/1ns, so the tick is
-/// 1ns. The class's `#1.4` rounds to 1 ns ($realtime 1.0 in ns); tb's `#1`
-/// adds 10 ns: `%t` = 11 ticks, tb's $realtime = 1.1 (10ns units).
-///
-/// Declared `timeunit 1ns; timeprecision 1ps;`: the tick is 1 ps. `#1.4` is
-/// 1.4 ns; tb's `#1` adds 10 ns: `%t` = 11400 ticks, $realtime = 1.14.
+/// (d) `$unit` time scale (SV 3.14.2.3, decision F2-D2): a `timescale` directive does not set it.
+/// Undeclared, the unit is 1ns, so the class's `#1.4` rounds to 1ns and `%t` is 11 ticks;
+/// with `timeunit 1ns; timeprecision 1ps;` the same delay gives 11400 ticks.
 #[test]
 fn unit_scope_takes_only_declared_time_units() {
     if !llg::sim::build::cmake_available() {

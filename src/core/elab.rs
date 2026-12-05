@@ -250,15 +250,10 @@ impl Value {
         }
     }
 
-    /// Value-preserving conversion to `(width, signed)` — the elaboration-side
-    /// twin of the runtime's `sv4_cast` (LRM 1800-2009 §6.24.1: a cast yields
-    /// "the value that a variable of the casting type would hold after being
-    /// assigned the expression", and §10.7/§11.8.3 pad assignments by the
-    /// RIGHT-HAND side's signedness).  Widening extends by the SOURCE's
-    /// signedness (an unsigned 8'hFF widens to 255 even into a signed target;
-    /// a signed value sign-extends even into an unsigned target), narrowing
-    /// truncates; the result carries the target `signed` tag.  Fill literals
-    /// keep their fill semantics.
+    /// Value-preserving conversion to `(width, signed)`, the elaboration-side twin of the
+    /// runtime `sv4_cast` (LRM 1800-2009 6.24.1, 10.7, 11.8.3). Widening extends by the
+    /// source's signedness and narrowing truncates; the result carries the target `signed`
+    /// tag. Fill literals keep their fill semantics.
     pub fn cast(&self, width: usize, signed: bool) -> Value {
         if self.fill.is_some() {
             return self.resize(width, signed);

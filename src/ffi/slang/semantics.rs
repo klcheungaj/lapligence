@@ -918,18 +918,11 @@ pub(super) fn decode_udp_table(
 const MAX_UDP_OVERLAP_ASSIGNMENTS: u64 = 65_536;
 const MAX_UDP_OVERLAP_INDEX_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Validate row overlap by indexing concrete input assignments.
-///
-/// A combinational UDP row describes a Cartesian product over the three
-/// four-state input values represented by the table (`0`, `1`, and `x`).
-/// Expanding each row into those assignments makes overlap validation a
-/// linear hash-table insertion pass rather than a quadratic row pair scan.
-/// The validator owns one assignment index, reuses it for each table, and
-/// charges one global expansion budget across the complete snapshot. Its
-/// fixed 65,536-assignment cap bounds the retained hash buckets and key
-/// allocations even when a caller supplies the native 16-million edge limit;
-/// an additional 8 MiB key-byte budget covers wide rows whose individual
-/// assignments would otherwise make each `Vec<u8>` expensive.
+/// Validate row overlap by indexing concrete input assignments. Each combinational row
+/// expands to the `0`, `1` and `x` assignments it covers, so overlap is one linear
+/// hash-table pass rather than a quadratic row comparison. One index is reused across tables
+/// under one global budget: a fixed 65,536-assignment cap bounds the buckets even at the
+/// native 16-million edge limit, plus an 8 MiB key-byte budget for wide rows.
 pub(super) struct UdpOverlapValidator {
     assignments: HashMap<Vec<u8>, u8>,
     generated: u64,

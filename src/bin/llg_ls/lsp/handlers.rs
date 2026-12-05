@@ -477,15 +477,9 @@ impl LanguageServer for Backend {
             let Some(path) = Self::uri_to_path(&event.uri) else {
                 continue;
             };
-            // The server never reacts to its own shadow/staging writes: the
-            // compile/commit path stages open buffers and include deps into a
-            // private tree under the OS temp dir, and those copies can fall
-            // under a registered watcher glob (e.g. a TMPDIR that resolves into
-            // the workspace, or a source/include dir covering the temp dir).
-            // Reacting would reschedule the root from every staged write,
-            // re-staging on the next run and looping forever at idle.  Skip
-            // them before any dep/source/config routing; the check is robust
-            // to symlinked temp dirs.
+            // Skip the server's own staging writes: they can fall under a registered
+            // watcher glob (a TMPDIR inside the workspace), and reacting to them
+            // would reschedule the root from every staged write.
             if workspace::is_shadow_tree_path(&path) {
                 continue;
             }
@@ -615,18 +609,12 @@ impl LanguageServer for Backend {
                 .map(|root| root.shadow.clone())
                 .collect::<Vec<_>>()
         };
-        // Deterministically remove the process shadow base.  Recursive temp
-        // deletion plus the tmpdir scans are unbounded blocking work: run them
-        // on the blocking pool, with the staging lock taken inside the closure
-        // so cleanup stays ordered against compile jobs
-        // (a job holding the lock finishes staging before files vanish; a
-        // job that starts after it observes `shutting_down` and bails).
-        //
-        // NOTE: this handler only runs for a parameterless shutdown request;
-        // the conventional `"params": null` shape is rejected by tower-lsp
-        // before it reaches here.  The lifecycle interceptor in main.rs
-        // performs the same cleanup for that shape, and both paths are
-        // idempotent.
+        // Remove the process shadow base deterministically. Recursive deletion and
+        // tmpdir scans are unbounded blocking work, so they run on the blocking
+        // pool with the staging lock taken inside, ordering them against compile
+        // jobs. This handler sees only a parameterless shutdown; the
+        // `"params": null` shape is rejected by tower-lsp and the lifecycle
+        // interceptor in main.rs runs the same (idempotent) cleanup.
         let shadow_count = shadows.len();
         let cleanup =
             tokio::task::spawn_blocking(move || cleanup_shadow_state_blocking(shadows)).await;
@@ -1468,15 +1456,10 @@ impl Backend {
         Ok(DumpTokensResult { lines })
     }
 
-    /// Custom request `llg/moduleExplorer`: return all committed module
-    /// definitions and all elaborated top instances across the workspace.
-    ///
-    /// The optional root filter is useful for clients displaying one
-    /// workspace folder at a time; omitting it returns a deterministic
-    /// multi-root snapshot.  The request only reads retained `Analysis`
-    /// values.  In particular, it never starts a compile or reads a project
-    /// file, and a syntax-fallback analysis still contributes its parsed
-    /// module definitions even though it has no instance tree.
+    /// Custom request `llg/moduleExplorer`: all committed module definitions and
+    /// elaborated top instances across the workspace, optionally filtered to one
+    /// root. Only retained `Analysis` values are read (no compile, no file read);
+    /// a syntax-fallback analysis still contributes its module definitions.
     pub(crate) async fn module_explorer(
         &self,
         params: Option<ModuleExplorerParams>,
@@ -1575,16 +1558,10 @@ impl Backend {
         Ok(snapshot)
     }
 
-    /// Custom request `llg/inactiveRanges`: the zero-based inclusive line
-    /// ranges a preprocessor would SKIP for one document under the owner
-    /// root's effective `[compile] defines`, so editors can dim skipped
-    /// conditional-compilation branches.
-    ///
-    /// Serves COMMITTED state only — the staged open-buffer text (same store
-    /// `semantic_tokens/full` reads) or the on-disk source otherwise.  The
-    /// computation is a pure lexical scan (`inactive_ranges`): no Slang
-    /// work, no parsing, no diagnostics, no snapshot mutation.  Unknown or
-    /// unowned documents answer an EMPTY range list; nothing here fails.
+    /// Custom request `llg/inactiveRanges`: the zero-based inclusive line ranges a
+    /// preprocessor would skip for one document, so editors can dim them. Reads
+    /// committed state only (staged open-buffer text or the on-disk source) and
+    /// runs no Slang work; unknown or unowned documents get an empty list.
     pub(crate) async fn inactive_ranges(
         &self,
         params: InactiveRangesParams,

@@ -1,18 +1,12 @@
 //! DPI-C exports and context scopes (SV 35.5.3, 35.7-35.9, Annex H.8-H.9).
 //!
-//! Every instantiated scope holding DPI-C declarations is one entry of the
-//! sorted `llg_dpi_scopes` table, which the runtime searches and validates
-//! `svScope` values against. An exported subroutine gets, per instance, a
-//! static thunk with its Annex H prototype that converts the foreign
-//! arguments into model values the thunk owns, calls the subroutine with
-//! the internal calling convention, writes outputs and the result back in
-//! declaration order, and restores the call-chain state. Each exported C
-//! identifier gets one external entry point that selects the thunk of the
-//! current context scope (35.5.3) and forwards its arguments unchanged.
-//!
-//! Strings handed to foreign code by an export (outputs, changed inouts and
-//! results) stay valid until the same thunk is called again, which retains
-//! one model-owned copy per such argument (H.8.10 leaves the lifetime open).
+//! Each instantiated scope with DPI-C declarations is one entry of the sorted
+//! `llg_dpi_scopes` table that the runtime validates `svScope` values against.
+//! Per instance, an exported subroutine gets a static thunk with its Annex H
+//! prototype: it converts foreign arguments into owned model values, calls the
+//! subroutine and writes outputs back in declaration order. Each exported C name
+//! is one entry point that selects the thunk of the current context scope (35.5.3).
+//! Strings handed to foreign code stay valid until the same thunk is called again.
 
 use super::dpi::{
     chunks, dpi_columns_image, dpi_columns_store, dpi_packed_result, dpi_param_type,

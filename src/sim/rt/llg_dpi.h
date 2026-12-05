@@ -122,14 +122,8 @@ void llg_dpi_dynamic_level(llg_dpi_type_t* level, const llg_dpi_type_t* element,
 
 /* ---- Context call chains (SV 35.5.3, Annex H.9) ----
  *
- * An svScope points at one llg_dpi_scope_t of the table the model passes to
- * llg_dpi_model_init: an instantiated scope holding DPI-C import or export
- * declarations. Generated thunks save, set and restore the call-chain state
- * on every crossing between SystemVerilog and foreign code, so a nested
- * SV -> C -> SV -> C chain sees the scope of its innermost context import
- * and gets the outer state back when each call returns. A chain whose
- * exported task consumes time runs its foreign code on a foreign call
- * context (below). */
+ * Thunks save, set and restore the svScope on each SV/C crossing, so a nested
+ * chain sees its innermost import's scope and the outer state after each call. */
 
 /* Entry of one exported subroutine in a scope: `id` numbers the exported C
  * identifier model-wide, `fn` is that scope's export thunk (cast to its
@@ -241,15 +235,8 @@ int32_t llg_dpi_export_abandoned(const llg_dpi_call_t* saved);
 
 /* ---- Foreign call contexts (ADV-018; foreign_contexts/readme.md) ----
  *
- * A context imported task of a design with an exported task that can
- * consume time is a coroutine shim: its thunk body runs on a context, an
- * OS thread with its own native stack, while a run token keeps exactly one
- * thread running. When the foreign code calls such an exported task, the
- * export thunk pushes the task's coroutine frame on the calling chain's
- * arena and hands the token back; the shim runs the frame as an arena call
- * on the scheduler thread, so the task's waits suspend the process like any
- * task call, and then resumes the context. These entry points are defined
- * in llg_dpi_context.c, which only models with such shims link. */
+ * Context thunks run on an OS thread; exported timed tasks run as arena calls on
+ * the scheduler thread. Defined in llg_dpi_context.c, linked only by such models. */
 typedef struct llg_dpi_context llg_dpi_context_t;
 /* The thunk body a context runs, given the shim's frame. */
 typedef void (*llg_dpi_body_fn)(void* frame);

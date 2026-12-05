@@ -1,16 +1,10 @@
-//! End-to-end simulator tests for procedural `force` / `release`: Slang
-//! compile → codegen → CMake build → run, asserting exact stdout against
-//! hand-simulated traces.
+//! End-to-end simulator tests for procedural `force` / `release`: compile → codegen → CMake build →
+//! run, checked against exact stdout. Covered: force overrides a blocking process write and a
+//! continuous assign, force wakes `@(sig)` waiters, and a non-blocking write to a forced target is
+//! dropped at NBA commit. Procedural `assign`/`deassign` is unsupported by design: the frontend
+//! rejects its net and select targets, and the ADV-032 rejections of legal forms are pinned here.
 //!
-//! Force overrides a process (blocking) write; force
-//! overrides a continuous assign; force wakes `@(sig)` waiters; a
-//! non-blocking write to a forced target is dropped at NBA commit. Procedural
-//! continuous assignment (`assign`/`deassign`) is unsupported by design: its
-//! frontend rejects (net and select targets) and the generation-time ADV-032
-//! rejection of legal forms are pinned here.
-//!
-//! Tests run with the CWD pointed at a fresh temp dir and serialize process-CWD
-//! changes with the other native integration tests.
+//! Each test runs in a fresh temp dir and serializes process-CWD changes with the other native tests.
 
 use crate::sim_cli;
 use crate::sim_harness;
@@ -53,16 +47,8 @@ fn sim_force_overrides_process_write() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  x = 1 (blocking).  force x = ff -> x=ff.  The initial delays #2.
-    //   t=2  x = 2 is a procedural write to a FORCED signal -> dropped (LRM
-    //        10.6.2).  $display reads x -> "x=ff".  release x retains the
-    //        forced value, so the second display is also "x=ff".
-    //   t=20 $finish.
-    //
-    // Expected stdout (exactly):
-    //   x=ff
-    //   x=ff
+    // The procedural write `x = 2` to the forced signal is dropped (LRM 10.6.2), and `release`
+    // keeps the forced value, so both displays print ff.
 
     let (stdout, _warnings, _model) =
         run_sim(sv, "tb", "procwrite").expect("simulation should run");
@@ -93,15 +79,8 @@ fn sim_force_overrides_continuous_assign() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the continuous-assign comb process evaluates w = a = 1.
-    //   t=1  force w = 0 -> w=0 while the driver's current value remains 1.
-    //   t=2  $display -> "w=0".  release w resolves the current driver -> "w=1".
-    //   t=3  $finish.
-    //
-    // Expected stdout (exactly):
-    //   w=0
-    //   w=1
+    // The force holds w at 0 until `release`, which re-resolves the driver's value 1, so the
+    // display sees 0 and then 1.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "netforce").expect("simulation should run");
     assert_eq!(stdout, "w=0\nw=1\n");
@@ -132,17 +111,8 @@ fn sim_force_wakes_waiters() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  the always process registers an @(w) wait (w=0); the initial
-    //        delays #2.
-    //   t=2  force w = 1: 0->1, the change wakes the always process, which
-    //        prints "consumer at 2000 w=1" in the default design-precision
-    //        units and re-registers on w.
-    //   t=4  release w retains 1, so no second event is generated.
-    //   t=6  $finish.
-    //
-    // Expected stdout (exactly):
-    //   consumer at 2000 w=1
+    // The forced 1 wakes the consumer at t=2, and `release` keeps w at 1 without a second
+    // event, so one line prints.
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "wake").expect("simulation should run");
     assert_eq!(stdout, "consumer at 2000 w=1\n");
 }
@@ -172,17 +142,8 @@ fn sim_force_nba_dropped() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  force x = ff.  The clock toggler and the posedge waiter suspend;
-    //        the initial delays
-    //        #4.
-    //   t=1  clk 0->1 wakes the posedge process, which records x <= 5a.  The
-    //        NBA commit drops it because x is forced: x stays ff.
-    //   t=3  second posedge: same, x stays ff.
-    //   t=4  $display -> "x=ff", then $finish.
-    //
-    // Expected stdout (exactly):
-    //   x=ff
+    // The force holds x at ff: the NBA commits from the posedges at t=1 and t=3 are dropped,
+    // so the display at t=4 shows ff.
 
     let (stdout, _warnings, _model) = run_sim(sv, "tb", "nbadrop").expect("simulation should run");
     assert_eq!(stdout, "x=ff\n");

@@ -16,30 +16,9 @@ fn run_sim(sv: &str, tag: &str) -> Result<String, String> {
     sim_harness::run_sim(sv, "tb", tag)
 }
 
-/// A generate loop with one always process per iteration.  Each iteration's
-/// process must be emitted (previously skipped with a warning) with the
-/// genvar `i` inlined to the per-scope parameter value, writing its own array
-/// element on `posedge clk`.
-///
-/// Hand-simulation:
-///
-///   t=0   spawn order: initial (instance process), then the four gen-scope
-///        always processes.  clk=X, arr[*]=X.
-///        initial: clk=0 (X->0), then #5.
-///        each gen process registers its `posedge clk` waiter with
-///        last-seen clk=0.
-///   t=5   initial wakes: clk=1 (0->1 POSEDGE) -> the four gen processes
-///        wake and record arr[i] <= i (i inlined per scope: 0,1,2,3); NBA
-///        region commits arr[0]=0, arr[1]=1, arr[2]=2, arr[3]=3.  initial
-///        then #5 -> t=10.
-///   t=10  initial: clk=0 (negedge, not watched); #5 -> t=15.
-///   t=15  initial: clk=1 posedge -> gen processes re-record arr[i] <= i
-///        (same values); initial #1 -> t=16.
-///   t=16  initial: $display("arr=%d ...") of the 8-bit elements; $finish.
-///
-/// Expected stdout (exactly; `%d` of an 8-bit value is three columns wide,
-/// SV 21.2.1.3):
-///   arr=  0   1   2   3
+/// A generate loop with one always process per iteration, each writing its own array
+/// element on `posedge clk` with the genvar inlined. `arr=  0   1   2   3` holds because
+/// every iteration records `arr[i] <= i` and the NBAs commit before the display at t=16.
 #[test]
 fn sim_gen_loop_processes() {
     if !llg::sim::build::cmake_available() {
@@ -68,30 +47,9 @@ endmodule
     assert_eq!(stdout, "arr=  0   1   2   3\n");
 }
 
-/// A conditional generate (`if (MODE == 0) … else …`) with a process in each
-/// branch.  With MODE=1 only the else-branch process must exist and drive `x`
-/// to 0 on each posedge; `x` must stay X before the first posedge (nothing
-/// else drives it).
-///
-/// Hand-simulation:
-///
-///   t=0   spawn order: initial, then the else-branch gen process (the
-///        if-branch was elaborated away).  clk=X, x=X.
-///        initial: clk=0, then #1.
-///        the gen process registers its `posedge clk` waiter (last-seen
-///        clk=0).
-///   t=1   initial: $display("t=1 x=x") (x still X); #4 -> t=5.
-///   t=5   initial: clk=1 posedge -> gen process wakes, records x <= 0; NBA
-///        commits x=0.  initial #1 -> t=6.
-///   t=6   initial: $display("t=6 x=0"); #5 -> t=11.
-///   t=11  initial: clk=0; #5 -> t=16.
-///   t=16  initial: clk=1 posedge -> x <= 0 again; initial #1 -> t=17.
-///   t=17  initial: $display("t=17 x=0"); $finish.
-///
-/// Expected stdout (exactly):
-///   t=1 x=x
-///   t=6 x=0
-///   t=17 x=0
+/// A conditional generate (`if (MODE == 0) … else …`) with a process in each branch.
+/// With MODE=1 only the else-branch process exists; `x` stays X until the first posedge
+/// at t=5, so the t=1 display prints `x`, and 0 from then on.
 #[test]
 fn sim_cond_generate_processes() {
     if !llg::sim::build::cmake_available() {
@@ -205,20 +163,8 @@ endmodule
 }
 
 /// Scalar declaration initializers (`wire w = 1'b1;`, `reg [3:0] r = 4'ha;`,
-/// `reg v = 1'b0;` — previously rejected) must be applied in `main()` before
-/// any process runs, and a process writing the signal at t=0 must override
-/// the initializer.
-///
-/// Hand-simulation:
-///
-///   t=0   main() fills the declaration initializers (w=1, r=4'ha, v=0)
-///        before spawning any process.  Spawn: initial only.
-///        initial: $display("w=1 r=a v=0"); v = 1'b1 (blocking write,
-///        overriding the initializer); $display("w=1 r=a v=1"); $finish.
-///
-/// Expected stdout (exactly):
-///   w=1 r=a v=0
-///   w=1 r=a v=1
+/// `reg v = 1'b0;`) are applied in `main()` before any process runs; a process write at
+/// t=0 overrides the initializer, so `v` prints 1 after the write.
 #[test]
 fn sim_scalar_decl_inits() {
     if !llg::sim::build::cmake_available() {

@@ -1,22 +1,9 @@
-//! Unused-storage differential over every simulator fixture.
-//!
-//! Each fixture is generated twice from one owned DB: with the default
-//! optimizer and with the same passes minus `unused_storage`. The pass may
-//! only drop declarations, so:
-//!
-//! - when the model without the pass generates, the model with it must too
-//!   (an omitted signal that generated code still names is an emission error);
-//! - when the two models differ, the optimized one must still compile;
-//! - a deterministic sample of the differing fixtures is built and run in both
-//!   forms, and the runs must match. `LLG_STORAGE_DIFF_EXEC=all` runs every
-//!   differing fixture instead (about 70 today, roughly a minute on 8 cores).
-//!   A fixture with DPI-C imports is linked with the C sources beside it; only
-//!   one whose imports no such source defines is not run, and every other
-//!   build failure fails the sweep.
-//!
-//! Identical models need no run. Most fixtures use all of their variables, so
-//! the pass omits storage in only a few percent of them; the targeted
-//! regression cases live in `fixtures/sim/opt_storage`.
+//! Unused-storage differential over every simulator fixture: each is generated with the default
+//! optimizer and with the same passes minus `unused_storage`. The pass may only drop declarations:
+//! a model that generates without it must generate with it, a differing optimized model must still
+//! compile, and a deterministic sample of the differing fixtures is built and run in both forms
+//! (`LLG_STORAGE_DIFF_EXEC=all` runs all of them). A DPI-C fixture whose imports no companion source
+//! defines is not run; every other build failure fails the sweep. Targeted cases: `fixtures/sim/opt_storage`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

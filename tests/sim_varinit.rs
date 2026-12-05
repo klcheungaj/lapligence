@@ -16,19 +16,8 @@ fn run_sim(sv: &str, tag: &str) -> Result<String, String> {
     sim_harness::run_sim(sv, "tb", tag)
 }
 
-/// Variable declaration initializers (`logic l = 1'b0;`, `logic [7:0] v =
-/// 8'ha5;`, `int x = 5;`, previously left X) must be
-/// applied in `main()` before any process runs, so a t=0 `$display` sees the
-/// declared values.
-///
-/// Hand-simulation:
-///
-///   t=0   main() fills the declaration initializers (l=0, v=8'ha5, x=5)
-///        before spawning any process.  Spawn: initial only.
-///        initial: $display("l=0 v=a5 x=5"); $finish.
-///
-/// Expected stdout (exactly):
-///   l=0 v=a5 x=5
+/// Declaration initializers (`logic l = 1'b0;`, `logic [7:0] v = 8'ha5;`, `int x = 5;`) are
+/// applied in `main()` before any process runs, so a t=0 `$display` sees the declared values.
 #[test]
 fn sim_var_inits_applied_before_processes() {
     if !llg::sim::build::cmake_available() {
@@ -50,19 +39,8 @@ endmodule
     assert_eq!(stdout, "l=0 v=a5 x=5\n");
 }
 
-/// A process writing an initialized variable at t=0 must override the
-/// declaration initializer (the fill lands in `main()` before any process
-/// spawns, so the blocking writes win).
-///
-/// Hand-simulation:
-///
-///   t=0   main() fills l=0, v=8'ha5, x=5 before spawning.  Spawn: initial.
-///        initial: $display("before: l=0 v=a5 x=5"); blocking writes
-///        l=1, v=8'hff, x=42; $display("after: l=1 v=ff x=42"); $finish.
-///
-/// Expected stdout (exactly):
-///   before: l=0 v=a5 x=5
-///   after: l=1 v=ff x=42
+/// A process writing an initialized variable at t=0 overrides the declaration initializer:
+/// the initializers fill in `main()` before spawn, so the blocking writes win.
 #[test]
 fn sim_var_init_overridden_by_process_write() {
     if !llg::sim::build::cmake_available() {
@@ -88,18 +66,8 @@ endmodule
     assert_eq!(stdout, "before: l=0 v=a5 x=5\nafter: l=1 v=ff x=42\n");
 }
 
-/// A variable initializer referencing a localparam (`int y = P + 1;` with
-/// `localparam int P = 3;`) must fold to the parameter's resolved value:
-/// the RHS is folded with `eval_bits`, which resolves the param reference
-/// through `param_vals` after the instance's parameters are collected.
-///
-/// Hand-simulation:
-///
-///   t=0   main() fills y = 3 + 1 = 4 before spawning.  Spawn: initial.
-///        initial: $display("y=4"); $finish.
-///
-/// Expected stdout (exactly):
-///   y=4
+/// A variable initializer referencing a localparam (`int y = P + 1;`) folds to the parameter's
+/// resolved value: the RHS is folded with `eval_bits` after the instance's parameters are collected.
 #[test]
 fn sim_var_init_param_expr() {
     if !llg::sim::build::cmake_available() {

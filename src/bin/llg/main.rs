@@ -1,41 +1,11 @@
 //! llg — Lapligence Verilog/SystemVerilog → C11 simulator driver.
 //!
-//! The option synopsis is `cli::USAGE`, printed when no arguments are given;
-//! the key list and precedence are in `docs/config.md` and `settings.rs`.
-//! Precedence is command line > environment > config file > built-in default.
-//! A list option on the command line replaces the file's list; its
-//! `--append-<list>` twin adds to it. `llg` never discovers `llg.toml` itself.
-//! On Windows on ARM (`llg_ls` only) the driver prints "unsupported platform"
-//! and exits 2 before parsing arguments.
-//!
-//! Messages go to stderr in the `core::report` layout (catalog:
-//! `docs/messages.md`). Every run lints the elaborated design before codegen;
-//! lint errors exit 1, warnings stop the run only under `-Werror`.
-//! `--lint-only` stops after lint. `--lint-json [<path>]` implies it and writes
-//! one JSON object (`core::lint::diags_to_json`) to stdout or the path.
-//! Exit codes: 0 clean, 1 lint errors, 2 usage errors.
-//!
-//! `--code-coverage` starts statement and toggle coverage at time 0 as a
-//! `$coverage_control` START would (`simulator.code_coverage`).
-//!
-//! Waveform dumping is off by default (decision S47-D16): the design's `$dump*`
-//! tasks do nothing and the first one prints one `SIM-024` note.
-//! `--wave-tasks` runs them; `--wave <file>` dumps every signal (or
-//! `--wave-depth` levels) from time 0 and replaces any `$dumpfile` name.
-//! `--wave-deltas` records every value change in execution order and is
-//! compiled into the model.
-//!
-//! The frontend export is not budgeted (`LLG_MEMORY_LIMIT_MB` is an optional
-//! process guard). CMake is the only model builder. After C emission the driver
-//! writes the model and runtime into `<out-dir>/sim/<design>` and builds them;
-//! `--gen-only` stops there. Each tool option wins over its environment
-//! fallback, which wins over the config file (for example `--cmake` >
-//! `$LLG_CMAKE` > `build.cmake`). Tool options are ignored with a warning under
-//! `--gen-only`.
-//!
-//! Flow: compile and elaborate with Slang (`core::compile`), lower the owned
-//! database to C11 (`sim::codegen::generate`), build through CMake unless
-//! `--gen-only`, then run the simulator, whose exit code is the driver's.
+//! Flow: Slang compile and elaborate (`core::compile`), always-on lint (errors
+//! exit 1), lower to C11 (`sim::codegen::generate`), build through CMake unless
+//! `--gen-only`, then run the model, whose exit code is the driver's. Options
+//! resolve command line, then environment, then `llg.toml`, then default (see
+//! `settings.rs`). Waveform dumping is off by default (decision S47-D16): `$dump*`
+//! tasks do nothing until `--wave-tasks` or `--wave` is given.
 
 use std::process::Command;
 

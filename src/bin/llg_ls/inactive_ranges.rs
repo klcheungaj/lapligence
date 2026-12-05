@@ -1,24 +1,12 @@
 //! Inactive-region computation for conditional-compilation directives.
 //!
-//! Evaluates `` `ifdef``/`` `ifndef``/`` `elsif``/`` `else``/`` `endif``
-//! groups over one source text against the EFFECTIVE define set — the root's
-//! `[compile] defines` plus in-source `` `define``/`` `undef``/
-//! `` `undefineall`` applied in source order (IEEE 1800 skipped-group rules:
-//! define directives inside inactive regions never take effect, while the
-//! conditional directives themselves stay structurally tracked so nesting
-//! balances).  The result is the list of zero-based inclusive line ranges a
-//! preprocessor would SKIP under that configuration; editors render them as
-//! dimmed "inactive regions".
-//!
-//! Fail-safe policy: broken or unrecognized structure NEVER hides code.
-//! Unterminated groups at EOF discard every computed range for the file,
-//! stray closers are ignored, unparseable conditions open a frame that
-//! inherits the enclosing visibility and can never hide anything, and
-//! comment/string content is never lexed as directives (state machine
-//! mirroring the client-side folding scanner).
-//!
-//! The computation is a pure lexical scan: it runs no frontend work and never
-//! triggers parsing.
+//! Evaluates the `ifdef`/`ifndef`/`elsif`/`else`/`endif` groups of one text against
+//! the effective define set (the root's `[compile] defines` plus in-source `define`,
+//! `undef` and `undefineall`). Defines inside inactive regions take no effect, while
+//! conditionals stay tracked so nesting balances. Fail-safe: broken structure never
+//! hides code, so an unterminated group discards the file's ranges and an
+//! unparseable condition inherits the enclosing visibility. The scan is purely
+//! lexical and runs no frontend work.
 
 use std::collections::HashSet;
 

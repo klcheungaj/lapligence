@@ -1,28 +1,11 @@
-//! Integration tests for `llg --dump-tokens`.
-//!
-//! Each test runs the built binary over a copy of `tests/fixtures/dump/proj`
-//! and asserts targeted facts about the emitted rows rather than byte-golden
-//! output. Slang provides one typed lexical record per occurrence, so
-//! position-keyed assertions apply directly to that record.
-//!
-//! The asserted facts double as machine-checkable navigation-correctness
-//! statements: duplicate identifiers disambiguate per module, named port
-//! connections bind the LABEL to the child module's port declaration while
-//! the connected ACTUAL binds to its OWN declaration in the instantiating
-//! (parent) scope (labels tagged `via=label`, actuals tagged
-//! `via=connection`), and unbound occurrences print `bind=-`.
-//!
-//! [`json_golden_matches_fixture`] additionally pins the WHOLE dump of the
-//! `proj` fixture as a reviewable JSON document
-//! (`tests/fixtures/dump/expected.json`, schema `llg.tokenDump/v1`): every
-//! text row becomes one JSON entry enriched with module attribution, and the
-//! result must deep-equal the golden (order-sensitive, sorted as produced).
-//! [`module_inst_json_golden_matches_fixture`] pins the committed
-//! `module_inst.v` regression fixture (parent `top` and child `adder`
-//! declaring IDENTICAL port names clk/din/dout) the same way in
-//! `expected.module_inst.json`.  Regenerate either with
-//! `LLG_DUMP_BLESS=1 cargo test --test general dump_tokens::`; see the `_comment`
-//! key inside each golden for the exact field conventions.
+//! Integration tests for `llg --dump-tokens`. Each test runs the binary over a copy of
+//! `tests/fixtures/dump/proj` and asserts targeted facts about the emitted rows, since Slang gives
+//! one typed lexical record per occurrence. The facts also check navigation: labels bind to the
+//! child port declaration (`via=label`), actuals to their own declaration in the parent scope
+//! (`via=connection`), and unbound occurrences print `bind=-`.
+//! The golden tests pin the whole dump as JSON (`llg.tokenDump/v1`): `tests/fixtures/dump/expected.json`
+//! and `expected.module_inst.json`. Regenerate with `LLG_DUMP_BLESS=1 cargo test --test general dump_tokens::`;
+//! the `_comment` key in each golden explains the fields.
 #![cfg(feature = "lsp")]
 
 use std::collections::HashMap;

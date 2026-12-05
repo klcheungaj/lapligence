@@ -1,34 +1,17 @@
 //! `mixed-assignments` — blocking and nonblocking assignments in one process.
 //!
-//! A process whose statement body contains BOTH blocking (`=`) and
-//! non-blocking (`<=`) assignments mixes two scheduling semantics in one
-//! place: the blocking update lands immediately while the non-blocking one
-//! is deferred to the NBA region, which makes read-back values order-
-//! dependent, hides races between processes sampling the same signals, and
-//! defeats both synthesis-friendly coding styles.  One Error finding is
-//! emitted per offending process, positioned at the process keyword (the
-//! process node) rather than at an individual assignment — the defect is the
-//! coexistence, not either assignment alone.
+//! A process holding both blocking (`=`) and nonblocking (`<=`) assignments mixes two
+//! scheduling semantics: the blocking update is immediate and the nonblocking one is
+//! deferred to the NBA region, so read-back values depend on order and races hide. One
+//! error is reported per offending process, at the process node, because the defect is
+//! the coexistence, not either assignment.
 //!
-//! Overlap policy: `blocking-in-always_ff` / edge-sensitive-already flags
-//! each blocking assignment inside clocked processes, and `nba-in-always_comb`
-//! flags each nonblocking assignment inside combinational processes; this
-//! rule flags the MIXING itself for every block kind (always/initial/final,
-//! any sensitivity), including plain level-sensitive `always` and
-//! `initial`/`final` blocks where neither of the other two rules ever fires.
-//! On clocked/combinational processes findings may legitimately overlap with
-//! those rules (kind-mismatch vs mixing are different diagnoses); no
-//! suppression is applied.
-//!
-//! Only [`StmtKind::Assign`] counts as an assignment flavour: procedural
-//! continuous assignments (`assign`/`deassign`), `force`/`release` and
-//! declaration initializers are different constructs and are ignored. A
-//! synchronous drive (`cb.x <= v`) is not a nonblocking assignment either
-//! (IEEE 1800-2009 14.16.1): it is scheduled by its clocking block, so a
-//! testbench may mix it with blocking stimulus.
-//! Nested begin/if/case/loop/fork bodies stay part of their enclosing
-//! process; function/task bodies are separate nodes outside the process tree
-//! and are not reached.
+//! Overlap with `blocking-in-always_ff` and `nba-in-always_comb` is allowed: those flag
+//! each assignment of the wrong kind, this flags the mixing in every block kind.
+//! Only plain assignments count: `assign`/`deassign`, `force`/`release` and declaration
+//! initializers are other constructs, and a clocking-block drive (`cb.x <= v`, IEEE
+//! 1800-2009 14.16.1) is not a nonblocking assignment. Subroutine bodies are separate
+//! nodes outside the process and are not reached.
 
 use crate::core::db::{Db, ExprKind, NodeId, NodeKind, StmtKind};
 use crate::core::lint::rules::analysis::holding_scope_path;

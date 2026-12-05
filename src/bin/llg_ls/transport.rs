@@ -18,24 +18,12 @@ use tower_lsp::jsonrpc::{Request, Response};
 const EXIT_GRACE: Duration = Duration::from_millis(300);
 
 /// Service wrapper fixing two tower-lsp 0.20 transport gaps around the LSP
-/// lifecycle notifications.
-///
-/// * `shutdown`: tower-lsp routes the built-in `shutdown` method through a
-///   handler that takes NO parameters, so a client sending the conventional
-///   `"params": null` (VS Code's languageclient does) gets a `-32602`
-///   rejection and `LanguageServer::shutdown` NEVER RUNS — the internal
-///   state flips, but this server's temp-tree cleanup would be skipped
-///   entirely.  The wrapper marks the shutdown and schedules the same
-///   deterministic shadow-base cleanup before delegating, so cleanup happens
-///   for both the parameterless and the `params: null` wire shapes.
-/// * `exit`: the serve loop only ends on stdin EOF or one further inbound
-///   message after `exit`; a client that keeps stdin open hangs the runtime
-///   forever.  Per the LSP specification the server must terminate once
-///   `exit` arrives, so the wrapper schedules termination: a short grace
-///   period, a final temp-tree sweep on the blocking pool, then
-///   `std::process::exit` with the spec-mandated code (0 after `shutdown`,
-///   otherwise 1).  The main future retains the task if the transport returns
-///   early because stdin reached EOF, so runtime shutdown cannot cancel it.
+/// lifecycle. A `shutdown` sent with `"params": null` is rejected by tower-lsp,
+/// so `LanguageServer::shutdown` never runs and temp cleanup is skipped; the
+/// serve loop ends only on stdin EOF after `exit`. The wrapper marks shutdown,
+/// runs the shadow-base cleanup, and after a grace period exits with the
+/// spec-mandated code (0 after `shutdown`, otherwise 1). The main future keeps
+/// that task, so runtime shutdown cannot cancel it.
 struct LifecycleService<S> {
     inner: S,
     exit: ExitCoordinator,

@@ -1,45 +1,12 @@
 //! Native evaluation of narrow packed expression trees.
 //!
-//! Every packed operation is otherwise one out-of-line runtime call on value
-//! descriptors, so `(a & b) + c[3:0]` costs four calls, their descriptor
-//! loads and stores and a temporary per node. A *narrow tree* is a maximal
-//! subtree of pure operators whose operands and results are 1 to 64 bits
-//! wide. It is rendered twice, and each evaluation takes one branch:
-//!
-//! ```c
-//! if (LLG_NV_EXACT((LLG_NV_B(&a, 8, 0) | LLG_NV_B(&b, 8, 0)) != 0)) {
-//!     ...the exact four-state calls, as without this module...
-//! } else {
-//!     llg_nv_put(&_llg_t[0], LLG_NV_ADD(...), 8, 0);
-//! }
-//! ```
-//!
-//! With no X or Z in any leaf the value is one C expression on the leaves'
-//! value words (`rt/value/narrow.h`); otherwise the exact routines compute
-//! it. The exact routines define the operation: the native expression is the
-//! same function for known operands, and an operator that yields X for known
-//! operands (a run-time select out of range) adds its condition to the test.
-//! The exact branch is rendered with this module off, so a tree never costs
-//! more than its two renderings.
-//!
-//! Leaves are constants, storage read in place (*plain* leaves) and any other
-//! pure operand, which the ordinary path evaluates into a temporary first
-//! (*general* leaves: array cells, sampled reads, operators this module does
-//! not render, subtrees cut by [`NARROW_TREE_MAX_NODES`]). The exact branch
-//! reads the same temporaries. A node with an operand that can call, mutate
-//! or suspend is never part of a tree, so the evaluation order and snapshot
-//! rules of `operands.rs` are untouched; a general leaf that is not itself a
-//! tree is taken only where the exact path evaluates it unconditionally, so
-//! no diagnostic or failed access moves.
-//!
-//! Shapes: a native node's width and sign are derived with the exact
-//! routine's rule from its operands, and must equal the shape the IR records
-//! for the node. A leaf's descriptor need not have the shape the emitter
-//! recorded for it (a cell not yet written keeps its default's sign, a select
-//! yields an unsigned value under signed metadata), and the exact routines
-//! read the descriptor: the tree's test therefore also compares every leaf's
-//! width and sign with the planned ones (`LLG_NV_B`), and the native
-//! expression runs only on leaves of exactly the planned shapes.
+//! A *narrow tree* is a maximal subtree of pure operators whose operands and
+//! results are 1 to 64 bits wide. With no X or Z in any leaf, its value is one C
+//! expression on the leaves' value words (`rt/value/narrow.h`); otherwise the
+//! exact four-state rendering runs. A node with an operand that can call, mutate
+//! or suspend is never part of a tree, so evaluation order is unchanged. The
+//! native test also compares each leaf's width and sign with the planned shape
+//! (`LLG_NV_B`), because a descriptor may differ from the emitter's record.
 
 use super::*;
 

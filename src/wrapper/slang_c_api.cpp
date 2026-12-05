@@ -100,15 +100,11 @@ private:
   std::chrono::steady_clock::time_point started;
 };
 
-// Zero-request defaults keep small budgets for callers that do not choose
-// their own. Hard ceilings clamp every request and are structural only, so a
-// caller (the batch simulator) may admit a whole design bounded by memory:
-// - record counts stop at UINT32_MAX because the Rust snapshot stores node,
-//   type, constant and edge-window references as 32-bit compact IDs;
-// - source buffers stop at 2^24 because Slang's 28-bit buffer IDs are shared
-//   with macro-expansion locations and wrap silently;
-// - byte and value-bit budgets have no ceiling beyond 64-bit arithmetic.
-// Keep these in sync with the NATIVE_* constants in src/ffi/slang.rs.
+// Zero-request defaults keep small budgets for callers that choose none. Hard ceilings clamp
+// every request and are structural only, so a caller (the batch simulator) may admit a design
+// bounded by memory: record counts stop at UINT32_MAX (the Rust snapshot stores 32-bit compact
+// IDs), and source buffers stop at 2^24 (Slang's 28-bit buffer IDs are shared with macro
+// locations). Keep in sync with the NATIVE_* constants in src/ffi/slang.rs.
 constexpr uint64_t kMaxIndexedRecords = UINT32_MAX;
 constexpr uint64_t kUnboundedBytes = UINT64_MAX;
 constexpr uint64_t kDefaultMaxSources = 256;
@@ -2982,15 +2978,11 @@ bool compilationUnitDeclaresTimeScale(const CompilationUnitSymbol& unit) {
   return false;
 }
 
-// The time-scale flag of the design element `element` (a definition or a
-// package): LLG_SLANG_INSTANCE_DEFAULT_TIME_SCALE when it takes the
-// compilation's default time scale (IEEE 1800-2009 3.14.2.3 d): it declares
-// no timeunit or timeprecision, no `timescale directive was in effect where
-// it was parsed (b) and its compilation unit declares no time unit (c);
-// LLG_SLANG_INSTANCE_DECLARED_TIME_SCALE when one of those gives it a scale.
-// Slang reports the default as the element's own scale, so it cannot tell.
-// Only elements declared in a compilation unit count: a nested definition
-// inherits its parent's scale (a) and carries neither flag.
+// The time-scale flag of a design element (a definition or package):
+// LLG_SLANG_INSTANCE_DEFAULT_TIME_SCALE when it takes the compilation default (IEEE
+// 1800-2009 3.14.2.3 d), else LLG_SLANG_INSTANCE_DECLARED_TIME_SCALE. Slang reports the
+// default as the element's own scale, so it cannot tell. Only compilation-unit elements
+// count; a nested definition inherits its parent's scale and carries neither flag.
 uint64_t elementTimeScaleFlag(Capture& capture, const Symbol& element) {
   const Scope* parent = element.getParentScope();
   const syntax::SyntaxNode* node = element.getSyntax();
@@ -3365,15 +3357,10 @@ public:
     }
   }
 
-  // IEEE 1800-2009 37.12 detail 4: the package items each import
-  // declaration supplied to some name reference (26.3). Slang records the
-  // use of an explicit import in its reference map and every name a
-  // wildcard import supplied in its scope's import data; both are complete
-  // once diagnostics and analysis have run, so this is called after the
-  // root traversal. A reference through a package's re-export (26.6) also
-  // uses the import the exporting package declares. Emits one IMPORTED edge
-  // per item from each import declaration, for items the capture reached;
-  // reads only Slang's recorded lookup results, never repeats a lookup.
+  // IEEE 1800-2009 37.12 detail 4: the package items each import declaration supplied to a
+  // name reference (26.3, and through a package's re-export, 26.6). Reads Slang's recorded
+  // lookup results, complete once analysis has run, and emits one IMPORTED edge per reached
+  // item; no lookup is repeated.
   void captureImports(const Compilation& compilation) {
     if (importSites.empty())
       return;
@@ -6778,17 +6765,11 @@ private:
                 .value_or(false);
   }
 
-  // The names written in a sequence, property or let declaration (IEEE
-  // 1800-2009 16.8, 16.13, 11.13). Slang binds the body only per instance,
-  // replacing each formal reference by the instance's actual argument
-  // (stamped with the formal reference's syntax), so the instance graph
-  // would bind a formal to an actual of one instance and leave a declaration
-  // that no assertion instantiates unbound. Every name is looked up instead
-  // in the declaration's own scope, where Slang binds the body
-  // (AssertionInstanceExpression::fromLookup: `bodyContext(*symbolScope,
-  // LookupLocation::max)`), so a formal binds to the formal and every other
-  // name to what each instance sees. Lexical bindings only; each declaration
-  // is bound once, whichever instance body holds it.
+  // Names written in a sequence, property or let declaration (IEEE 1800-2009 16.8, 16.13,
+  // 11.13) are looked up in the declaration's own scope (AssertionInstanceExpression::fromLookup),
+  // not through the instance graph: per-instance binding would bind a formal to one instance's
+  // actual and leave an uninstantiated declaration unbound. Each declaration is bound once,
+  // whichever instance body holds it; lexical bindings only.
   void bindAssertionDeclarationNames(const Symbol& symbol, const Scope& scope) {
     const syntax::SyntaxNode* declaration = symbol.getSyntax();
     if (!declaration || !assertionDeclarations.insert(declaration).second)
@@ -7802,17 +7783,12 @@ private:
     return it->second;
   }
 
-  // Slang expands a let instance directly to the let's expression (11.13):
-  // the expansion keeps the syntax of the let declaration and no link to
-  // the invocation. Its root is the first captured expression whose syntax
-  // lies in a let declaration while the enclosing captured expression's
-  // does not. The invocation is a call of that let in the enclosing
-  // expression's syntax or, at the root of a statement or declaration, in
-  // the checker declaration; a let whose whole expression is a call of
-  // another let expands to that let, so a call of the outer let also
-  // matches, through the chain. Matching calls are taken in source order.
-  // Pushes the aliases of each let of the chosen chain, outermost first,
-  // and returns how many frames it pushed.
+  // A let instance expands directly to the let's expression (11.13), so the expansion keeps
+  // no link to the invocation. Its root is the first captured expression in a let declaration
+  // whose enclosing expression is not; the invocation is a call of that let in the enclosing
+  // expression, or in the checker at a statement's root. A let whose whole expression calls
+  // another let matches through the chain. Pushes the aliases of each let of the chain,
+  // outermost first, and returns the frame count.
   size_t pushLetAliases(const Expression& expression) {
     if (!expression.syntax)
       return 0;
@@ -8831,16 +8807,10 @@ private:
     }
   }
 
-  // The actual of a named connection that Slang never binds (see
-  // addConnectionLabelBindings) carries no expression, so none of its names
-  // would get a token. Bind it here in the instance's connection context
-  // (PortConnectionBuilder: the parent scope, after the instance), as Slang
-  // binds a black-box actual (bindUnknownPortConn), and bind the names that
-  // resolve lexically only: no semantic node is added, and no diagnostic
-  // reaches the snapshot, which took them before capture. An assertion
-  // actual, or one whose binding fails (an instance name is not a value), is
-  // looked up name by name instead. Instance array elements share the
-  // syntax, which is bound once.
+  // The actual of a named connection that Slang never binds carries no expression, so its
+  // names would get no token. Bind it here in the instance's connection context, lexically
+  // only (no semantic node, no diagnostic). An assertion actual, or one whose binding fails,
+  // is looked up name by name. Instance array elements share the syntax, bound once.
   void bindUnboundConnectionNames(const InstanceSymbol& instance,
                                   const syntax::PropertyExprSyntax& actual) {
     const Scope* scope = instance.getParentScope();
@@ -11362,17 +11332,11 @@ private:
   }
 };
 
-// Strict IEEE 1364-2001 grammar profile over the parsed syntax trees.
-//
-// The frontend parses 2001 sources with its 1364-2005/SystemVerilog grammar
-// and a 1364-2001 keyword table, so a later form that needs no new keyword
-// still parses. The syntax trees are built from the macro-expanded token
-// stream, so checking them sees a form built by a macro exactly like a
-// spelled one. The profile is closed: every syntax kind not listed by
-// verilog2001SyntaxKind() is a later form, and listed kinds get shape checks
-// for the optional parts that IEEE 1364-2001 Annex A lacks (end labels, empty
-// argument lists, `[size]` dimensions, nested assignments and similar).
-// Error-recovery kinds stay admitted; the frontend already reports them.
+// Strict IEEE 1364-2001 grammar profile over the parsed syntax trees. The frontend parses
+// with its 1364-2005 grammar and a 1364-2001 keyword table; trees come from the
+// macro-expanded tokens, so a macro-built form is checked like a spelled one. The profile is
+// closed: kinds not listed by verilog2001SyntaxKind() are later forms. Error-recovery kinds
+// stay admitted; the frontend already reports them.
 class Verilog2001SyntaxProfile {
 public:
   explicit Verilog2001SyntaxProfile(Capture& capture) : capture(capture) {}
@@ -12014,17 +11978,11 @@ bool isKnownTopParameter(const RootSymbol& root, std::string_view requested) {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// Type-directed top-level parameter overrides.
-//
-// Slang parses each `NAME=VALUE` override as an expression and converts it to
-// the parameter's type. That is exact for most types, but a string parameter
-// cannot take bare text, an enum member is only visible where its type is
-// declared, an unsized decimal of 2^31 or more is rejected, a type parameter
-// needs a type rather than an expression and a local parameter must not be
-// overridden. The bridge therefore classifies each target before compiling,
-// using default instances of the top definitions in a throwaway compilation
-// that shares the parsed trees, and rewrites the VALUE text accordingly.
+// Type-directed top-level parameter overrides. Slang converts each `NAME=VALUE` to the
+// parameter's type, which is exact for most types but not for string, enum-member, type or
+// unsized decimal values of 2^31 and up, and rejects local parameters. The bridge classifies
+// each target first, using default instances in a throwaway compilation over the same
+// trees, and rewrites VALUE accordingly.
 
 
 std::string_view trimmed(std::string_view text) {

@@ -89,26 +89,13 @@ impl SymbolIndex {
         }
     }
 
-    /// Build the index from the owned model + token parts.
+    /// Build the index from the owned model and token parts.
     ///
-    /// # Declarations
-    ///
-    /// * modules and packages from the model (position refined to the *name*
-    ///   token in the declaration file when available),
-    /// * one entry per instance at its instantiation site,
-    /// * functions/tasks from the model (per-instance clones with the
-    ///   definition file/position and a signature detail),
-    /// * ports / nets / vars / parameters from tokens whose position is a
-    ///   declaration site (see below).
-    ///
-    /// # References
-    ///
-    /// * lexical tokens carrying Slang's reference role,
-    /// * module type names at instantiation sites,
-    /// * named port and parameter labels.
-    ///
-    /// Slang supplies declaration/reference roles directly. `parse_decls`
-    /// retains declarations from a recovery snapshot when elaboration fails.
+    /// Declarations come from the model (modules, packages, functions and tasks)
+    /// and from declaration-site tokens (ports, nets, variables, parameters).
+    /// References are tokens with Slang's reference role, module type names at
+    /// instantiation sites, and named port and parameter labels. `parse_decls`
+    /// keeps declarations from a recovery snapshot when elaboration fails.
     pub(super) fn from_parts(
         model: &DesignModel,
         tokens: &[FileTokens],
@@ -250,15 +237,9 @@ impl SymbolIndex {
             }
         }
 
-        // ── Class declarations and class members (model) ───────────────────
-        // Classes are per-file definitions (not per-instance clones).  The
-        // class decl position is refined to the class *name* token (Slang's
-        // own position points at the `class` keyword); methods and fields are
-        // indexed with the class name as their scope so `Class::member`
-        // resolution and class-scoped completion work.  Slang's builtin
-        // classes (mailbox/process/semaphore) report a virtual `<cwd>/builtin.sv`
-        // file that never exists on disk, so they are skipped the same way the
-        // builtin package is (no user code to navigate to).
+        // Class declarations and members (from the model). The class position is
+        // refined to its name token, and methods and fields carry the class as scope.
+        // Slang's builtin classes live in a virtual file, so they are skipped.
         for c in &model.classes {
             let Some(file) = c.file.clone() else { continue };
             if builtin_file(&file) {
@@ -690,17 +671,11 @@ pub(super) fn decl_detail(model: &DesignModel, kind: SymKind, name: &str) -> Opt
     }
 }
 
-/// The display model for a same-named parameter across all instances.
-///
-/// The candidate flavor follows the historical precedence — direct non-local
-/// parameters first (a same-named `localparam` of the instantiating scope
-/// would otherwise shadow the child module's `parameter` in the hover text;
-/// connection labels resolve INTO the child, so its parameter is the relevant
-/// declaration), then any direct parameter, then generate-scope parameters —
-/// but the displayed VALUE must be unanimous across every candidate of the
-/// chosen flavor: under divergent per-instance overrides an arbitrary
-/// instance's number would be a guess, so the value is cleared instead
-/// ([`format_param`] then renders without a value).
+/// The display model for a same-named parameter across all instances. The candidate
+/// flavor is the direct non-local parameter first (a same-named `localparam` in the
+/// instantiating scope would shadow it), then any direct parameter, then
+/// generate-scope parameters. The value is shown only when unanimous across the
+/// chosen candidates; otherwise it is cleared rather than guessed from one instance.
 pub(super) fn param_display_model(insts: &[&InstanceModel], name: &str) -> Option<ParamModel> {
     fn direct<'m>(insts: &[&'m InstanceModel], name: &str, local: bool) -> Vec<&'m ParamModel> {
         insts

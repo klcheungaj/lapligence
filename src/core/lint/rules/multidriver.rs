@@ -1,21 +1,12 @@
 //! `multi-driver` — signals driven by more than one source.
 //!
-//! A signal's drivers are counted as: each process that assigns it anywhere
-//! in its body (blocking or non-blocking, counted once per process), each
-//! continuous assignment whose LHS base is the signal, and each port link
-//! that drives it (input ports drive the child-side signal, output ports
-//! drive the parent-side signal).  More than one driver for a net or variable
-//! is a Warning, unless the drivers drive disjoint constant bits or unpacked
-//! elements (continuous assignments such as `assign w[0] = ...`, port links
-//! such as `.p(v[3])` or `.p(w[1])` on an unpacked `w`, and processes that
-//! write `q[g]` for a different genvar `g` each).  A process drives the
-//! longest static prefixes of its targets (IEEE 1800-2009 11.5.3: the
-//! constant selects of each target, the whole signal from the first select
-//! read at run time), all of them as one driver, so two processes overlap
-//! only where those prefixes share a bit.  A checker procedure is a driver
-//! per assignment: the Single Assignment Rule keeps its targets disjoint
-//! (17.7.1).  A member array counts per variable, because its node belongs
-//! to the record type: `a.m[i]` and `b.m[i]` drive different objects.  A
+//! Drivers of a signal are each process that assigns it (counted once per process), each
+//! continuous assignment with that LHS base, and each port link that drives it. More than
+//! one driver is a warning unless they drive disjoint constant bits or unpacked elements
+//! (`assign w[0]`, `.p(v[3])`, a process writing `q[g]` for a different genvar per
+//! instance). A process drives the longest static prefixes of its targets (IEEE 1800-2009
+//! 11.5.3) as one driver. A checker procedure is a driver per assignment (Single Assignment
+//! Rule, 17.7.1). A member array counts per variable, so `a.m[i]` and `b.m[i]` differ; a
 //! port link to a member is not counted.
 
 use std::collections::HashMap;

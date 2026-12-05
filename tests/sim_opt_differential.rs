@@ -1,14 +1,7 @@
-//! Optimization on/off differential harness.
-//!
-//! For each design: one Slang compile and one owned-DB build, then
-//! `codegen::generate_from_db_with_opts` twice — once with
-//! [`sim::opt::OptConfig::default`] (all passes) and once
-//! with `OptConfig::none` — building BOTH models with the CMake builder
-//! (`sim::build::build_model_cmake`) and running both executables.  The two
-//! stdouts must be byte-identical: every optimization pass must be
-//! semantics-preserving.  (Correctness against hand-simulated expectations is
-//! already pinned by the per-feature suites, which run the default
-//! configuration.)
+//! Optimization on/off differential harness. For each design, one Slang compile and one owned-DB
+//! build generate the C twice, with `sim::opt::OptConfig::default` and with `OptConfig::none`; both
+//! models are built with `sim::build::build_model_cmake` and run. The two stdouts must be
+//! byte-identical, since every optimization pass must preserve semantics.
 
 use crate::sim_harness;
 use std::sync::Mutex;

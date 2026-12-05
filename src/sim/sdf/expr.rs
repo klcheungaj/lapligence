@@ -1,14 +1,10 @@
-//! SDF conditions (OVI SDF 3.0 "Conditions for Path Delays", "Conditions for
-//! Timing Checks", "Constants for Expressions", "Operators for Expressions").
+//! SDF conditions (OVI SDF 3.0 "Conditions for Path Delays", "Conditions for Timing
+//! Checks", "Constants for Expressions", "Operators for Expressions").
 //!
-//! A condition parses into a [`CondExpr`] tree. Matching an SDF `COND`
-//! against a specify path or timing check condition compares trees, so
-//! parentheses, white space and the spelling of a scalar constant (`1'b1`,
-//! `'B1`, `1`) do not matter, while operators and operands must be equal.
-//! The HDL side is the condition's source text, parsed by the same parser
-//! ([`parse_hdl_condition`]); a condition outside this expression subset
-//! (a hierarchical name, a function call) has no tree and matches no SDF
-//! condition.
+//! A condition parses into a [`CondExpr`] tree; SDF `COND` matches compare trees, so
+//! parentheses, white space and scalar spellings (`1'b1`, `'B1`, `1`) do not matter.
+//! The HDL side is parsed by [`parse_hdl_condition`]; a condition outside this subset
+//! (a hierarchical name, a function call) has no tree and matches no SDF condition.
 
 use super::lexer::{Lexer, Mode, Tok};
 use super::{SdfError, SdfLimits};

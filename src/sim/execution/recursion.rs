@@ -1,21 +1,14 @@
 //! Recursion analysis of synchronous (non-suspending) subprograms.
 //!
-//! A plain C function call per SystemVerilog call would make native stack use
-//! proportional to the dynamic recursion depth. Every subprogram in a cyclic
-//! strongly connected component of the synchronous call graph is therefore
-//! also emitted as a stackless coroutine, and calls between members of one
-//! component use the chain arena (`LLG_CO_CALL_ARENA`). Calls entering a
-//! component from outside go through an ordinary C function that runs the
-//! coroutine on a synchronous driver (`llg_co_sync_*`), so the native stack
-//! grows by one driver per component on a call path, which the acyclic
-//! condensation bounds statically.
+//! Native stack use must not grow with the dynamic recursion depth, so every subprogram in
+//! a cyclic SCC of the synchronous call graph is also emitted as a stackless coroutine.
+//! Calls between SCC members use the chain arena (`LLG_CO_CALL_ARENA`); calls entering an
+//! SCC go through an ordinary C function running the coroutine on a synchronous driver
+//! (`llg_co_sync_*`), so the native stack grows by one driver per SCC on a call path.
 //!
-//! The graph has one node per subprogram that has a body and is neither
-//! suspendable (suspendable recursion already uses the arena, D17) nor
-//! a template reached only through specializations. Dynamic dispatch contributes an edge to every possible
-//! implementation: class virtual calls to every method with the same slot and
-//! virtual-interface calls to every instance implementation. Re-entry through
-//! foreign DPI code is invisible here and keeps native recursion.
+//! Graph nodes are subprograms with bodies that are neither suspendable (those use the
+//! arena, D17) nor templates reached only via specializations. Dynamic dispatch adds an
+//! edge to every possible implementation; re-entry through foreign DPI code is invisible.
 
 use std::collections::{BTreeMap, BTreeSet};
 

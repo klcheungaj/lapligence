@@ -262,17 +262,12 @@ typedef struct {
 #define LLG_VPI_ROLE_TERM_COND 9  /* a terminal condition, not an argument */
 #define LLG_VPI_ROLE_PORT_LOW 10  /* the module-side select expression of a port */
 
-/* Delays of a module path, timing check, primitive, continuous assignment,
- * net or port (vpi_get_delays/vpi_put_delays, 38.10, 38.32). `ops` are the
- * runtime values back-annotation writes, in the form llg_sdf_apply takes; an
- * op's `first` is the index of the timing check limit it holds, or the bit
- * in its port of a port's SDF interconnect load. The two gate delay slots of
- * a runtime-valued gate (no `declared` values) hold the delays in use and
- * the values last evaluated (llg_gate_delays_refresh). `declared` holds
- * the values as elaborated, in design-precision ticks (twelve transition
- * delays of a path, the limits of a check, rise/fall/turn-off of a
- * primitive or continuous assignment), read when no op holds them. `count`
- * is the number of delays or limits the source gives (0: none). */
+/* Delays of a module path, timing check, primitive, continuous assignment, net or
+ * port (vpi_get_delays/vpi_put_delays, 38.10, 38.32). `ops` are the runtime values
+ * back-annotation writes (llg_sdf_apply form); an op's `first` is the limit index,
+ * or the port bit of an SDF interconnect load. `declared` holds the elaborated
+ * values in design-precision ticks, read when no op holds them. Gate delay slots
+ * hold the delays in use (llg_gate_delays_refresh). `count` is the number given. */
 typedef struct {
     const llg_sdf_op_t* ops;
     uint32_t op_count;
@@ -298,17 +293,13 @@ typedef struct {
     int8_t cell_define;       /* vpiCellInstance */
     int8_t automatic;         /* vpiAutomatic: the default lifetime */
 } llg_vpi_instance_t;
-/* One catalog row. Generated models emit a zero static array of these and
- * the packed rows (llg_vpi_packed_t); the runtime fills the array from them
- * and indexes it on the first VPI use. */
-/* A sequential UDP instance that takes vpi_put_value (IEEE 1800-2009
- * 38.34), emitted only into a model that keeps the VPI catalog: its state
- * digit (0, 1, 2 for X), the inertial driver handle of its delayed output
- * (NULL when the output is not delayed) and the gate process that publishes
- * the output, named by its root descriptor and, for an instance of a shared
- * body, the instance record its root frame holds at `record_offset`.
- * `slot` and `identity` name that process once the bridge has found it
- * (`slot` -1 until then). */
+/* One catalog row: generated models emit a zero static array of these and of
+ * packed rows (llg_vpi_packed_t), which the runtime fills on first VPI use. */
+/* A sequential UDP instance that takes vpi_put_value (38.34): its state digit
+ * (0, 1, 2 for X), the inertial driver of a delayed output (NULL if not delayed)
+ * and the gate process that publishes the output, located by its root descriptor
+ * and, for a shared body, the instance record at `record_offset`. `slot` and
+ * `identity` name that process once bridged (`slot` -1 until then). */
 typedef struct {
     uint8_t* state;
     llg_inertial_t** inertial;

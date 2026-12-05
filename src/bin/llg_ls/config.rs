@@ -1,23 +1,13 @@
 //! `llg.toml` support for the language server.
 //!
-//! The schema, parsing, validation and path resolution are shared with the
-//! `llg` driver and live in [`llg::config`]; see `docs/config.md` for the
-//! complete key reference. This module re-exports that contract for the rest
-//! of the server and adds the LSP-specific parts: the user guidance strings
-//! and the construction of Slang options from a root's config (shadow include
-//! trees, admitted buffers).
+//! Schema, parsing, validation and path resolution are shared with the `llg`
+//! driver ([`llg::config`]); this module re-exports them and adds the LSP parts
+//! (guidance strings, Slang options from a root's config). The server reads
+//! `[sources]`, `[compile]`, `[lint]` and `[analysis]`; driver-only keys are
+//! validated with the file and then ignored.
 //!
-//! The language server uses `[sources]` (directories/include/exclude),
-//! `[compile]` (top, include_dirs, defines, param_overrides, timescale), `[lint]`
-//! (enabled, rules) and `[analysis]`. Driver-only keys (`sources.files`,
-//! `compile.edition`, `compile.compilation_units`, `compile.system_tasks`,
-//! `[libraries]`, `lint.run/json/json_file`, `[simulator]`, `[build]`,
-//! `[output]`) are validated with the whole file and then ignored.
-//!
-//! A malformed or semantically invalid config is rejected atomically. The
-//! backend publishes diagnostics against the TOML URI, retains the last valid
-//! configuration on reload, and uses safe defaults until a valid configuration
-//! has ever loaded.
+//! A malformed config is rejected atomically: the backend keeps the last valid
+//! one, and uses safe defaults until a valid one has loaded.
 
 use std::path::Path;
 

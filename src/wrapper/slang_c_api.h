@@ -113,19 +113,14 @@ enum {
    * both together are invalid. */
   LLG_SLANG_COMPILE_DELAY_SELECT_MIN = 1u << 4,
   LLG_SLANG_COMPILE_DELAY_SELECT_MAX = 1u << 5,
-  /* (ABI v79) Omit the facts of a full capture that only simulation reads:
-   * attribute instances, the IMPORTED edges of import declarations, the
-   * FORWARD_DECLARATION edges of classes, and the transparent members through
-   * which a derived class shows inherited members. LIBRARY_UNITS captures
-   * omit all but the last as well. (ABI v82) Also record what only tokens
-   * and navigation need, which no other capture spends time on: macros and
-   * includes, lexical targets, macro uses, attribute names, end labels, and
-   * the names of class headers, definitions outside their class, parameter
-   * assignments in type names, generate conditions, generic classes that
-   * nothing specializes and the connections of instances that are not
-   * elaborated. This is lexical data alone, except for the definitions that
-   * only a shadowed definition instantiates, which are captured as that one
-   * is. */
+  /* (ABI v79) Omit facts only simulation reads: attribute instances, IMPORTED edges of
+   * import declarations, FORWARD_DECLARATION edges of classes and transparent members of
+   * derived classes; LIBRARY_UNITS captures omit all but the last. (ABI v82) Also record
+   * what only tokens and navigation need: macros and includes, lexical targets, macro uses,
+   * attribute names, end labels, class header names, parameter assignments in type names,
+   * generate conditions, unspecialized generic classes and the connections of unelaborated
+   * instances. Lexical data alone, except definitions that only a shadowed definition
+   * instantiates, which are captured as that one is. */
   LLG_SLANG_COMPILE_EDITOR = 1u << 6
 };
 
@@ -534,27 +529,19 @@ enum {
   LLG_SLANG_SEMANTIC_UNSUPPORTED = 255
 };
 
-/* Specify subkinds (ABI v28). Every node is a Slang symbol owned by its
- * specify block, which is owned by its instance body.
- * BLOCK: the specify block; its specparams (PARAMETER nodes with subkind
- *   LLG_SLANG_PARAMETER_SPECPARAM or _PATHPULSE) and items are children.
- * PATH: one module path declaration (14.2/30.4). OPERAND[i] is input
- *   terminal i, LHS[i] output terminal i, DELAY[i] path delay value i in
- *   source order, CONDITION the state-dependent condition (absent for an
- *   unconditional or `ifnone` path) and RHS the edge-sensitive data source.
- *   Auxiliary: LLG_SLANG_SPECIFY_PATH_* bits and fields.
- * PULSE_STYLE: a pulsestyle/showcancelled declaration; OPERAND[i] is
- *   terminal i and the auxiliary is an LLG_SLANG_SPECIFY_PULSE_* code.
- * TIMING_CHECK: a system timing check (ABI v38, v40). Auxiliary bits 0-7 hold an
- *   LLG_SLANG_SPECIFY_CHECK_* code; LLG_SLANG_SPECIFY_CHECK_EVENT_SHIFT(k)
- *   places event argument k's LLG_SLANG_SPECIFY_EDGE_* transition mask (0:
- *   no edge control, any change); bits 32-47 mark the empty argument
- *   positions and bits 48-55 count the actual arguments. OPERAND[k] is the
- *   terminal of event argument k (signature order), CONDITION[k] its `&&&`
- *   condition, DELAY[i] limit argument i (no edge for an empty one) and
- *   LHS[0] the notifier. For $setuphold and $recrem (ABI v40), CONDITION[2]
- *   is the timestamp_condition, CONDITION[3] the timecheck_condition, LHS[1]
- *   the delayed_reference and LHS[2] the delayed_data signal. */
+/* Specify subkinds (ABI v28). Every node is a Slang symbol owned by its specify block.
+ * BLOCK: specparams (PARAMETER with LLG_SLANG_PARAMETER_SPECPARAM or _PATHPULSE) and items
+ *   are children.
+ * PATH (14.2, 30.4): OPERAND[i] input terminal i, LHS[i] output terminal i, DELAY[i] delay i in
+ *   source order, CONDITION the state-dependent condition (absent for unconditional and `ifnone`),
+ *   RHS the edge-sensitive data source.
+ * PULSE_STYLE: OPERAND[i] terminal i; auxiliary LLG_SLANG_SPECIFY_PULSE_*.
+ * TIMING_CHECK (ABI v38, v40): auxiliary bits 0-7 an LLG_SLANG_SPECIFY_CHECK_* code;
+ *   LLG_SLANG_SPECIFY_CHECK_EVENT_SHIFT(k) places event k's edge mask; bits 32-47 mark empty
+ *   arguments, bits 48-55 count actual ones. OPERAND[k] event terminal k, CONDITION[k] its `&&&`
+ *   condition, DELAY[i] limit i, LHS[0] the notifier. $setuphold and $recrem (ABI v40): CONDITION[2]
+ *   timestamp_condition, CONDITION[3] timecheck_condition, LHS[1] delayed_reference, LHS[2]
+ *   delayed_data. */
 enum {
   LLG_SLANG_SPECIFY_BLOCK = 1,
   LLG_SLANG_SPECIFY_PATH = 2,
@@ -670,30 +657,16 @@ enum {
   LLG_SLANG_ARGUMENT_COVERAGE_SAMPLE = 1ull << 2
 };
 
-/* Functional-coverage subkinds (IEEE 1800-2009 19).
- * GROUP (a covergroup type): type_id is the group's own type; ARGUMENT[i]
- *   names construct formal i, DECLARATION[i] `with function sample` formal i,
- *   EVENT the coverage event (a clocking event or block event list),
- *   OPERAND[i] group-level option setter i (an assignment expression) and
- *   BODY the body scope. Auxiliary: LLG_SLANG_COVERGROUP_* bits.
- * POINT: type_id is the coverpoint type; INITIALIZER is the coverage
- *   expression, CONDITION the `iff` guard and OPERAND[i] option setter i.
- * BIN: OPERAND[i] is open-range-list item i (or, for a transition bin,
- *   TRANS_SET i), WIDTH the `[N]` count, CONDITION the `iff` guard and BODY
- *   a cross bin's select expression (a SELECT node). Auxiliary: the kind in
- *   the low two bits (LLG_SLANG_COVERAGE_BIN_*), shape bits above them.
- * CROSS: ARGUMENT[i] names crossed coverpoint i (implicit coverpoints of
- *   crossed variables included), CONDITION the `iff` guard and OPERAND[i]
- *   option setter i. Auxiliary: LLG_SLANG_COVER_CROSS_OF_CROSS when a cross
- *   item names another cross (a later-edition form).
- * TRANS_SET (synthetic, parent the bin): OPERAND[i] is TRANS_RANGE i.
- * TRANS_RANGE (synthetic, parent the bin): OPERAND[i] is range-list item
- *   i, LEFT/RIGHT the repeat bounds. Auxiliary: LLG_SLANG_COVER_REPEAT_*.
- * SELECT (parent the bin): auxiliary LLG_SLANG_COVER_SELECT_*. CONDITION:
- *   REFERENCE the `binsof` coverpoint or coverpoint bin, OPERAND[i]
- *   intersect item i. NOT: OPERAND[0]. AND/OR: OPERAND[0] and OPERAND[1].
- *   OTHER (a later-edition or invalid form) carries no edges.
- * BODY carries no edges. */
+/* Functional-coverage subkinds (IEEE 1800-2009 19). GROUP: ARGUMENT[i] construct formal i,
+ * DECLARATION[i] `with function sample` formal i, EVENT the coverage event, OPERAND[i] option
+ * setter i, BODY the scope (LLG_SLANG_COVERGROUP_* bits). POINT: INITIALIZER the expression,
+ * CONDITION the `iff` guard, OPERAND[i] option i. BIN: OPERAND[i] range item i (TRANS_SET i for a
+ * transition bin), WIDTH the `[N]` count, CONDITION the guard, BODY a cross bin's SELECT; the low
+ * two bits are LLG_SLANG_COVERAGE_BIN_*. CROSS: ARGUMENT[i] crossed coverpoint i, CONDITION,
+ * OPERAND[i]; LLG_SLANG_COVER_CROSS_OF_CROSS for a cross of a cross. TRANS_SET and TRANS_RANGE
+ * (synthetic): OPERAND[i] range or set item i; TRANS_RANGE LEFT and RIGHT are the repeat bounds.
+ * SELECT: CONDITION REFERENCE is the binsof target, OPERAND[i] an intersect item; NOT: OPERAND[0];
+ * AND and OR: OPERAND[0] and OPERAND[1]. OTHER (a later or invalid form) has no edges. */
 enum {
   LLG_SLANG_COVERAGE_GROUP = 1,
   LLG_SLANG_COVERAGE_POINT = 2,
@@ -729,32 +702,16 @@ enum {
   LLG_SLANG_COVERGROUP_EXTENDS = 1ull << 3
 };
 
-/* Randsequence subkinds (IEEE 1800-2009 18.17). Only DECLARATION is a
- * symbol; every other node is synthetic, owned by its production or rule.
- * DECLARATION (the production): type_id is the return type (void when none);
- *   ARGUMENT[i] is formal i, exported as an automatic VARIABLE, and
- *   OPERAND[i] a reference to it; DECLARATION the synthesized automatic
- *   result variable of a non-void production, LHS a reference to it and
- *   DEFAULT_VALUE the assignment that resets it from a never-written
- *   automatic variable of its type (a CHILD); BRANCH[r] rule r. Auxiliary bit i (bit 63 for i >= 63) marks a formal
- *   that is not an input.
- * RULE: OPERAND[e] is production-list element e, WEIGHT the `:=` weight,
- *   BODY the weight clause's CODE_BLOCK, DECLARATION[v] implicit result
- *   variable v (18.17.7), INITIALIZER[v] its reset assignment (as for the
- *   production result) and RAND_JOIN the rand join expression.
- *   Auxiliary: LLG_SLANG_PRODUCTION_RULE_RAND_JOIN.
- * ITEM: CALLEE is the generated production; ARGUMENT[j] the assignment
- *   expression that binds input formal j to its actual (or default), and
- *   RHS the assignment of the production's result variable to this
- *   occurrence's implicit variable or element.
- * CODE_BLOCK: BODY is the code block statement.
- * IF: CONDITION, THEN and ELSE (ITEM nodes).
- * REPEAT: CONDITION is the count, BODY the ITEM.
- * CASE: CASE_EXPRESSION is the selector, CASE_ITEM[(i << 16) | j]
- *   expression j of item i, BRANCH[i] its ITEM and ELSE the default ITEM.
- * The randsequence statement (LLG_SLANG_STMT_RANDSEQUENCE) has
- * DECLARATION[p] production p and BODY the ITEM that generates the top
- * production. */
+/* Randsequence subkinds (IEEE 1800-2009 18.17). Only DECLARATION is a symbol; the rest are synthetic.
+ * DECLARATION (production): type_id the return type; ARGUMENT[i] formal i and OPERAND[i] its reference;
+ *   DECLARATION the non-void result, LHS its reference, DEFAULT_VALUE its reset; BRANCH[r] rule r.
+ *   Auxiliary bit i (bit 63 for i >= 63) marks a formal that is not an input.
+ * RULE: OPERAND[e] list element e, WEIGHT, BODY the weight CODE_BLOCK, DECLARATION[v] and
+ *   INITIALIZER[v] the implicit result (18.17.7), RAND_JOIN the join expression.
+ * ITEM: CALLEE the production, ARGUMENT[j] binds input j, RHS assigns the result. CODE_BLOCK: BODY.
+ * IF: CONDITION, THEN, ELSE. REPEAT: CONDITION, BODY. CASE: CASE_EXPRESSION, CASE_ITEM[(i << 16) | j],
+ *   BRANCH[i], ELSE. The statement (LLG_SLANG_STMT_RANDSEQUENCE) has DECLARATION[p] per production
+ *   and BODY, the ITEM of the top production. */
 enum {
   LLG_SLANG_PRODUCTION_DECLARATION = 1,
   LLG_SLANG_PRODUCTION_RULE = 2,
@@ -1415,15 +1372,11 @@ enum {
    * package reached it. Items are ordered by declaration position; the
    * index is the ordinal. Simulation captures only. Not a child edge. */
   LLG_SLANG_EDGE_IMPORTED = 45,
-  /* (ABI v75) From a member access or method call through a virtual
-   * interface (IEEE 1800-2009 25.9) whose member or callee lies in an
-   * interface instance nested in the handle's interface (`v.tx.x`,
-   * `v.tx.f()`, or `v.tx` itself) to each scope between the handle's
-   * interface and the member, outermost first; the index is the ordinal.
-   * Slang keeps only the handle and the member, so these name the path a
-   * consumer rebuilds. An instance array element is
-   * named with its indices (`ls[1]`), as the member is when it is one.
-   * Full captures only. Not a child edge. */
+  /* (ABI v75) From a member access or method call through a virtual interface (IEEE
+   * 1800-2009 25.9) whose member lies in an interface instance nested in the handle's
+   * interface, to each scope between them, outermost first; the index is the ordinal.
+   * Slang keeps only the handle and the member, so these name the path a consumer
+   * rebuilds. Full captures only; not a child edge. */
   LLG_SLANG_EDGE_VIRTUAL_INTERFACE_SCOPE = 46,
   /* (ABI v78) From a class definition (a CLASS node with detail ClassType or
    * GenericClassDef) to each forward typedef that names it (`typedef class
@@ -1481,23 +1434,16 @@ typedef struct {
   uint32_t time_precision_magnitude;
   uint32_t strength0;
   uint32_t strength1;
-  /* Kind-specific repository-owned scalar metadata. Streaming concatenations
-   * store their exact Slang slice size here (zero denotes left streaming).
-   * Variable and NamedEvent nodes store an
-   * LLG_SLANG_VARIABLE_LIFETIME_* value. Conditional/case statements store
-   * an LLG_SLANG_UNIQUE_PRIORITY_* qualifier. An element of a primitive
-   * instance array (ABI v41) stores the element count of the whole array in
-   * bits 32-63 and, in bits 0-31, its slice of a connection as wide as the
-   * array: 0 is the least significant slice, owned by the right-hand indices
-   * (IEEE 1800-2009 28.3.6). Zero for every other primitive instance. An
-   * instance array node (ABI v54) stores its declared range: the left bound
-   * in bits 0-31 and the right bound in bits 32-63, each a two's-complement
-   * int32. A block statement (ABI v58) stores the byte offset + 1 of its
-   * `begin` or `fork` keyword in the file of its range (0: unknown); a
-   * statement list that is a task or function body stores, in the file of
-   * that subroutine's range, the byte offset + 1 of the token after the
-   * subroutine name: its port list's `(`, else the `;` ending the header
-   * (0: unknown). */
+  /* Kind-specific repository-owned scalar metadata. Streaming concatenations store their
+   * Slang slice size (zero is left streaming); Variable and NamedEvent nodes an
+   * LLG_SLANG_VARIABLE_LIFETIME_* value; conditional and case statements an
+   * LLG_SLANG_UNIQUE_PRIORITY_* qualifier. (ABI v41) An element of a primitive instance
+   * array stores the array's element count in bits 32-63 and its connection slice (0 is
+   * the least significant, IEEE 1800-2009 28.3.6) in bits 0-31; other primitives store
+   * zero. (ABI v54) An instance array stores its declared range, left bound in bits 0-31
+   * and right bound in 32-63, each an int32. (ABI v58) A block statement stores the byte
+   * offset + 1 of its `begin` or `fork`; a task or function body stores, in its range's
+   * file, the offset + 1 of the token after the name (`(` of the port list, else `;`). */
   uint64_t auxiliary;
   /* Assertion sequence metadata. A zero repetition kind means that the
    * range fields are unused; max UINT32_MAX denotes an unbounded range. */
@@ -1603,15 +1549,12 @@ enum {
   LLG_SLANG_LEXICAL_MACRO_EXPANSION = 1u << 2,
   LLG_SLANG_LEXICAL_DIRECTIVE = 1u << 3,
   LLG_SLANG_LEXICAL_UNIT_FORWARD_REFERENCE = 1u << 4,
-  /* A keyword whose syntax position makes it control flow (ABI v43, v44,
-   * v46): the `default` of a case, case-generate, randsequence-case or
-   * property-case item, the `unique`/`unique0`/`priority` qualifying an if
-   * or case statement, the `disable` of a disable statement, the keyword
-   * introducing an initial, final or always* procedure (also a checker
-   * `always`), and the keyword of a continuous assignment, net alias or
-   * procedural assign, deassign, force or release statement. Every other
-   * use of the same keyword (a UDP `initial`, the `always` property
-   * operator) leaves the bit clear. */
+  /* A keyword whose syntax position makes it control flow (ABI v43, v44, v46): the
+   * `default` of a case, case-generate, randsequence-case or property-case item; the
+   * `unique`/`unique0`/`priority` of an if or case; the `disable` of a disable statement;
+   * the keyword opening an initial, final or always procedure; and the keyword of a
+   * continuous assignment, net alias or procedural assign, deassign, force or release.
+   * Other uses of the same keywords leave the bit clear. */
   LLG_SLANG_LEXICAL_CONTROL_FLOW = 1u << 5,
   /* A macro-expanded token whose text is written in the actual arguments of
    * the outermost macro usage (ABI v45), always with
@@ -1669,33 +1612,15 @@ typedef struct {
   LlgSlangString label;
 } LlgSlangEditionFinding;
 
-/* One protected envelope (IEEE 1800-2009 34; Verilog-XL `protected and
- * `protect) found among the directives of the parsed syntax trees. The
- * frontend cannot decrypt: it skips every key, digest and data block (each
- * becomes skipped-token trivia) and parses the text around them.
- *
- * `kind` is LLG_SLANG_PROTECT_DECRYPTION for a decryption envelope
- * (`pragma protect begin_protected ... end_protected`, or the legacy
- * `protected ... `endprotected): its content is protected and not available.
- * LLG_SLANG_PROTECT_ENCRYPTION is an encryption envelope (`pragma protect
- * begin ... end`, or the legacy `protect ... `endprotect): plaintext that an
- * encrypting tool would protect, parsed as ordinary source.
- *
- * `range` runs from the start of the opening directive to the end of the
- * closing one, physical in the opening directive's file. Without a matching
- * closing directive in that file it ends at the end of the file and
- * LLG_SLANG_PROTECT_UNTERMINATED is set. LLG_SLANG_PROTECT_LEGACY marks the
- * Verilog-XL directive forms. An envelope opened inside another (the frontend
- * tracks the nesting) gets its own record. Records are sorted by file and
- * start offset, one per opening directive; each also yields at least one
- * lexical token, so the lexical token limit bounds their count.
- *
- * `scope` is the declared-name range of the innermost module, interface,
- * program or package declaration whose text holds the opening directive (the
- * same range as that definition's semantic node), or an invalid range when
- * the envelope lies outside every such declaration. An envelope that directly
- * follows a declaration whose end keyword is missing (the keyword is inside
- * the protected text) is attributed to that declaration. */
+/* One protected envelope (IEEE 1800-2009 34; Verilog-XL `protected and `protect) among the
+ * directives of the parsed trees. The frontend skips each key, digest and data block and
+ * parses the text around them. `kind` is LLG_SLANG_PROTECT_DECRYPTION (protected content) or
+ * LLG_SLANG_PROTECT_ENCRYPTION (plaintext, parsed as source). `range` runs from the opening to
+ * the closing directive in the opening file; with none it ends at end of file and
+ * LLG_SLANG_PROTECT_UNTERMINATED is set. LLG_SLANG_PROTECT_LEGACY marks the Verilog-XL forms.
+ * Records are sorted by file and start, one per opening directive. `scope` is the innermost
+ * module, interface, program or package holding it, or invalid; an envelope after a declaration
+ * missing its end keyword belongs to that declaration. */
 enum {
   LLG_SLANG_PROTECT_DECRYPTION = 1,
   LLG_SLANG_PROTECT_ENCRYPTION = 2
@@ -1715,39 +1640,15 @@ typedef struct {
 
 /* FSM recognition pragmas (IEEE 1800-2009 40.4, ABI v61).
  *
- * A LLG_SLANG_FSM_PRAGMA record is one block or one-line comment of the
- * parsed source whose text, after leading white space, starts with the word
- * `tool` followed by white space. `text` is the comment's text between its
- * delimiters (after `//` up to the line end, or between `/` `*` and `*` `/`),
- * spelled as written; the receiver parses the pragma. `range` is the whole
- * comment, physical. Comments in inactive conditional text, in directives
- * (a `define body included) and in the trivia of a macro-expanded token are
- * not reported. LLG_SLANG_FSM_LINE_COMMENT marks a one-line comment.
- *
- * `scope` is the declared-name range of the innermost module, interface or
- * program declaration whose text holds the comment (the range of that
- * definition's semantic node), or an invalid range outside every such
- * declaration (in a package, at compilation-unit level).
- *
- * A comment in the trivia of the first declarator name of a declaration (the
- * position after the keyword, the type and its packed dimensions) is bound
- * to that declaration: LLG_SLANG_FSM_SIGNAL_DECLARATOR for a data, net or
- * port declaration, LLG_SLANG_FSM_PARAMETER_DECLARATOR for a parameter or
- * localparam declaration. The comment then yields one record per
- * declarator, in declaration order: `declarator` is that declarator's name
- * range (the range of its semantic nodes) and `ordinal` its position from 0.
- * The record of an unbound comment has no declarator flag, an invalid
- * `declarator` and ordinal 0.
- *
- * A LLG_SLANG_FSM_INSTANCE record names one elaborated instance
- * (`instance_id`, its semantic node) of a declaration that holds at least
- * one pragma, by that declaration's `scope`; its `range` and `declarator`
- * are invalid, `text` is empty and `flags` and `ordinal` are 0. Pragma
- * records keep `instance_id` LLG_SLANG_INVALID_ID.
- *
- * Pragma records come first, sorted by file, comment start and ordinal, each
- * comment once even when an include file is parsed into several trees;
- * instance records follow them. `reserved` is 0. */
+ * A LLG_SLANG_FSM_PRAGMA record is a block or line comment (LLG_SLANG_FSM_LINE_COMMENT)
+ * whose text starts with `tool`; `text` is its body as written and `range` the whole comment.
+ * Inactive text, directives and macro trivia are skipped. `scope` is the innermost module,
+ * interface or program holding it, or invalid outside all of them. A comment in the trivia of
+ * a declaration's first declarator binds to it, one record per declarator flagged
+ * LLG_SLANG_FSM_SIGNAL_DECLARATOR or _PARAMETER_DECLARATOR, `ordinal` from 0. A
+ * LLG_SLANG_FSM_INSTANCE record names an elaborated instance (`instance_id`) of a holding
+ * declaration, with empty `text` and invalid `range` and `declarator`. Pragma records come
+ * first, sorted by file, start and ordinal. */
 enum {
   LLG_SLANG_FSM_PRAGMA = 1,
   LLG_SLANG_FSM_INSTANCE = 2
@@ -1789,17 +1690,13 @@ typedef struct {
   LlgSlangString name;
 } LlgSlangAttribute;
 
-/* A target of the lexical token at index token_index of the lexical token
- * table (ABI v82, LLG_SLANG_COMPILE_EDITOR only); a token with records names
- * these instead of its semantic_id. Exactly one of semantic_id (a semantic node) and target_token
- * (the index of a token of role DECLARATION) is valid. A name that refers to a
- * written declaration without a semantic node (an end label, a formal
- * argument in a `define body, a name in a generic class that nothing
- * specializes) has one record. A name in a `define body that refers to one a
- * `define body declares has that name, and one whose expansions bind different
- * declarations of one kind and role has one record per distinct declaration
- * (at most LLG_SLANG_MAX_LEXICAL_TARGETS; a name with more has none), first
- * bound first. Records are sorted by token_index. */
+/* A target of the lexical token at index token_index (ABI v82, LLG_SLANG_COMPILE_EDITOR
+ * only); a token with records names these instead of its semantic_id. Exactly one of
+ * semantic_id and target_token (a token of role DECLARATION) is valid. A name referring
+ * to a declaration without a semantic node (an end label, a formal of a `define body, a
+ * name in an unspecialized generic class) has one record. A name whose expansions bind
+ * different declarations of one kind and role has one record per declaration, up to
+ * LLG_SLANG_MAX_LEXICAL_TARGETS (more gives none). Records are sorted by token_index. */
 enum { LLG_SLANG_MAX_LEXICAL_TARGETS = 16 };
 
 typedef struct {
@@ -1808,14 +1705,11 @@ typedef struct {
   uint64_t target_token;
 } LlgSlangLexicalTarget;
 
-/* A `define directive that took effect (IEEE 1800-2009 22.5.1, ABI v82), one
- * record per directive however many syntax trees include its file; this table
- * and the two that follow are empty without LLG_SLANG_COMPILE_EDITOR. A
- * directive in inactive conditional text, with an invalid name, or for a
- * macro that the language or the request predefines has none. `name` is the
- * name in the directive, `range` runs from the directive's grave accent to
- * the end of its replacement text and `body` is the replacement text (empty
- * at the end of `range` when there is none). Formal arguments are the
+/* A `define directive that took effect (IEEE 1800-2009 22.5.1, ABI v82), one record per
+ * directive however many trees include its file; empty without LLG_SLANG_COMPILE_EDITOR.
+ * Directives in inactive text, with an invalid name, or for a macro the language or the
+ * request predefines have none. `range` runs from the grave accent to the end of the
+ * replacement text; `body` is that text. Formal arguments are the
  * LLG_SLANG_LEXICAL_MACRO_FORMAL tokens of role DECLARATION in `range`. */
 enum { LLG_SLANG_MACRO_FUNCTION_LIKE = 1u << 0 };
 
@@ -1827,17 +1721,12 @@ typedef struct {
   uint32_t reserved;
 } LlgSlangMacroDefinition;
 
-/* One resolution of a written macro name (ABI v82), in the state of the
- * preprocessor at that name; the walk meets the active directives and uses of
- * a tree, headers included in place, in the order the preprocessor did.
- * definition_id indexes the macro definition table, or is
- * LLG_SLANG_INVALID_ID with LLG_SLANG_MACRO_PREDEFINED for a macro without
- * source (a request define or a built-in macro). A name that is not defined
- * at its position has no record; a name that several syntax trees, or several
- * expansions of the `define body it is written in, resolve differently has
- * one record per resolution. A use in a `define body is resolved where the
- * macro is expanded; when it never is, at the directive, or else at the end
- * of the syntax tree. Records are sorted by range and distinct. */
+/* One resolution of a written macro name (ABI v82), in the preprocessor state at that
+ * name. definition_id indexes the macro table, or is LLG_SLANG_INVALID_ID with
+ * LLG_SLANG_MACRO_PREDEFINED for a macro without source. A name not defined at its
+ * position has no record; one resolved differently by several trees or expansions has
+ * one record per resolution. Uses in a `define body resolve where it is expanded, else
+ * at the directive or the tree end. Records are sorted by range and distinct. */
 enum {
   LLG_SLANG_MACRO_USE = 1,   /* `NAME */
   LLG_SLANG_MACRO_TEST = 2,  /* the operand of `ifdef, `ifndef or `elsif */
@@ -1877,27 +1766,13 @@ typedef struct {
 
 /* Capture stream (ABI v15).
  *
- * llg_slang_compile() does not return a snapshot owner. After Slang has
- * elaborated, analysed and been captured, the bridge destroys the Slang
- * compilation and then delivers every captured table to the caller's sink,
- * one bounded batch at a time, releasing each native table (or node chunk)
- * once it has been delivered. Nothing native outlives the call.
- *
- * Order: begin() once, then the record tables in the order of the
- * LlgSlangStreamHeader count fields (a table may arrive as several batches,
- * an empty table is skipped), then end() once. Child tables precede the
- * parents whose *_start/*_count windows index them, so windows always refer to
- * complete tables; IDs of types, instances and semantic nodes are their dense
- * table indices, so a forward reference is checked against the announced
- * count.
- *
- * Every record and string view passed to a callback is borrowed only for that
- * call; the receiver copies what it keeps. Callbacks run synchronously on the
- * calling thread and must not unwind or throw. They return
- * LLG_SLANG_SINK_CONTINUE or LLG_SLANG_SINK_ABORT; on abort the bridge stops
- * streaming, releases all native state and llg_slang_compile() returns
- * LLG_SLANG_STATUS_SINK_ABORTED, leaving the receiver's own recorded error
- * authoritative. Every callback pointer is required. */
+ * llg_slang_compile() returns no snapshot owner: the bridge destroys the Slang compilation
+ * after capture, then hands each table to the sink in bounded batches, releasing it once
+ * delivered. Order: begin() once, the record tables in LlgSlangStreamHeader count order
+ * (empty tables skipped), end() once. Child tables precede the parents whose *_start/*_count
+ * windows index them. Record and string views are borrowed per call. Callbacks run
+ * synchronously, must not unwind, and return LLG_SLANG_SINK_CONTINUE or _ABORT; an abort
+ * returns LLG_SLANG_STATUS_SINK_ABORTED and the receiver's recorded error stays authoritative. */
 enum {
   LLG_SLANG_SINK_CONTINUE = 0,
   LLG_SLANG_SINK_ABORT = 1
@@ -2013,27 +1888,13 @@ uint32_t llg_slang_compile(const LlgSlangCompileRequest* request,
                            LlgSlangError** out_error);
 /* Parse-only definition metadata (ABI v16).
  *
- * llg_slang_parse_metadata() preprocesses and parses the compilation-unit
- * buffers of a request with its edition and defines, without elaborating,
- * and reports the definition names each declares and references. Buffers
- * without LLG_SLANG_SOURCE_COMPILATION_UNIT are include-only and serve
- * cache-only include lookups through include_dirs, exactly as in
- * llg_slang_compile(); a missing include or any other parse diagnostic is
- * discarded. Each compilation unit is its own syntax tree unless
- * LLG_SLANG_COMPILE_MERGED_COMPILATION_UNITS is set, in which case all units
- * share one tree whose names are reported under the first unit's index.
- *
- * Declared names are the outermost modules, interfaces, programs, packages,
- * primitives, checkers and classes of the unit. Referenced names are Slang's
- * referenced top-level symbols (instantiated definition types, `name::`
- * scope prefixes, imported packages and interface port types) that the unit
- * does not declare itself at any depth, excluding the built-in `std`.
- *
- * The sink receives each distinct (source_index, role, name) once, in
- * ascending source index; the name view is borrowed for that call only. It
- * returns LLG_SLANG_SINK_CONTINUE or LLG_SLANG_SINK_ABORT; abort stops
- * parsing and returns LLG_SLANG_STATUS_SINK_ABORTED. All input memory is
- * borrowed for the call and nothing native outlives it. */
+ * llg_slang_parse_metadata() preprocesses and parses the request's buffers without
+ * elaborating, then reports the definitions each unit declares (outermost modules, interfaces,
+ * programs, packages, primitives, checkers, classes) and the top-level symbols it references
+ * without declaring them (`std` excluded). Units are separate trees unless
+ * LLG_SLANG_COMPILE_MERGED_COMPILATION_UNITS merges them under the first index. Parse diagnostics
+ * are discarded. The sink gets each distinct (source_index, role, name) once in ascending source
+ * index, borrowed for the call; it returns CONTINUE or ABORT (LLG_SLANG_STATUS_SINK_ABORTED). */
 typedef struct {
   uint32_t abi_version;
   uint32_t flags; /* edition and merged-unit LLG_SLANG_COMPILE_* bits only */

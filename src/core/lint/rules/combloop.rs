@@ -1,22 +1,15 @@
 //! `combinational-loop` — combinational feedback through comb processes.
 //!
-//! Builds a signal dependency graph from `always_comb` / `always @*`
-//! processes and continuous assignments: an edge read → write means a change
-//! of the read signal can propagate to the written signal within the same
-//! time step.  Strongly connected components (SCCs) of size ≥ 2, and
-//! self-loops (a signal read and written by the same comb process), are
-//! combinational loops.  Processes containing a delay or explicit edge
-//! control break combinationality and are excluded.
+//! The dependency graph has an edge read to write for each `always_comb` / `always @*`
+//! process and continuous assignment: a change of the read can reach the write in the same
+//! time step. Strongly connected components of two or more signals, and self-loops, are
+//! loops. Processes with a delay or edge control are excluded.
 //!
-//! A process's inputs are its *exposed* reads: a variable the process reads
-//! before it has definitely written it on every path. A value the process
-//! writes and then reads back (`q = a; o = q;`) is not an input, while
-//! `a = a ^ 1` still is. Branches define a variable only when every arm
-//! does; loop bodies and other statements define nothing after them.
-//! Variables declared inside a process (block locals, `for` loop variables)
-//! are process state, not signals, and never form edges. Every `llg` run
-//! stops on this rule's errors, so these exclusions keep ordinary
-//! combinational code from being reported.
+//! A process's inputs are its exposed reads: reads before a definite write on every path
+//! (`q = a; o = q;` has no input, `a = a ^ 1` does). A branch defines a variable only when
+//! every arm does. Process-local variables are state, not signals, and never form edges.
+//! Every `llg` run stops on this rule's errors, so these exclusions keep ordinary
+//! combinational code clean.
 
 use crate::IdSet;
 use std::collections::{HashMap, HashSet};

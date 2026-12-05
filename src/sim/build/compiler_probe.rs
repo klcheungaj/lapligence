@@ -1,22 +1,14 @@
 //! Compiler identity and target probes, memoized.
 //!
-//! The runtime cache key and the toolchain seed key contain the compiler's
-//! `--version` output (MSVC `cl` prints its banner while failing, so `/Bv` is
-//! tried too) and its target. Each probe spawns the compiler, which is costly
-//! for `cl.exe`, so results are reused:
+//! The runtime cache key and the toolchain seed key contain the compiler's `--version`
+//! output (MSVC `cl` prints its banner while failing, so `/Bv` is tried too) and target.
+//! Probes are costly for `cl.exe`, so each argument runs at most once per probe, results
+//! are memoized per process by spelling, resolved path, size, mtime and
+//! [`MEMO_ENVIRONMENT`], and only MSVC results are stored across processes in
+//! [`MEMO_DIR`]. GCC and Clang spellings are often wrappers (ccache, distcc, `xcrun`)
+//! whose real compiler can change, so they are not stored.
 //!
-//! - Within one probe each argument runs at most once; an MSVC banner skips
-//!   `-dumpmachine`, which `cl` would reject.
-//! - Per process, results are memoized by the compiler spelling, its resolved
-//!   path, size and modification time, and [`MEMO_ENVIRONMENT`].
-//! - Across processes only MSVC results are stored, under `compiler-probe/<hash>`
-//!   in the runtime cache root's [`MEMO_DIR`]. GCC and Clang spellings are often
-//!   wrappers whose real compiler changes without the wrapper changing (ccache,
-//!   distcc, `xcrun` shims), so they are memoized per process only.
-//!
-//! The memoized text is exactly what an unmemoized probe yields, so existing
-//! caches and seeds stay valid. A compiler whose path or metadata cannot be read
-//! is probed without any memo.
+//! A memoized result equals an unmemoized probe, so existing caches and seeds stay valid.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

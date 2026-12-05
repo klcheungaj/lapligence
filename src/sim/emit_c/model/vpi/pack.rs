@@ -1,22 +1,14 @@
 //! Packed VPI catalog tables (`llg_vpi_packed_t`).
 //!
-//! A catalog model's object rows and expression/statement rows are written
-//! as one byte blob that the runtime decodes when they are first needed (the
-//! object rows on the first VPI use that can reach a design object, the code
-//! rows on the first access to one), instead of as C struct initializers: compilers
-//! spend most of a large catalog model's build parsing those initializers
-//! (hundreds of thousands of rows of designated fields), while a string
-//! literal of the same information parses in a fraction of the time.
+//! Object and code rows of a catalog model are one byte blob that the runtime
+//! decodes on first use, not C struct initializers: compilers spend most of a
+//! large catalog build parsing those initializers, while a string literal parses
+//! quickly.
 //!
-//! The blob is a string pool (NUL-terminated strings) followed by the
-//! object stream and the code stream. Streams hold unsigned varints in a
-//! printable alphabet, five data bits per character, least significant
-//! group first, the `0x20` bit set while more groups follow; signed values
-//! are zigzag coded. Symbolic C constants (`vpiModule`, flag expressions)
-//! are indices into an emitted symbol table, so the emitter never restates
-//! a header value. Model storage the rows point at goes into a reference
-//! table, taken in stream order. The decoder is `catalog_unpack` in
-//! `llg_vpi.c`; the stream layout is documented in `src/sim/rt/io.md`.
+//! The blob is a string pool (NUL-terminated) followed by the object and code
+//! streams: unsigned varints in a printable alphabet, zigzag for signed values.
+//! Symbolic constants are indices into an emitted symbol table. The decoder is
+//! `catalog_unpack` in `llg_vpi.c`; the stream layout is in `src/sim/rt/io.md`.
 
 use std::collections::HashMap;
 

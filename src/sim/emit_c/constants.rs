@@ -172,15 +172,10 @@ pub(crate) fn periodic_constant(c: &IrConst) -> Option<(IrConst, u32)> {
     Some((constant, u32::try_from(width / period).ok()?))
 }
 
-/// Move the limb arrays of a multi-limb [`emit_const`] constructor to
-/// file-scope `static const` tables named `{name}_bits`/`_x`/`_z`, appending
-/// their definitions to `tables`, and return the constructor that reads them.
-/// All-zero X/Z planes become `NULL` (zero-filled by `sv4_from_limbs`).
-///
-/// Compound-literal limb arrays have automatic storage, so a startup function
-/// initializing many wide constants would otherwise hold every array in its
-/// native frame at once (several hundred KiB for one maximum-width constant).
-/// Any other constructor is returned unchanged.
+/// Move the limb arrays of a multi-limb [`emit_const`] constructor to file-scope
+/// `static const` tables (`{name}_bits`/`_x`/`_z`) and return the constructor reading
+/// them; all-zero X/Z planes become `NULL`. Compound literals have automatic storage,
+/// so a startup function would hold every array in its frame at once.
 pub(crate) fn hoist_const_limbs(constructor: &str, name: &str, tables: &mut String) -> String {
     let Some(rest) = constructor.strip_prefix("sv4_from_limbs(") else {
         return constructor.to_owned();

@@ -1,30 +1,11 @@
 //! Package and definition units for the isolated open-buffer token parse.
 //!
-//! An open buffer is compiled alone, so a package or a module, interface,
-//! program, checker or primitive declared in another admitted project file
-//! is unknown to it unless that file joins the parse. The project compile
-//! sees every file: packages and definitions are design-wide names (IEEE
-//! 1800-2009 3.13 a and b, 26.2), never scoped to a compilation unit. This
-//! module selects, per request, the admitted compilation units that declare
-//! the packages and definitions the buffer names, transitively through the
-//! names those units use, so both serving paths resolve the same package
-//! items, instances, interface ports and hierarchical names (`dut.sig`).
-//!
-//! Every package reference is written `name ::` (import and export items,
-//! scoped names; 26.3, 26.6); a definition is named by a plain identifier
-//! (an instantiation, an interface port type, `virtual ifc`, `bind`). One
-//! conservative lexical pass per text finds the candidate names: comments,
-//! strings and directives other than `` `include `` are skipped,
-//! `` `include "name" `` operands are followed through the admitted headers,
-//! and the text of macro bodies counts as written. A spurious name (a class
-//! scope, an inactive branch, a signal spelled like a module) can only add a
-//! unit to the parse; it never removes one. The facts of every admitted unit
-//! and header are computed once per analysis commit; a request scans only
-//! its own buffer.
-//!
-//! The selected units are library units, so only what the buffer
-//! instantiates is elaborated; a testbench that instantiates the design
-//! elaborates the design's hierarchy, as the project compile does.
+//! An open buffer compiles alone, so packages and definitions declared in
+//! other admitted files (design-wide names, IEEE 1800-2009 26.2) are missing
+//! from it. Per request this selects the admitted units that declare the
+//! names the buffer uses, transitively. The name scan is conservative: a
+//! spurious name can add a unit to the parse but never remove one. Facts of
+//! admitted units are computed once per analysis commit.
 
 use super::*;
 

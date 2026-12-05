@@ -44,33 +44,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation of the design (all signals are the child-instance values;
-// tb-side nets mirror them through the port link processes):
-//
-//   t=0  spawn order: comb(done) -> links -> always@#5 -> always@(edges) -> initial
-//        clk=X rst_n=X count=X done=X.
-//        initial runs: clk=0 (X->0), rst_n=1 (X->1; posedge of rst_n is NOT
-//        watched), then #1.
-//        always@(edges) registers its waiters with last-seen clk=0, rst_n=1.
-//   t=1  initial wakes: rst_n=0 -> 1->0 NEGEDGE -> counter wakes; !rst_n==1 ->
-//        count<=INIT(4'h5) recorded; NBA region commits count=5; done comb
-//        recomputes done = (5==255) = 0.
-//   t=4  initial wakes: rst_n=1 -> 0->1 posedge (not watched); #30 -> t=34.
-//   t=5  always#5: clk=~0=1 -> 0->1 POSEDGE -> counter wakes; rst_n==1 ->
-//        count<=5+1=6 -> commit -> done=0.
-//   t=10 clk=0 (negedge, not watched).
-//   t=15 clk=1 posedge -> count<=7.
-//   t=20 clk=0.
-//   t=25 clk=1 posedge -> count<=8.
-//   t=30 clk=0.
-//   t=34 initial: $display("count=8 done=0"); #10 -> t=44.
-//   t=35 clk=1 posedge -> count<=9.
-//   t=44 initial: $display("count=9 done=0"); $finish -> scheduler stops
-//        (the always#5 clock keeps scheduling t=45+, but $finish ends the run).
-//
-// Expected stdout (exactly):
-//   count=8 done=0
-//   count=9 done=0
+// Reset loads INIT (4'h5), then `count` increments on each clk posedge (t=5, 15, 25,
+// 35), so the displayed counts at t=34 and t=44 are 8 and 9.
 
 #[test]
 fn sim_counter_end_to_end() {
@@ -179,30 +154,8 @@ fn sim_wide_counter_128() {
     end
 endmodule
 "#;
-    // Hand-simulation (mirrors sim_counter_end_to_end with INIT = 0):
-    //
-    //   t=0  spawn order: always@(edges) -> always#5 -> initial (db children
-    //        order).  clk=X rst_n=X count=X.
-    //        always@(edges) registers waiters with last-seen clk=X, rst_n=X;
-    //        always#5 waits #5.
-    //        initial: clk=0 (X->0, not posedge), rst_n=1 (X->1, not negedge;
-    //        both miss the always's watched edges), then #1.
-    //   t=1  initial wakes: rst_n=0 -> 1->0 NEGEDGE -> always wakes; !rst_n ->
-    //        count<=128'd0 recorded; NBA commits count=0.
-    //   t=4  initial wakes: rst_n=1 -> 0->1 posedge (not watched); #30 -> t=34.
-    //   t=5  always#5: clk=~0=1 -> 0->1 POSEDGE -> count<=0+1=1 -> count=1.
-    //   t=10 clk=0 (negedge, not watched).
-    //   t=15 clk=1 posedge -> count<=2.
-    //   t=20 clk=0.
-    //   t=25 clk=1 posedge -> count<=3.
-    //   t=30 clk=0.
-    //   t=34 initial: $display("count=3"); #10 -> t=44.
-    //   t=35 clk=1 posedge -> count<=4.
-    //   t=44 initial: $display("count=4"); $finish.
-    //
-    // Expected stdout (exactly):
-    //   count=3
-    //   count=4
+    // Same schedule as sim_counter_end_to_end with INIT = 0: reset to 0, then one
+    // increment per posedge, so the displayed counts are 3 and 4.
 
     let stdout = run_sim(sv, "wide-counter").expect("simulation should run");
     assert_eq!(stdout, "count=3\ncount=4\n");
@@ -228,16 +181,7 @@ fn sim_wide_concat() {
     end
 endmodule
 "#;
-    // Hand-simulation: w = {1, 2^64-1} = 2^65 - 1 = 36893488147419103231.
-    //
-    //   t=0  spawn order: comb(w) -> initial.
-    //        comb evaluates w = {X, X} = all-X, then waits on {a, b}.
-    //        initial: a=1 (X->1 wakes comb, queued), b=2^64-1 (queued again),
-    //        then #1 suspends; comb runs: w = {1, 2^64-1}.
-    //   t=1  initial: $display("w=36893488147419103231"); $finish.
-    //
-    // Expected stdout (exactly):
-    //   w=36893488147419103231
+    // w is 65 bits wide and equals {1, 2^64-1} = 2^65 - 1; the comb settles before the display.
 
     let stdout = run_sim(sv, "wide-concat").expect("simulation should run");
     assert_eq!(stdout, "w=36893488147419103231\n");
@@ -268,15 +212,10 @@ endmodule
     assert_eq!(stdout, "t=10000000000\n");
 }
 
-/// Static casts `int'(e)`, `signed'(e)`, `unsigned'(e)`, `n'(e)` (§1800-2009
-/// 6.24.1) lower to value-preserving conversions: widening extends by the
-/// SOURCE's signedness (an unsigned source zero-extends even into a signed
-/// target, §6.24.1 "the value that a variable of the casting type would hold
-/// after being assigned the expression" + §10.7), narrowing truncates, and a
-/// sign-only cast retags at unchanged width.  Assignment contexts pad by the
-/// RHS's own signedness too (§10.7 / §11.8.3 / 1364-2001 §4.5.3): an
-/// unsigned RHS widens into a wider signed LHS by zero-extension and a
-/// signed RHS into a wider unsigned LHS by sign-extension.
+/// Static casts `int'(e)`, `signed'(e)`, `unsigned'(e)` and `n'(e)` (IEEE 1800-2009 6.24.1)
+/// keep the value: widening extends by the source's signedness, narrowing truncates, and a
+/// sign-only cast retags at the same width. Assignments pad by the RHS's signedness
+/// (IEEE 1800-2009 10.7, 11.8.3; 1364-2001 §4.5.3).
 #[test]
 fn sim_static_casts() {
     if !llg::sim::build::cmake_available() {
@@ -320,37 +259,8 @@ fn sim_static_casts() {
     end
 endmodule
 "#;
-    // Hand-simulation (LRM 1800-2009 §6.24.1, §10.7, §11.8.3):
-    //   b = 127 unsigned; bh = 255 unsigned; c = -2 signed (8'hFE);
-    //   n = -1 signed (4'hF).
-    //   pos: int'(b)=127; signed'(b) retags 8'h7F = 127; unsigned'(b)=127.
-    //   neg: int'(c) sign-extends -2; signed'(c)=-2; unsigned'(c) retags
-    //   8'hFE = 254.
-    //   u2s: int'(bh) zero-extends 255 into the signed int -> 255.
-    //   s2uw: 32'(c) produces a 32-bit value and
-    //   unsigned'() retags at unchanged width -> 4294967294.  (The pure
-    //   signed-source-widening-into-unsigned cast quadrant is pinned at the
-    //   elab/rt/vector-table layers and by the a_s2u_var assignment below;
-    //   the explicit size-cast behavior is also pinned here.)
-    //   a_u2s_var/a_u2s_lit: unsigned RHS zero-extends into the wider signed
-    //   LHS -> 255 (was -1 before the §10.7 fix).
-    //   a_s2u_var: signed RHS sign-extends into the wider unsigned LHS ->
-    //   16'hFFFE = 65534.
-    //   a_sel: the 4-bit signed -1 sign-extends into the 8-bit select field
-    //   -> 8'hff.
-    //   ini: the initializer assignment zero-extends unsigned 8'hFF into the
-    //   wider signed variable -> 255.
-    //
-    // Expected stdout (exactly):
-    //   pos=127 127 127
-    //   neg=-2 -2 254
-    //   u2s=255
-    //   s2uw=4294967294
-    //   a_u2s_var=255
-    //   a_u2s_lit=255
-    //   a_s2u_var=65534
-    //   a_sel=ff
-    //   ini=255
+    // Each cast and assignment pads, truncates or retags per the signedness rules of
+    // IEEE 1800-2009 6.24.1, 10.7 and 11.8.3, which the expected values follow from.
 
     let stdout = run_sim(sv, "casts").expect("simulation should run");
     assert_eq!(

@@ -179,15 +179,10 @@ impl Frame<'_, '_> {
         let width = value.width;
         let right_to_left = direction == IrStreamDirection::RightToLeft;
         let mut owners = Vec::new();
-        // A `<<` unpack of fixed-size targets reorders only the bits it
-        // consumes from the left of the source (SV 11.4.14.3), so their
-        // count must be known first: every selector is resolved before any
-        // target is written, and lowering rejects a `<<` selector that reads
-        // an earlier target. With a resizable target, selected or not, the
-        // whole source is reordered and the targets take it in stream order,
-        // each selector evaluated just before its array (SV 11.4.14.4,
-        // decision S20-5); the first unselected resizable target takes the
-        // remaining source and later ones are left empty.
+        // A `<<` unpack consumes bits from the left, so every selector resolves before
+        // any target is written (SV 11.4.14.3). A resizable target takes the source in
+        // stream order (11.4.14.4, decision S20-5): the first unselected one takes the
+        // rest, and later ones are left empty.
         let mut resolved = Vec::new();
         let (value, cursor) = if right_to_left && containers == 0 {
             let mut total = String::from("(uint64_t)0");

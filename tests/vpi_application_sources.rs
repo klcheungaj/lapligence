@@ -1,14 +1,9 @@
 //! Portability scan of the checked-in VPI application C sources.
 //!
-//! IEEE 1800-2009 38.2: "The error status shall be reset by any VPI routine
-//! call except vpi_chk_error()." In C11 (6.5p3, 6.5.2.2p10) the calls in the
-//! arguments of one call, or in the operands of one operator, are
-//! indeterminately sequenced: their order is unspecified. `vpi_printf("%s %d", vpi_get_str(vpiType, h),
-//! vpi_chk_error(NULL))` therefore reports the status of the call before the
-//! statement where the compiler evaluates the arguments from right to left
-//! (GCC on x86_64) and 0 where it evaluates them from left to right (GCC on
-//! AArch64, Clang everywhere): CI on fd95a315 failed A19-D7 and A19-D8 on
-//! every arm64 runner that way. Read the status into a variable first.
+//! IEEE 1800-2009 38.2: the VPI error status is reset by any VPI routine call except `vpi_chk_error()`.
+//! In C11 the arguments of one call are indeterminately sequenced, so a call such as
+//! `vpi_printf("%s %d", vpi_get_str(...), vpi_chk_error(NULL))` depends on the compiler's evaluation
+//! order. The sources must read the status into a variable first (decisions A19-D7, A19-D8).
 
 use std::path::Path;
 

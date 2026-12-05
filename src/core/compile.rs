@@ -4849,17 +4849,12 @@ pub fn parse_source(
     )
 }
 
-/// Compile one supplied buffer as the only elaborated compilation unit, with
-/// the include context of a project compile: `include_dirs` are its logical
-/// search prefixes and `includes` the include-only buffers it admitted. An
-/// include outside that set is a frontend diagnostic, never a filesystem
-/// read, so the buffer sees exactly the headers (and the macros they define)
-/// that its project compile admitted. `dependencies` are other admitted units
-/// the buffer needs declarations from (the packages it imports): each is its
-/// own compilation unit, parsed as a library unit of the default library so
-/// its packages resolve without any of its modules becoming a top. Tokens
-/// and bindings are projected for `name` only. `cancel` stops it with
-/// [`StartupErrorKind::Cancelled`].
+/// Compile one supplied buffer as the only elaborated unit, with the include context of a
+/// project compile: `include_dirs` are its search prefixes and `includes` the include-only
+/// buffers it admitted, so an include outside that set is a diagnostic, never a filesystem
+/// read. `dependencies` are other admitted units whose packages the buffer imports; each
+/// parses as a library unit, so none of its modules becomes a top. Tokens and bindings are
+/// projected for `name` only. `cancel` stops it with [`StartupErrorKind::Cancelled`].
 pub fn parse_source_in_context(
     name: &str,
     text: &str,

@@ -1,17 +1,10 @@
-//! End-to-end simulator tests for `real` and `shortreal` values.
+//! End-to-end simulator tests for `real` and `shortreal` values: procedural assignment, real parameter
+//! arithmetic, mixed real/integer conditional typing, shortreal rounding, `$display` real precision,
+//! implicit real-to-integer rounding, real non-blocking timing and wide packed conversion. Rejection
+//! cases keep the illegal real forms (real nets, selects, bitwise operators, edges); supported real
+//! arrays, continuous assignments and functions are positive cases. Real repeat counts are in SIM-014.
 //!
-//! The positive cases cover procedural assignment, real parameter arithmetic,
-//! mixed real/integer conditional typing, shortreal rounding, `$display`'s
-//! real format precision, implicit real-to-integer rounding, and real-valued
-//! non-blocking assignment timing and wide packed conversion. The rejection
-//! cases keep the language-illegal real forms (real nets, selects, bitwise
-//! operators and edges) while the supported real-array, continuous-assignment,
-//! and function paths are tested below. Real repeat counts are covered by
-//! the SIM-014 feature fixtures.
-//!
-//! Each
-//! test uses a fresh temp directory and the process-wide mutex serializes
-//! compile/codegen runs with the other simulator integration tests.
+//! Each test uses a fresh temp dir; the process-wide mutex serializes compile/codegen runs.
 use crate::sim_harness;
 
 use std::sync::Mutex;

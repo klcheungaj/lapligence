@@ -1,14 +1,10 @@
-//! SIM-099: the common verification gate. An integrated class-based
-//! testbench drives a fixed RTL design through a virtual interface with
-//! timed tasks, mailboxes, semaphores, constrained randomization,
-//! randsequence, assertions, a covergroup with coverage queries, a DPI-C
-//! reference model and a VPI value-change callback; step-2 fixtures pin the
-//! cross-task contracts (collector roots held by DPI, VPI and assertion
-//! state, selected write notifications, source mapping, shuffle stream
-//! ownership and deterministic random replay); the rest are regressions of
-//! defects the gate audit found. Every expected line is derived in the
-//! fixture readme from IEEE 1800-2009. Positive cases run in both optimizer
-//! modes on the legacy, compact/portable and compact/GMP value backends.
+//! SIM-099: the common verification gate. An integrated class-based testbench drives a fixed RTL design
+//! through a virtual interface with timed tasks, mailboxes, semaphores, constrained randomization,
+//! randsequence, assertions, a covergroup, a DPI-C reference model and a VPI value-change callback.
+//! Step-2 fixtures pin cross-task contracts (collector roots, write notifications, source mapping,
+//! shuffle stream ownership, deterministic replay); the rest are regressions of defects the gate audit
+//! found. Expected lines are derived in the fixture readme from IEEE 1800-2009; positive cases run in
+//! both optimizer modes on all three value backends.
 use super::{sim_cli, sim_harness};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

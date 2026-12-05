@@ -13,16 +13,10 @@ extern "C" {
 #define LLG_VALUE_ABI_VERSION 4u
 #define LLG_SUPPORTED_WIDTH_LIMIT (1u << 20)
 
-// A live value owns exactly one allocation, addressed by bits; x and z are
-// interior pointers. Width zero owns nothing. Width must be strictly less than
-// LLG_SUPPORTED_WIDTH_LIMIT. Every constructor and value-returning operation
-// returns an independent owner. By-value arguments are BORROWED, not consumed.
-//
-// Initialize destinations with SV4_EMPTY (or a constructor). Do not copy owners
-// with assignment/memcpy: use clone/copy/move. A plain descriptor copy is only a
-// temporary borrow and must never be destroyed or retained across replacement.
-// Destroy values at the end of their containing object's lifetime; destruction
-// resets to empty and is idempotent. No compiler cleanup extensions are used.
+// A live value owns one allocation; x and z are interior pointers into it.
+// Constructors return independent owners and by-value arguments are borrowed.
+// Copy owners with clone/copy/move, never assignment or memcpy; a plain
+// descriptor copy is a temporary borrow. Destruction resets to empty.
 typedef struct {
     uint64_t* bits;
     uint64_t* x;

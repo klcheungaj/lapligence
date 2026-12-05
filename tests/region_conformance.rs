@@ -1,20 +1,12 @@
 //! Simulation-region conformance tests (IEEE 1800-2017 §4 scheduling regions).
 //!
-//! Each test compiles a small design (Slang → semantic DB → codegen → C11 via CMake),
-//! runs the simulator executable and asserts the exact stdout against a
-//! hand-simulated trace of the region loop:
+//! Each test compiles a small design, runs it and asserts the exact stdout. The region loop
+//! is active (FIFO ready queue) → inactive (`#0` waiters) → NBA commit → repeat while events
+//! are pending → advance time. `#0` resumes in the INACTIVE region, which runs between the
+//! active and NBA regions (LRM §4.4.2), so a `#0` continuation reads pre-NBA values.
 //!
-//!   active region (FIFO ready queue) → inactive region (`#0` waiters, drained
-//!   in a loop) → NBA region (commit per-process lists) → repeat while new
-//!   events appeared → advance time.
-//!
-//! `#0` delays resume in the INACTIVE region, which runs BETWEEN the active
-//! region and the NBA region (LRM §4.4.2): a `#0` continuation reads the
-//! pre-NBA values of the same time step.
-//!
-//! These tests temporarily change the process working directory, so every
-//! test runs with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir
+//! while holding a mutex that serializes CWD changes.
 
 use std::process::Command;
 use std::sync::Mutex;
@@ -93,23 +85,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation (timescale 1ns/1ns → 1 tick = 1 ns):
-//
-//   t=0  declaration initializer: a=0 (applied in main() before any process).
-//        Spawn order (db child order): initial#1, initial#2, always@(posedge a).
-//        Active pass (FIFO):
-//          initial#1: records NBA a<=1 (a still 0); b=a -> b=0 (blocking read
-//                     samples the pre-NBA value); c=a -> c=0.
-//          initial#2: d=a -> d=0 (same active pass; NBA not committed yet).
-//          always@(posedge a): registers a posedge waiter with last-seen a=0.
-//        NBA region: commits a=1; 0->1 posedge wakes the always.
-//        Active pass (same time step): always: $display("after NBA: a=1 b=0
-//        c=0 d=0"); #1 -> t=1.
-//   t=1  always: $display("settled: a=1 b=0 c=0 d=0"); $finish.
-//
-// Expected stdout (exactly):
-//   after NBA: a=1 b=0 c=0 d=0
-//   settled: a=1 b=0 c=0 d=0
+// The NBA `a<=1` is not visible to the blocking reads in the same active pass, so b, c
+// and d stay 0; the posedge that follows the NBA commit shows a=1.
 
 #[test]
 fn region_nba_visibility() {
@@ -167,11 +144,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation (LRM):
-//   t=0 active:   records NBA a<=1 (a still 0); #0 -> INACTIVE region.
-//   t=0 inactive: resumes; $display reads a=0 (NBA not yet committed);
-//                 $finish.
-//   Expected stdout: a=0
+// The `#0` resumes in the INACTIVE region after the NBA is recorded but before it commits,
+// so the display reads a=0.
 
 #[test]
 fn region_zero_delay_inactive() {
@@ -204,11 +178,7 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation (LRM):
-//   t=0 active:   initial#1 records NBA a<=1, b<=1 (a, b still 0);
-//                 initial#2 executes #0 -> INACTIVE region.
-//   t=0 inactive: initial#2 resumes; $display reads a=0 b=0; $finish.
-//   Expected stdout: a=0 b=0
+// initial#2's `#0` moves it to the INACTIVE region, so both displays read the pre-NBA a=0 b=0.
 
 #[test]
 fn region_zero_delay_multi_proc() {
@@ -222,16 +192,9 @@ fn region_zero_delay_multi_proc() {
     assert_eq!(stdout, "a=0 b=0\n");
 }
 
-/// 4. NBA commits re-trigger the active region until the design quiesces:
-///    a flop plus two comb stages chained through NBAs settles over three NBA
-///    commits in one time step, all before time advances.
-///
-/// Note: the original spec sketch used three `always @(posedge clk)` blocks
-/// in a ring; those processes are sensitive only to `clk`, so a posedge would
-/// settle in a single NBA commit and would NOT exercise the re-run loop.  A
-/// flop + two `always_comb` stages is used instead: the posedge samples the
-/// pre-charged comb output, and each NBA commit wakes the next comb stage
-/// within the same time step (3 commits at t=1).
+/// 4. NBA commits re-trigger the active region until the design quiesces: a flop and two
+///    `always_comb` stages settle over three NBA commits in one time step. A ring of posedge
+///    processes would settle in one commit and would not exercise the re-run loop.
 const MULTI_DELTA_SETTLE_SV: &str = r#"`timescale 1ns/1ns
 module tb;
     reg clk;
@@ -254,33 +217,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation (timescale 1ns/1ns → 1 tick = 1 ns):
-//
-//   t=0  spawn order: always@(posedge clk) flop, always_comb w, always_comb d,
-//        initial.  All signals X.
-//        flop registers @(posedge clk) with last-seen clk=X.
-//        always_comb w evaluates once: w <= q+1 = X (NBA); waits on {q} with
-//        last-seen q=X.
-//        always_comb d evaluates once: d <= w+1 = X (NBA); waits on {w} with
-//        last-seen w=X.
-//        initial: clk=0 (X->0, not a posedge); q=0 (X->0 wakes w); #1 -> t=1.
-//        w (woken): w <= q+1 = 1; waits on {q} (last-seen q=0).
-//        NBA region: commits w=X (initial eval) then w=1; X->1 wakes d.
-//        d (woken): d <= w+1 = 2; waits on {w} (last-seen w=1).
-//        NBA region: commits d=X then d=2; X->2.  Quiescent.
-//   t=1  initial: $display("pre posedge: q=0 w=1 d=2"); clk=1 (0->1 POSEDGE
-//        wakes the flop); #1 -> t=2.
-//        flop: q <= d = 2.  NBA region commits q=2 (0->2 wakes w).
-//        w:    w <= q+1 = 3.  NBA region commits w=3 (1->3 wakes d).
-//        d:    d <= w+1 = 4.  NBA region commits d=4 (2->4).  Quiescent.
-//        The q, w and d NBA commits all happen in the SAME time step (t=1):
-//        each commit wakes the next comb process, which records another NBA
-//        committed by the next NBA-region pass before time advances.
-//   t=2  initial: $display("post posedge: q=2 w=3 d=4"); $finish.
-//
-// Expected stdout (exactly):
-//   pre posedge: q=0 w=1 d=2
-//   post posedge: q=2 w=3 d=4
+// Each NBA commit of q, w and d wakes the next stage in the same time step, so the values
+// are the pre-posedge (0, 1, 2) at t=1 and the post-posedge (2, 3, 4) before t=2.
 
 #[test]
 fn region_multi_delta_settle() {
@@ -318,22 +256,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation (timescale 1ns/1ns):
-//
-//   t=0  spawn order (db child order): initial#1, initial#2, initial#3.
-//        Active pass (FIFO ready queue == spawn order):
-//          initial#1: a=1 (blocking); $display("after p1: a=1").
-//          initial#2: a=0 (blocking); $display("after p2: a=0").
-//          initial#3: #1 -> t=1.
-//        Blocking writes land in the ACTIVE region immediately, so each
-//        initial's display sees its own write; the last write (initial#2)
-//        wins.
-//   t=1  initial#3: $display("final: a=0"); $finish.
-//
-// Expected stdout (exactly):
-//   after p1: a=1
-//   after p2: a=0
-//   final: a=0
+// Blocking writes land in the active region immediately, so each display sees its own
+// write, and the last write (a=0 from initial#2) is the final value.
 
 #[test]
 fn region_blocking_order_fifo() {
@@ -370,21 +294,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation (timescale 1ns/1ns → 1 tick = 1 ns):
-//
-//   t=0  always@(posedge clk) registers with last-seen clk=X.
-//        initial: clk=0 (X->0 is not a posedge; the always watches posedge
-//        only), #1 -> t=1.
-//   t=1  initial: records NBA clk<=1 (clk still 0 in this active pass);
-//        $display("NBA recorded: t=1 clk=0"); #1 -> t=2.
-//        NBA region: commits clk=1; 0->1 POSEDGE wakes the always.
-//        Active pass (same time step t=1): always:
-//        $display("posedge seen: t=1 clk=1"); $finish.
-//        The "after" display at t=2 never runs ($finish fires first).
-//
-// Expected stdout (exactly):
-//   NBA recorded: t=1 clk=0
-//   posedge seen: t=1 clk=1
+// The NBA `clk<=1` is not visible in its own pass, but the posedge it commits wakes the
+// always in the same time step, which then displays clk=1.
 
 #[test]
 fn region_wait_edge_nba_commit() {
@@ -411,16 +322,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation:
-//   t=0  active pass: the always records a #0 wait on the INACTIVE list.
-//        Inactive drain: the waiter is re-woken and re-registers a #0 in the
-//        same time step; this repeats until the region-pass counter exceeds
-//        LLG_ZERO_LOOP_LIMIT (10,000,000), at which point the runtime prints
-//        the guard message and breaks.
-//
-// Expected stdout: (empty)
-// Expected stderr contains: "ERROR: [SIM-010] zero-delay loop detected at time 0"
-// Expected exit: failure (1), because the simulation did not converge.
+// A `#0` self-loop stays in the time step, so the zero-delay guard (SIM-010) must stop it;
+// the test asserts that failure, not stdout.
 
 #[test]
 fn region_zero_delay_loop_guard() {
@@ -467,24 +370,8 @@ module tb;
 endmodule
 "#;
 
-// Hand-simulation (timescale 1ns/1ns):
-//
-//   t=0  declaration initializers: a=0, b=0.
-//        initial forks child c1 (a<=1) and c2 (b<=2); `join` suspends the
-//        parent (remaining=2).
-//        Active pass:
-//          c1: records NBA a<=1; proc_done (remaining 2->1).
-//          c2: records NBA b<=2; proc_done (remaining 1->0 -> parent woken).
-//          parent resumes in the SAME active pass, BEFORE the NBA region:
-//          $display reads a=0 b=0 (the children's NBAs are still pending);
-//          $strobe queued; parent suspends for one time unit.
-//        NBA region: commits a=1, b=2.
-//        $strobe flush: prints with the committed values a=1 b=2.
-//   t=1  parent resumes and finishes; no pending t=0 work is discarded.
-//
-// Expected stdout (exactly):
-//   after join (active): a=0 b=0
-//   after join (strobe): a=1 b=2
+// The parent's `$display` runs before the children's NBAs commit (a=0 b=0), while the
+// `$strobe` queued in the same pass prints after the commit (a=1 b=2).
 
 #[test]
 fn region_fork_join_delta() {

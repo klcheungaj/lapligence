@@ -49,21 +49,10 @@ pub fn request(setting: &str, cargo_profile: &str) -> Result<Request, String> {
     }
 }
 
-/// Final-link arguments for the compiler family CMake recorded
-/// (`CMAKE_CXX_COMPILER_ID`, or `off`) on a target with Cargo's
-/// `CARGO_CFG_TARGET_OS`/`CARGO_CFG_TARGET_ENV` values.
-///
-/// - GNU: slim GIMPLE objects need GCC's linker plugin, which the `cc` driver
-///   hands to GNU ld or mold. `-flto=auto` states the parallel partitioned
-///   backend on the link line instead of relying on the options recorded in
-///   the objects. On Linux GNU targets rustc links through its bundled lld by
-///   default, which ignores the plugin and leaves every Slang symbol undefined,
-///   so GNU ld is selected; a later `-fuse-ld` (the mold wrapper's) still wins.
-/// - MSVC: `/LTCG` tells link.exe up front that `/GL` objects follow, instead
-///   of restarting the link when it meets the first one.
-/// - Clang and AppleClang: the linker reads ThinLTO bitcode itself (ld64
-///   through libLTO, lld natively) and the `cc` driver may be GCC, which
-///   rejects `-flto=thin`, so nothing is added.
+/// Final-link arguments for the compiler family CMake recorded (`CMAKE_CXX_COMPILER_ID`,
+/// or `off`) on a target with Cargo's `CARGO_CFG_TARGET_OS`/`CARGO_CFG_TARGET_ENV`.
+/// GNU slim GIMPLE objects need the linker plugin, which rustc's bundled lld ignores,
+/// so GNU ld is selected. MSVC gets `/LTCG` up front; Clang adds nothing.
 pub fn link_args(mode: &str, target_os: &str, target_env: &str) -> &'static [&'static str] {
     match mode.trim() {
         "GNU" if target_os == "linux" && target_env == "gnu" => &["-flto=auto", "-fuse-ld=bfd"],
@@ -73,24 +62,12 @@ pub fn link_args(mode: &str, target_os: &str, target_env: &str) -> &'static [&'s
     }
 }
 
-/// Compile options the CMake project adds to Slang, fmt and the wrapper only
-/// when GCC builds them for LTO, for a target with Cargo's
-/// `CARGO_CFG_TARGET_ENV` value (passed as `LLG_SLANG_GNU_LTO_OPTIONS`).
+/// Compile options for Slang, fmt and the wrapper when GCC builds them for LTO, for
+/// Cargo's `CARGO_CFG_TARGET_ENV` (passed as `LLG_SLANG_GNU_LTO_OPTIONS`).
 ///
-/// - musl: Alpine's GCC defines `_FORTIFY_SOURCE` whenever it optimizes, and
-///   its fortify-headers replace libc functions with `always_inline`
-///   `gnu_inline` wrappers of the same name. Under LTO the static libc's
-///   definition prevails at link time, so an LTRANS unit that turns an
-///   indirect call into a direct one (libstdc++'s `std::to_string` passes
-///   `vsnprintf` by pointer) cannot inline the wrapper and the link fails:
-///   "inlining failed in call to 'always_inline' 'vsnprintf': function body
-///   can be overwritten at link time". Fortification is turned off for the
-///   frontend on musl only, which then calls libc without the fortify bounds
-///   checks. `-U` removes a definition made before the user options and
-///   `=0` also satisfies a driver default that only yields to an explicit
-///   `-D_FORTIFY_SOURCE`; fortify-headers and glibc both test `> 0`.
-/// - Other targets: glibc's fortify wrappers call `__*_chk` builtins and link
-///   under GCC LTO, so nothing is added.
+/// musl: Alpine's GCC defines `_FORTIFY_SOURCE`, and its `always_inline` fortify wrappers
+/// cannot be inlined under LTO (the link fails), so fortification is turned off for the
+/// frontend on musl only. Other targets need nothing.
 pub fn gnu_lto_compile_options(target_env: &str) -> &'static [&'static str] {
     match target_env {
         "musl" => &["-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0"],
@@ -102,19 +79,10 @@ pub fn gnu_lto_compile_options(target_env: &str) -> &'static [&'static str] {
 /// order they must be scanned.
 const STATIC_CXX_RUNTIME: [&str; 4] = ["stdc++", "supc++", "gcc_eh", "gcc"];
 
-/// `cargo:rustc-link-lib` values for the static C++ runtime archives in
-/// `available`, in `STATIC_CXX_RUNTIME` order.
-///
-/// They are unbundled for the same reason as the frontend archives and so
-/// that they follow them on the link line. rustc places a crate's unbundled
-/// static libraries right after its rlib, the `#[link]` ones (wrapper, svlang,
-/// fmt) first and the build-script ones after. A bundled runtime would sit
-/// inside the rlib, before `-lsvlang`. GNU ld does not return to an archive
-/// it has passed (outside `--start-group`), so the libstdc++ members that the
-/// frontend's LTRANS objects need would never be extracted, while members
-/// pulled from the rlib would keep references that no later archive resolves
-/// (CI: `basic_string::_M_mutate`, `system_error` undefined in `eh_alloc.o`,
-/// `fs_path.o`). glibc builds link libstdc++ dynamically and never meet this.
+/// `cargo:rustc-link-lib` values for the static C++ runtime archives in `available`,
+/// in `STATIC_CXX_RUNTIME` order. They are unbundled and follow the frontend archives
+/// on the link line: GNU ld does not return to an archive it has passed, so libstdc++
+/// members needed by the LTRANS objects would never be extracted.
 pub fn static_cxx_runtime_link_libs(available: impl Fn(&str) -> bool) -> Vec<String> {
     STATIC_CXX_RUNTIME
         .iter()

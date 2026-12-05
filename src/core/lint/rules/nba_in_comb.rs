@@ -1,12 +1,9 @@
 //! `nba-in-always_comb` — nonblocking assignments in combinational processes.
 //!
-//! Combinational processes (`always_comb` and `always @*`) must drive their
-//! outputs with blocking assignments: a nonblocking assignment defers the
-//! update to the NBA region, so combinational logic computed from it within
-//! the same time step sees the stale value (simulators may then disagree with
-//! synthesis).  This rule flags `<=` assignments inside such processes,
-//! positioned at the assignment statement.  Processes containing a delay or
-//! explicit event control are not combinational and are skipped.
+//! Combinational processes (`always_comb`, `always @*`) drive outputs with blocking
+//! assignments: a nonblocking update lands in the NBA region, so logic computed from it in
+//! the same time step sees a stale value. Flags `<=` inside such processes, positioned at the
+//! assignment. Processes with a delay or event control are not combinational and are skipped.
 
 use crate::core::db::{Db, NodeId, NodeKind, StmtKind};
 use crate::core::lint::rules::analysis::{has_timing_control, holding_scope_path, is_comb_process};

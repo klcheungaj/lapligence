@@ -1386,22 +1386,13 @@ impl Frame<'_, '_> {
         Ok(())
     }
 
-    /// A case whose items are all known constants of the selector's width
-    /// (`case_labels`): a known selector picks its item through a C
-    /// `switch` on its value word, any other selector through the compares
-    /// of the general form; then the picked item's body runs. The first
-    /// item an equal value names wins, as in the general form, and the
-    /// bodies stand outside every C `switch`, which would capture a `break`
-    /// or a coroutine's resume label in them. The bodies, the default's
-    /// included, are emitted in item order: the order in which the execution
-    /// analysis numbers their suspension sites (`scan_statements`), which
-    /// the frame takes in emission order.
+    /// A case whose items are all known constants (`case_labels`) dispatches on the
+    /// selector's value word through a C `switch` when it is known, else through
+    /// compares. Bodies stay outside any `switch` (it would capture `break` or resume
+    /// labels) and are emitted in item order, which the suspension numbering needs.
     ///
-    /// A `unique` or `unique0` case counts the items that match (12.5.3):
-    /// on a known selector that is the label's count of items naming the
-    /// value, otherwise every item is compared. A `priority` case, like an
-    /// unqualified one, stops at the first match. The violation check then
-    /// sees the same count as in the general qualified form (`qualified_case`).
+    /// A `unique` or `unique0` case counts the matching items (12.5.3); a `priority`
+    /// case stops at the first match.
     pub(super) fn case_dispatch(
         &mut self,
         selector: Value,
