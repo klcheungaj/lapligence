@@ -1,14 +1,10 @@
 //! sim — Verilog/SystemVerilog → C11 code generation and simulation runtime.
 //!
-//! [`codegen::generate`] lowers a frontend-neutral [`semantic`] model into
-//! typed [`execution`] blocks, applies [`opt`], and renders them through
-//! [`emit_c`]. [`rt`] provides the embedded C runtime. The single model builder is
-//! [`build::build_model_cmake`] (CMake-only; invoked automatically right
-//! after C emission — see the `build` module docs for env vars and generator
-//! selection).
+//! [`codegen::generate`] lowers a frontend-neutral [`semantic`] model into typed
+//! [`execution`] blocks, applies [`opt`] and renders them through [`emit_c`]; [`rt`]
+//! is the embedded C runtime. The model builder is [`build::build_model_cmake`].
 //!
-//! Supported language constructs and limits are maintained in
-//! `docs/sim_features.md` rather than duplicated here.
+//! Supported constructs and limits are in `docs/sim_features.md`.
 
 pub mod build;
 pub mod codegen;
