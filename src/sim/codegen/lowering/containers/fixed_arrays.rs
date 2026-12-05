@@ -1739,7 +1739,7 @@ impl<'a> Codegen<'a> {
         }
         // A conditional (or other fixed integral array expression) need not
         // look like a storage view. Its owned type is sufficient to select the
-        // existing value lowerer, including R01's aggregate-aware ArrayMux.
+        // existing value lowerer, including its aggregate-aware ArrayMux.
         if let Some(values) = self.p30_lower_fixed_source_value(path, lhs, rhs, captures)? {
             return Ok(values);
         }

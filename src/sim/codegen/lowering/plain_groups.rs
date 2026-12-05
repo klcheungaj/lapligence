@@ -11,7 +11,7 @@
 //! its bits into the resolved value through the members' plain-store rule
 //! (`llg_net_store`, `scheduler/combinational.c`).
 //!
-//! F8 (`collection/nets/plain_nets.rs`) still makes a net whose one driver
+//! `collection/nets/plain_nets.rs` still makes a net whose one driver
 //! is one continuous assignment to the whole net a variable before any group
 //! exists: a variable needs no `llg_net_t`, view refresh or range store.
 //! This pass decides the groups that remain, once every body, initializer
