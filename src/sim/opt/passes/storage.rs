@@ -599,8 +599,7 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
             }
             // Sampled-value registration takes the signal's address.
             crate::sim::ir::IrInitStep::RegisterSampled(sig)
-            | crate::sim::ir::IrInitStep::RegisterSampledHistory { sig, .. }
-            | crate::sim::ir::IrInitStep::RegisterSampledValue(sig) => rw.read(*sig),
+            | crate::sim::ir::IrInitStep::RegisterSampledHistory { sig, .. } => rw.read(*sig),
             // Array start values are applied before every process starts.
             crate::sim::ir::IrInitStep::FillArrayX(array)
             | crate::sim::ir::IrInitStep::FillArrayZ(array)

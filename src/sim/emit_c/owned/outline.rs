@@ -922,6 +922,7 @@ mod tests {
             sampled: false,
             activation_label: None,
             constants: None,
+            sampled_reads: &SampledReads::default(),
         };
         let frame = Frame::new(&ctx);
         frame.statement_weights(statements, false)

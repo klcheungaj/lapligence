@@ -1,0 +1,2 @@
+def 20/0 defseq fail 0 gpast 20/0 fut 19/0
+rise 2 steady 15 grose 2 proc 4 slow 5 unread 0

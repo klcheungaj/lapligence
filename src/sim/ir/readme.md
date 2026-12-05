@@ -381,10 +381,12 @@ argument's exact 64-bit IEEE image (`IrSysFunc::RealToBits`) in a packed
 history domain: `$past` decodes it with `BitsToReal`, and the status functions
 compare the images bit for bit like any packed sample; `$sampled` of a real
 reads a numeric Preponed snapshot.
-A procedural `$sampled` registers every signal its argument reads: reals
-through `IrInitStep::RegisterSampled`, packed signals through
-`IrInitStep::RegisterSampledValue`, which keeps the Preponed value without the
-per-slot history that clocking input skews read.
+The IR carries no registration for the signals a sampled context reads:
+the emitter records each signal it renders through the Preponed snapshot
+(`SampledReads` in `src/sim/emit_c/context.rs`) and registers exactly those,
+value-only, without the per-slot history that clocking input skews read
+(`IrInitStep::RegisterSampled` and `RegisterSampledHistory` stay for
+clocking sources).
 
 ## Bounded packed selection chains
 

@@ -3030,7 +3030,9 @@ recent strictly earlier tick, also between edges; a `vpiAssertionReset`
 keeps the history (A17-D8). `iff` and the `$past` gate
 read current values when the clock occurs. Outside any assertion, a
 procedural `$sampled` returns the Preponed value of every packed or real signal
-it reads, registered without per-slot history. A selection of a cell of a
+it reads, registered without per-slot history. A model keeps a Preponed value
+only of the signals sampled contexts read (assertion operands, sampled value
+functions and the bodies of functions in their arguments). A selection of a cell of a
 static fixed unpacked array (multidimensional, packed selections of the cell,
 real, net, enum and packed structure elements) is sampled with its index, as
 an argument and as a concurrent assertion operand: an X, Z or out-of-range

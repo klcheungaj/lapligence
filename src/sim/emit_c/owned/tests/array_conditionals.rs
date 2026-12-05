@@ -12,6 +12,7 @@ fn array_conditional_emits_branch_local_captures_and_default_owner() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let expr = IrExpr::new(
@@ -55,6 +56,7 @@ fn structure_conditional_emits_one_leaf_merge_and_default_owner() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let expr = IrExpr::new(

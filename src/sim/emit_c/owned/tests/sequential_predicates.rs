@@ -16,6 +16,7 @@ fn sequential_predicate_emission_guards_every_clause_and_releases_owners() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let call = IrExpr::new(
@@ -65,6 +66,7 @@ fn sequential_predicate_emission_normalizes_real_truth_without_rounding() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let expr = predicate(vec![
@@ -92,6 +94,7 @@ fn sequential_predicate_ambiguous_real_mux_evaluates_both_arms_and_yields_zero()
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let real = |value| IrExpr::new(IrExprKind::Const(IrConst::real(value)), 0, false, None);

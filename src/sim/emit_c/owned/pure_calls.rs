@@ -426,6 +426,7 @@ mod tests {
             sampled: false,
             activation_label: None,
             constants: None,
+            sampled_reads: &SampledReads::default(),
         };
         let mut frame = Frame::new(&ctx);
         frame.read_only_callback = true;
@@ -473,6 +474,7 @@ mod tests {
             sampled: false,
             activation_label: None,
             constants: None,
+            sampled_reads: &SampledReads::default(),
         };
         let call = IrCallExpr::new(0, Vec::new(), IrDepth::PROC, false);
         for already_nested in [30, 31] {

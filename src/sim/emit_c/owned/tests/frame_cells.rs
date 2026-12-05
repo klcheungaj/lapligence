@@ -10,6 +10,7 @@ fn policy(model: &IrModel, statements: &[IrStmt]) -> super::super::frame_cells::
             sampled: false,
             activation_label: None,
             constants: None,
+            sampled_reads: &SampledReads::default(),
         },
         statements,
     )

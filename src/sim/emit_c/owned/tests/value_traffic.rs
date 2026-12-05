@@ -16,6 +16,7 @@ fn pure_operands_borrow_and_reuse_the_arithmetic_result() {
         sampled: false,
         activation_label: None,
         constants: Some(&constants),
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame
@@ -40,6 +41,7 @@ fn conversions_elide_only_matching_packed_shapes() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame.expression(&read()).unwrap();
@@ -64,6 +66,7 @@ fn same_shape_resize_operand_borrows_but_retained_expression_owns() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let resize = IrExpr::new(
@@ -109,6 +112,7 @@ fn calls_snapshot_earlier_operands_including_output_calls() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame.expression(&add(read(), call, 65)).unwrap();
@@ -140,6 +144,7 @@ fn selected_assignment_snapshots_rhs_before_calling_selector() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame
@@ -244,6 +249,7 @@ fn mutating_later_operand_snapshots_the_earlier_read() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame.expression(&add(read(), mutation, 65)).unwrap();
@@ -266,6 +272,7 @@ fn fills_pool_by_payload_and_preserve_context_conversion() {
         sampled: false,
         activation_label: None,
         constants: Some(&constants),
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let filled = frame.packed_fill(0, 65, false, true);
@@ -324,6 +331,7 @@ fn unary_borrows_and_mismatched_resize_still_converts() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let unary = IrExpr::new(
@@ -368,6 +376,7 @@ fn borrowed_local_materializes_using_its_registered_address() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.local("value", 65, false, false, None).unwrap();
@@ -392,6 +401,7 @@ fn pure_short_circuit_and_mux_selectors_borrow_without_changing_branches() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let logical = IrExpr::new(
@@ -437,6 +447,7 @@ fn mux_arms_keep_width_and_sign_conversions_and_pool_expanded_fills() {
         sampled: false,
         activation_label: None,
         constants: Some(&constants),
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let mut signed = number(2, 65);
@@ -486,6 +497,7 @@ fn owned_one_limb_literals_construct_directly_and_wide_literals_share_storage() 
         sampled: false,
         activation_label: None,
         constants: Some(&constants),
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame.expression(&number(3, 64)).unwrap();
@@ -538,6 +550,7 @@ fn vpi_results_normalize_unproven_runtime_shapes_before_elision() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame
@@ -572,6 +585,7 @@ fn constant_format_arguments_are_constructed_in_their_argument() {
         sampled: false,
         activation_label: None,
         constants: Some(&constants),
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let args = [

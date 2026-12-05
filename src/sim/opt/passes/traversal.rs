@@ -1037,7 +1037,6 @@ pub(in crate::sim) fn walk_model_exprs_mut(model: &mut IrModel, f: &mut impl FnM
             | crate::sim::ir::IrInitStep::SetScalar { .. }
             | crate::sim::ir::IrInitStep::RegisterSampled(_)
             | crate::sim::ir::IrInitStep::RegisterSampledHistory { .. }
-            | crate::sim::ir::IrInitStep::RegisterSampledValue(_)
             | crate::sim::ir::IrInitStep::StaticScopeEnter { .. }
             | crate::sim::ir::IrInitStep::StaticScopeLeave
             | crate::sim::ir::IrInitStep::WriteNet { .. } => {}

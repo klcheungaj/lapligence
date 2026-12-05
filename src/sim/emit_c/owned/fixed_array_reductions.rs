@@ -26,27 +26,14 @@ impl Frame<'_, '_> {
         ));
         let item = match (&reduction.source, &source) {
             (IrFixedArrayReductionSource::Array(array), None) => {
-                let array_index = *array;
-                let array = self.ctx.model.array(array_index);
-                let address = if array.sparse() {
-                    format!(
-                        "llg_fixed_array_peek({}, {ordinal})",
-                        self.fixed_array_address(array_index)?
-                    )
-                } else {
-                    self.cell_address(array_index, &ordinal)?
-                };
-                if self.sampled_reads {
-                    let value = self.reserve(reduction.element_width, reduction.element_signed);
-                    self.line(format!("llg_sampled_copy({address}, &{});", value.code));
-                    value
-                } else {
-                    self.value(
-                        format!("sv4_clone({address})"),
-                        reduction.element_width,
-                        reduction.element_signed,
-                    )
-                }
+                // A sampled read takes the Preponed cell: the image of a
+                // static dense array, a descriptor's saved cell.
+                let address = self.fixed_cell_address(*array, &ordinal, false)?;
+                self.value(
+                    format!("sv4_clone({address})"),
+                    reduction.element_width,
+                    reduction.element_signed,
+                )
             }
             (IrFixedArrayReductionSource::Cells(storage), None) => {
                 let view = cells

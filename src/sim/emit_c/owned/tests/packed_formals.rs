@@ -79,6 +79,7 @@ fn callback_member_writes_and_nested_reads_use_private_owners() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.read_only_callback = true;
@@ -105,6 +106,7 @@ fn input_member_plan_resolves_the_materialized_input_cell() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.local("a0", 16, false, false, None).unwrap();
@@ -141,6 +143,7 @@ fn packed_ref_member_updates_via_the_original_reference_descriptor() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let root = IrLhs::Ref {
@@ -176,6 +179,7 @@ fn two_state_member_conversion_follows_read_modify_write_selection() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.local("a0", 16, false, false, None).unwrap();
@@ -201,6 +205,7 @@ fn whole_signed_member_reads_restore_the_descriptor_sign() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.local("a0", 16, false, false, None).unwrap();

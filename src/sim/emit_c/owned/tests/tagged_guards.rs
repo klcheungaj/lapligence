@@ -89,6 +89,7 @@ fn tagged_read_guards_track_comparison_owners() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame.expression(&read()).unwrap();
@@ -107,6 +108,7 @@ fn tagged_write_guards_track_comparison_owners() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let target = frame.target(&target()).unwrap();
@@ -127,6 +129,7 @@ fn tagged_nonblocking_writes_queue_one_commit_check_per_guard() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let queued = frame.target(&target()).unwrap();

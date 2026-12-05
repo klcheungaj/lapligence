@@ -193,17 +193,8 @@ impl<'a> Codegen<'a> {
             );
             super::super::assertions::note_sampled_callees(&argument, &mut self.sampled_callees);
             // Outside an assertion `$sampled` still returns the Preponed
-            // value (SV 16.9.3): register every signal it reads. A real keeps
-            // its numeric snapshot; a packed value needs no history.
-            let mut reads = std::collections::BTreeSet::new();
-            super::super::assertions::sampled_signal_reads(&self.model, &argument, &mut reads);
-            for signal in reads {
-                if matches!(self.model.signals[signal].ty, IrType::Real { .. }) {
-                    self.sampled_real_signals.insert(signal);
-                } else if self.model.signals[signal].ty.width() != 0 {
-                    self.sampled_value_signals.insert(signal);
-                }
-            }
+            // value (SV 16.9.3): the emitter registers the snapshot of every
+            // signal it reads where it renders the read (`SampledReads`).
             return Ok(IrExpr::new(
                 IrExprKind::SysFunc(Box::new(IrSysFunc::Sampled(IrSampledCall::new(
                     IrSampledFunc::Sampled,

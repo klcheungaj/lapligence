@@ -1009,6 +1009,7 @@ fn render_stmt_scoped(
                 sampled: ctx.sampled,
                 activation_label: Some(exit.clone()),
                 constants: None,
+                sampled_reads: ctx.sampled_reads,
             };
             let mut labels = HashSet::new();
             enclosed_labels(body, &mut labels);

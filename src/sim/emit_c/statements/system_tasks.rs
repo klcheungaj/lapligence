@@ -199,6 +199,7 @@ mod tests {
             sampled: false,
             activation_label: None,
             constants: None,
+            sampled_reads: &crate::sim::emit_c::SampledReads::default(),
         };
         let rendered = render_memory(
             &ctx,

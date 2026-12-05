@@ -6,7 +6,7 @@
 //! registered scopes so queued writes can retain a stable target after exit.
 
 use super::constants::{c_string_literal, emit_const, periodic_constant, round_shortreal};
-use super::context::RCtx;
+use super::context::{RCtx, SampledReads};
 use super::frame_layout::{declaration, FrameLayout, FrameStorage};
 use super::names::{
     first_of, identifier_spans_in_comments, marker_starts, named_spans, named_spans_in_comments,

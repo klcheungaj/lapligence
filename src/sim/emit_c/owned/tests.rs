@@ -18,6 +18,7 @@ mod narrow_trees;
 mod net_storage;
 mod outline;
 mod repeated_values;
+mod sampled_reads;
 mod sequential_predicates;
 use crate::sim::execution::ExecutionModel;
 
@@ -213,6 +214,7 @@ fn expressions_sequence_owners_and_reuse_slots() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let expression = add(add(number(3, 65), number(4, 65), 65), number(5, 65), 65);
@@ -241,6 +243,7 @@ fn conditional_fill_arms_are_owned_and_context_sized() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let expression = IrExpr::new(
@@ -272,6 +275,7 @@ fn case_equality_conditional_has_no_ambiguous_arm() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let expression = IrExpr::new(
@@ -400,6 +404,7 @@ fn declaration_calls_remain_rejected_outside_coroutine_context() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.allow_calls = false;
@@ -519,6 +524,7 @@ fn evaluator_callbacks_reject_side_effect_capable_calls() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.read_only_callback = true;
@@ -561,6 +567,7 @@ fn event_array_indices_are_owned_and_invalid_handles_are_inert() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let specs = frame

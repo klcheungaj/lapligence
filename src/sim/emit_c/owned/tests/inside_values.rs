@@ -54,6 +54,7 @@ fn captured_inside_elements_retag_native_values_before_comparison() {
                 sampled: false,
                 activation_label: None,
                 constants: None,
+                sampled_reads: &SampledReads::default(),
             };
             let mut frame = Frame::new(&ctx);
             let result = frame.expression(&membership(width, signed)).unwrap();
