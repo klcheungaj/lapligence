@@ -3,11 +3,15 @@
 //! never recompute wake behavior; wait sensitivity lists are fixed at lowering.
 //!
 //! - `fold_constants`: bottom-up folding over [`core::elab::Value`] math (X/Z-correct);
-//!   division, modulo and power fold only for known operands of at most 64 bits, and calls
-//!   are never folded through.
+//!   division, modulo and power fold only for known operands of at most 64 bits (wider
+//!   ones stay for the arbitrary-width runtime), real arithmetic only for two real
+//!   literals, and calls are never folded through.
 //! - `identities`: algebraic identities, iterated with folding to a bounded fixpoint.
-//! - `prune_branches`: constant conditions collapse to the taken branch.
-//! - `unused_storage`: signals neither read nor written get `omit = true`.
+//! - `prune_branches`: constant conditions collapse to the taken branch under the runtime
+//!   truthiness; a `wait (cond)` with a false or unknown constant stays suspended, and
+//!   labels whose only jump was pruned are stripped.
+//! - `unused_storage`: signals neither read nor written get `omit = true`; indices are
+//!   never remapped.
 
 use std::collections::HashSet;
 

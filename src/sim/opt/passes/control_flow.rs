@@ -276,8 +276,9 @@ fn strip_labels_in(stmts: &mut Vec<IrStmt>, referenced: &HashSet<String>) {
 
 /// Pick the reachable case arm for a constant selector, first match wins in item order.
 /// Prune to item k's body only if the items before it are constant and provably unmatched
-/// and item k matches; prune to the default only if every item is constant and unmatched.
-/// Otherwise the case is left untouched.
+/// and item k matches; prune to the default only if every item is constant and unmatched
+/// (a non-constant item can never be proven unreachable). Otherwise the case is left
+/// untouched. Wildcard kinds use the elab casez/casex helpers, exact on constants.
 fn pick_case_branch(
     sel: &IrExpr,
     kind: IrCaseKind,

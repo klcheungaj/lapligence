@@ -5,7 +5,9 @@
 //! see every reference, including wait sources, event-handle indices, call receivers,
 //! C-address actuals and runtime registrations. IR enums are matched without wildcards,
 //! so a new construct fails to compile here until it is classified. The walk also tells
-//! writes from reads ([`StorageRefs`]) for lowering's nonblocking shadows.
+//! writes from reads ([`StorageRefs`]) for lowering's nonblocking shadows, which need
+//! every write: any reference that can store is a write, and any store into a fixed array
+//! an array write.
 
 use std::collections::HashMap;
 

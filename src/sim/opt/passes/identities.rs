@@ -111,9 +111,11 @@ fn try_identity(e: &mut IrExpr) -> bool {
             }
         }
         // An indexed part-select with a constant index (a generate iteration's
-        // `v[i % 28 +: 4]`) reads the same window as a constant part-select, so it folds
-        // for windows at bit 0 or above; an x/z index or `-:` below zero stays dynamic.
-        // A bit-select stays one: the runtime reads a single bit of any width directly.
+        // `v[i % 28 +: 4]`) reads the same window as a constant part-select, which builds
+        // no index value at run time and keeps per-instance integer bounds in a shared
+        // body, so it folds for windows at bit 0 or above; an x/z index or `-:` below zero
+        // stays dynamic. A bit-select stays one: the runtime reads a single bit of any width
+        // directly, while a part-select wider than 64 bits copies a window.
         IrExprKind::IdxPartSel {
             base,
             base_idx,
