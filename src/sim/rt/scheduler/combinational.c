@@ -386,11 +386,22 @@ static LLG_NOINLINE int32_t comb_fanout_quiet(llg_comb_fanout_t* fanout, sv4_t* 
 // deferred trigger collects writes. `fits` is the caller's test that the
 // value fits the target: the same width for a whole store (comb_plain), the
 // bits of a part store inside the target (comb_plain_part).
+// Every other subscriber (waiter, record cursor, keep-alive, value watch,
+// retained membership) stands in front of the subscription and every consumer
+// the row counts holds one, so the subscription is alone exactly when its
+// back-link is the row's head: no load of the row.
 static inline int32_t comb_plain_rule(llg_comb_fanout_t* fanout, sv4_t* target, int32_t fits) {
-    const llg_wait_source_t* row = fanout->node.source;
-    return LLG_CO_LIKELY(row->head == &fanout->node && !row->change && !row->checks &&
-                         !row->write_walkers && !row->watchers && !row->timing &&
-                         !g.deferred_triggers && !g.force_count && fits) &&
+    const llg_wait_subscription_t* node = &fanout->node;
+    int32_t alone = node->prev_link == &node->source->head;
+#ifdef LLG_CO_DEBUG
+    const llg_wait_source_t* row = node->source;
+    if (alone && (row->change || row->checks || row->write_walkers || row->watchers ||
+                  row->timing)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "combinational fanout alone on a row with consumers");
+        abort();
+    }
+#endif
+    return LLG_CO_LIKELY(alone && !g.deferred_triggers && !g.force_count && fits) &&
            LLG_CO_LIKELY(fanout->epoch == comb_observer_epoch ? fanout->quiet
                                                               : comb_fanout_quiet(fanout, target));
 }
