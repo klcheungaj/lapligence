@@ -49,7 +49,7 @@
 //! exhaustion during capture) never reach the sink and keep their status and
 //! message. Count limits and the export byte budget are enforced from the
 //! header before any table is reserved, and every string is charged as it
-//! arrives, with the same diagnostics as the former snapshot decoder.
+//! arrives, with the same diagnostics as the snapshot decoder.
 //!
 //! [`compile`]: super::compile
 

@@ -2315,7 +2315,7 @@ fn time_scale_parses_the_timescale_directive_syntax() {
     );
 }
 
-/// FIN-002 step 3b: a capture stream whose header or records disagree with
+/// A capture stream whose header or records disagree with
 /// the ABI ends in a snapshot or in `InvalidNativeData`, through the real
 /// sink trampolines: stale versions, reserved flag bits, counts that differ
 /// from the delivered tables, tags, identifiers and windows out of range,

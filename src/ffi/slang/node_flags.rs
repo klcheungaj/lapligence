@@ -1,9 +1,9 @@
 //! Packed boolean attributes of an owned semantic node.
 //!
-//! A capture holds one node per semantic construct (600k at 10k processes),
-//! and the node used to carry its 33 booleans as separate bytes. They are now
-//! bits of one [`SemanticFlags`] word; [`SemanticNode`] exposes each under its
-//! original name as a `bool` accessor, so consumers read `node.is_bad()`.
+//! A capture holds one node per semantic construct (600k at 10k processes), so
+//! the 33 booleans of a node are bits of one [`SemanticFlags`] word rather than
+//! separate bytes. [`SemanticNode`] exposes each under its original name as a
+//! `bool` accessor, so consumers read `node.is_bad()`.
 
 use super::{SemanticNode, ARGUMENT_CONST_REF, ARGUMENT_REF_STATIC};
 
