@@ -1135,8 +1135,9 @@ static void test_retained_dependency_waits(void) {
 // `v`, which member `vd` copies from `u`: a change of other bits of `v`
 // does not mark it.
 static sv4_t cm_a, cm_b, cm_x, cm_y, cm_fb, cm_all, cm_s, cm_s2, cm_t;
-static sv4_t cm_d, cm_e, cm_u, cm_v;
+static sv4_t cm_d, cm_e, cm_u, cm_v, cm_wu, cm_wv, cm_h;
 static int32_t cm_self_runs, cm_self2_runs, cm_s_seen, cm_y_seen, cm_r_runs;
+static int32_t cm_wr_runs, cm_hr_runs;
 static char cm_log[64];
 static int32_t cm_n;
 #define CM_MANY 200
@@ -1250,6 +1251,32 @@ static void cm_r_member(void* context, sv4_t* temps, llg_comb_describe_t* descri
     cm_r_runs++;
 }
 
+static void cm_wv_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_wu}}), 1,
+                ((sv4_t* const[]){&cm_wv}), 1);
+    llg_comb_store(&cm_wv, &cm_wu, 0);
+}
+
+static void cm_wr_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe,
+                ((llg_wait_dependency_t[]){{.sig = &cm_wv, .value = &cm_wv, .lsb = 70, .width = 2}}),
+                1, NULL, 0);
+    cm_wr_runs++;
+}
+
+static void cm_hr_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe,
+                ((llg_wait_dependency_t[]){{.sig = &cm_h, .value = &cm_h, .lsb = 62, .width = 2}}),
+                1, NULL, 0);
+    cm_hr_runs++;
+}
+
 LLG_SELFTEST_PROCESS(cm_waiter, 1) {
     LLG_SELFTEST_BEGIN(1);
     for (;;) {
@@ -1297,10 +1324,17 @@ LLG_SELFTEST_PROCESS(cm_writer, 8) {
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     llg_ba(&cm_t, test_temp(SV4_C(1, 1)));
     LLG_SELFTEST_AWAIT(5, llg_arm_time(self, 1));
-    // Bit 0 of v, then bit 2.
+    // Bit 0 of v, then bit 2; bit 3 of the wide wv, then bit 70; bit 0 of
+    // h, then bit 63.
     llg_ba(&cm_u, test_temp(SV4_C(1, 4)));
+    llg_ba(&cm_wu, test_temp(SV4_C(8, 100)));
+    llg_ba(&cm_h, test_temp(SV4_C(1, 64)));
     LLG_SELFTEST_AWAIT(6, llg_arm_time(self, 1));
+    // Only the starts ran: no bit either reads changed.
+    CHECK(cm_wr_runs == 1 && cm_hr_runs == 1);
     llg_ba(&cm_u, test_temp(SV4_C(5, 4)));
+    llg_ba(&cm_wu, test_temp(sv4_shl(test_temp(SV4_C(1, 100)), test_temp(SV4_C(70, 8)))));
+    llg_ba(&cm_h, test_temp(SV4_C(UINT64_C(0x8000000000000001), 64)));
     // One rank: the order of the writes, whichever stands first.
     cm_note('|');
     llg_ba(&cm_e, test_temp(SV4_C(1, 1)));
@@ -1321,14 +1355,19 @@ static void test_combinational_members(void) {
         sv4_replace(values[i], SV4_C(0, 1));
     sv4_replace(&cm_u, SV4_C(0, 4));
     sv4_replace(&cm_v, SV4_C(0, 4));
+    sv4_replace(&cm_wu, SV4_C(0, 100));
+    sv4_replace(&cm_wv, SV4_C(0, 100));
+    sv4_replace(&cm_h, SV4_C(0, 64));
+    cm_wr_runs = cm_hr_runs = 0;
     cm_n = 0;
     cm_fed = 0;
     cm_seen_n = 0;
     cm_self_runs = cm_self2_runs = cm_s_seen = cm_y_seen = cm_r_runs = 0;
     // The table: y, x, z, then CM_MANY members whose ranks descend in table
     // order, two to a rank, across several words of the set, the two members
-    // that toggle their input, v and r, and d and e, which share the rank of x.
-    enum { CM_MEMBERS = 11 + CM_MANY };
+    // that toggle their input, v and r, and d and e, which share the rank of x,
+    // then wv, wr and hr.
+    enum { CM_MEMBERS = 14 + CM_MANY };
     static llg_comb_member_t members[CM_MEMBERS];
     members[0] = (llg_comb_member_t){cm_y_member, NULL, "cm-y", 2};
     members[1] = (llg_comb_member_t){cm_x_member, NULL, "cm-x", 1};
@@ -1346,6 +1385,9 @@ static void test_combinational_members(void) {
     members[8 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-e", 1};
     members[9 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-unstarted-d", 1};
     members[10 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-unstarted-e", 1};
+    members[11 + CM_MANY] = (llg_comb_member_t){cm_wv_member, NULL, "cm-wv", 1};
+    members[12 + CM_MANY] = (llg_comb_member_t){cm_wr_member, NULL, "cm-wr", 2};
+    members[13 + CM_MANY] = (llg_comb_member_t){cm_hr_member, NULL, "cm-hr", 1};
     llg_comb_register(members, CM_MEMBERS, 4 + CM_MANY / 2);
     // Startup order: x, y, z start, the waiters and the writer spawn, then
     // the other members start; the last two never do, so marks skip them.
@@ -1356,6 +1398,7 @@ static void test_combinational_members(void) {
     llg_comb_start(3, CM_MANY);
     llg_spawn(&cm_s_waiter_desc, "cm-s-waiter");
     llg_comb_start(3 + CM_MANY, 6);
+    llg_comb_start(11 + CM_MANY, 3);
     llg_rt_run();
     cm_log[cm_n] = 0;
     // First step: x, then y once with both inputs new (1 ^ 1 leaves y at 0,
@@ -1380,9 +1423,15 @@ static void test_combinational_members(void) {
     CHECK(cm_s_seen == 2);
     // Its start and the change of bit 2 of v.
     CHECK(cm_r_runs == 2);
+    // Their starts and the changes of the bits they read.
+    CHECK(cm_wr_runs == 2);
+    CHECK(cm_hr_runs == 2);
     llg_rt_cleanup();
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) sv4_destroy(values[i]);
     sv4_destroy(&cm_u);
+    sv4_destroy(&cm_wu);
+    sv4_destroy(&cm_wv);
+    sv4_destroy(&cm_h);
     sv4_destroy(&cm_v);
 }
 

@@ -231,13 +231,13 @@ static LLG_COLD LLG_OUTLYING void comb_build_fanouts(void) {
 
 // Member `member`, idle, joins the queue of its rank.
 static inline void comb_enqueue(llg_comb_t* comb, uint32_t member) {
-    llg_comb_slot_t* slot = &comb->members[member];
-    uint32_t index = slot->rank - 1u;
-    slot->state = LLG_COMB_QUEUED;
-    slot->next = LLG_COMB_NONE;
+    llg_comb_link_t* link = &comb->links[member];
+    uint32_t index = link->rank - 1u;
+    comb->states[member] = LLG_COMB_QUEUED;
+    link->next = LLG_COMB_NONE;
     comb->pending_count++;
     if (comb->heads[index] != LLG_COMB_NONE) {
-        comb->members[comb->tails[index]].next = member;
+        comb->links[comb->tails[index]].next = member;
         comb->tails[index] = member;
         return;
     }
@@ -268,7 +268,7 @@ static uint32_t comb_take_member(llg_comb_t* comb) {
         comb->low = index;
         member = comb->heads[index];
     }
-    uint32_t next = comb->members[member].next;
+    uint32_t next = comb->links[member].next;
     comb->heads[index] = next;
     comb->pending_count--;
     if (next == LLG_COMB_NONE) {
@@ -285,7 +285,7 @@ static uint32_t comb_take_member(llg_comb_t* comb) {
 // not. Held, the carrier waits in the Active queue like a woken process.
 static inline void comb_mark(uint32_t member) {
     llg_comb_t* comb = &g.comb;
-    if (comb->members[member].state != LLG_COMB_IDLE) return;
+    if (comb->states[member] != LLG_COMB_IDLE) return;
     comb_enqueue(comb, member);
     if (LLG_CO_LIKELY(!comb->hold)) comb->ready = 1;
     else if (!comb->passing) enqueue_region(comb->carrier, LLG_REGION_ACTIVE);
@@ -312,9 +312,20 @@ static void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
     const llg_comb_reader_t* end = reader + fanout->count;
     int32_t complete = old && value && llg_sv4_width(*old) == llg_sv4_width(*value);
+    // A value of at most 64 bits is one word: its changed bits are found once.
+    // Registration keeps each reader's bits inside the storage, so shifts stay
+    // below 64.
+    int32_t narrow = complete && llg_sv4_width(*value) <= 64u;
+    uint64_t changed = 0;
+    if (narrow) {
+        llg_sv4_vpi_word_t x = llg_sv4_vpi_word(*old, 0), y = llg_sv4_vpi_word(*value, 0);
+        changed = (x.aval ^ y.aval) | (x.bval ^ y.bval);
+    }
     for (; reader < end; reader++) {
         if (reader->width && complete &&
-            comb_bits_same(*old, *value, reader->lsb, reader->width))
+            (narrow ? !((changed >> reader->lsb) &
+                        (UINT64_MAX >> (64u - reader->width)))
+                    : comb_bits_same(*old, *value, reader->lsb, reader->width)))
             continue;
         if (reader->member + 1u == writer) continue;
         comb_mark(reader->member);
@@ -598,18 +609,18 @@ static void comb_settle(llg_proc_t* runner) {
         runner->name = slot->label;
         g.last_process_name = slot->label;
         if (!consume_limit(&g.region_passes, g.zero_loop_limit)) {
-            slot->state = LLG_COMB_IDLE;
+            comb->states[member] = LLG_COMB_IDLE;
             report_zero_delay_loop();
             break;
         }
-        slot->state = LLG_COMB_RUNNING;
+        comb->states[member] = LLG_COMB_RUNNING;
         comb->output_base = slot->outputs;
         runner->budget_time = g.now;
         runner->budget_steps = 0;
         comb->evaluating = member + 1u;
         slot->fn(slot->context, comb->temps, NULL);
         comb->evaluating = 0;
-        slot->state = LLG_COMB_IDLE;
+        comb->states[member] = LLG_COMB_IDLE;
         if (LLG_CO_UNLIKELY(runner->chain.exiting != LLG_EXIT_NONE || g.finish ||
                             g.deferred_stop))
             break;
@@ -646,7 +657,7 @@ static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t coun
     llg_comb_t* comb = &g.comb;
     for (uint32_t member = first; member < first + count; member++) {
         llg_comb_slot_t* slot = &comb->members[member];
-        if (slot->state != LLG_COMB_UNSTARTED) continue;
+        if (comb->states[member] != LLG_COMB_UNSTARTED) continue;
         llg_comb_describe_t start = {member, 1, 0};
         int32_t waits = (slot->flags & LLG_COMB_WAITS_FIRST) != 0;
         runner->name = slot->label;
@@ -654,11 +665,11 @@ static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t coun
         runner->budget_time = g.now;
         runner->budget_steps = 0;
         comb->output_base = slot->outputs;
-        slot->state = LLG_COMB_RUNNING;
+        comb->states[member] = LLG_COMB_RUNNING;
         comb->evaluating = member + 1u;
         slot->fn(slot->context, comb->temps, waits ? &start : NULL);
         comb->evaluating = 0;
-        slot->state = LLG_COMB_IDLE;
+        comb->states[member] = LLG_COMB_IDLE;
         if (LLG_CO_UNLIKELY(runner->chain.exiting != LLG_EXIT_NONE || g.finish ||
                             g.deferred_stop))
             break;
@@ -718,6 +729,10 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
     comb->count = count;
     comb->members = (llg_comb_slot_t*)llg_checked_calloc(count, sizeof(*comb->members),
                                                          "combinational members");
+    comb->links = (llg_comb_link_t*)llg_checked_calloc(count, sizeof(*comb->links),
+                                                       "combinational member queues");
+    comb->states = (uint8_t*)llg_checked_calloc(count, sizeof(*comb->states),
+                                                "combinational member states");
     // One queue and one bit more than the ranks: `low` may point behind the
     // last rank.
     size_t words = ((size_t)highest + 64u) / 64u;
@@ -745,8 +760,8 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
         slot->fn = row->fn;
         slot->context = (void*)(uintptr_t)row->context;
         slot->label = row->label ? row->label : "combinational member";
-        slot->rank = row->rank;
-        slot->next = LLG_COMB_NONE;
+        comb->links[member].rank = row->rank;
+        comb->links[member].next = LLG_COMB_NONE;
         llg_comb_describe_t describe = {member, 0, 0};
         row->fn(slot->context, NULL, &describe);
         if (!describe.described) {
@@ -834,6 +849,8 @@ static LLG_COLD LLG_OUTLYING void comb_release(void) {
     free(comb->readers);
     free(comb->outputs);
     free(comb->members);
+    free(comb->links);
+    free(comb->states);
     free(comb->heads);
     free(comb->tails);
     free(comb->pending);
