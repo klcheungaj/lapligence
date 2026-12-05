@@ -1950,6 +1950,60 @@ processes or clock edges, at the cost of a few bytes per object.
   are 1.9% and 1.1% smaller (record fields merged, no model constants in
   generate bodies).
 
+### Queue front pops without moving the elements
+
+- **Trade-off:** a packed queue kept its elements at the start of its block,
+  so `pop_front` moved every remaining element and identity down one slot:
+  a queue used as a FIFO of n elements cost O(n) per pop. In `axi_rd_dma`
+  78% of the samples were in `llg_queue_pop_front_into`. A gap before the
+  elements makes the pop O(1) but leaves slots unused until they are taken
+  back.
+- **Decision:** a front pop moves `data` and `element_ids` on and counts the
+  slot in `head` (`src/sim/rt/container/queues.c`); every reader keeps
+  indexing `data[0..size)`. When the queue needs room at its end, the
+  elements move back to the start of the block; a gap at least as long as
+  the elements has paid for that move with its pops, and a shorter one would
+  soon be taken back again, so the block then also grows by doubling as
+  without a gap (unless it is at the queue's bound). `delete()` takes the gap
+  back at once. A queue never pops from the front costs nothing new; the
+  descriptor is 8 bytes larger. Value queues (`llg_queue_value_array_t`) are
+  unchanged.
+- **Evidence:** one run of `axi_rd_dma` (generation, C build and run) took
+  26.5 s of CPU instead of 91.6 s, with the same output; the final pass of
+  the simb-hybrid task is recorded with the task's other changes.
+
+### Constant case items picked by value
+
+- **Trade-off:** a case statement compared its selector with each item value
+  in order, one four-state compare call per value, building each constant
+  first: a lookup table written as a case of n constants cost O(n) calls per
+  evaluation. In `sfu` 25.5% of the samples were in `sv4_case_eq_to`, from
+  two 64-entry ROM functions its clocked processes call. Picking the item by
+  value costs a second form of the statement in the generated code.
+- **Decision:** a `case`, `casez` or `casex` statement whose item values are
+  all constants of its selector's width (1 to 64 bits) without X or Z bits
+  picks its item through a C `switch` on the selector's value word when the
+  selector has no X or Z bit and the shape its leaf was planned with
+  (`case_dispatch` in `src/sim/emit_c/owned/statements.rs`); otherwise the
+  compares of the general form run, in item order. With known item values a
+  wildcard bit can only be an X or Z bit of the selector, so a known selector
+  matches exactly the items equal to it; the first item that names a value
+  takes its label. Each item's statements are emitted once, behind a label
+  that a second `switch` on the picked item jumps to, outside every C `switch`
+  (which would capture a `break` of an enclosing loop or a coroutine's resume
+  label in them), and in item order, the default's included: the order in
+  which the execution analysis numbers their suspension sites, which the frame
+  takes as it emits them. Items with X or Z bits, wider selectors,
+  `case inside`, reals, computed item values and qualified (`unique`,
+  `priority`) cases keep the general form.
+- **Evidence:** one pair of `sfu` runs (CPU, fixed path) took 147.9 s
+  instead of 382.0 s against the task's base (with the frame cells and queue
+  changes above it, which touch three locals and no queue of `sfu`), with
+  the same output and peak RSS; `attn_block` ran 1.11 times as fast and
+  `seq_top` 1.02 times (medians of three pairs against the queue change, in
+  a host spread of up to 14%). The model C of `sfu` has 12 dispatches and
+  0.6% fewer lines.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
@@ -1968,3 +2022,5 @@ processes or clock edges, at the cost of a few bytes per object.
 | Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables and of the cells of small single-writer arrays now need no record and the record is 120 B (static nonblocking shadows, above); a pool for the remaining records was not measured again |
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
+| Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `attn_block` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `attn_block` within the A/A spread of the host (3 pairs), `seq_top` flat; peak RSS +768 kB (+4%) on `attn_block` and +512 kB on `seq_top` from a wait-source row and a fanout per shadow target | Rejected |
+| Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `sfu` and their arms 0.8%, 1.3% of `attn_block` in all; a member still needs its own process record for its random stream, name and step budget | Deferred |

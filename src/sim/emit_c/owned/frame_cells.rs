@@ -269,6 +269,16 @@ impl CellEligibility {
                 self.expression(ctx, base);
                 self.expression(ctx, idx);
             }
+            // An element read copies the cell's value out of the array's own
+            // storage: only its indices and selects read locals, as operands.
+            IrExprKind::ArrayRead {
+                indices, elem_sel, ..
+            } => {
+                for index in indices {
+                    self.expression(ctx, index);
+                }
+                elem_sel.expressions(&mut |select| self.expression(ctx, select));
+            }
             IrExprKind::IdxPartSel {
                 base,
                 base_idx,

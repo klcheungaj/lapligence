@@ -5,6 +5,7 @@ mod arm_arrays;
 mod array_conditionals;
 mod cached_frame_fields;
 mod cancellation_points;
+mod case_dispatch;
 mod compact_names;
 mod conditional_chains;
 mod conditional_records;
