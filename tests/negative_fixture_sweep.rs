@@ -1,5 +1,6 @@
 //! Every negative simulation fixture is refused before a C model exists, in
-//! both optimizer modes. Negative fixtures are the `neg_*` / `reject_*` files
+//! both optimizer modes, with the design's `$dump*` tasks running
+//! (`--wave-tasks`). Negative fixtures are the `neg_*` / `reject_*` files
 //! under `tests/fixtures/sim` and the fixtures [`MANIFEST`] lists as `refused`
 //! because a named test asserts their compile failure under another name. A
 //! fixture that generates C is accepted silently unless [`MANIFEST`] lists it
@@ -148,7 +149,19 @@ fn generating_modes(path: &Path, edition: LanguageEdition) -> Vec<&'static str> 
         ("no-opt", sim::opt::OptConfig::none()),
     ]
     .into_iter()
-    .filter(|(_, options)| sim::codegen::generate_from_db_with_opts(&database, options).is_ok())
+    .filter(|(_, optimization)| {
+        // The design's `$dump*` tasks run (they do nothing by default,
+        // decision S47-D16), so a waveform negative is still refused here.
+        sim::codegen::generate_from_db_with_codegen_options(
+            &database,
+            &sim::codegen::CodegenOptions {
+                optimization: *optimization,
+                wave_tasks: true,
+                ..Default::default()
+            },
+        )
+        .is_ok()
+    })
     .map(|(mode, _)| mode)
     .collect()
 }
