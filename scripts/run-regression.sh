@@ -2,11 +2,12 @@
 # Capture the repeatable regression gate and its build provenance.
 #
 # Usage: scripts/run-regression.sh --label before --output-dir persistence/u05/before
+#        scripts/run-regression.sh --label after --output-dir persistence/u05/after
 #        diff -u persistence/u05/before/summary.tsv persistence/u05/after/summary.tsv
 #
 # The gate runs serialized, with a durable log per phase; metadata.tsv and summary.tsv
-# are shell-friendly. A clean tracked checkout is required unless an allow-dirty flag is
-# given (an applied vendor/libfst is not dirty).
+# are shell-friendly. A clean tracked checkout and clean submodules are required unless an
+# allow-dirty flag marks a local run (an applied vendor/libfst is not dirty).
 
 set -Eeuo pipefail
 

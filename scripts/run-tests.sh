@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Parallel test flow for the llg workspace: cargo-nextest runs every test in its own
 # process, and grouped integration-test binaries run concurrently (.config/nextest.toml).
-# `--test <suite>` maps a suite inside a group binary to that binary (tests/readme.md#test-binaries).
+# `--test <suite>` for a suite inside a group binary becomes that binary plus a
+# `test(/^<suite>::/)` filterset (tests/readme.md#test-binaries).
 #
 # Usage:
 #   scripts/run-tests.sh                                   # whole suite

@@ -2,10 +2,12 @@
 # clean.sh — reclaim disk space from llg build and cache artifacts.
 #
 # Removes, by default, Slang CMake trees under target/slang/<triple>/<profile>/
-# except the selected triple and profile, and generated model trees under build/sim/
-# and target/sim/ (cargo collects neither). Cargo's profile trees, vendor/, tests/
-# and docs/ are never touched; every rm path is derived from this script's location
-# and fixed names.
+# except the selected one ($CARGO_BUILD_TARGET, else `[build] target` from
+# .cargo/config.toml, else the `rustc -vV` host; $CARGO_BUILD_PROFILE, else debug),
+# and generated model trees under build/sim/ and target/sim/ (cargo collects neither).
+# Cargo's profile trees, vendor/, tests/ and docs/ are never touched; every rm path is
+# derived from this script's location and fixed names and must resolve inside the
+# repository, so no user-supplied path reaches rm.
 #
 # Options:
 #   --dry-run   list what would be removed (with sizes); delete nothing
