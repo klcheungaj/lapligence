@@ -2729,6 +2729,56 @@ static void test_wait_source_rows(void) {
     for (int32_t i = 0; i < WS_SIGNALS; i++) sv4_destroy(&ws_sig[i]);
 }
 
+// Markers bound to one storage toggle in the walk order of its bindings,
+// which the waiters' wake order shows: past the index's first growth (64
+// bindings) the older ones are relinked oldest first and later ones go in
+// front of them.
+enum { DB_MARKERS = 70 };
+static sv4_t db_target = SV4_EMPTY;
+static sv4_t db_markers[DB_MARKERS];
+static int32_t db_order[DB_MARKERS];
+static int32_t db_order_n, db_next_id;
+
+LLG_SELFTEST_PROCESS(db_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    F->index = db_next_id++;
+    LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&db_markers[F->index]}, 1));
+    if (db_order_n < DB_MARKERS) db_order[db_order_n++] = F->index;
+    LLG_SELFTEST_DONE();
+}
+
+LLG_SELFTEST_PROCESS(db_writer, 2) {
+    LLG_SELFTEST_BEGIN(2);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    llg_ba(&db_target, test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_dependency_binding_order(void) {
+    llg_rt_init();
+    sv4_replace(&db_target, SV4_C(0, 8));
+    db_order_n = db_next_id = 0;
+    for (int32_t i = 0; i < DB_MARKERS; i++) {
+        db_markers[i] = (sv4_t)SV4_EMPTY;
+        sv4_replace(&db_markers[i], SV4_C(0, 1));
+        llg_dependency_bind(&db_target, &db_markers[i]);
+    }
+    for (int32_t i = 0; i < DB_MARKERS; i++) llg_spawn(&db_waiter_desc, "db");
+    llg_spawn(&db_writer_desc, "db-writer");
+    llg_rt_run();
+    int32_t ok = db_order_n == DB_MARKERS;
+    for (int32_t i = 0; ok && i < DB_MARKERS; i++)
+        ok = db_order[i] == (i < DB_MARKERS - 64 ? DB_MARKERS - 1 - i : i - (DB_MARKERS - 64));
+    CHECK(ok);
+    if (!ok)
+        selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__,
+                        "binding order: %" PRId32 " wakes, first %" PRId32 ", second %" PRId32,
+                        db_order_n, db_order[0], db_order[1]);
+    for (int32_t i = 0; i < DB_MARKERS; i++) sv4_destroy(&db_markers[i]);
+    sv4_destroy(&db_target);
+}
+
 // Updates that leave their target as it is hold nothing; a later update of
 // the batch that changes it commits at the first update's position, also when
 // two such late holds come in reverse order. A position kept in a time step
@@ -3947,6 +3997,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_nba_element_shadows();
     test_nba_shadows_unchanged();
     test_wait_source_rows();
+    test_dependency_binding_order();
     test_clear_temporaries();
     test_force_wakes_waiters();
     test_clear_temporaries();

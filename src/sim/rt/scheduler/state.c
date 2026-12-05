@@ -1322,8 +1322,8 @@ static void llg_timeformat_defaults(uint64_t precision_fs) {
 
 typedef struct llg_dependency_binding {
     struct llg_dependency_binding* next;
-    /* Chain of bindings whose target hashes to the same bucket. */
-    struct llg_dependency_binding* bucket_next;
+    /* The next binding of the same storage (dependency_key_head). */
+    struct llg_dependency_binding* key_next;
     /* The bound storage: a packed value or a real cell (`kind`). */
     const void* key;
     sv4_t* dependency;
@@ -1335,13 +1335,20 @@ enum {
     LLG_DEPENDENCY_BINDING_REAL = 1,
 };
 
-/* The list owns every binding; the bucket index borrows them. Each write
- * consults only the written target's bucket, so dense arrays with one binding
- * per cell keep both startup binding and per-write publication independent
- * of the cell count. */
+/* An entry of the binding index: a bound storage and its bindings; a NULL
+ * key is a free entry. */
+typedef struct {
+    const void* key;
+    llg_dependency_binding_t* first;
+} llg_dependency_slot_t;
+
+/* The list owns every binding; the index borrows them. Each write consults
+ * only the written target's entry, so dense arrays with one binding per cell
+ * keep both startup binding and per-write publication independent of the
+ * cell count. */
 static llg_dependency_binding_t* llg_dependency_bindings;
-static llg_dependency_binding_t** llg_dependency_buckets;
-static size_t llg_dependency_bucket_count;
+static llg_dependency_slot_t* llg_dependency_index;
+static size_t llg_dependency_index_capacity;
 static size_t llg_dependency_binding_count;
 
 // Kept outside `g`: every completed run cleans the context, but callers need
