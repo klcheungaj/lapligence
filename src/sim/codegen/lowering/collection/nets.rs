@@ -70,24 +70,12 @@ impl AliasBitView {
 impl<'a> Codegen<'a> {
     // ── Collapsed inout-net groups ────────────────────────────────────────
 
-    /// Collapse inout-port net pairs (parent high connection + child low
-    /// connection) into one resolved simulated net per connected set
-    /// (LRM §23.3.3.7), run after [`collect_design`](Self::collect_design)
-    /// and before any emission.
-    ///
-    /// Every grouped member's `SignalInfo` is redirected to the shared
-    /// `llg_net_t`'s `resolved` cell and tagged with its driver slot, so
-    /// reads/writes/sensitivity all use the resolution cell automatically.
-    /// Groups with anything the runtime cannot resolve (non-net members,
-    /// mixed widths, unsupported net types, dynamic/NBA/task-actual writes)
-    /// reject code generation rather than disconnecting the net group.
-    /// Member slots of a bit-level alias group count as silent
-    /// (`IrNetGroup::silent_slots`) only while every view that reads the
-    /// group is a one-run view of it alone: the group's publication is then
-    /// the one change of each such view, as the update of the source's own
-    /// net was before a merge. A view that spans several groups (or a
-    /// net-array cell) keeps the deferral of all of them, so the drivers of
-    /// one pass still change it once.
+    /// Collapse inout-port net pairs (parent high and child low connection) into one
+    /// resolved net per connected set (LRM 23.3.3.7), after `collect_design`. Groups
+    /// with members the runtime cannot resolve (non-net members, mixed widths,
+    /// unsupported types, dynamic, NBA or task-actual writes) reject code generation.
+    /// A bit-level alias group's member slots are silent only while every view of it
+    /// is a one-run view, so the drivers of one pass still change it once.
     fn keep_deferral_for_spanning_views(
         &mut self,
         first_group: usize,
@@ -3000,17 +2988,12 @@ impl<'a> Codegen<'a> {
         self.remap_structural_lhs(lhs, clockvar)
     }
 
-    /// The drive target of a clockvar bound to an expression: `lhs`, the
-    /// lowered lvalue the expression names, with each wired net in it
-    /// retargeted to the clockvar's own driver slot on that net. The slot
-    /// covers the net's width and the drive writes only the bits the
-    /// expression selects, so the clocking driver resolves bitwise against
-    /// the net's other drivers (SV 14.16); variables are written directly.
-    ///
-    /// Bits a port connection merged into a shared resolved net (A21-D5)
-    /// are reached through their electrical bindings instead: each run of
-    /// bits that one such net holds in ascending order becomes a select of
-    /// the clockvar's slot on that net, MSB first.
+    /// The drive target of a clockvar bound to an expression: `lhs`, the lowered
+    /// lvalue with each wired net retargeted to the clockvar's own driver slot. The
+    /// drive writes only the bits the expression selects, so it resolves bitwise
+    /// against the net's other drivers (SV 14.16); variables are written directly.
+    /// Bits merged into a shared resolved net (A21-D5) are reached through their
+    /// electrical bindings, one select per ascending run, MSB first.
     pub(in super::super) fn clocking_expression_drive_lhs(
         &self,
         clockvar: NodeId,

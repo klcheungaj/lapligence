@@ -1260,19 +1260,10 @@ impl<'a> Codegen<'a> {
         })
     }
 
-    /// Fixed unpacked arrays of identity handles (chandles, virtual
-    /// interfaces and class-like objects) use pointer-table container storage
-    /// so runtime selects copy identities without flattening objects;
-    /// process elements keep their reference counts in that storage.
-    ///
-    /// Strings and unpacked records or untagged unions with a string, real,
-    /// handle or container leaf (no integral fixed payload) use the same
-    /// storage: their elements are owned recursive values (SIM-007), so a
-    /// runtime select reads or writes one element in place instead of
-    /// flattening leaves per cell.
-    ///
-    /// Queues, dynamic and associative arrays (`int q[2][$]`) are elements
-    /// of the same storage: each element is its own container (SV 7.4.2).
+    /// Fixed unpacked arrays of identity handles use pointer-table container storage,
+    /// so selects copy identities without flattening objects. Strings, records and
+    /// untagged unions with string, real, handle or container leaves use the same
+    /// storage, and so do queues and dynamic or associative arrays (SV 7.4.2).
     pub(super) fn is_fixed_handle_element(element: &TypeDescriptor) -> bool {
         match &element.shape {
             TypeShape::Container { .. } => true,

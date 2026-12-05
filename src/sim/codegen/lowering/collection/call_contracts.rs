@@ -8,22 +8,13 @@ use std::rc::Rc;
 #[cfg(test)]
 mod tests;
 
-/// How calls to a subroutine reach its body.
-///
-/// Every call reaches the typed `IrFunc` (a stackless coroutine when it can
-/// suspend, so it recurses on arena frames). A `ref` formal read by an event
-/// control or wait (directly or through a callee it is forwarded to) is in
-/// `static_refs`: calls whose actuals are whole module signals bind a
-/// specialization of the task, which waits on them directly. Any other
-/// actual is followed through its descriptor (`IrDependency::RefFormal`): a
-/// variable, fixed-array element or class property names its own storage, a
-/// member view or an unpacked aggregate names the leaves it selects, and a
-/// queue, dynamic or associative array element names its container's
-/// contents marker. Plain and edge controls compare the value the descriptor
-/// reads; selects, operators, qualifiers, lists that also name an event,
-/// implicit `@*` and level waits are evaluated by the waiting process.
-/// String and handle `ref` formals wait on the change marker of the storage
-/// their actual names (`native_refs`).
+/// How calls to a subroutine reach its body. Every call reaches the typed `IrFunc`
+/// (a stackless coroutine when it can suspend). A `ref` formal waited on is in
+/// `static_refs`: whole module-signal actuals bind a specialized task that waits on
+/// them directly; other actuals are followed through `IrDependency::RefFormal` to the
+/// storage they name, or to the container's contents marker for queue and array
+/// elements. Selects, operators, qualifiers and level waits are evaluated by the
+/// waiting process; string and handle formals wait on their storage's change marker.
 #[derive(Clone, Debug, Default)]
 pub(in super::super) struct CallShape {
     /// Formal indices that a specialization binds to a whole module signal.

@@ -456,16 +456,9 @@ impl<'a> Codegen<'a> {
     }
 
     /// The variables of design interface instances that a write through a
-    /// virtual-interface handle can store to: for every assignment target,
-    /// output or inout actual and non-`const` `ref` actual in the owned
-    /// database that names a member through a handle (`v.x`, `v.x[i]`,
-    /// `{v.x, y}`, `v.tx.x`, a clocking drive `v.cb.x <= ...`), the member
-    /// variable of each instance of the type the handle (or its last nested
-    /// instance) selects or, for a clockvar, each variable its clocking
-    /// expression names. Port collapse keeps the link of such a sink
-    /// (`port_aliases.rs`). It runs before the descriptors exist, so it
-    /// groups the instances by the type identity the descriptors use; a
-    /// path the descriptors cannot resolve fails its own lowering.
+    /// virtual-interface handle can store to: the member of each instance of the
+    /// handle's type named by a write target or output actual (`port_aliases.rs`).
+    /// Runs before the descriptors exist, so it groups instances by type identity.
     pub(super) fn virtual_interface_written_variables(&self, nodes: &[NodeId]) -> HashSet<NodeId> {
         let paths = self.virtual_interface_write_paths();
         let mut written = HashSet::new();
@@ -540,16 +533,9 @@ impl<'a> Codegen<'a> {
         })
     }
 
-    /// "Assignments to variables declared as input ports shall be illegal"
-    /// (IEEE 1800-2009 23.3.3.2), also through a virtual-interface handle.
-    /// The handle's interface type decides, not the instance it holds at run
-    /// time: every instance of a type declares the same ports, so a write
-    /// (procedural or nonblocking assignment, output, inout or `ref` actual)
-    /// whose member is an input port variable of the type of the handle (or
-    /// of its last nested instance) is rejected where it is written, whether
-    /// or not it runs. A clocking drive cannot reach such a member: its
-    /// clocking output declaration is already a frontend error. Input ports
-    /// of a net type are not variables and are not checked here.
+    /// Writes to input port variables are illegal (IEEE 1800-2009 23.3.3.2), also
+    /// through a virtual-interface handle. The handle's interface type decides, since
+    /// every instance of a type declares the same ports. Net-type input ports are not checked.
     fn validate_virtual_interface_input_port_writes(
         &self,
         interfaces: &[NodeId],

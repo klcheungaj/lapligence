@@ -220,15 +220,10 @@ impl Codegen<'_> {
         Ok(Some(value))
     }
 
-    /// Lower `c[i][sel] = rhs` as one read/modify/write of the element.
-    ///
-    /// Container indices and the right-hand side are each evaluated once,
-    /// before the element is read, so a function in the right-hand side that
-    /// updates the same element is not overwritten by a stale copy. The
-    /// write-back reuses the whole-element store: an invalid dynamic-array
-    /// or queue index ignores the write, `q[$+1]` appends, and a missing
-    /// associative key is created from the value a read returns (the array's
-    /// default) before the selected bits are replaced.
+    /// Lower `c[i][sel] = rhs` as one read/modify/write of the element. Indices and
+    /// the right-hand side are evaluated once before the read, so a function that
+    /// updates the element is not overwritten by a stale copy. The write-back uses the
+    /// whole-element store, so invalid indices are ignored and `q[$+1]` appends.
     /// Freeze the keys of a selected container element and stage the element
     /// in a lexical copy: `target` selects into the copy and `store` writes
     /// the whole copy back through the ordinary element store. `tag` makes

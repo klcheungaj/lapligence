@@ -1,22 +1,11 @@
 //! Statement and toggle coverage (IEEE 1800-2009 40.2.2, 40.3.2).
 //!
-//! Instrumenting every statement and watching every signal costs run time,
-//! so a model gets a kind only when something can ask for it (decision
-//! S46-D13): a `$coverage_*` call whose type argument may name the kind
-//! (a constant `SV_COV_STATEMENT`/`SV_COV_TOGGLE`, or a type that is not a
-//! constant), or the VPI catalog of `--vpi`/`--dpi-lib`, whose applications
-//! may ask through `vpi_control`, or the invocation's `--code-coverage`
-//! (`simulator.code_coverage`). A `$coverage_*` request or the option also
-//! starts the kind at time 0 (40.3.2.1: coverage starts automatically for
-//! the hierarchy enabled for it); the catalog alone makes it available but
-//! stopped until a start request. Every other model is generated exactly
-//! as before.
-//!
-//! A statement entity is a source statement node: lowering puts one
-//! [`IrCoverageStmt::StatementHit`] in front of it, which the emitter turns
-//! into one increment of the entity's counter. A toggle entity is a packed
-//! net or variable of an instance (decision S46-D14); the runtime watches
-//! its storage.
+//! A kind is instrumented only when something can ask for it (decision S46-D13):
+//! a `$coverage_*` call whose type may name it, the VPI catalog (`vpi_control`),
+//! or `--code-coverage`. Such a request also starts the kind at time 0 (40.3.2.1);
+//! the catalog alone leaves it stopped. Other models are generated unchanged.
+//! A statement entity gets one [`IrCoverageStmt::StatementHit`] per statement; a
+//! toggle entity is a packed net or variable of an instance (S46-D14).
 use super::*;
 use crate::sim::ir::{IrStatementItem, IrToggleSignal};
 use crate::IdSet;

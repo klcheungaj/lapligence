@@ -1,33 +1,11 @@
 //! Views of unpacked interface members through virtual-interface handles
-//! (SV 25.9): `v.a` where `a` is a fixed array of any element type, a queue,
-//! or a dynamic or associative array of the interface.
-//!
-//! A statement that evaluates its operands once binds a view of each such
-//! member it names before it runs, and an expression evaluated more than
-//! once (a condition, a loop bound) binds before each evaluation
-//! ([`Codegen::stage_interface_views`]). The statement then lowers once
-//! against the view as it would against the member of one instance: a view
-//! is an array marked `bound`, or an activation container, of the member's
-//! shape, which `IrStmt::InterfaceBind` binds to the descriptor's storage
-//! slot of the instance the handle binds. Generated code does not grow with
-//! the number of instances a handle can bind.
-//!
-//! The frontend names the member's declaration in its interface type as the
-//! base of an element select (`v.a[i]`), whatever handle selects it. While a
-//! staging has one view of a member, that declaration stands for the view;
-//! when two views share it (`w.a[0] = v.a[1]`), each select binds its own
-//! view while it lowers ([`Codegen::lower_interface_select`]).
-//!
-//! Where something the statement runs may rebind a handle (a call of a user
-//! subroutine, an assignment operator), a use reads the handle where it is
-//! evaluated (decision VM-D1). A handle held in storage is read again by
-//! each use (`IrInterfaceBinding::refresh`). A computed handle (`va[k]`) is
-//! evaluated once per use: a use that such an effect precedes in evaluation
-//! order gets a view of its own, bound by the lowering of the node the use
-//! starts at ([`Codegen::placed_interface_bindings`]), so the handle is read
-//! after that effect and before the use's own selects; a use no effect
-//! precedes binds before the statement, as every use of a statement without
-//! such effects does.
+//! (SV 25.9): `v.a` where `a` is an array, queue or associative array of the
+//! interface. A statement binds a view of each member it names before it runs
+//! ([`Codegen::stage_interface_views`]) and lowers once against the view, so the
+//! generated code does not grow with the number of instances a handle can bind.
+//! A handle that an effect of the statement may rebind is read where it is
+//! evaluated (decision VM-D1); a computed handle (`va[k]`) gets a view bound at
+//! the node its use starts at ([`Codegen::placed_interface_bindings`]).
 
 use super::virtual_interfaces::VirtualInterfaceMemberPath;
 use super::*;
@@ -754,17 +732,10 @@ impl Codegen<'_> {
         Ok(Some(after_statements(bindings, value)))
     }
 
-    /// The member paths among `uses` that a rebinding effect of `root`
-    /// precedes in evaluation order, each with the node its use starts at:
-    /// the outermost select or method call of the member path, or the path
-    /// itself. Operands evaluate left to right, an effect after its own
-    /// operands, a method's receiver before its arguments; a simple
-    /// assignment locates an element target after its right-hand side (SV
-    /// 10.4.1, and after its control when it has one), a compound one and a
-    /// whole-member target before it. Effects inside a use (in its handle or
-    /// its selects) do not precede it. Nested assignments the statement
-    /// runs first (decision EO-D1) come before everything else, and one
-    /// that already ran is a plain read.
+    /// The member paths among `uses` that a rebinding effect of `root` precedes
+    /// in evaluation order, each with the node its use starts at. Operands and
+    /// assignment targets follow the order of SV 10.4.1; effects inside a use
+    /// do not precede it.
     fn uses_after_effects(&self, root: NodeId, uses: &[NodeId]) -> Vec<(NodeId, NodeId)> {
         self.uses_after_effects_with(root, uses, &|node| self.use_member_path(node), true)
     }

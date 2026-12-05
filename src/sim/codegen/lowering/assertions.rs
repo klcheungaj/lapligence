@@ -1,11 +1,10 @@
 //! Concurrent assertion lowering.
 //!
-//! The H22 sequence lowerer uses one shared sampled-clock automaton for
-//! concatenation, repetition, and the admitted sequence combinators. H23 adds
-//! bounded one-cycle property composition and recursive use of owned named
-//! sequence/property bodies; H24 adds per-attempt local storage, local input
-//! formal capture, and ordered match-item effects. Forms outside the
-//! executable subset fail closed here rather than becoming an untimed
+//! Sequences share one sampled-clock automaton for concatenation, repetition and
+//! the admitted combinators. Properties add bounded one-cycle composition and
+//! recursive use of owned named sequence and property bodies, with per-attempt
+//! local storage, formal capture and ordered match-item effects. Forms outside
+//! the executable subset fail closed here rather than becoming an untimed
 //! immediate assertion.
 
 use std::collections::HashSet;
@@ -1431,15 +1430,10 @@ impl Codegen<'_> {
         Ok(*signal)
     }
 
-    /// The signal whose truth disables a concurrent assertion. `disable iff`
-    /// reads current, not sampled, values and acts asynchronously (16.13).
-    /// Every condition, a single signal included, becomes a hidden one-bit
-    /// net driven by a process sensitive to what the condition reads: like
-    /// any such process it wakes at the check that sees a change (T1-D11) and
-    /// reads the values current when it runs, so a change undone before that
-    /// is no change. The net is shared by every assertion of the instance
-    /// that names the same condition node (a `default disable iff` names one
-    /// node for all), or the same single signal.
+    /// The signal whose truth disables a concurrent assertion; `disable iff` reads
+    /// current values and acts asynchronously (16.13). Each condition becomes a hidden
+    /// one-bit net driven by a process that wakes at the check that sees a change
+    /// (T1-D11); assertions naming the same condition node share it.
     pub(super) fn lower_disable_condition(
         &mut self,
         path: &str,
@@ -2351,7 +2345,7 @@ impl Codegen<'_> {
     /// attempt-level state and remain explicit fail-closed boundaries. The
     /// admitted boolean forms are useful for named property/sequence bodies,
     /// `not`, and one-cycle Boolean compositions already represented by the
-    /// H22 automaton.
+    /// sequence automaton.
     fn lower_one_cycle_assertion(
         &mut self,
         path: &str,
@@ -3017,16 +3011,10 @@ pub(super) fn sampled_body_arrays(
 }
 
 /// Give every static dense array whose cells a sampled expression selects a
-/// Preponed cell image: the cells history domains sample, those any
-/// concurrent assertion or end point reads (operands, locals, match items,
-/// abort conditions), those `$sampled` arguments select (`procedural`) and
-/// those read by the bodies of functions called where a body reads sampled
-/// values: history domain samples, sampled value function arguments in
-/// assertions and `$sampled` arguments (`procedural_callees`). A call
-/// elsewhere in an assertion reads current values in its body (decision
-/// AC-D1), so its arrays need no image. Generated C reads only images in
-/// sampled contexts, so an array another optimization pass later stops
-/// reading keeps a harmless image; no other array pays anything.
+/// preponed cell image: cells that history domains, assertions, end points or
+/// `$sampled` arguments read or select, and sampled-reading function bodies select.
+/// Calls elsewhere read current values (AC-D1) and need no image. A harmless image
+/// costs nothing for arrays later passes stop reading.
 pub(super) fn mark_sampled_cell_arrays(
     model: &mut IrModel,
     procedural: &std::collections::BTreeSet<usize>,

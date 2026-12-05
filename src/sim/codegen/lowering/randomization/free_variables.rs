@@ -20,15 +20,10 @@ pub(in crate::sim::codegen) struct FreeSolveVar {
 }
 
 impl Codegen<'_> {
-    /// The statements of one solve: feed the set's problem, solve it and
-    /// commit a solution. An unsuccessful attempt leaves the variables
-    /// unchanged, which 17.7.2 allows ("any values may be chosen for the
-    /// active variables"). Each constraint is an assertion expression over
-    /// signals; reads of the set's variables become random variables and
-    /// every other signal read keeps its assertion meaning: its sampled
-    /// value, or the current value of another active free variable.
-    /// Returns the statements and, per constraint, whether the solver can
-    /// express it (an inexpressible one is left to the assumption check).
+    /// The statements of one solve: feed the set's problem, solve it and commit a
+    /// solution. A failed attempt leaves the variables unchanged (17.7.2). Reads of
+    /// the set's variables become random variables; other signals keep their assertion
+    /// meaning. Returns the statements and, per constraint, whether it is expressible.
     pub(in crate::sim::codegen) fn free_variable_solve(
         &mut self,
         tag: &str,

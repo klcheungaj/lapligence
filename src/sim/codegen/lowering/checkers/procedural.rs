@@ -1,16 +1,10 @@
 //! Procedural checker instances (IEEE 1800-2009 17.3.1).
 //!
-//! "All contents of a checker instance other than static assertion
-//! statements are considered to exist during every time step, regardless of
-//! whether the checker is static or procedural", so the hierarchy walk
-//! lowers a procedural instance's variables, procedures and procedural
-//! assertions like a static one. Its static concurrent assertions, and those
-//! of the static checker instances nested in it, are instead "added to the
-//! pending procedural assertion queue for their process when the checker
-//! instantiation is reached in process execution": the hierarchy walk skips
-//! them, and the instantiation statement registers each one as a procedural
-//! concurrent assertion of the enclosing procedure (16.15.6) and queues one
-//! instance of each whenever it executes.
+//! All contents of a checker instance other than static assertions exist during
+//! every time step, so the hierarchy walk lowers a procedural instance's variables
+//! and procedures like a static one. Its static concurrent assertions, and those of
+//! nested static checker instances, are queued as procedural assertions when the
+//! instantiation executes (16.15.6); the hierarchy walk skips them.
 
 use super::*;
 use crate::core::db::ConcurrentAssertionKind;

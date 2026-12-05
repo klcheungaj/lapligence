@@ -1,28 +1,11 @@
 //! Storage that a wait reaches through a handle: class properties selected
-//! through a class handle (`h.x`, `n.next.v`, `this.x`, `h.s`) and
-//! virtual-interface members (`v.sig`). Their storage changes when the
-//! handle is rebound, so a wait names them by an
-//! [`IrDependency::NativeAccess`] that the waiting process resolves again
-//! every time it arms.
-//!
-//! `wait` conditions, event expressions and `$monitor` observe such storage
-//! (a monitor through `report_dependencies`; SV
-//! 9.4.2: `@(p.status)` follows the object `p` names, and "changing the
-//! value of object data members ... referenced by a method or function
-//! shall cause the event expression to be reevaluated"). The bodies of the
-//! functions and nonvirtual methods such an expression calls are walked
-//! with their class-handle formals bound to the caller's actuals, so a read
-//! of `c.x` in `function int f(C c)` called as `f(h)` waits on `h.x`. A read
-//! whose changes cannot be observed this way is rejected with its location:
-//! a missed dependency would leave the wait blocked forever.
-//!
-//! `always_comb` adds nothing for class objects, not even the handle
-//! variables of property paths (SV 9.2.2.2.1), and `@*` keeps those handle
-//! identifiers (SV 9.4.2.2). The implicit sensitivity of `always_comb`,
-//! `always_latch` and `@*` does follow members read through a
-//! virtual-interface handle to the instance it binds when the process arms
-//! (`with_interface_reads`, decision S99-D7); a read it cannot follow is a
-//! located error.
+//! through a class handle (`h.x`, `this.x`) and virtual-interface members
+//! (`v.sig`). Such storage changes when the handle is rebound, so a wait names
+//! it by an [`IrDependency::NativeAccess`] that the process resolves again each
+//! time it arms. Waits, event expressions and `$monitor` observe it (SV 9.4.2:
+//! `@(p.status)` follows the object `p` names). A read whose change cannot be
+//! observed this way is rejected with its location, since a missed dependency
+//! would block forever.
 
 use super::dependencies::DeclaredStorage;
 use super::*;
@@ -534,16 +517,10 @@ impl Codegen<'_> {
         dependencies
     }
 
-    /// A `ref` actual bound to a formal its task waits on, when the actual
-    /// names storage inside a class object. The waiter follows the
-    /// reference's own marker: an element of a container property
-    /// (`c.q[i]`, `c.a[i].m`) takes the container's marker, which the
-    /// property then publishes on its object. A packed member of a record
-    /// property (`c.r.a`) binds a reference to the property's value, which
-    /// then follows its object's marker ([`IrElementRef::observed`]). Any
-    /// other binding into a record property has no marker a direct store
-    /// reaches, so the call rejects rather than waiting forever. `argument`
-    /// is the lowered actual.
+    /// A `ref` actual bound to a waited formal, when it names storage inside a
+    /// class object. The waiter follows the reference's marker; a binding with
+    /// no marker a direct store reaches is rejected rather than waiting forever.
+    /// `argument` is the lowered actual.
     pub(in crate::sim::codegen) fn observe_waited_ref_actual(
         &mut self,
         path: &str,
@@ -1779,17 +1756,11 @@ impl Codegen<'_> {
         result
     }
 
-    /// Run `collect` (an implicit-sensitivity read walk over `root`) with
-    /// the virtual-interface member reads of `root` resolved to dependencies
-    /// on the storage of the instance the handle binds. always_comb,
-    /// always_latch and `@*` are sensitive to what the block reads (SV
-    /// 9.2.2.2.1, 9.4.2.2); through a virtual interface that is the member of
-    /// the instance the handle names (25.9), so the process waits on that
-    /// member, resolved again every time it arms, beside the handle variable
-    /// the read walk already adds: rebinding the handle wakes the process,
-    /// which arms on the new instance. Members the block also writes through
-    /// the same handle and member are left out (9.2.2.2.1 b). Function bodies
-    /// are followed when `include_function_bodies` (always_comb).
+    /// Run `collect` (an implicit-sensitivity read walk over `root`) with the
+    /// virtual-interface member reads of `root` resolved to dependencies on the
+    /// storage of the instance the handle binds (SV 9.2.2.2.1, 9.4.2.2, 25.9).
+    /// Members the block also writes through the same handle are left out
+    /// (9.2.2.2.1 b). Function bodies follow when `include_function_bodies`.
     pub(in super::super) fn with_interface_reads(
         &mut self,
         path: &str,

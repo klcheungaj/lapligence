@@ -1,24 +1,12 @@
 //! Single-driver nets lowered as plain storage.
 //!
 //! A `wire`, `tri`, `uwire` or `logic` net whose only driver is one strong,
-//! undelayed continuous assignment (or net declaration assignment) to the whole
-//! net resolves to that driver's value (IEEE 1800-2009 6.6.1, Table 6-2 with
-//! one driver). Such a net gets no resolved group: it keeps its own storage,
-//! its continuous assignment stores into it like a variable, and its readers and
-//! aliasing port sinks (A21-D2) read that storage. The declaration stays a net,
-//! so names, waveforms and diagnostics do not change.
-//!
-//! The group is kept when a VPI catalog, `--wave-deltas`, a variable-port
-//! lowering ([`PlainNets::enabled`]), a force or release, a module path, timing
-//! check or SDF, a delay, a drive strength, a select or concatenation target, or
-//! a second driver site needs the net's group. A strength reader that also names
-//! a resolved bit (T1-D8), a constant driver with z bits (T0-D4), and a
-//! non-continuous lvalue are found only while the model lowers; the model is
-//! then lowered again with the net kept (`lowering.rs`, `lower_model_retrying`).
-//!
-//! A net driven in parts, or joined to port formals bit by bit, keeps its group
-//! here; `lowering/plain_groups.rs` drops its driver slots once every bit has
-//! one driver (SB-D6).
+//! undelayed continuous assignment to the whole net resolves to that driver's
+//! value (IEEE 1800-2009 6.6.1). Such a net keeps its own storage and no resolved
+//! group; its readers and aliasing port sinks (A21-D2) read that storage. A group
+//! is kept when a VPI catalog, a force, a module path, timing check or SDF, a
+//! delay, a strength, a select target or a second driver needs it. Nets driven in
+//! parts keep their group; `plain_groups.rs` handles them per bit (SB-D6).
 
 use super::port_sinks::PortSink;
 use super::*;

@@ -1,30 +1,13 @@
 //! Input and output net ports merged like inout connections (A21-D4, A21-D5).
 //!
-//! IEEE 1800-2009 23.3.3.7 lets the nets on both sides of a port merge into one
-//! net of the type Table 23-1 selects. A port merges here when its sink is not
-//! simply a second name of its source: the sink has drivers of its own
-//! (23.3.3.1), or its type is not dominated by the source's (`tri0`, `wand`,
-//! `supply0`, `tri1`). The merged nets become one resolved group in the shared
-//! type plan and the port emits no link. A sink that is only a second name of
-//! its source uses the storage alias of `port_sinks.rs` (A21-D2) or keeps its
-//! link.
-//!
-//! Constant bit and part selects of nets merge bit by bit into the bit-level
-//! union (A21-D5, `IrSignal::net_view_part`, `IrSignal::net_alias`). A port
-//! keeps its link when a merge would change more than resolution: a side that
-//! is not a net of a mergeable type, differing width or packed type, a net
-//! alias, a port drive strength, a rejected member write, a non-constant
-//! select, SDF, module paths or timing checks on either instance, or
-//! `--vpi-port-delays`. A model that keeps the VPI catalog still merges
-//! (A21-D6). A `uwire` side always merges (23.3.3.6, 6.6.2).
-//!
-//! A delayed sink stays a link while it is a plain second name of its source.
-//! Otherwise the merged net takes the dominating declaration's delay
-//! (T1-D4, `NetCollapsePlan::port_batch`), and an output port whose actual
-//! is delayed merges so the formal shows the delayed net (T1-D9). A converting
-//! port (differing widths or packed types) keeps its link; when a reader names
-//! the sink's strength, the joined bits enter the bit-level union (T1-D13,
-//! `strength_views.rs`).
+//! IEEE 1800-2009 23.3.3.7 lets the nets on both sides of a port merge into one net
+//! of the type Table 23-1 selects. A port merges when its sink has drivers of its
+//! own or its type is not dominated by the source's; a sink that is only a second
+//! name uses the storage alias of `port_sinks.rs`. Constant bit and part selects
+//! merge bit by bit (A21-D5). A port keeps its link when a merge would change more
+//! than resolution (non-net sides, differing types, drive strengths, non-constant
+//! selects, SDF, module paths, timing checks, `--vpi-port-delays`). A delayed port
+//! takes the dominating declaration's delay (T1-D4, T1-D9).
 
 use super::super::net_cells::NetCellPlan;
 use super::*;
@@ -327,15 +310,9 @@ impl Codegen<'_> {
     }
 
     /// Close the seed merges over the connections a merge changes; each
-    /// candidate and net is queued at most once.
-    ///
-    /// - A merge puts the nets of both sides into one group, so a whole
-    ///   candidate whose sink is one of them merges too (the sink now has
-    ///   the other side's drivers).
-    /// - A net connected bit by bit (a true alias, a selected inout or a
-    ///   selected merge, and every net whole-connected to one) carries
-    ///   bit-level bindings that a storage alias cannot share, so every
-    ///   whole candidate with such a net on either side merges into it.
+    /// candidate and net is queued at most once. A net connected bit by bit
+    /// (an alias, a selected merge or whole-connected to one) merges every whole
+    /// candidate on either side into it, since storage aliases cannot share bindings.
     fn propagate_merges(
         candidates: &[MergeCandidate],
         context: &MergeContext<'_>,

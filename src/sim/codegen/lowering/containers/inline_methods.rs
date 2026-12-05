@@ -1,16 +1,11 @@
 //! Array methods lowered as one loop in the calling frame (SIM-019).
 //!
-//! The C callback runtime evaluates a `with` expression over packed or real
-//! items in a helper without access to the caller's frame. Methods it cannot
-//! express (string, handle, record or nested-container elements, real or
-//! string keys, expressions that read automatic state or call subroutines,
-//! and string-keyed index results) instead run a generated loop in the
-//! caller. The loop evaluates the `with` expression exactly once per element,
-//! in index or key order (SV 7.12), with `item` naming the receiver element at
-//! the loop's current key, so every element type that a select can read is
-//! available. It records ordinal positions or one key per element in
-//! temporary queues; runtime calls turn those into the result without calling
-//! back into the model ([`IrContainerStmt::Gather`],
+//! The C callback runtime evaluates a `with` expression over packed or real items
+//! without the caller's frame. Methods it cannot express (string, handle, record or
+//! nested-container elements, real or string keys, reads of automatic state, calls)
+//! run a generated loop in the caller instead: one `with` evaluation per element, in
+//! index or key order (SV 7.12). Ordinal positions and keys go to temporary queues
+//! that runtime calls turn into the result ([`IrContainerStmt::Gather`],
 //! [`IrContainerStmt::UniquePositions`], [`IrContainerStmt::SortByKeys`]).
 
 use super::fixed_reductions::reduction_integral;

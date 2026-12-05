@@ -1,39 +1,12 @@
-//! Conditional operators whose result is assigned by statements (SV 11.4.11):
-//! containers and native records.
+//! Conditional operators whose result is assigned by statements (SV 11.4.11)
+//! for containers and native records.
 //!
-//! A known predicate assigns one alternative straight to the target; an
-//! ambiguous one evaluates both and merges them. The two uses differ in
-//! destination (the target may not be written before every alternative that
-//! reads it has been evaluated), so an alternative is lowered once for each.
-//! A conditional that holds further expanded conditionals in its alternatives
-//! would double them per level, so beyond [`CONDITIONAL_EXPANSION_LEVELS`]
-//! the whole tree of nested conditionals is lowered as one sequence, in which
-//! nothing appears more often than a fixed number of times:
-//!
-//! ```text
-//! { place;
-//!   { p0: 1 -> { target = a0; goto done; }  X -> { place = here; goto cold; }
-//!     p1: ...
-//!     target = last; goto done; }
-//! cold:
-//!   { kept; goto the place;
-//!     the first evaluated alternative is assigned to kept, every further one
-//!     merged with it, the last of all into the target; }
-//! done: }
-//! ```
-//!
-//! A known predicate therefore costs its test: `kept` and the other
-//! temporaries exist only on the cold path, and what steers the jumps is a
-//! [`IrJumpState`]. The alternatives of several ambiguous predicates merge left
-//! to right rather than from the innermost conditional outwards. That is exact
-//! because a merge yields what both operands agree on and the default
-//! elsewhere, and a default merges to itself: the grouping does not matter.
-//!
-//! An alternative that holds many conditionals in call arguments is lowered
-//! once. Beside a variable, which is read in place, that needs no `kept`
-//! (`single_once`); elsewhere a known predicate that selects it enters the cold
-//! path, so this is done for deeper conditionals only
-//! ([`CONDITIONAL_ARGUMENT_LEVELS`]).
+//! A known predicate assigns its alternative straight to the target; an
+//! ambiguous one evaluates both and merges them. Beyond
+//! [`CONDITIONAL_EXPANSION_LEVELS`] nested conditionals are lowered as one jump
+//! sequence, so the expansion does not double per level. The alternatives of
+//! several ambiguous predicates merge left to right: a default merges to itself,
+//! so the grouping does not change the result.
 
 use super::*;
 use crate::sim::ir::{IrJumpState, IrJumpStateOp};

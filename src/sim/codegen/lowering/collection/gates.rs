@@ -12,21 +12,10 @@ use std::sync::Arc;
 impl<'a> Codegen<'a> {
     // ── Structural gate primitives ─────────────────────────────────────────
 
-    /// Lower one structural primitive ([`NodeKind::Gate`]) into comb processes
-    /// shaped like continuous assignments. Every process evaluates at spawn,
-    /// then re-evaluates whenever an input-terminal dependency changes. A
-    /// multi-output `buf`/`not` gets one process per output so each output can
-    /// retain an independent canonical driver contribution.
-    ///
-    /// Multi-input logic gates reduce their inputs left-to-right with the
-    /// two-input runtime op; nand/nor/xnor negate after the full reduce.
-    /// A gate delay `#D` schedules a captured inertial update while the
-    /// process continues watching its inputs. UDPs use their owned table and
-    /// retain the same structural driver identity as builtin gates; a
-    /// sequential UDP instance first advances its own persistent state
-    /// ([`IrStmt::UdpStep`]) and then publishes that state. Pass switches
-    /// lower through [`Self::emit_switch`]; MOS switches never get here
-    /// (`legacy_unsupported`).
+    /// Lower one structural primitive ([`NodeKind::Gate`]) into comb processes shaped
+    /// like continuous assignments, one per output of a multi-output `buf`/`not`.
+    /// UDPs and pass switches take their own paths (`emit_switch`); MOS switches
+    /// never reach here (`legacy_unsupported`).
     pub(super) fn emit_gate(&mut self, inst: NodeId, path: &str, g: NodeId) -> Result<(), String> {
         self.emit_gate_unlocated(inst, path, g)
             .map_err(|error| self.locate_error(g, error))
@@ -456,21 +445,10 @@ impl<'a> Codegen<'a> {
                         1,
                         false,
                     );
-                    // LRM 1364-1995 §7.4 Table 7-5: an ENABLED enable gate acts
-                    // like `buf`/`not` (Tables 7-3/7-4), so a data Z must reach
-                    // the output as X while known bits pass unchanged.  The mux
-                    // is an identity/copy context that returns its chosen arm
-                    // verbatim (`sv4_mux` with a known select), so the Z→X
-                    // normalization is done explicitly with `data|data`.
-                    // Correctness proof from llg_value.c `sv4_bitwise` (op = OR),
-                    // both operands identical so every bit takes one rule:
-                    // known 0 → `!ax && !ab && !bx && !bb` → 0; known 1 →
-                    // `!ax && ab` → 1; a Z bit reads as `sv4_lsb_bit() == 3`,
-                    // i.e. unknown, and falls to the `else o_x = 1` arm → X
-                    // (Z behaves as X in expression ops, LRM 11.4.5); X likewise
-                    // stays X.  Same operand ⇒ same width/signedness, resize is
-                    // a no-op; opt's identity pass has no `a|a → a` rule, so the
-                    // normalization survives optimization.
+                    // LRM 1364-1995 7.4 Table 7-5: an enabled enable gate acts like
+                    // `buf`/`not`, so a data Z must reach the output as X. `data|data`
+                    // normalizes Z to X (Z reads as unknown in expression operators,
+                    // LRM 11.4.5) and survives opt, which has no `a|a -> a` rule.
                     let data = bin_expr(IrBinOp::BitOr, data.clone(), data);
                     let data = if invert_out {
                         bitneg_full_width(data)
@@ -495,14 +473,10 @@ impl<'a> Codegen<'a> {
                         )
                     };
                     // An unknown enable gives L (0 or Z) or H (1 or Z), not X
-                    // (IEEE 1364-2001 7.4 and 7.10.2). Without a gate delay,
-                    // split the output into a strength0-only and a
-                    // strength1-only contribution: the disabled arm drives the
-                    // value that slot cannot carry, so an unknown enable
-                    // merges a known data bit into one-sided X. A delayed gate
-                    // publishes both slots as one inertial driver, so a
-                    // transition keeps its single delay and the net never
-                    // passes through a value between the two halves.
+                    // (IEEE 1364-2001 7.4, 7.10.2). Without a gate delay each slot
+                    // carries one strength side, so an unknown enable merges a known
+                    // bit into one-sided X. A delayed gate drives both slots as one
+                    // inertial driver, so a transition keeps its single delay.
                     if alias_bindings.is_some() || structural_terminal.is_some() {
                         enable_halves = Some((
                             enable_mux(data.clone(), const_bits_expr(output_width, true)),

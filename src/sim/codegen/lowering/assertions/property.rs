@@ -1385,16 +1385,11 @@ impl Codegen<'_> {
         result
     }
 
-    /// The one-tick sequence `(1'b1, E)` on `clock` that performs `inits`
-    /// (F.4.2): the formals from their actuals, then the declared locals in
-    /// declaration order (16.10: "all initialization assignments to local
-    /// variable formal arguments shall be performed before any
-    /// initialization assignment to a local variable declared in an
-    /// assertion_variable_declaration"). Actuals read the values the
-    /// evaluation has before the binding: when one names a local the binding
-    /// assigns (a recursive instance), every formal goes through a
-    /// temporary first. The graph also carries `carried`, the enclosing
-    /// locals the evaluation it starts may read.
+    /// The one-tick sequence `(1'b1, E)` on `clock` that performs `inits` (F.4.2):
+    /// the formals from their actuals, then the declared locals in declaration order
+    /// (16.10). Actuals read the values before the binding; when one names a local
+    /// the binding assigns (a recursive instance), every formal goes through a
+    /// temporary first. The graph also carries `carried`, the enclosing locals read.
     fn lower_local_binding(
         &mut self,
         path: &str,

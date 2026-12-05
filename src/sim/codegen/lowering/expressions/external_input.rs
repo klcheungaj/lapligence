@@ -512,16 +512,10 @@ fn int_value(value: i128) -> IrExpr {
 }
 
 impl Codegen<'_> {
-    /// Lower one `$fscanf`/`$sscanf`/`$fgets` destination. Whole packed,
-    /// real and string storage, packed selections and packed container
-    /// elements are written in place through runtime descriptors; string and
-    /// real container elements and selections of packed container elements
-    /// are staged (SIM-026). `tag` names the staging locals uniquely.
-    ///
-    /// A `late` destination is selected when its value is stored, after the
-    /// earlier destinations of the call were assigned (S26-D1): its value is
-    /// staged and its selectors and keys are evaluated by the store. Selections
-    /// of container elements and class properties stay selected at the call.
+    /// Lower one `$fscanf`/`$sscanf`/`$fgets` destination. Packed, real and string
+    /// storage is written in place through runtime descriptors; string and real
+    /// container elements and selections of packed container elements are staged
+    /// (SIM-026). A `late` destination is selected when stored (S26-D1).
     pub(super) fn lower_scan_destination(
         &mut self,
         scope_path: &str,

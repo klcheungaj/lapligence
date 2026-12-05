@@ -1,39 +1,11 @@
-//! Variable ports collapsed onto their source's storage.
-//!
-//! A port is a continuous assignment from source to sink (23.3.3). When both
-//! sides are variables of the identical type and the sink is written by
-//! nothing else, the sink needs no copy process: it becomes an alias of the
-//! source's storage. For an input port the formal aliases the whole actual
-//! (decision A21-D1); for an output port the whole actual aliases the formal
-//! (decision A21-D3). 23.3.3.7 permits merging only for nets; variable ports
-//! follow the industry-standard behaviour of one shared object. Both names
-//! stay visible to waveforms; every read, wait and dependency of the sink
-//! uses the source's storage, so the sink changes in the same evaluation as
-//! the source instead of one copy process later. Net sinks are collapsed
-//! while the net groups are built (`nets/port_sinks.rs`, A21-D2).
-//!
-//! A port keeps its copy whenever sharing could change what the design
-//! observes: a force or release names the sink, the model can carry a VPI
-//! application (`vpi_put_value` on one name must not write the other), the
-//! design reads SDF, either instance owns module paths or timing checks
-//! (lowered before this pass against each side's own storage), the sink is
-//! the target of a `ref` port, the types differ (the copy converts), either
-//! side is a resolved net, the sink has its own initializer, or an output
-//! sink has another writer (a process, continuous assignment, gate or port;
-//! 6.5 then reports the conflict on the copy). A write through a virtual
-//! interface handle is such a writer too, of an output sink (writing an
-//! input port variable is illegal, 23.3.3.2, and rejected with the virtual
-//! interfaces): the sinks such writes can store to are found from the owned
-//! assignment targets before any body is lowered
-//! ([`Codegen::virtual_interface_written_variables`]) and keep their link,
-//! so the write holds until the source next changes instead of until the
-//! source is next written (a source rewritten with its own value would
-//! overwrite it through the shared storage). Time zero is the last case:
-//! the sink starts at its type's default and the copy gives it the source's
-//! value when the link first runs, which an event control already waiting
-//! on the sink observes. When the source starts at that same default nothing
-//! differs; when it has a declaration initializer the port collapses only if
-//! no such observer exists (see [`Codegen::collapse_variable_ports`]).
+//! Variable ports collapsed onto their source's storage (23.3.3, decisions
+//! A21-D1 and A21-D3). A port whose sink has no other writer becomes an alias of
+//! the source's storage, so the sink changes in the same evaluation as the source.
+//! A port keeps its copy when sharing could change what the design observes: a
+//! force or release, VPI application, SDF, module paths or timing checks, a `ref`
+//! target, a type mismatch, a resolved net, another writer of an output sink, or
+//! a time-zero observer of an initialized sink (see
+//! [`Codegen::collapse_variable_ports`]). Net sinks collapse in `nets/port_sinks.rs`.
 
 use super::*;
 use crate::IdSet;

@@ -1164,15 +1164,10 @@ impl Codegen<'_> {
         )
     }
 
-    /// The names of the primitive instances written without one (decision
-    /// A19-D6), with the module instance that holds them: `<keyword>$<n>`
-    /// for a gate or switch and `udp$<n>` for a UDP, `n` counting the
-    /// unnamed primitives of the enclosing module instance from 1, its UDP
-    /// instances first. Each kind is counted scope by scope: the module's
-    /// own primitives in source order, then each generate block in source
-    /// order, a block's own primitives before its nested blocks. Untaken
-    /// blocks are skipped: their primitives do not exist (IEEE 1800-2009
-    /// 27.3). Elements of primitive arrays are named by their array.
+    /// Names of primitive instances written without one (decision A19-D6):
+    /// `<keyword>$<n>` for a gate or switch, `udp$<n>` for a UDP, with `n` counting
+    /// from 1 per module instance and scope, a block's own primitives before its
+    /// nested blocks. Untaken blocks are skipped (IEEE 1800-2009 27.3).
     fn vpi_unnamed_primitive_names(
         &self,
         array_of: &HashMap<NodeId, NodeId>,

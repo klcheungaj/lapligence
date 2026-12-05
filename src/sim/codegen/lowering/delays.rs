@@ -12,15 +12,11 @@ impl<'a> Codegen<'a> {
         self.db.delay_selection().operand()
     }
 
-    /// Lower a delayed continuous driver whose target is not one packed
-    /// driver (a concatenation or a selection split across alias groups).
-    /// The LRM computes one delay from the whole left-hand-side value
-    /// (IEEE 1364-2001 6.1.3, IEEE 1800-2009 10.3.3), so the value goes
-    /// through one inertial driver on a hidden packed signal; a zero-delay
-    /// process sensitive to that signal performs `scatter`, the undelayed
-    /// writes of its value, at the propagation time. The hidden signal
-    /// starts X like every pending delayed driver. Returns the statement
-    /// that schedules the hidden driver; the scatter process is pushed.
+    /// Lower a delayed continuous driver whose target is not one packed driver (a
+    /// concatenation or a selection split across alias groups). One inertial driver
+    /// on a hidden packed signal carries the whole left-hand-side value (IEEE
+    /// 1364-2001 6.1.3, IEEE 1800-2009 10.3.3); a zero-delay process scatters it at
+    /// propagation. Returns the statement scheduling the hidden driver.
     pub(super) fn delayed_shadow_driver(
         &mut self,
         path: &str,

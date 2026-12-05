@@ -1,18 +1,12 @@
-//! Coverpoints wider than 64 bits (IEEE 1800-2009 19.5) on the 64-bit
-//! runtime keys.
+//! Coverpoints wider than 64 bits (IEEE 1800-2009 19.5) on the 64-bit runtime keys.
 //!
-//! The bins of such a coverpoint name finitely many value ranges, so its
-//! values fall into classes: maximal ranges that every item holds entirely
-//! or not at all. Each class gets one runtime key, except that classes
-//! inside the items of `[]` and `[N]` bins (and `[]` transition bins) keep
-//! one key per value, so the runtime can count and distribute their values
-//! as it does at 64 bits. Keys keep the value order, so every key range the
-//! runtime builds from an item is the item's values. The runtime maps a
-//! sampled value to its key through the class table (`llg_cov_hit_wide`).
-//!
-//! A coverpoint without bins declarations has automatic bins capped by
-//! `auto_bin_max` (19.5.2); the runtime computes their index from the whole
-//! value, so it needs no table.
+//! The bins of such a coverpoint name finitely many value ranges, so values fall
+//! into classes (maximal ranges that every item holds entirely or not at all). Each
+//! class gets one key, in value order, except that the items of `[]`/`[N]` bins
+//! and `[]` transition bins keep one key per value so the runtime can count them
+//! as at 64 bits. The runtime maps a sample to its key through the class table
+//! (`llg_cov_hit_wide`). Automatic bins (19.5.2, `auto_bin_max`) are indexed from
+//! the whole value and need no table.
 use super::{CoverageBuild, WideItems};
 use crate::core::db::{CoverpointInfo, ExprKind, NodeId, NodeKind, Operation};
 use crate::core::elab::{Bit, Value};

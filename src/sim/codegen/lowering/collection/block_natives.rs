@@ -1,15 +1,12 @@
-//! Strings, chandles, class handles and virtual interfaces declared in
-//! procedural blocks.
+//! Strings, chandles, class handles and virtual interfaces declared in procedural
+//! blocks.
 //!
-//! Each declaration of each instance or generate scope owns one model
-//! object, exactly like a module-scope string or handle, so reads, writes,
-//! methods, calls, comparisons and change markers (`@(h)`, always_comb
-//! sensitivity) apply unchanged. Static declarations keep their value and
-//! initialize once in the static schedule (SV 6.21, 10.5); automatic ones
-//! are reset to their default (empty string, null) and initialized at every
-//! entry of their block. When a fork could keep two activations live (see
-//! `concurrent_block_activation`), an automatic declaration is instead a
-//! local of each activation, which fork branches share.
+//! Each declaration of each instance or generate scope owns one model object, as a
+//! module-scope string or handle does, so reads, writes, calls and change markers
+//! apply unchanged. Static declarations initialize once in the static schedule
+//! (SV 6.21, 10.5); automatic ones reset to their default at every block entry. When
+//! a fork could keep two activations live (`concurrent_block_activation`), an
+//! automatic declaration is instead a local of each activation.
 use super::*;
 use crate::sim::ir::IrObject;
 

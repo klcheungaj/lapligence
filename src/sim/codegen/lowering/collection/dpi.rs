@@ -1,17 +1,12 @@
-//! DPI-C import signatures (SV 35.5, Annex H): the foreign C-layer type of
-//! each formal and result, and per-call specializations of open-array
-//! imports (SV 35.5.6.1, H.12).
+//! DPI-C import signatures (SV 35.5, Annex H): the foreign C-layer type of each
+//! formal and result, and per-call specializations of open-array imports (35.5.6.1).
 //!
-//! Every formal keeps its internal transport: scalars as before, packed
-//! values and sized unpacked aggregates as one packed payload. The generated
-//! thunk converts that payload to the canonical or C-compatible foreign
-//! layout recorded here. An import's aggregate with real, shortreal, string
-//! or chandle leaves has no payload: its formal is the native value, real
-//! array or container that any subroutine formal of its type is, and the
-//! thunk converts that. An open-array formal takes its unsized ranges from
-//! the call's actual, so each distinct actual shape gets its own thunk whose
-//! formal is the actual's payload or, outside the payload and for a dynamic
-//! array or queue actual (SV 7.7), storage of the actual's own type.
+//! A formal keeps its internal transport: scalars as before, packed values and
+//! sized unpacked aggregates as one packed payload that the generated thunk
+//! converts to the foreign layout recorded here. Aggregates with real, shortreal,
+//! string or chandle leaves have no payload; the thunk converts the formal's native
+//! value instead. An open-array formal takes its unsized ranges from the call's
+//! actual, so each distinct actual shape gets its own thunk.
 
 use super::*;
 use crate::core::db::DpiOpenType;

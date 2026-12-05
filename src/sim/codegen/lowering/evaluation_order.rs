@@ -1,24 +1,10 @@
-//! Operand evaluation order where IEEE 1800-2009 leaves it open.
-//!
-//! The standard leaves the order of assignment operations in an expression
-//! (11.4.2), of set members (11.4.13) and of call actuals (13.5) undefined.
-//! llg evaluates left to right and differs from that only where a statement
-//! calls a user subroutine or holds an assignment operator
-//! ([`Codegen::evaluation_effect`]); other statements lower as before.
-//!
-//! Nested assignments run before the other operands, left to right, and the
-//! expression reads the value it assigned (EO-D1). Operands that may be skipped
-//! or repeated (of `?:`, `&&`, `||`, `->`, `inside`, an array method's `with`)
-//! keep their assignments in place. Targets an expression cannot write in place
-//! go through a statement form from a temporary ([`NestedAssignment`]).
-//!
-//! A set member with an effect is scanned member by member (EO-D2,
-//! `Codegen::lower_inside_in_order`). An input actual with an effect before an
-//! inout or `ref` actual is evaluated before that actual is bound (EO-D3,
-//! [`Codegen::early_actuals_until`]). A class-property handle is evaluated where
-//! its use starts (EO-D4, [`Codegen::source_before_target`],
-//! [`Codegen::target_handle_first`]). The rules and the forms they leave out are
-//! recorded in `docs/lrm_decisions.md`.
+//! Operand evaluation order where IEEE 1800-2009 leaves it open (11.4.2, 11.4.13,
+//! 13.5). llg evaluates left to right except where a statement calls a user
+//! subroutine or holds an assignment operator ([`Codegen::evaluation_effect`]).
+//! Nested assignments run before the other operands and the expression reads the
+//! value it assigned (EO-D1). Operands that may be skipped or repeated keep their
+//! assignments in place. The rules and their exclusions are in
+//! `docs/lrm_decisions.md`.
 
 use super::*;
 use crate::sim::ir::{IrObjectStmt, IrStringExpr};
@@ -319,15 +305,11 @@ impl Codegen<'_> {
         }
     }
 
-    /// The form of a nested assignment to packed or real `target`, of
-    /// `value` for a simple one: one mutation expression where that locates
-    /// the target as the statement form would, otherwise the statement
-    /// form, which stores a value evaluated first. That is an element, bit
-    /// or part target of a value with an [effect](Self::evaluation_effect),
-    /// located after it as a statement's is (decisions EO-D1, EO-D4), and
-    /// a target the mutation does not reach: an element or member of a
-    /// queue, dynamic or associative array, or a select of a class
-    /// property.
+    /// The form of a nested assignment to packed or real `target`. One mutation
+    /// expression where it locates the target as the statement form would;
+    /// otherwise the statement form, which stores a value evaluated first (EO-D1,
+    /// EO-D4). Queue, dynamic and associative array elements and class-property
+    /// selects are not reached by the mutation.
     fn packed_nested_assignment(&self, target: NodeId, value: Option<&NodeId>) -> NestedAssignment {
         let selected = matches!(
             self.kind(target),

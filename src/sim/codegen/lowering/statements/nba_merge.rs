@@ -1,62 +1,13 @@
-//! Static merge of overridden nonblocking assignments (FIN-001 O2).
+//! Static merge of overridden nonblocking assignments.
 //!
-//! `q <= 0; if (c) q <= d;` queues two updates of `q` when `c` holds, and
-//! the second overwrites the first in the same NBA batch (IEEE 1800-2009 4.6
-//! b): "Nonblocking assignment updates shall be performed in the order the
-//! statements were executed"). This pass removes such an overridden update
-//! in lowering, so the model queues one write of the last value and pays
-//! nothing at run time.
-//!
-//! An update `L <= a` is dropped only when all of these hold:
-//!
-//! - `L` names a constant packed target (a whole packed variable, a constant
-//!   part or bit of one, or a constant packed member chain of one) or an
-//!   element of an unpacked variable array, with any element select, whose
-//!   indices and selectors are pure. Nets, net arrays, real arrays, native
-//!   storage and run-time selectors of packed variables stay as written.
-//! - `a` is pure (constants, reads and operators): dropping it skips no
-//!   effect, call or run-time stop.
-//! - In the same statement list an update with the identical target `L`
-//!   follows, directly or within plain blocks, and every statement between
-//!   them can only queue updates or store into other storage: untimed or
-//!   delayed nonblocking assignments with pure operands, blocking
-//!   assignments with pure operands into storage that is neither `L`'s nor
-//!   read by `L`'s selectors (so `L` still names the same bits), and `if`,
-//!   `case` (no uniqueness check, pure selection), empty statements and
-//!   plain blocks made of such statements. Nothing between can suspend,
-//!   jump, call or stop, so whenever the dropped update is queued the
-//!   overriding one is queued later in the same process turn, and no other
-//!   process runs in between. System tasks, calls, loops and event triggers
-//!   end the search: telling which of them cannot stop the process or
-//!   change what `L` names would need an analysis of their effects.
-//!
-//! The kept updates stay in their queue order. What changes is the write of
-//! the dropped value, the value `L` holds while the updates queued between
-//! commit, and where `L` is first written in the batch: at the overriding
-//! update, so its waiters wake there (T1-D11 settles the changes of a batch
-//! in first-write order), as a trusted commercial simulator, which removes
-//! such an update before the run, orders them (decision T1-D11). The pass
-//! therefore does not run where a consumer sees each write instead of the
-//! change at the T1-D11 check
-//! (`docs/lrm_decisions.md`): per storage, `$monitor` marking and sampled
-//! value history (`sampled_record_write`); per model, the per-delta dump
-//! mode (`--wave-deltas`, S47-D15, which records every write), timing
-//! checks, sequential UDP change logs, asynchronous `accept_on`/`reject_on`
-//! conditions, gated sampled-value clocks (AA-D6), and toggle and FSM
-//! coverage. Waiters, VPI value-change callbacks, `disable iff`, force
-//! expressions and switch controls run at the check, which compares the
-//! value with the value at the last check, so they see the same change.
-//! The default dump writes a variable's end-of-step value, in registration
-//! order, only when it differs from the value last written (S47-D2,
-//! S47-D14), so a merged model writes the same file.
-//!
-//! An update directly followed by an `if` or `case` without a uniqueness
-//! check, or by a plain block, moves into the front of every branch (an
-//! absent `else` or default is added) when some branch begins with an
-//! update that overrides it; there it merges, and the other branches queue
-//! it after the condition, which is pure, in the same queue position. Its
-//! value must then read no local, so the move cannot change which
-//! declaration a name refers to.
+//! `q <= 0; if (c) q <= d;` queues two updates of `q` in one NBA batch. The
+//! update `L <= a` is dropped when a later update of the same target follows in
+//! the same process turn, with only pure operands and queue-only or other-storage
+//! statements between (the write order is T1-D11). The pass is off where a
+//! consumer sees each write rather than the change at the check: `$monitor` or
+//! sampled history, `--wave-deltas`, timing checks, UDP change logs,
+//! `accept_on`/`reject_on`, gated sampled clocks and toggle or FSM coverage
+//! (`docs/lrm_decisions.md`).
 
 use std::collections::HashSet;
 
@@ -137,17 +88,10 @@ pub(in crate::sim::codegen) fn merge_overridden_nbas(
     merged
 }
 
-/// C names of the storage a consumer sees at each write (variables and the
-/// fixed arrays a monitor report reads); `None` when the model has a
-/// consumer that sees each write of any storage, or reads other storage
-/// while a write publishes. Also the exclusions of the static nonblocking
-/// shadows (`nba_shadows.rs`).
-///
-/// A value-only sampled snapshot (an assertion operand, a procedural
-/// `$sampled`) is no such consumer and is not an init step: the emitter
-/// registers it (`emit_c::SampledReads`), and the runtime copies it once at
-/// the start of a time step and does nothing at a write. Only registrations
-/// with history (`find_sampled_value`) record each write.
+/// C names of the storage a consumer sees at each write, or `None` when a
+/// consumer of each write of any storage exists. A value-only sampled snapshot
+/// is not such a consumer: only registrations with history (`find_sampled_value`)
+/// record each write. Also excludes the nonblocking shadows (`nba_shadows.rs`).
 pub(super) fn observed_storage(
     model: &IrModel,
     monitors: &MonitorReads,

@@ -1,32 +1,14 @@
 //! Net port sinks collapsed onto their source's storage (decision A21-D2).
 //!
-//! A port connects a source to a sink by a continuous assignment (23.3.3):
-//! the actual drives an input formal, the formal drives an output actual.
-//! When the sink is a `wire`/`tri` net that nothing else drives, merging it
-//! with the source into one simulated net (23.3.3.7) leaves the sink's
-//! internal type dominated (Table 23-1: an internal `wire` takes the
-//! external type, an external `wire` the internal one), so the merged net
-//! is exactly the source with the sink as a second name: the sink aliases
-//! the source's storage, a variable, a whole resolved net or a plain net
-//! (`plain_nets.rs`, which starts X and no force reaches), and the port
-//! has no link process and no net group of its own. The sink then shows
-//! the source's value, strength and forced value in the same time step.
-//!
-//! A sink keeps its link when merging is not that alias: it has another
-//! driver (a coerced port merges the drivers of both sides), its own net
-//! delay, a type other than `wire`/`tri`/`logic` (its type could dominate),
-//! a drive strength, or a type that differs from the source; the source is
-//! a selected or aliased net or a variable that a force on the sink would
-//! reach, or a variable in a model that keeps the VPI catalog (a put on the
-//! sink must not reach it; a source net merges there too, A21-D6); the model
-//! is generated with `--vpi-port-delays`, reads SDF, or either instance has
-//! module paths or timing checks. Time zero is the last case: the sink of a
-//! link is a driven net that starts at X (T0-D3), the merged net starts at
-//! the source's start. A source that does not start at X on every bit is
-//! kept only when no time-zero observer reads the sink (the
-//! `port_aliases.rs` scan); for a net source this is known once the whole
-//! model is lowered, which lowers again with the port kept as a link
-//! ([`Codegen::port_collapse_retries`]).
+//! A port is a continuous assignment from source to sink (23.3.3). When the sink
+//! is a `wire`/`tri` net that nothing else drives, merging it with the source
+//! leaves the source's type dominant, so the sink is a second name for the
+//! source's storage (`plain_nets.rs`) and the port needs no link process or net
+//! group. A sink keeps its link when merging is not that alias: another driver,
+//! its own net delay, a drive strength, a type that could dominate or differ, a
+//! selected or aliased source, a variable a force or VPI put could reach, SDF,
+//! module paths or timing checks. A time-zero observer also keeps it (see the
+//! `port_aliases.rs` scan and [`Codegen::port_collapse_retries`]).
 
 use super::global_index::SignalGlobalIndex;
 use super::plain_nets::ForcedNets;

@@ -1419,15 +1419,11 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// The automatic variables a VPI frame of `ft` lists (37.39 detail 1),
-    /// in the order of industry-standard behaviour: the function-name
-    /// return variable, `this` for a non-static method, the formals, then
-    /// the automatic locals the body declares at its top level, each in
-    /// declaration order; array variables (fixed-size, dynamic, queue and
-    /// associative) follow all the others, formals first. The locals of
-    /// the body's blocks follow, flagged and named by their block path; the
-    /// frame does not list them (decisions A19-D76, A19-D88). Static locals
-    /// are no automatics. The catalog capture types them.
+    /// The automatic variables a VPI frame of `ft` lists (37.39 detail 1): the return
+    /// variable, `this` for a non-static method, the formals, then the top-level
+    /// automatic locals in declaration order, with array variables after the others.
+    /// Block locals follow, flagged and named by their block path, but the frame does
+    /// not list them (decisions A19-D76, A19-D88).
     fn vpi_automatics(
         &self,
         ft: NodeId,

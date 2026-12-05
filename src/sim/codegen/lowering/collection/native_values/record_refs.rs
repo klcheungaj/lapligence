@@ -1,28 +1,13 @@
 //! Native record `ref` formals bound to declaration-owned records (SIM-008).
 //!
-//! A record without a value address (module, static or procedural record, one
-//! storage cell per leaf, `collect_aggregate`) binds a `ref` formal by calling a
+//! A record without a value address binds a `ref` formal by calling a
 //! specialization of the subroutine that names its leaves directly
-//! ([`IrCallArg::NativeRefBound`]). Writes are ordinary leaf writes, and two
-//! formals bound to one record share its leaves (SV 13.5.2). There is one
-//! specialization per subroutine, instance and set of bound records.
-//!
-//! Array elements and members of subroutine records have no stable address and
-//! lower to an [`IrElementRef`] walking from the root.
-//!
-//! A run-time-selected element (`t(m.e[i])`) lowers once per element under a
-//! decision tree (`EmitCtx::lower_per_record_element`), bounded by
-//! `NATIVE_RECORD_SELECT_LIMIT`; a function call in an expression lowers its
-//! enclosing statement the same way (`EmitCtx::statement_record_ref_select`).
-//! A task waiting on an element that no index selects stops the run
-//! ([`IrElementRef::stop_unselected`]). A column-form formal binds a packed
-//! `ref` of the image in its column cell ([`RecordRefBinding::cell`]). Other
-//! waiting formals keep the native record and watch the element's marker
-//! (`Codegen::task_specialization_watching`).
-//!
-//! A class method keeps its receiver in a specialization. Virtual calls
-//! specialize the override family under a fresh virtual slot; virtual-interface
-//! calls reach a method of the descriptor holding each instance's specialization.
+//! ([`IrCallArg::NativeRefBound`]); there is one per subroutine, instance and set
+//! of bound records (SV 13.5.2). Array elements and subroutine-record members
+//! have no stable address and lower through [`IrElementRef`]. A run-time-selected
+//! element lowers once per element under a decision tree, bounded by
+//! `NATIVE_RECORD_SELECT_LIMIT`. A formal that no index selects stops the run
+//! ([`IrElementRef::stop_unselected`]).
 
 use super::*;
 use crate::sim::ir::{

@@ -1,25 +1,11 @@
-//! Static declaration-initializer ordering.
+//! Static declaration-initializer ordering (SV 6.8, 6.21, 10.5, decision S22-D8).
 //!
-//! SystemVerilog static initialization (SV §§6.8, 6.21, 10.5) runs before
-//! any process starts. Collection discovers initializers out of source
-//! order: initializers that call subroutines or read storage of
-//! not-yet-collected scopes are lowered late, static subroutine locals are
-//! found while lowering bodies, and descriptor-backed fixed arrays are
-//! lowered after every array is collected. The schedule therefore sorts
-//! initializers by scope and position (decision S22-D8): packages, the
-//! compilation unit, then the design hierarchy in post-order; in each the
-//! class static properties, then (in an instance) each generate block, then
-//! the scope's own declarations. The generate blocks of an instance run in
-//! reverse pre-order (`generate_slot`): a block's nested blocks before its
-//! own declarations, sibling blocks and loop iterations last first. Each of
-//! these runs its constant initializers first, then the others in
-//! declaration order, the class
-//! static properties of one scope as a whole, class by class in the order
-//! the classes are first declared (`class_ranks`). An initializer reads whatever
-//! the declarations it names hold when it runs, so a forward read sees the
-//! default value of a later non-constant initializer. A static local of a
-//! subroutine or procedure takes the place of its subroutine or procedure
-//! among the scope's declarations; a call does not move it.
+//! Initializers run before any process, but collection finds them out of source
+//! order, so the schedule sorts them: packages, the compilation unit, then the
+//! design hierarchy in post-order. In each scope the class static properties run
+//! first, then an instance's generate blocks in reverse pre-order, then the
+//! scope's own declarations. Within a block or scope, constant initializers run
+//! first; a static local takes the place of its subroutine among the declarations.
 
 use super::*;
 use crate::core::db::CONSTANT_SYSTEM_FUNCTIONS;
@@ -141,15 +127,11 @@ impl<'a> Codegen<'a> {
         path
     }
 
-    /// The place of class `class` among the classes whose static
-    /// initializers one package, compilation unit or instance runs (decision
-    /// S22-D8): its rank in the scope that declares it (`class_ranks`; for a
-    /// nested class, the scope of its outermost class), then that scope's
-    /// position path below the instance, empty for the instance itself, so
-    /// the module's classes and those of its generate blocks (in pre-order)
-    /// interleave rank by rank, as industry-standard behaviour runs them.
-    /// Specializations of one generic class share its place. A class whose
-    /// scope declares no rank for it sorts after the ranked ones.
+    /// The place of class `class` among the classes whose static initializers one
+    /// package, unit or instance runs (decision S22-D8): its declaring scope's rank
+    /// (`class_ranks`), then that scope's position below the instance, so a module's
+    /// classes and its generate blocks' classes interleave rank by rank, as
+    /// industry-standard behaviour runs them.
     fn class_slot(
         &self,
         class: NodeId,
@@ -193,15 +175,10 @@ impl<'a> Codegen<'a> {
         (rank, path)
     }
 
-    /// The rank of each class declared in `scope` (decision S22-D8): the
-    /// order in which a walk of the scope's members first declares the
-    /// classes, by a forward class declaration (`typedef class c;`, IEEE
-    /// 1800-2009 8.25) or the definition, whichever comes first, a class
-    /// body being walked at the definition, so its nested classes rank after
-    /// it and after what precedes the definition. Industry-standard
-    /// behaviour does not place a class at a `typedef c;` without the
-    /// `class` keyword. A generic class takes one rank, which its
-    /// specializations share. Classes without static initializers rank too.
+    /// The rank of each class declared in `scope` (decision S22-D8): the order in
+    /// which a walk of the scope's members first declares the classes, by a forward
+    /// `typedef class` (IEEE 1800-2009 8.25) or the definition. A class body is
+    /// walked at its definition, so its nested classes rank after it.
     fn class_ranks(&self, scope: NodeId) -> HashMap<NodeId, usize> {
         let mut ranks = HashMap::new();
         let mut count = 0;
@@ -444,24 +421,10 @@ impl<'a> Codegen<'a> {
         true
     }
 
-    /// Order initializer entries identified by their declaration identities
-    /// (decision S22-D8). Returns entry indices in execution order: packages
-    /// first, each in declaration order, then the compilation unit, then the
-    /// design hierarchy in post-order (an instance after the instances below
-    /// it). In each scope the class static properties run first, the
-    /// constant ones of every class before the others, class by class at
-    /// each class's place (`class_slot`); then, in an instance, each
-    /// generate block in reverse pre-order (`generate_slot`); then the
-    /// scope's own declarations. A generate
-    /// block and the scope's own declarations each run their constant
-    /// initializers first, then the others in declaration order, a static
-    /// local at the place of its subroutine or procedure. Ties keep the
-    /// declaring scopes in the order collection first reached them.
-    /// Collection reaches the kinds of one scope (patterns, handles,
-    /// strings, containers, records) in separate passes, so its order alone
-    /// does not follow the source; the position among the scope's members
-    /// does. The entries of one declaration (unpacked aggregate leaves) keep
-    /// their order.
+    /// Order initializer entries by declaration identity, returning indices in
+    /// execution order (module docs). Collection visits each kind of one scope in
+    /// a separate pass, so the position among the scope's members orders them, not
+    /// the visit order. Ties keep the order the scopes were first reached.
     pub(super) fn initializer_schedule(&self, declarations: &[u32]) -> Vec<usize> {
         let unordered = self.initializer_order.len();
         let order_of = |declaration: &u32| {

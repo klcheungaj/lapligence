@@ -1,25 +1,14 @@
 //! Net groups lowered as plain storage (plain groups, decision SB-D6).
 //!
 //! A `wire`, `tri`, `uwire` or `logic` group whose every bit has exactly one
-//! strong, undelayed driver resolves each bit to that driver's value (IEEE
-//! 1800-2009 6.6.1, Table 6-2 with one driver). Such a group keeps its
-//! `llg_net_t` and every reader, but has no driver slots: each driver stores its
-//! bits through the members' plain-store rule (`llg_net_store`,
-//! `scheduler/combinational.c`). Plain groups are decided only after every body
-//! is lowered, from the IR and the writers the lowering noted
-//! ([`crate::sim::ir::IrNetGroup::plain`]).
-//!
-//! A group keeps its slots when something needs the drivers or their strengths:
-//! a VPI catalog, `--wave-deltas` or SDF, a wired net type, a net delay, module
-//! path, timing check or switch, a strength reader, a force or release, a
-//! driver that is not strong or is delayed or conditional, or a constant driver
-//! with z bits (decision T0-D4). A bit with two drivers or none keeps them too.
-//! Other driven bits start x (6.7, decision T0-D3).
-//!
-//! Writes come from the storage reference walk (`opt::walk_storage_references`),
-//! so a write in any body counts; only a driver site's own target writes are the
-//! driver's ([`GroupWrites`]). Every member of an interface a virtual interface
-//! may name counts as written, so such nets keep their slots.
+//! strong, undelayed driver resolves to that driver's value (IEEE 1800-2009
+//! 6.6.1). It keeps its `llg_net_t` and readers but no driver slots: each driver
+//! stores through the plain-store rule (`llg_net_store`). Decided after every body
+//! is lowered ([`crate::sim::ir::IrNetGroup::plain`]). A group keeps its slots
+//! when something needs the drivers or strengths: a VPI catalog, wave deltas, SDF,
+//! a wired type, a delay, a module path, timing check or switch, a strength
+//! reader, a force, a non-strong or conditional driver, or a constant driver with
+//! z bits (T0-D4).
 
 use std::collections::{HashMap, HashSet};
 
