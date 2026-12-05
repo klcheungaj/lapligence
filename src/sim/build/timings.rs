@@ -2,8 +2,10 @@
 //!
 //! When `$LLG_BUILD_TIMINGS` names a file, each model build appends `name=value` lines:
 //! per-phase milliseconds (`generate` splits into `gen_check`, `gen_write` and `gen_prune`),
-//! cache outcomes, `result` and `end_unix_ms`. Write failures are ignored: timings never
-//! change a build's outcome (see `scripts/ci_build_timings.py`).
+//! cache outcomes, `result` and `end_unix_ms`. Parallel processes append to the same file,
+//! one write per line; under cargo-nextest each line also names its test (`test=`), so slow
+//! builds can be traced. Write failures are ignored: timings never change a build's outcome
+//! (see `scripts/ci_build_timings.py`).
 //!
 //! When `$LLG_CMAKE_PROFILE_DIR` names a directory, each configure also writes a CMake
 //! `--profiling-format=google-trace` file there (CMake 3.18 or newer), without changing the tree.

@@ -6,7 +6,11 @@
 //! `<cache root>/`[`TEMPLATE_DIR`]`/<hash>` the first tree is `staged`; a later tree
 //! publishes `ready` only on an exact byte-for-byte match, else a `rejected` marker names
 //! the first differences. A failed build of a templated tree is rebuilt with a real
-//! configure. `LLG_CMAKE_TREE_TEMPLATES=1` ([`TEMPLATE_ENV`]) enables templates; they are
+//! configure, and the template is rejected if that build succeeds. Only paths in a
+//! conservative character set (no spaces, `$`, `@` or non-ASCII) are templated, because
+//! CMake quoting and Ninja escaping are not plain substitutions. A template exists only
+//! for a seeded configure and its key includes the seed's.
+//! `LLG_CMAKE_TREE_TEMPLATES=1` ([`TEMPLATE_ENV`]) enables templates; they are
 //! off by default and whenever `LLG_CMAKE_PROFILE_DIR` asks for profiles.
 
 use std::collections::{BTreeMap, BTreeSet};

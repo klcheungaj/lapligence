@@ -3,12 +3,16 @@
 //! A fresh configure re-runs CMake's toolchain detection, which costs seconds per model
 //! directory with `cl.exe`. CMake skips detection when `CMake<LANG>Compiler.cmake` exists
 //! under `<build>/CMakeFiles/<version>/` and the cache carries
-//! `CMAKE_PLATFORM_INFO_INITIALIZED`. A seed stores those files and the cache entries
-//! detection creates; [`Seed::apply`] recreates them in a fresh tree.
+//! `CMAKE_PLATFORM_INFO_INITIALIZED` (without it CMake discards the directory). A seed
+//! stores those files and the cache entries detection creates; [`Seed::apply`] recreates
+//! them in a fresh tree.
 //!
 //! A seed is published only after a self-check (a seeded tree must generate files matching
-//! a clean configure). The key covers everything that steers detection, including `PATH`.
-//! `LLG_CMAKE_TOOLCHAIN_SEED=0` disables seeding.
+//! a clean configure); a failed check records a `rejected` marker, so the key is never
+//! probed again and its builds configure unseeded. The key covers everything that steers
+//! detection, including `PATH`. Seeds live in [`SEED_DIR`] with the archives' lock and
+//! exact-key ready marker, and are never changed once ready. `LLG_CMAKE_TOOLCHAIN_SEED=0`
+//! disables seeding.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -88,6 +92,7 @@ const TRY_COMPILE_CONFIGURATION: &str = "Release";
 /// `-G`, launcher, compiler, flag and detection arguments shared by the probe and the
 /// generated configures. The install prefix is explicit and empty: CMake's Windows default
 /// depends on whether detection already ran, so a seeded tree would otherwise differ.
+/// `CMAKE_FIND_NO_INSTALL_PREFIX` keeps the empty prefix out of the find search paths.
 pub(super) fn toolchain_args(
     generator: &str,
     launcher: &str,

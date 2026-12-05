@@ -7,7 +7,8 @@
 //! The scan reads each archive's symbol index for global definitions (System V/MSVC, GNU
 //! `/SYM64/`, BSD `__.SYMDEF`). COFF short imports belong to a DLL and are not static. An
 //! archive without an index falls back to a byte scan, which cannot tell a definition from a
-//! reference. Shared libraries are never selected.
+//! reference; a false match then fails at link time with an unresolved symbol. Shared
+//! libraries are never selected.
 
 use std::io::Read;
 use std::path::Path;
