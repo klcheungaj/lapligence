@@ -1928,11 +1928,13 @@ processes or clock edges, at the cost of a few bytes per object.
   wildcard bit can only be an X or Z bit of the selector, so a known selector
   matches exactly the items equal to it; the first item that names a value
   takes its label. Each item's statements are emitted once, behind a label
-  that a second `switch` on the picked item jumps to, outside every C
-  `switch` (which would capture a `break` of an enclosing loop or a
-  coroutine's resume label in them). Items with X or Z bits, wider
-  selectors, `case inside`, reals, computed item values and qualified
-  (`unique`, `priority`) cases keep the general form.
+  that a second `switch` on the picked item jumps to, outside every C `switch`
+  (which would capture a `break` of an enclosing loop or a coroutine's resume
+  label in them), and in item order, the default's included: the order in
+  which the execution analysis numbers their suspension sites, which the frame
+  takes as it emits them. Items with X or Z bits, wider selectors,
+  `case inside`, reals, computed item values and qualified (`unique`,
+  `priority`) cases keep the general form.
 - **Evidence:** one pair of `sfu` runs (CPU, fixed path) took 147.9 s
   instead of 382.0 s against the task's base (with the frame cells and queue
   changes above it, which touch three locals and no queue of `sfu`), with

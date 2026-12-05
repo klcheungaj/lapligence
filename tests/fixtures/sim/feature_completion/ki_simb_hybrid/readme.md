@@ -52,3 +52,26 @@ item that waits.
   values for casex) in any bit of either the case_expression or the
   case_items shall be treated as do-not-care conditions during the
   comparison, and that bit position shall not be considered."
+
+## `case_suspensions.sv`: picked items that suspend
+
+The items of a case picked by value can suspend: their statements, and the
+default's, are emitted in item order, the order in which their suspension
+sites are numbered, wherever the source writes the default. A task's case
+waits on a delay, an event, a condition and, in its default, another
+process; a process's case calls a waiting task, joins a fork, waits in a
+default written between the items, and leaves its loop through `continue` and
+`break` after a delay. Known selectors take their items; X and Z selectors
+take the default.
+
+- 12.5 L17453-17454: "The default statement shall be optional. Use of
+  multiple default statements in one case statement shall be illegal."
+- 12.5 L17493-17495: "If all comparisons fail and the default item is given,
+  then the default item statement shall be executed. If the default statement
+  is not given and all of the comparisons fail, then none of the case_item
+  statements shall be executed."
+- 9.4 L11672-11674: "SystemVerilog has two types of explicit timing control
+  over when procedural statements can occur. The first type is a delay
+  control, in which an expression specifies the time duration between
+  initially encountering the statement and when the statement actually
+  executes."

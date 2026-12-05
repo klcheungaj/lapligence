@@ -1369,7 +1369,10 @@ impl Frame<'_, '_> {
     /// of the general form; then the picked item's body runs. The first
     /// item an equal value names wins, as in the general form, and the
     /// bodies stand outside every C `switch`, which would capture a `break`
-    /// or a coroutine's resume label in them.
+    /// or a coroutine's resume label in them. The bodies, the default's
+    /// included, are emitted in item order: the order in which the execution
+    /// analysis numbers their suspension sites (`scan_statements`), which
+    /// the frame takes in emission order.
     fn case_dispatch(
         &mut self,
         selector: Value,
@@ -1407,22 +1410,27 @@ impl Frame<'_, '_> {
         self.line("}");
         self.discard(selector);
         let end = self.name("case_end");
+        // The first item without values is the default, as in the general
+        // form; no arm picks any other.
+        let default = items.iter().position(|item| item.exprs.is_empty());
         let targets = items
             .iter()
-            .map(|item| (!item.exprs.is_empty()).then(|| self.name("case_item")))
+            .enumerate()
+            .map(|(index, item)| {
+                (!item.exprs.is_empty() || Some(index) == default).then(|| self.name("case_item"))
+            })
             .collect::<Vec<_>>();
         self.line(format!("switch ({arm}) {{"));
-        for (index, target) in targets.iter().enumerate() {
-            if let Some(target) = target {
+        for (index, (item, target)) in items.iter().zip(&targets).enumerate() {
+            if let Some(target) = target.as_ref().filter(|_| !item.exprs.is_empty()) {
                 self.line(format!("case {index}: goto {target};"));
             }
         }
-        self.line("default: break;");
+        let otherwise = default
+            .and_then(|index| targets[index].as_deref())
+            .unwrap_or(&end);
+        self.line(format!("default: goto {otherwise};"));
         self.line("}");
-        if let Some(default) = items.iter().find(|item| item.exprs.is_empty()) {
-            self.block(&default.body)?;
-        }
-        self.line(format!("goto {end};"));
         for (item, target) in items.iter().zip(&targets) {
             if let Some(target) = target {
                 // A labeled statement of its own: the block after it opens

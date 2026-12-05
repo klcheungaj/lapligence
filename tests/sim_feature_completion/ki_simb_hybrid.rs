@@ -33,3 +33,14 @@ fn constant_case_items_dispatch_by_value() {
         &[],
     );
 }
+
+/// Items of a case picked by value that suspend, the default included: their
+/// statements are emitted in the order their suspension sites are numbered,
+/// in a task and in a process, with and without the VPI catalog.
+#[test]
+fn constant_case_items_suspend_in_item_order() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_hybrid/case_suspensions.out");
+    sim_cli::run_case(SUITE, "case_suspensions", expected, "", &[]);
+    sim_cli::run_case_with_args(SUITE, "case_suspensions", expected, "", &[], &["--vpi"]);
+}

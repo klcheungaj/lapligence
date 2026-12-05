@@ -1,0 +1,14 @@
+task item 0 at 2
+task item 1 at 3
+task item 2 at 5
+worker done at 7
+task default at 7 FINISHED
+task default at 7 FINISHED
+mode 0 000 at 101 steps 0
+mode 1 001 at 103 steps 2
+mode 2 110 at 107 steps 2
+mode 3 010 at 110 steps 2
+mode 4 continue at 111
+mode 5 z10 at 115 steps 2
+mode 6 break at 117
+loop done at 117
