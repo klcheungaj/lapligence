@@ -175,7 +175,8 @@ pub(crate) fn periodic_constant(c: &IrConst) -> Option<(IrConst, u32)> {
 /// Move the limb arrays of a multi-limb [`emit_const`] constructor to file-scope
 /// `static const` tables (`{name}_bits`/`_x`/`_z`) and return the constructor reading
 /// them; all-zero X/Z planes become `NULL`. Compound literals have automatic storage,
-/// so a startup function would hold every array in its frame at once.
+/// so a startup function would hold every array in its frame at once. Any other
+/// constructor is returned unchanged.
 pub(crate) fn hoist_const_limbs(constructor: &str, name: &str, tables: &mut String) -> String {
     let Some(rest) = constructor.strip_prefix("sv4_from_limbs(") else {
         return constructor.to_owned();

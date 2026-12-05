@@ -1,9 +1,13 @@
 //! C-local copies of resume-stable coroutine frame fields (design §13.2 rule 2).
 //!
 //! A field written only where it is initialized costs GCC a possibly-aliased load
-//! at every read, so it is mirrored by a C local. The local is reloaded from the
-//! frame after every suspension point, since a resume jumps into the middle of a
-//! suspension macro and the frame is the only state that survives a return.
+//! at every read, so it is mirrored by a C local, declared without an initializer
+//! before the resume dispatch and assigned together with the field. The local is
+//! reloaded from the frame after every suspension point, since a resume jumps into the
+//! middle of a suspension macro and the frame is the only state that survives a return.
+//! Candidates are stable: `_llg_t` and `_llg_frame_base` are assigned once by the
+//! prologue (a frame re-entered at state 0 runs it again), and a cell pointer
+//! (`_llg_local_N`) is reassigned with both copies at each execution of its declaration.
 //! Emission verifies stability from the final text: a candidate with any write
 //! besides its declaration, or whose address is taken, stays in the frame.
 

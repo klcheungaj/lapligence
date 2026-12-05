@@ -4,9 +4,11 @@
 //! a caller stack temporary on every supported ABI, so `sv4_replace(&dst, op(a, b))`
 //! makes a generated frame grow with its body. Packed results therefore go through
 //! [`assign`], which renders the destination form from `value/destinations.h`
-//! (`sv4_xor_to(&dst, &a, &b)`); string results go through [`assign_string`].
-//! Only one call of a registered operation with addressable packed operands is
-//! recognized; anything else keeps the returning form.
+//! (`sv4_xor_to(&dst, &a, &b)`); operands passed by address also avoid the AArch64 and
+//! Win64 by-value copies. Runtime calls returning `sv4_t` or `llg_string_t` have
+//! destination forms at the end of their headers; string results go through
+//! [`assign_string`]. Only one call of a registered operation with addressable packed
+//! operands is recognized; anything else keeps the returning form.
 
 /// How one argument of a registered operation is passed in its `_to` form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -17,8 +17,10 @@ pub struct RenderedExpr {
 
 /// The signals generated code reads through the runtime's Preponed snapshot
 /// (`llg_sampled_copy`, `llg_sampled_real`), recorded where each read is rendered.
-/// These feed the value-only sampled registrations (`owned/assertions/registration.rs`),
-/// which are rendered after every body, so the set is complete when they read it.
+/// This is the single source of the value-only sampled registrations
+/// (`owned/assertions/registration.rs`), so each step's snapshot copies exactly the
+/// storage some sampled context reads. The registrations are rendered after every body,
+/// so the set is complete when they read it.
 #[derive(Debug, Default)]
 pub struct SampledReads {
     signals: std::cell::RefCell<std::collections::BTreeSet<usize>>,

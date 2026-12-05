@@ -1,11 +1,12 @@
 //! Shared immutable UDP tables and synchronous borrowed evaluation.
 //!
 //! A combinational definition with at most [`UDP_DENSE_INDEX_MAX_INPUTS`] inputs
-//! is a dense index with one output state per input combination (base 3, inputs
-//! 0/1/X, Z read as X): one table load per evaluation. Wider definitions keep row
-//! masks and the runtime row scan. A sequential definition with at most
-//! [`UDP_SEQUENTIAL_DENSE_MAX_ENTRIES`] transitions gets a dense next-state index
-//! (see [`sequential_index`]); each instance owns a file-scope state record.
+//! is a dense index with one output state per input combination (input `k` is base-3
+//! digit `k`, most significant first; 0/1/X, Z read as X): one table load per
+//! evaluation. Wider definitions keep row masks and the runtime row scan. A sequential
+//! definition with at most [`UDP_SEQUENTIAL_DENSE_MAX_ENTRIES`] transitions gets a dense
+//! next-state index (see [`sequential_index`]); larger ones scan encoded rows. Each
+//! instance owns a file-scope state record.
 use super::*;
 
 /// Largest input count that gets a dense `3^n`-byte index. IEEE 1364-2001
@@ -49,8 +50,11 @@ fn level_codes(fields: &[IrUdpInput]) -> Vec<usize> {
 
 /// Dense next-state index of a sequential definition, or `None` above
 /// [`UDP_SEQUENTIAL_DENSE_MAX_ENTRIES`]. Entry `(slot * 3^n + code) * 3 + state` holds
-/// the next state for a change of one input; slots `1 + 2e` and `2 + 2e` serve edge
-/// input `e` (rising and falling), slot 0 the changes no row names with a transition.
+/// the next state (0, 1, 2 = X) when, after one input changed, the inputs have base-3
+/// `code` and the output holds `state`. Slot 0 serves a change no row names with a
+/// transition (only level rows match it); edge input `e` owns slots `1 + 2e` and
+/// `2 + 2e`, chosen by `old - (old > new)`. An entry is the first matching level row,
+/// else the first matching edge row, else X ([`IrUdpSequential::next_state`]).
 pub(in crate::sim::emit_c) fn sequential_index(
     input_count: usize,
     sequential: &IrUdpSequential,
@@ -170,9 +174,10 @@ fn byte_table(out: &mut String, name: &str, bytes: &[u8]) {
 }
 
 /// The step function and state type of sequential definition `index`. Each changed
-/// input is one transition, taken in the order its storage changed (IEEE 1800-2009
-/// 4.7), then the rest in port order (decision S3-D2). The state record keeps the
-/// prior code and the output state.
+/// input is one transition, looked up with the inputs already taken at their new
+/// values: first those whose storage changed, in that order (IEEE 1800-2009 4.7), then
+/// the rest in port order (decision S3-D2). The state record keeps the prior code and
+/// the output state.
 fn sequential_step(
     out: &mut String,
     index: usize,

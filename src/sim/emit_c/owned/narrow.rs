@@ -1,12 +1,18 @@
 //! Native evaluation of narrow packed expression trees.
 //!
 //! A *narrow tree* is a maximal subtree of pure operators whose operands and
-//! results are 1 to 64 bits wide. With no X or Z in any leaf, its value is one C
-//! expression on the leaves' value words (`rt/value/narrow.h`); otherwise the
-//! exact four-state rendering runs. A node with an operand that can call, mutate
-//! or suspend is never part of a tree, so evaluation order is unchanged. The
-//! native test also compares each leaf's width and sign with the planned shape
-//! (`LLG_NV_B`), because a descriptor may differ from the emitter's record.
+//! results are 1 to 64 bits wide. It is rendered twice, behind one test: with no X or
+//! Z in any leaf, its value is one C expression on the leaves' value words
+//! (`rt/value/narrow.h`); otherwise the exact four-state rendering (this module off)
+//! runs. The exact routines define each operation; an operator that yields X for known
+//! operands (a run-time select out of range) adds its condition to the test. Leaves are
+//! constants, storage read in place, or other pure operands evaluated into temporaries
+//! first, which both branches read; such a leaf is taken only where the exact path
+//! evaluates it unconditionally, so no diagnostic moves. A node with an operand that
+//! can call, mutate or suspend is never part of a tree, so evaluation order is
+//! unchanged. A native node's shape must equal the IR's, and the test also compares
+//! each leaf's width and sign with the planned shape (`LLG_NV_B`), because a descriptor
+//! may differ from the emitter's record.
 
 use super::*;
 

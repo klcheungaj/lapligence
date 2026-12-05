@@ -5,7 +5,8 @@
 //! helper serves any coroutine, including timed implementations (SIM-011). For an
 //! implementation with a coroutine it pushes and fills that frame in the chain
 //! arena and returns the anchor, which the caller enters with `LLG_CO_CALL_ARENA`.
-//! Any other implementation runs as a plain call and the helper returns NULL.
+//! Any other implementation runs as a plain call and the helper returns NULL, as it
+//! does after a dispatch failure that wrote the default result.
 
 use super::*;
 

@@ -127,8 +127,9 @@ pub(crate) fn function_ident(value: &str) -> String {
 ///
 /// Token `Zp` never occurs at a token boundary inside an encoded component (a source
 /// Z is `ZZ`), so the components are recovered exactly, including empty ones and dots
-/// in escaped identifiers. Multi-component paths always occupy the encoded namespace,
-/// so `a.b` cannot collide with `a_b`.
+/// in escaped identifiers. A single component keeps `ident`'s readable form;
+/// multi-component paths always occupy the encoded namespace, so `a.b` cannot collide
+/// with `a_b`.
 pub(crate) fn path_ident(components: &[&str]) -> String {
     if let [component] = components {
         return ident(component);

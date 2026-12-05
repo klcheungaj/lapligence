@@ -1,12 +1,14 @@
 //! DPI-C import thunks (SV 35.5-35.6, Annex H).
 //!
 //! A thunk keeps the internal calling convention towards the model and the C-layer
-//! convention of [`IrDpiImport`] towards foreign code. Arguments not passed by
-//! value (H.8.7) travel in buffers the thunk owns for the call, so foreign code
-//! never addresses model storage (H.6.7). Results and outputs are published in
-//! declaration order after the call, each publication a cancellation boundary.
-//! Aggregates with real, shortreal, string or chandle leaves go through a
-//! [`Transport`] buffer, and open arrays through an `svOpenArrayHandle` (H.12).
+//! convention of [`IrDpiImport`] towards foreign code. Small inputs pass by value
+//! (H.8.7); every other argument travels in a buffer the thunk owns for the call
+//! (canonical chunks for packed values, H.7.7; the C layout for sized unpacked
+//! aggregates, H.7.8), so foreign code never addresses model storage (H.6.7). Results
+//! and outputs are published in declaration order after the call, each publication a
+//! cancellation boundary. Aggregates with real, shortreal, string or chandle leaves go
+//! through a [`Transport`] buffer, and open arrays through an `svOpenArrayHandle` (H.12)
+//! whose dynamic array or queue buffer is sized from the container at the call.
 
 use super::*;
 use crate::sim::ir::{

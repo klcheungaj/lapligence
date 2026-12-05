@@ -3,10 +3,14 @@
 //! A body becomes one C function whose compile time grows superlinearly with its
 //! size, so a sequence heavier than [`LLG_OUTLINE_RUN_WEIGHT`] is cut into runs of
 //! at most that weight; each run of at least [`LLG_OUTLINE_MIN_RUN_WEIGHT`] becomes
-//! a `static int` helper called once. A helper is a plain frame, so a statement
-//! joins a run only when it cannot suspend or be a cancellation point and every
-//! name it uses is local to it (checked from the IR, again before emission). A
-//! helper returns nonzero when it leaves through a termination check.
+//! a `static int` helper called once. Lighter sequences, and bodies instance sharing
+//! may merge, are unchanged. A helper is a plain frame, so a statement joins a run only
+//! when it cannot suspend or be a cancellation point and every name it uses is local to
+//! it (checked from the IR, again before emission). A helper allocates temporaries from
+//! the caller's free `_llg_t` slots and returns nonzero when it leaves through a
+//! termination check, so the caller leaves as the inline check would; a flag a statement
+//! only sets (`$finish`) waits for the caller's next check. A statement heavier than a
+//! run stays inline, and its inner sequences are split.
 use super::*;
 use crate::sim::ir::{LLG_OUTLINE_MIN_RUN_WEIGHT, LLG_OUTLINE_RUN_WEIGHT};
 use std::collections::HashSet;

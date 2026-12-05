@@ -4,9 +4,11 @@
 //! `llg_dpi_scopes` table that the runtime validates `svScope` values against.
 //! Per instance, an exported subroutine gets a static thunk with its Annex H
 //! prototype: it converts foreign arguments into owned model values, calls the
-//! subroutine and writes outputs back in declaration order. Each exported C name
-//! is one entry point that selects the thunk of the current context scope (35.5.3).
-//! Strings handed to foreign code stay valid until the same thunk is called again.
+//! subroutine, writes outputs back in declaration order and restores the call-chain
+//! state. Each exported C name is one entry point that selects the thunk of the current
+//! context scope (35.5.3). Strings handed to foreign code stay valid until the same
+//! thunk is called again, which keeps one model-owned copy per argument (H.8.10 leaves
+//! the lifetime open).
 
 use super::dpi::{
     chunks, dpi_columns_image, dpi_columns_store, dpi_packed_result, dpi_param_type,
