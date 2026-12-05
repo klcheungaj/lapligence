@@ -451,7 +451,10 @@ runtime-valued net delay is the generated updater's store into
 `propagation_rise/fall/turn_off`; each later publication reads those fields and
 pending records keep their times. Reset
 model handles before freeing driver storage; reinitialization discards pending
-events. Zero-delay drivers drain Active. Deferred multi-slot net resolution (S2-D11):
+events. Zero-delay drivers drain Active. A VPI value put to a net
+(`llg_net_t.overridden`) holds until a driver changes, which then resolves the
+whole net, not only the changed driver's range (38.34). Deferred multi-slot net
+resolution (S2-D11):
 "Deferred net updates" comment in `nets.c` (`llg_net_defer`,
 `deferred_slot`); the leading `silent_slots` of a bit-level group (members that
 no write targets) do not count as drivers there, and a write to one clears

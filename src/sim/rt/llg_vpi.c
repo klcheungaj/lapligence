@@ -1843,6 +1843,10 @@ static int32_t target_writable(const llg_vpi_target_t* target, const char** reas
  * and active forces apply exactly as for a procedural blocking write. */
 static void write_target(const llg_vpi_target_t* target, const llg_vpi_datum_t* datum) {
     llg_vpi_model_object_t* object = row_object(target->object);
+    /* The put replaces the resolved value until a driver changes (38.34). */
+    if (object->net && target->element == LLG_VPI_NO_ELEMENT &&
+        object->packed == &object->net->resolved)
+        object->net->overridden = 1;
     if (object->is_real) {
         double value = datum->is_real ? datum->real : sv4_to_real(datum->packed);
         if (object->flags & LLG_VPI_OBJ_SHORTREAL) value = (double)(float)value;

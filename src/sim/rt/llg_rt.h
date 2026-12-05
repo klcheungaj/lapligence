@@ -648,6 +648,11 @@ struct llg_net {
      * the first write of a driver covering them (T0-D3). Every write resolves
      * the whole net while it is set. */
     int8_t unsettled;
+    /* Set by a VPI value put to the net (llg_vpi.c write_target): the put
+     * value holds until one of the drivers changes, which then resolves
+     * every bit again (IEEE 1800-2009 38.34), not only the bits of the
+     * driver that changed. Cleared by llg_net_resolve. */
+    int8_t overridden;
     /* 1 + this net's entry in the runtime's deferred-update table while a
      * driver write waits for the end of the region queue drain; 0 otherwise. */
     int32_t deferred_slot;
