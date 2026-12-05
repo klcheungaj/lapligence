@@ -2,7 +2,7 @@
 static int32_t nba_due(llg_region_t region) {
     promote_delayed_nbas();
     return g.nba_queues[region].head != NULL ||
-           (region == LLG_REGION_NBA && g.nba_shadow_head != NULL);
+           (region == LLG_REGION_NBA && (g.nba_shadow_head != NULL || g.nba_late_head != NULL));
 }
 
 // SV 11.9 checks a member assignment against the tag current when it is
@@ -175,7 +175,10 @@ static void apply_nba(llg_nba_t* next) {
 // sequence of the batch's first update of its target, with the value of the
 // last. So every storage is first written where the first record of the
 // batch to write it would have been, and the change records open, and the
-// check settles them, in the same order.
+// check settles them, in the same order. Each commit moves the base of kept
+// positions past its own, so that an update of a shadow holding nothing that
+// a callback of this commit issues is held as a new one, as it would have
+// been after the held shadow's commit.
 static void commit_nbas(llg_region_t region) {
     promote_delayed_nbas();
     llg_nba_queue_t* queue = &g.nba_queues[region];
@@ -187,13 +190,14 @@ static void commit_nbas(llg_region_t region) {
     change_defer_active = 1;
     for (;;) {
         llg_nba_t* next = queue->head;
-        llg_nba_shadow_t* shadow = shadows ? g.nba_shadow_head : NULL;
+        llg_nba_shadow_t* shadow = shadows ? nba_shadow_first() : NULL;
         if (shadow && (!next || shadow->sequence < next->sequence)) {
             if (matured) {
                 matured = 0;
                 change_check();
             }
-            shadow = nba_shadow_take();
+            nba_shadow_take(shadow);
+            if (shadow->sequence >= g.nba_shadow_base) g.nba_shadow_base = shadow->sequence + 1u;
             sig_write(shadow->target, shadow->value);
             continue;
         }
@@ -203,9 +207,11 @@ static void commit_nbas(llg_region_t region) {
             change_check();
         }
         nba_queue_remove(queue, next);
+        if (shadows && next->sequence >= g.nba_shadow_base) g.nba_shadow_base = next->sequence + 1u;
         apply_nba(next);
         nba_destroy(next);
     }
+    if (shadows) nba_shadow_batch_end();
     change_defer_active = 0;
     change_check();
 }

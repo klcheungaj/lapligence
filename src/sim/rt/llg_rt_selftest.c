@@ -2630,6 +2630,107 @@ LLG_SELFTEST_PROCESS(sh_finisher, 0) {
     LLG_SELFTEST_FINISH();
 }
 
+// Updates that leave their target as it is hold nothing; a later update of
+// the batch that changes it commits at the first update's position, also when
+// two such late holds come in reverse order. A position kept in a time step
+// whose NBA region had nothing to commit is not taken in the next one.
+static sv4_t un_sig[7] = {SV4_EMPTY, SV4_EMPTY, SV4_EMPTY, SV4_EMPTY,
+                          SV4_EMPTY, SV4_EMPTY, SV4_EMPTY};
+static llg_nba_shadow_t un_sh[7] = {{.target = &un_sig[0]}, {.target = &un_sig[1]},
+                                    {.target = &un_sig[2]}, {.target = &un_sig[3]},
+                                    {.target = &un_sig[4]}, {.target = &un_sig[5]},
+                                    {.target = &un_sig[6]}};
+static sv4_t un_rec_p = SV4_EMPTY, un_rec_q = SV4_EMPTY;
+static char un_log[24];
+static int32_t un_log_n;
+static int32_t un_issue_ok, un_skip_ok, un_commit_ok;
+
+#define UN_WAITER(name, signal, mark)                                          \
+    LLG_SELFTEST_PROCESS(name, 1) {                                            \
+        LLG_SELFTEST_BEGIN(1);                                                 \
+        for (;;) {                                                             \
+            LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&signal}, 1));  \
+            if (un_log_n < (int32_t)sizeof un_log) un_log[un_log_n++] = mark;  \
+        }                                                                      \
+    }
+UN_WAITER(un_wait_a, un_sig[0], 'a')
+UN_WAITER(un_wait_b, un_sig[1], 'b')
+UN_WAITER(un_wait_c, un_sig[2], 'c')
+UN_WAITER(un_wait_d, un_sig[3], 'd')
+UN_WAITER(un_wait_e, un_sig[4], 'e')
+UN_WAITER(un_wait_x, un_sig[5], 'x')
+UN_WAITER(un_wait_w, un_sig[6], 'w')
+UN_WAITER(un_wait_p, un_rec_p, 'p')
+UN_WAITER(un_wait_q, un_rec_q, 'q')
+#undef UN_WAITER
+
+LLG_SELFTEST_PROCESS(un_producer, 4) {
+    LLG_SELFTEST_BEGIN(4);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(0, 8)));
+    llg_nba_after(&un_rec_p, test_temp(SV4_C(1, 8)), 0);
+    llg_nba_shadow(&un_sh[1], test_temp(SV4_C(3, 8)));
+    llg_nba_shadow(&un_sh[3], test_temp(SV4_C(0, 8)));
+    llg_nba_shadow(&un_sh[4], test_temp(SV4_C(0, 8)));
+    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(0, 1)), sv4_select_plan_bit(8, 0), 0);
+    llg_nba_shadow(&un_sh[5], test_temp(sv4_x(8, 0)));
+    llg_nba_shadow(&un_sh[6], test_temp(SV4_C(0x5a5a5a5a5aULL, 100)));
+    // Only `b` holds an update; the others keep their positions.
+    un_skip_ok = un_sh[1].next != NULL && u(un_sig[0]) == 0;
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(4, 8)));
+    llg_nba_shadow(&un_sh[4], test_temp(SV4_C(5, 8)));
+    llg_nba_shadow(&un_sh[3], test_temp(SV4_C(6, 8)));
+    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
+    llg_nba_shadow(&un_sh[6], test_temp(SV4_C(1, 100)));
+    un_issue_ok = u(un_sig[0]) == 0 && u(un_sig[3]) == 0;
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    un_commit_ok = u(un_sig[0]) == 4 && u(un_sig[1]) == 3 && u(un_sig[2]) == 2 &&
+                   u(un_sig[3]) == 6 && u(un_sig[4]) == 5 && u(un_sig[6]) == 1 &&
+                   un_sh[0].next == NULL && un_sh[2].next == NULL;
+    // Time 2: unchanged updates only, so the NBA region has nothing to
+    // commit; at time 3 a record and then a change of `a`.
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(4, 8)));
+    llg_nba_shadow(&un_sh[5], test_temp(sv4_x(8, 0)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    llg_nba_after(&un_rec_q, test_temp(SV4_C(1, 8)), 0);
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(7, 8)));
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_nba_shadows_unchanged(void) {
+    llg_rt_init();
+    for (int32_t i = 0; i < 7; ++i)
+        sv4_replace(&un_sig[i], i == 5 ? sv4_x(8, 0) : i == 6 ? SV4_C(0x5a5a5a5a5aULL, 100)
+                                                             : SV4_C(0, 8));
+    sv4_replace(&un_rec_p, SV4_C(0, 8));
+    sv4_replace(&un_rec_q, SV4_C(0, 8));
+    un_log_n = 0;
+    un_issue_ok = un_skip_ok = un_commit_ok = 0;
+    llg_spawn(&un_wait_a_desc, "una");
+    llg_spawn(&un_wait_b_desc, "unb");
+    llg_spawn(&un_wait_c_desc, "unc");
+    llg_spawn(&un_wait_d_desc, "und");
+    llg_spawn(&un_wait_e_desc, "une");
+    llg_spawn(&un_wait_x_desc, "unx");
+    llg_spawn(&un_wait_w_desc, "unw");
+    llg_spawn(&un_wait_p_desc, "unp");
+    llg_spawn(&un_wait_q_desc, "unq");
+    llg_spawn(&un_producer_desc, "unprod");
+    llg_rt_run();
+    CHECK(un_skip_ok);
+    CHECK(un_issue_ok);
+    CHECK(un_commit_ok);
+    // Time 1 in first-update order: a, p, b, d, e, c, w; time 3: q, a.
+    CHECK(un_log_n == 9 && memcmp(un_log, "apbdecwqa", 9) == 0);
+    for (int32_t i = 0; i < 7; ++i) {
+        llg_nba_shadow_destroy(&un_sh[i]);
+        sv4_destroy(&un_sig[i]);
+    }
+    sv4_destroy(&un_rec_p);
+    sv4_destroy(&un_rec_q);
+}
+
 // The shadows of an array's cells are scalar shadows on the same list: each
 // cell is written once, at its first update's position among the queued
 // updates and the other shadows, with its last value; a selected update
@@ -3745,6 +3846,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_clear_temporaries();
     test_nba_shadows();
     test_nba_element_shadows();
+    test_nba_shadows_unchanged();
     test_clear_temporaries();
     test_force_wakes_waiters();
     test_clear_temporaries();
