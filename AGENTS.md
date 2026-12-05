@@ -36,7 +36,8 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 - New nontrivial code needs tests ([test guide](tests/AGENTS.md)). Prefer focused
   tests; run the full suite only after broad changes whose impact is unclear,
   and then only once, after all changes are implemented.
-- Comments are factual and say why; document public APIs and FFI ownership.
+- Add code comments only when necessary; keep them concise, factual and on
+  the why, never restating the code. Document public APIs and FFI ownership.
   Update a module readme when its purpose or interactions change.
 - Keep handoffs, plans, findings and run evidence in ignored `persistence/`;
   never stage, commit or force-add it.
