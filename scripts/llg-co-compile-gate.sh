@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 1 llg_co compile gate: build llg_co.c, its include-only consumer and
+# llg_co compile gate: build llg_co.c, its include-only consumer and
 # the runtime with each named C compiler under strict C11 warnings.
 #
 #   scripts/llg-co-compile-gate.sh gcc clang

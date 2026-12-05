@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Capture the repeatable U05 regression gate and its build provenance.
+# Capture the repeatable regression gate and its build provenance.
 #
 # Usage:
 #   scripts/run-regression.sh --label before --output-dir persistence/u05/before
