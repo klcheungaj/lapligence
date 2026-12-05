@@ -1,14 +1,8 @@
-//! End-to-end simulator tests for timescale-aware delays: `#N` delays scale by
-//! the calling module's `timescale` unit, `$time`/`$stime` return the current
-//! time in the calling module's unit, and `%t` uses the design-wide default
-//! `$timeformat` unit.
-//!
-//! The scheduler runs in design-precision ticks (the finest precision across
-//! the design); the codegen scales `#N` up to ticks and `$time` down to the
-//! calling module's unit, so observable behavior matches Verilator's
-//! per-module timescale practice. Modules without a `timescale` directive
-//! default to 1ns/1ps (TIMESCALEMOD behavior). `%t` defaults to the finest
-//! design precision, as specified by `$timeformat`.
+//! End-to-end simulator tests for timescale-aware delays: `#N` scales by the calling module's
+//! `timescale` unit, `$time`/`$stime` return time in that unit, and `%t` uses the design-wide
+//! `$timeformat` unit. The scheduler runs in design-precision ticks (the finest precision in the
+//! design): codegen scales `#N` up to ticks and `$time` down to the module's unit. Modules without a
+//! `timescale` directive default to 1ns/1ps (TIMESCALEMOD).
 
 use crate::sim_harness;
 use std::sync::Mutex;

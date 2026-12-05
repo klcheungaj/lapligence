@@ -1,15 +1,10 @@
-//! End-to-end simulator tests for function/task support: Slang compile →
-//! codegen → CMake build → run, asserting exact stdout against hand-simulated
-//! traces.
+//! End-to-end simulator tests for function/task support: compile → codegen → CMake build → run,
+//! checked against exact stdout. Regression coverage: empty bodies, non-blocking writes to output
+//! formals, function-call sensitivity for combinational processes, formal defaults referencing earlier
+//! formals, writes to input formals, and assignment-like width contexts (IEEE 1800-2009 10.8).
 //!
-//! Regression coverage for the function/task fixes: empty bodies, non-blocking
-//! writes to output formals, function-call sensitivity for combinational
-//! processes, formal defaults referencing earlier formals (semantic DB + codegen),
-//! writes to input formals, and assignment-like width contexts (§10.8).
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while holding
+//! a mutex that serializes CWD changes.
 
 use std::{path::Path, sync::Mutex};
 

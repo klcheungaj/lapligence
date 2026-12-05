@@ -1,15 +1,10 @@
-//! End-to-end simulator tests for `wait (cond) stmt;` support: Slang compile
-//! → codegen → CMake build → run, asserting exact stdout against hand-simulated
-//! traces.
+//! End-to-end simulator tests for `wait (cond) stmt;`: compile → codegen → CMake build → run,
+//! checked against exact stdout. Covered: level-sensitive handshakes with multiple waiters on one
+//! change, immediate constant-true conditions, data writes after the wait, wait-bearing task
+//! inlining, and compound conditions that wake only when the whole expression becomes true.
 //!
-//! Level-sensitive handshake with multiple waiters waking
-//! on the same change, immediate constant-true conditions, wait-then-body data
-//! writes, wait-bearing task inlining, and compound conditions waking only
-//! when the whole expression becomes true.
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while holding
+//! a mutex that serializes CWD changes.
 
 use llg::core::compile;
 use llg::sim;

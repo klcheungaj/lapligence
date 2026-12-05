@@ -1,16 +1,11 @@
-//! End-to-end simulator tests for hierarchical WRITES (3+ parts, e.g.
-//! `tb.dut.sig = 8'h2a;` and `tb.dut.vec[3:0] = 4'hf;`): Slang compile →
-//! codegen → CMake build → run, like tests/sim_counter.rs.
+//! End-to-end simulator tests for hierarchical WRITES (3+ parts, e.g. `tb.dut.sig = 8'h2a;`):
+//! compile → codegen → CMake build → run, like `tests/sim_counter.rs`. Covered: whole-signal blocking
+//! and NBA writes from a parent scope into a child's reg, part-, bit- and indexed-part-select writes,
+//! and wake-on-write of a child process watching the target. Implicit named (`.name`) and wildcard
+//! (`.*`) port connections are pinned after Slang resolves them.
 //!
-//! Reads of N-part hierarchical paths already work; these tests exercise the
-//! write side: whole-signal blocking/NBA writes from a parent scope into a
-//! child's reg, part-select/bit-select/indexed-part-select writes, and the
-//! wake-on-write behaviour of a child process watching the target signal.
-//! SystemVerilog implicit named (`.name`) and wildcard (`.*`) port
-//! connections are also pinned after Slang resolves them.
-//!
-//! These tests temporarily change the process working directory, so each test
-//! runs with the CWD pointed at a fresh temp dir (serialized through a mutex).
+//! These tests change the process working directory, so each runs in a fresh temp dir while holding
+//! a mutex that serializes CWD changes.
 
 use crate::sim_harness;
 

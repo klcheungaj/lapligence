@@ -1,14 +1,11 @@
-//! Highlighting and go-to-definition agree on every written name.
-//
-// Contract (`docs/semantic_tokens.md`, "Names and definitions"):
-// * a name has a semantic token exactly when it has a definition, in the
-//   project table (an unopened file, and an open one that is as compiled);
-// * the only tokens without a definition are the exceptions that
-//   `core::tokens::TokenRule` lists: keywords, operators and literals, names
-//   the language declares, attribute names, and macro names that no source
-//   defines;
-// * a macro name leads to the `` `define `` in effect where it is written and
-//   the path of a resolved `` `include `` to the included file.
+//! Highlighting and go-to-definition agree on every written name. Contract
+//! (`docs/semantic_tokens.md`, "Names and definitions"):
+//! * a name has a semantic token exactly when it has a definition in the project table (an unopened
+//!   file, or an open one as compiled);
+//! * the only tokens without a definition are those `core::tokens::TokenRule` lists: keywords, operators,
+//!   literals, language-declared names, attribute names and macro names no source defines;
+//! * a macro name leads to the `` `define `` in effect where it is written, and an `` `include `` path
+//!   leads to the included file.
 
 use super::*;
 

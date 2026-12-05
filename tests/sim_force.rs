@@ -1,16 +1,10 @@
-//! End-to-end simulator tests for procedural `force` / `release`: Slang
-//! compile → codegen → CMake build → run, asserting exact stdout against
-//! hand-simulated traces.
+//! End-to-end simulator tests for procedural `force` / `release`: compile → codegen → CMake build →
+//! run, checked against exact stdout. Covered: force overrides a blocking process write and a
+//! continuous assign, force wakes `@(sig)` waiters, and a non-blocking write to a forced target is
+//! dropped at NBA commit. Procedural `assign`/`deassign` is unsupported by design: the frontend
+//! rejects its net and select targets, and the ADV-032 rejections of legal forms are pinned here.
 //!
-//! Force overrides a process (blocking) write; force
-//! overrides a continuous assign; force wakes `@(sig)` waiters; a
-//! non-blocking write to a forced target is dropped at NBA commit. Procedural
-//! continuous assignment (`assign`/`deassign`) is unsupported by design: its
-//! frontend rejects (net and select targets) and the generation-time ADV-032
-//! rejection of legal forms are pinned here.
-//!
-//! Tests run with the CWD pointed at a fresh temp dir and serialize process-CWD
-//! changes with the other native integration tests.
+//! Each test runs in a fresh temp dir and serializes process-CWD changes with the other native tests.
 
 use crate::sim_cli;
 use crate::sim_harness;
