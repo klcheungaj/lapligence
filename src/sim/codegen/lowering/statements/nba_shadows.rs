@@ -73,7 +73,7 @@ pub(in crate::sim::codegen) fn assign_nba_shadows(
     if model.vpi_catalog {
         return 0;
     }
-    let Some(observed) = observed_storage(model, monitors, false) else {
+    let Some(observed) = observed_storage(model, monitors) else {
         return 0;
     };
     let mut writers = Writers {

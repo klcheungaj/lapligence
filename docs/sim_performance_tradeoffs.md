@@ -1134,7 +1134,9 @@ processes or clock edges, at the cost of a few bytes per object.
   history node or value-only sampled item for list links and depth.
 - **Decision:** completed top-level processes (assertion actions, detached
   spawns) are freed at the next reap boundary; assertion reads register
-  signals value-only; clocking sources and `$past`/`$rose` domains keep only
+  the signals they read value-only (see
+  [Preponed snapshots of the sampled read set](#preponed-snapshots-of-the-sampled-read-set));
+  clocking sources and `$past`/`$rose` domains keep only
   the depth their readers declare (largest input skew, largest `$past` ticks).
 - **Evidence:** `perf/values/assertions.sv` (32 lanes), median of 3 wall
   times and heaptrack requested peak heap, identical output:
@@ -1488,6 +1490,49 @@ processes or clock edges, at the cost of a few bytes per object.
   those four testbenches, and 43.5 s to 33.5 s, 78.1 s to 62.4 s and 36.6 s
   to 33.0 s on the three with few or no sampled reads. Outputs are
   identical.
+
+### Preponed snapshots of the sampled read set
+
+- **Trade-off:** a model with any concurrent assertion or sampled-value domain
+  registered every packed and real signal as a value-only sampled signal, and
+  each time step copied all of them into the Preponed snapshot: `sfu` spent
+  10.7% of its samples in that copy, for 526 registrations and 2 assertions.
+  Registering everything needed no dependency collector and covered every read
+  of every nested expression. Registering only what is read needs an exact
+  record of the sampled reads, or a read of a signal without a snapshot stops
+  the run.
+- **Decision:** the emitter records each signal it renders through the
+  snapshot (`llg_sampled_copy`, `llg_sampled_real`) in one `SampledReads` per
+  model, reachable from every rendering context (`RCtx`), and renders the
+  registrations from it after every body (`registration.rs`). The record
+  follows the emitter's own sampled rules, so it is exact by construction:
+  assertion and sequence operands, sampled value functions in assertions and
+  procedural code, the bodies of functions in their arguments, history domains
+  and the global clocking forms record; clock gates, asynchronous aborts,
+  disable conditions, free checker variables and call bodies elsewhere read
+  current values and record nothing. A run-time select among element signals
+  (a scalarized array) records every signal it can select, and a dense array
+  keeps its whole-array cell image ([Preponed
+  images](#preponed-images-of-sampled-array-cells)). Class properties and
+  virtual interface members are read current, as before. A model whose code
+  would render a sampled read after the registrations fails to generate. A
+  model without sampled reads registers nothing and skips the copy.
+- **Evidence:** value-only registrations (packed and real) per model, before
+  and after: `sfu` 526 to 6, `tmac_engine` 50,404 to 830, `tmac_slice` 15,522
+  to 118, `head_post` 32,866 to 1,362, `vpu` 6,253 to 86, `attn_block` 4,993
+  to 188, `seq_top` 3,155 to 362, `tmac_tile` 11,353 to 6; the model C of
+  `tmac_engine` has 15% fewer lines. The self time of `llg_rt_run`, which
+  inlines the copy, fell from 37.5 s to 6.5 s of CPU in `sfu`, 12.0 s to 1.2 s
+  in `tmac_engine` and 19.3 s to 2.9 s in `vpu_real` (SIGPROF, one run each).
+  CPU seconds, fixed path, medians of three alternating pairs (one for
+  `tmac_engine` and `vpu_real`) against the task's base, with the qualified
+  case change (no testbench has one) and the value queue change (only
+  `seq_top` and `tmac_engine` use value queues) below: `sfu` 167.2 to 125.8,
+  `tmac_engine` 164.0 to 114.4, `vpu_real` 100.1 to 79.1, `head_post` 33.9 to
+  27.6, `seq_top` 11.4 to 9.2, `vpu` 10.3 to 8.1, `tmac_slice` 14.8 to 12.7,
+  `attn_block` 3.34 to 2.90, `tmac_tile` 4.38 to 4.25; same outputs, peak RSS
+  up to 7% lower. The perf rows are unchanged within noise (only
+  `perf/values/assertions.sv` changes C).
 
 ### Single-driver nets without resolution
 
@@ -1966,11 +2011,19 @@ processes or clock edges, at the cost of a few bytes per object.
   soon be taken back again, so the block then also grows by doubling as
   without a gap (unless it is at the queue's bound). `delete()` takes the gap
   back at once. A queue never pops from the front costs nothing new; the
-  descriptor is 8 bytes larger. Value queues (`llg_queue_value_array_t`) are
-  unchanged.
+  descriptor is 8 bytes larger. Queues of strings, class handles, unpacked
+  structs and other non-packed elements (`llg_queue_value_array_t`,
+  `src/sim/rt/container/queue_values.c`) keep the same gap: their front pop
+  moves `data` on and zeroes the vacated slot. Both kinds decide when to keep
+  or grow the block through the same two helpers
+  (`llg_queue_gap_keeps_block`, `llg_queue_grown_capacity` in
+  `src/sim/rt/llg_container_prelude.c`).
 - **Evidence:** one run of `axi_rd_dma` (generation, C build and run) took
   26.5 s of CPU instead of 91.6 s, with the same output; the final pass of
   the simb-hybrid task is recorded with the task's other changes.
+  Value queues: a FIFO of 4,096 strings and 4,096 unpacked structs cycled
+  400,000 times took 0.27 s of CPU instead of 1.54 s (two runs each, same
+  output).
 
 ### Constant case items picked by value
 
@@ -1994,8 +2047,15 @@ processes or clock edges, at the cost of a few bytes per object.
   label in them), and in item order, the default's included: the order in
   which the execution analysis numbers their suspension sites, which the frame
   takes as it emits them. Items with X or Z bits, wider selectors,
-  `case inside`, reals, computed item values and qualified (`unique`,
-  `priority`) cases keep the general form.
+  `case inside`, reals and computed item values keep the general form.
+  `unique`, `unique0` and `priority` cases take the same switch: each label
+  also carries the number of distinct items naming its value, which a
+  `unique` or `unique0` case counts as its matches (12.5.3), so the
+  violation checks stay exact without the compares. On an X or Z selector a
+  `unique` or `unique0` case compares every item to count its matches, and a
+  `priority` case stops at the first, as before. A `unique case` ROM of 64
+  constants called 3,000,000 times took 0.21 s of CPU instead of 2.94 s
+  (two runs each, same output).
 - **Evidence:** one pair of `sfu` runs (CPU, fixed path) took 147.9 s
   instead of 382.0 s against the task's base (with the frame cells and queue
   changes above it, which touch three locals and no queue of `sfu`), with

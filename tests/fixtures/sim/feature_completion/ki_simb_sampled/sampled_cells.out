@@ -1,0 +1,4 @@
+t=6000 sampled mem[idx]=1 now=1 idx=1 total=11
+t=35000 at edge sampled mem[idx]=3 now=3 total=21 has=1
+past 23/0 sum 22/1 has 2 grid 12/11
+mem 30 31 32 28 grid 6 1 8 15 17 12

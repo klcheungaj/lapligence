@@ -117,6 +117,7 @@ fn callback_composite_writes_release_owners_without_publication() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.read_only_callback = true;

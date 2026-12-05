@@ -499,9 +499,13 @@ int32_t llg_dyn_value_set_nested_container_from_packed(
 /* Queue storage for recursive/non-packed elements.  Packed queues use the
  * inline llg_queue_t representation below. */
 struct llg_queue_value_array_t {
+    // The elements are data[0..size), in a block of `capacity` slots that
+    // begins `head` slots before them: popping the front element moves
+    // `data` on (container/queue_values.c, llg_queue_value_reserve).
     llg_value_t* data;
     size_t size;
     size_t capacity;
+    size_t head;
     size_t limit;
     const llg_value_desc_t* element;
     sv4_t* contents_dependency;

@@ -10,29 +10,33 @@ pub(super) fn signal_name(model: &IrModel, index: usize) -> String {
     }
 }
 
-pub(in crate::sim::emit_c) fn render(model: &IrModel) -> Result<String, String> {
+pub(in crate::sim::emit_c) fn render(
+    model: &IrModel,
+    sampled_reads: &SampledReads,
+) -> Result<String, String> {
     // A run-time error a static initializer reported earlier is not a
     // registration failure: the run goes on as after the same error in a
     // process. Registration failures that only mark the run also end it.
     let mut out = String::from(
         "static int llg_model_assertions_init(void) {\n    const int llg_reported = llg_rt_failed();\n",
     );
-    if !model.assertions.is_empty() || !model.sampled_domains.is_empty() {
-        // Assertions read only Preponed snapshots. Per-slot history belongs to
-        // clocking skews, which register their sources separately; keeping it
-        // here would grow with simulated time.
-        for (index, signal) in model.signals.iter().enumerate() {
-            if (!signal.omit || !signal.net_alias.is_empty()) && signal.ty.width() != 0 {
-                out.push_str(&format!(
-                    "    llg_sampled_register_value(&{});\n",
-                    signal_name(model, index)
-                ));
-            } else if !signal.omit && matches!(signal.ty, IrType::Real { .. }) {
-                out.push_str(&format!(
-                    "    llg_sampled_register_real(&{});\n",
-                    signal.c_name
-                ));
-            }
+    // The Preponed snapshot holds exactly the signals rendered code reads
+    // through it (`SampledReads`); every time step copies each of them.
+    // Values only: per-slot history belongs to clocking skews, which
+    // register their sources separately; keeping it here would grow with
+    // simulated time.
+    for index in sampled_reads.signals() {
+        let signal = model.signal(index);
+        if matches!(signal.ty, IrType::Real { .. }) {
+            out.push_str(&format!(
+                "    llg_sampled_register_real(&{});\n",
+                signal.c_name
+            ));
+        } else {
+            out.push_str(&format!(
+                "    llg_sampled_register_value(&{});\n",
+                signal_name(model, index)
+            ));
         }
     }
     // Cell images precede the domains, whose initial values read them.

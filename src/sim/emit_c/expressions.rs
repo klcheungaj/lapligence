@@ -111,6 +111,7 @@ pub(super) fn render_expr_impl(ctx: &RCtx<'_>, e: &IrExpr) -> Result<RenderedExp
                 format!("llg_net_alias_read(&llg_net_alias_{idx})")
             };
             let code = if ctx.sampled {
+                ctx.sampled_reads.record(*idx);
                 let pointer = if s.net_alias.is_empty() {
                     format!("&{}", s.c_name)
                 } else {
@@ -893,6 +894,7 @@ pub(super) fn render_expr_impl(ctx: &RCtx<'_>, e: &IrExpr) -> Result<RenderedExp
                             sampled: true,
                             activation_label: ctx.activation_label.clone(),
                             constants: None,
+                            sampled_reads: ctx.sampled_reads,
                         };
                         let argument = render_expr_impl(&sampled_ctx, &call.argument)?;
                         RenderedExpr {

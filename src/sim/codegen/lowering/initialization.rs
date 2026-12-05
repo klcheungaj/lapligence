@@ -299,30 +299,6 @@ impl<'a> Codegen<'a> {
             .collect();
         sampled_sources.sort_unstable();
         sampled_sources.dedup_by_key(|(source, _)| *source);
-        // A procedural `$sampled` argument's calls read sampled values in
-        // their bodies too (decision AC-D1); every body is lowered by now.
-        let mut value_signals = self.sampled_value_signals.clone();
-        let mut real_signals = self.sampled_real_signals.clone();
-        let (body_reads, _) =
-            assertions::sampled_body_reads(model, self.sampled_callees.iter().copied());
-        for signal in body_reads {
-            if matches!(model.signals[signal].ty, IrType::Real { .. }) {
-                real_signals.insert(signal);
-            } else if model.signals[signal].ty.width() != 0 {
-                value_signals.insert(signal);
-            }
-        }
-        for source in &value_signals {
-            // A clocking source's history registration also samples its value.
-            if sampled_sources
-                .binary_search_by_key(source, |(source, _)| *source)
-                .is_err()
-            {
-                model
-                    .init_steps
-                    .push(IrInitStep::RegisterSampledValue(*source));
-            }
-        }
         for (source, _) in sampled_sources {
             // Only skewed inputs read past slots; the runtime keeps each
             // source's history no deeper than its largest skew.
@@ -332,9 +308,6 @@ impl<'a> Codegen<'a> {
                     Some(&ticks) => IrInitStep::RegisterSampledHistory { sig: source, ticks },
                     None => IrInitStep::RegisterSampled(source),
                 });
-        }
-        for source in &real_signals {
-            model.init_steps.push(IrInitStep::RegisterSampled(*source));
         }
 
         let active_initializations: Vec<IrInitialization> = model

@@ -7,20 +7,40 @@ static void llg_queue_value_invalidate_refs(llg_queue_value_array_t* queue) {
     ++queue->mutation_epoch;
 }
 
+/* A front pop leaves its slot before the elements (`head`), as in a packed
+ * queue (container/queues.c): `data` is the first element of a block of
+ * `capacity` slots that begins `head` slots earlier, so a FIFO pops in O(1).
+ * The gap's slots are zeroed, like every slot a removal vacates. */
+static llg_value_t* llg_queue_value_block(const llg_queue_value_array_t* queue) {
+    return queue->head ? queue->data - queue->head : queue->data;
+}
+
+static void llg_queue_value_compact(llg_queue_value_array_t* queue) {
+    size_t head = queue->head;
+    if (!head) return;
+    llg_value_t* block = llg_queue_value_block(queue);
+    if (queue->size) memmove(block, queue->data, queue->size * sizeof(*block));
+    // The moved elements' old slots and the gap: ownership moved on.
+    memset(block + queue->size, 0, head * sizeof(*block));
+    queue->data = block;
+    queue->head = 0;
+}
+
+// Free the block; the caller installs new storage or clears the queue.
+static void llg_queue_value_free_block(llg_queue_value_array_t* queue) {
+    free(llg_queue_value_block(queue));
+    queue->head = 0;
+}
+
 static void llg_queue_value_reserve(llg_queue_value_array_t* queue,
                                     size_t needed) {
-    if (needed <= queue->capacity) return;
-    size_t capacity = queue->capacity ? queue->capacity : 4;
-    while (capacity < needed) {
-        if (capacity > SIZE_MAX / 2) {
-            capacity = needed;
-            break;
-        }
-        capacity *= 2;
-    }
-    if (capacity > queue->limit) capacity = queue->limit;
-    if (capacity < needed)
-        llg_container_fatal("queue capacity exceeds declared bound");
+    if (needed <= queue->capacity - queue->head) return;
+    size_t gap = queue->head;
+    llg_queue_value_compact(queue);
+    if (llg_queue_gap_keeps_block(needed, queue->capacity, gap, queue->size, queue->limit))
+        return;
+    size_t capacity = llg_queue_grown_capacity(queue->capacity, needed, queue->limit);
+    if (capacity <= queue->capacity) return;
     queue->data = llg_realloc_items(queue->data, capacity, sizeof(*queue->data));
     queue->capacity = capacity;
 }
@@ -43,7 +63,7 @@ static void llg_queue_value_commit(llg_queue_value_array_t* queue,
     llg_native_refs_outdate_all(&queue->references);
     for (size_t i = 0; i < queue->size; ++i)
         llg_value_drop(&queue->data[i]);
-    free(queue->data);
+    llg_queue_value_free_block(queue);
     queue->data = data;
     queue->size = size;
     queue->capacity = size;
@@ -195,7 +215,7 @@ void llg_queue_value_destroy(llg_queue_value_array_t* queue) {
     llg_native_refs_outdate_all(&queue->references);
     for (size_t i = 0; i < queue->size; ++i)
         llg_value_drop(&queue->data[i]);
-    free(queue->data);
+    llg_queue_value_free_block(queue);
     memset(queue, 0, sizeof(*queue));
 }
 
@@ -204,7 +224,7 @@ void llg_queue_value_delete(llg_queue_value_array_t* queue) {
     llg_native_refs_outdate_all(&queue->references);
     for (size_t i = 0; i < queue->size; ++i)
         llg_value_drop(&queue->data[i]);
-    free(queue->data);
+    llg_queue_value_free_block(queue);
     queue->data = NULL;
     queue->size = 0;
     queue->capacity = 0;

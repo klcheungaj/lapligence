@@ -27,6 +27,7 @@ fn forwarded_reference_resolution_uses_the_formal_descriptor() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let frame = Frame::new(&ctx);
     assert_eq!(frame.reference_address("r0").unwrap(), "r0");
@@ -45,6 +46,7 @@ fn reference_bit_write_passes_one_captured_native_index() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let lhs = IrLhs::Ref {
@@ -82,6 +84,7 @@ fn addressable_real_local_is_heap_backed_and_lexically_owned() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.begin_block(&[]);
@@ -129,6 +132,7 @@ fn owned_memory_emitter_brackets_a_string_sourced_load_with_its_text() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let statement = |text: Option<IrStringExpr>| IrStmt::Memory {
         write: false,

@@ -43,6 +43,7 @@ fn udp_gate_body_is_constant_size_with_many_rows() {
             sampled: false,
             activation_label: None,
             constants: None,
+            sampled_reads: &SampledReads::default(),
         };
         let mut frame = Frame::new(&ctx);
         let result = frame.expression(&udp_expr()).unwrap();
@@ -158,6 +159,7 @@ fn udp_inputs_are_evaluated_once_in_order_even_for_wildcard_rows() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let result = frame.expression(&expr).unwrap();
@@ -277,6 +279,7 @@ fn definitions_above_the_dense_limit_keep_the_row_scan() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let result = frame.expression(&expr).unwrap();
@@ -344,6 +347,7 @@ fn scalar_inputs_and_constant_bits_are_read_in_place() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let result = frame.expression(&expr).unwrap();

@@ -120,9 +120,6 @@ pub enum IrInitStep {
         sig: usize,
         ticks: u64,
     },
-    /// Register a packed source for its Preponed value only, without the
-    /// per-slot history clocking skews read (procedural `$sampled`).
-    RegisterSampledValue(usize),
     /// Fill a collapsed-net member through its driver slot.
     WriteNet {
         group: usize,

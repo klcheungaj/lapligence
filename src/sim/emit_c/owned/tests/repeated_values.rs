@@ -15,6 +15,7 @@ fn render_model(model: &IrModel, parts: Vec<IrExpr>) -> (String, usize) {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let expr = IrExpr::new(

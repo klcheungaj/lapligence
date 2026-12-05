@@ -14,6 +14,7 @@ fn pure_callback_inlines_owned_formals_without_native_writes() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.read_only_callback = true;
@@ -53,6 +54,7 @@ fn persistent_local_functions_remain_rejected_in_read_only_callbacks() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.read_only_callback = true;
@@ -96,6 +98,7 @@ fn static_formal_copies_are_private_in_read_only_callbacks() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.read_only_callback = true;
@@ -129,6 +132,7 @@ fn static_callback_returns_require_a_lowering_proof() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.read_only_callback = true;
@@ -161,6 +165,7 @@ fn streaming_prepares_all_values_before_any_publication() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let rhs = frame.expression(&number(7, 130)).unwrap();
@@ -196,6 +201,7 @@ fn inline_event_capture_keeps_identity_and_respects_lexical_scope() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame.begin_block(&[]);
@@ -229,6 +235,7 @@ fn inline_expanded_templates_are_not_callable() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let call = IrCallExpr::new(0, vec![IrCallArg::Val(number(3, 65))], IrDepth::PROC, false);
@@ -260,6 +267,7 @@ fn input_event_formals_pass_the_object_identity_by_value() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let call = IrCallExpr::new(
@@ -286,6 +294,7 @@ fn sampled_expression_uses_snapshot_reads_then_restores_live_reads() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let read = IrExpr::new(IrExprKind::SigRead(0), 65, false, None);
@@ -327,6 +336,7 @@ fn alias_lifecycle_initializes_visible_owners_and_resets_bindings() {
         &RCtx {
             value_backend: crate::sim::value_backend::ValueBackend::Legacy,
             constants: Some(&super::super::super::constants::PackedConstants::default()),
+            sampled_reads: &SampledReads::default(),
             model: &model,
             effects: &crate::sim::execution::EffectSummaries::new(&model),
             func: None,
@@ -359,6 +369,7 @@ fn qualified_case_compares_candidates_before_running_selected_body() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let items = vec![
@@ -401,6 +412,7 @@ fn clocking_drive_passes_registered_payload_to_the_runtime() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame
@@ -429,6 +441,7 @@ fn vpi_arguments_are_borrowed_from_registered_owners() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let value = frame

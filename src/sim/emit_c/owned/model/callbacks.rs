@@ -17,6 +17,7 @@ pub(super) fn render<'a, 'm>(
         method_ctx = RCtx {
             value_backend: ctx.value_backend,
             constants: ctx.constants,
+            sampled_reads: ctx.sampled_reads,
             model: ctx.model,
             effects: ctx.effects,
             func: function,

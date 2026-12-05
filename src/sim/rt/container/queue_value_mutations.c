@@ -310,12 +310,16 @@ static int32_t llg_queue_value_take(llg_queue_value_array_t* queue, int32_t back
     size_t position = back ? queue->size - 1 : 0;
     llg_native_refs_removed(&queue->references, position);
     *removed = queue->data[position]; // exclusive ownership transfer
-    if (!back && queue->size > 1)
-        memmove(queue->data, queue->data + 1,
-                (queue->size - 1) * sizeof(*queue->data));
     --queue->size;
-    // Relocation transfers ownership; the unused tail must not retain an alias.
-    memset(&queue->data[queue->size], 0, sizeof(*queue->data));
+    if (!back && queue->size) {
+        // Its slot joins the gap before the elements (llg_queue_value_reserve).
+        memset(queue->data, 0, sizeof(*queue->data));
+        ++queue->data;
+        ++queue->head;
+    } else {
+        // The vacated slot must not retain an alias.
+        memset(&queue->data[queue->size], 0, sizeof(*queue->data));
+    }
     llg_queue_value_invalidate_refs(queue);
     return 1;
 }

@@ -71,6 +71,7 @@ fn cross_limb_structure_merge_owns_its_leaf_layout_and_default() {
             sampled: false,
             activation_label: None,
             constants: None,
+            sampled_reads: &SampledReads::default(),
         };
         let mut frame = Frame::new(&ctx);
         let expr = merge(width);

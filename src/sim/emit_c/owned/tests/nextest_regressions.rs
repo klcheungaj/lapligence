@@ -280,6 +280,7 @@ fn loop_budget_is_not_charged_for_the_final_false_condition() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     frame

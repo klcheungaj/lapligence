@@ -1404,12 +1404,6 @@ fn initialization_step(
             ));
         }
         IrInitStep::StaticScopeLeave => frame.line("llg_rt_static_init_leave();"),
-        IrInitStep::RegisterSampledValue(index) => {
-            frame.line(format!(
-                "llg_sampled_register_value({});",
-                frame.canonical_signal(*index)
-            ));
-        }
         IrInitStep::WriteNet { group, slot, value } => {
             let net = model.net_group(*group);
             if let Some((lsb, part)) = narrow_driven_run(value, net.width) {

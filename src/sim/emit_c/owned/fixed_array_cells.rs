@@ -69,7 +69,9 @@ impl Frame<'_, '_> {
         }
     }
 
-    /// Address of one linear cell; a read never materializes descriptor storage.
+    /// Address of one linear cell; a read never materializes descriptor
+    /// storage, and a sampled read of a static dense array addresses its
+    /// Preponed cell image.
     pub(super) fn fixed_cell_address(
         &self,
         array: usize,
@@ -83,6 +85,8 @@ impl Frame<'_, '_> {
                 self.fixed_cell_accessor(writable),
                 self.fixed_array_address(array)?
             )
+        } else if let Some(image) = self.sampled_image_read(array, writable)? {
+            format!("&{image}[{linear}]")
         } else {
             self.cell_address(array, linear)?
         })
@@ -104,18 +108,7 @@ impl Frame<'_, '_> {
             .unwrap_or_else(|| {
                 super::super::expressions::packed_default(width, signed, info.two_state)
             });
-        let sparse = info.sparse();
         let address = self.fixed_cell_address(array, linear, false)?;
-        if self.sampled_reads && !sparse {
-            let value = self.reserve(width, signed);
-            self.line(format!(
-                "if ({valid}) {{ llg_sampled_copy({address}, &{}); }} else {{",
-                value.code
-            ));
-            self.assign(&format!("&{}", value.code), &default);
-            self.line("}");
-            return Ok(value);
-        }
         Ok(self.value(
             format!("({valid}) ? sv4_clone({address}) : {default}"),
             width,

@@ -2938,15 +2938,42 @@ fn property_truth(value: IrExpr) -> IrExpr {
     )
 }
 
-/// Add the arrays whose cells `expression` selects to `arrays`.
+/// Add the arrays whose stored cells `part` itself reads, not counting its
+/// operands, to `arrays`: an element read, a reduction over stored cells and
+/// `inside` over stored cells. In a sampled context each of these reads the
+/// array's Preponed cells (`fixed_cell_address` in the emitter).
+fn note_cell_arrays(part: &IrExpr, arrays: &mut std::collections::BTreeSet<usize>) {
+    match part.kind() {
+        IrExprKind::ArrayRead { arr, .. } => {
+            arrays.insert(*arr);
+        }
+        IrExprKind::FixedArrayReduce(reduction) => match &reduction.source {
+            crate::sim::ir::IrFixedArrayReductionSource::Array(array) => {
+                arrays.insert(*array);
+            }
+            crate::sim::ir::IrFixedArrayReductionSource::Cells(cells) => {
+                arrays.insert(cells.array);
+            }
+            crate::sim::ir::IrFixedArrayReductionSource::Value(_) => {}
+        },
+        IrExprKind::Inside { items, .. } => {
+            for item in items {
+                if let crate::sim::ir::IrInsideItem::Cells(cells) = item {
+                    arrays.insert(cells.array);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Add the arrays whose cells `expression` reads to `arrays`.
 pub(super) fn note_sampled_cell_reads(
     expression: &IrExpr,
     arrays: &mut std::collections::BTreeSet<usize>,
 ) {
     crate::sim::opt::walk_expr_mut(&mut expression.clone(), &mut |part| {
-        if let IrExprKind::ArrayRead { arr, .. } = part.kind() {
-            arrays.insert(*arr);
-        }
+        note_cell_arrays(part, arrays);
     });
 }
 
@@ -2962,17 +2989,15 @@ pub(super) fn note_sampled_callees(
     });
 }
 
-/// The signals and arrays the bodies of `callees`, and of every function
-/// they call, read. A call in a sampled value function argument or a
-/// history sample reads sampled values in its body (decision AC-D1).
-pub(super) fn sampled_body_reads(
+/// The arrays the bodies of `callees`, and of every function they call,
+/// read. A call in a sampled value function argument or a history sample
+/// reads sampled values in its body (decision AC-D1), so those arrays keep a
+/// cell image; the signals such a body reads are registered where the
+/// emitter renders the read (`emit_c::SampledReads`).
+pub(super) fn sampled_body_arrays(
     model: &IrModel,
     callees: impl IntoIterator<Item = usize>,
-) -> (
-    std::collections::BTreeSet<usize>,
-    std::collections::BTreeSet<usize>,
-) {
-    let mut signals = std::collections::BTreeSet::new();
+) -> std::collections::BTreeSet<usize> {
     let mut arrays = std::collections::BTreeSet::new();
     let mut pending: Vec<usize> = callees.into_iter().collect();
     let mut visited = std::collections::BTreeSet::new();
@@ -2981,18 +3006,14 @@ pub(super) fn sampled_body_reads(
             continue;
         }
         let mut body = model.funcs[function].body.clone();
-        crate::sim::opt::walk_stmts_mut(&mut body, &mut |part| match part.kind() {
-            IrExprKind::SigRead(signal) => {
-                signals.insert(*signal);
+        crate::sim::opt::walk_stmts_mut(&mut body, &mut |part| {
+            note_cell_arrays(part, &mut arrays);
+            if let IrExprKind::CallFn(call) = part.kind() {
+                pending.push(call.f);
             }
-            IrExprKind::ArrayRead { arr, .. } => {
-                arrays.insert(*arr);
-            }
-            IrExprKind::CallFn(call) => pending.push(call.f),
-            _ => {}
         });
     }
-    (signals, arrays)
+    arrays
 }
 
 /// Give every static dense array whose cells a sampled expression selects a
@@ -3014,22 +3035,17 @@ pub(super) fn mark_sampled_cell_arrays(
     let mut arrays = procedural.clone();
     let mut callees = procedural_callees.clone();
     for domain in &mut model.sampled_domains {
-        crate::sim::opt::walk_expr_mut(&mut domain.sample, &mut |part| match part.kind() {
-            IrExprKind::ArrayRead { arr, .. } => {
-                arrays.insert(*arr);
-            }
-            IrExprKind::CallFn(call) => {
+        crate::sim::opt::walk_expr_mut(&mut domain.sample, &mut |part| {
+            note_cell_arrays(part, &mut arrays);
+            if let IrExprKind::CallFn(call) = part.kind() {
                 callees.insert(call.f);
             }
-            _ => {}
         });
     }
     for assertion in &mut model.assertions {
         for expression in assertion.expressions_mut() {
             crate::sim::opt::walk_expr_mut(expression, &mut |part| {
-                if let IrExprKind::ArrayRead { arr, .. } = part.kind() {
-                    arrays.insert(*arr);
-                }
+                note_cell_arrays(part, &mut arrays);
                 if let IrExprKind::SysFunc(function) = &mut part.kind {
                     if let crate::sim::ir::IrSysFunc::Sampled(call) = &mut **function {
                         if !matches!(
@@ -3045,7 +3061,7 @@ pub(super) fn mark_sampled_cell_arrays(
         }
     }
     if !callees.is_empty() {
-        arrays.extend(sampled_body_reads(model, callees).1);
+        arrays.extend(sampled_body_arrays(model, callees));
     }
     for index in arrays {
         let array = &mut model.arrays[index];
@@ -3054,7 +3070,7 @@ pub(super) fn mark_sampled_cell_arrays(
 }
 
 /// Signals a sampled expression reads (the forms [`sampled_compatible`]
-/// admits). Each one needs a Preponed snapshot outside an assertion.
+/// admits), without the bodies of the functions it calls.
 pub(super) fn sampled_signal_reads(
     model: &IrModel,
     expression: &IrExpr,
@@ -3124,8 +3140,7 @@ pub(super) fn sampled_signal_reads(
                     pending.push(&call.argument);
                 }
             }
-            // The actuals of a call; what its body reads where it reads
-            // sampled values comes from `sampled_body_reads`.
+            // The actuals of a call; its body is not walked.
             IrExprKind::CallFn(call) => {
                 pending.extend(
                     crate::sim::ir::callback_argument_values(model, call).unwrap_or_default(),

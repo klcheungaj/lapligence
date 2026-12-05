@@ -37,6 +37,7 @@ fn fixed_array_reduction_emits_each_binary_method_without_an_identity_seed() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     for (operation, helper) in [
         (IrContainerReduction::Sum, "sv4_add_to("),
@@ -89,6 +90,7 @@ fn fixed_array_reduction_receiver_call_is_captured_before_the_loop_once() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let call = IrExpr::new(
@@ -118,6 +120,7 @@ fn fixed_array_reduction_nested_maps_shadow_only_after_capturing_the_outer_item(
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let outer_item = IrExpr::new(IrExprKind::LocalRead("item".into()), 16, false, None);
     let inner = reduction(
@@ -164,6 +167,7 @@ fn fixed_array_reduction_direct_storage_has_constant_emission_and_slot_cost() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut expr = reduction(IrFixedArrayReductionSource::Array(0), item());
     let IrExprKind::FixedArrayReduce(plan) = &mut expr.kind else {
@@ -205,6 +209,7 @@ fn fixed_array_reduction_map_can_read_an_enclosing_formal() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mapped = add(
         IrExpr::convert_to(item(), 32, false),

@@ -1,11 +1,9 @@
 /* A front pop leaves its slot before the elements (`head`): the elements stay
  * where they are, so popping the front of a queue costs what popping its back
  * does. The slots of that gap are empty. When the queue next needs room at its
- * end, the elements move back to the start of the block; a gap at least as long
- * as the elements has paid for that move with its pops, and a shorter one would
- * soon be taken back again, so the block then also grows as without a gap
- * (unless it is at the queue's bound). Every slot behind the elements is empty
- * as well. */
+ * end, the elements move back to the start of the block, which then grows
+ * unless the gap paid for the move (`llg_queue_gap_keeps_block`, shared with
+ * the recursive queues). Every slot behind the elements is empty as well. */
 static sv4_t* llg_queue_block(const llg_queue_t* queue) {
     return queue->head ? queue->data - queue->head : queue->data;
 }
@@ -42,19 +40,9 @@ static void llg_queue_reserve(llg_queue_t* queue, size_t needed) {
     if (needed <= queue->capacity - queue->head) return;
     size_t gap = queue->head;
     llg_queue_compact(queue);
-    if (needed <= queue->capacity && (gap >= queue->size || queue->capacity >= queue->limit))
+    if (llg_queue_gap_keeps_block(needed, queue->capacity, gap, queue->size, queue->limit))
         return;
-    size_t capacity = queue->capacity ? queue->capacity : 4;
-    while (capacity < needed || capacity <= queue->capacity) {
-        if (capacity > SIZE_MAX / 2) {
-            capacity = needed;
-            break;
-        }
-        capacity *= 2;
-    }
-    if (capacity > queue->limit) capacity = queue->limit;
-    if (capacity < needed)
-        llg_container_fatal("queue capacity exceeds declared bound");
+    size_t capacity = llg_queue_grown_capacity(queue->capacity, needed, queue->limit);
     if (capacity <= queue->capacity) return;
     queue->data = llg_realloc_items(queue->data, capacity, sizeof(*queue->data));
     queue->element_ids = llg_realloc_items(

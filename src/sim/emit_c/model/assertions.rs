@@ -23,6 +23,7 @@ fn render_assertion_predicate(
         sampled,
         activation_label: None,
         constants: None,
+        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
     };
     let rendered = super::super::expressions::render_expr_impl(&ctx, expression)?;
     if rendered.width == 0 {
@@ -76,6 +77,7 @@ fn render_assertion_sequence(
         sampled: true,
         activation_label: None,
         constants: None,
+        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
     };
     let atom_name = assertion_sequence_atom_name(index, role);
     let mut out = String::new();

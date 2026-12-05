@@ -44,6 +44,7 @@ fn packed_selection_owners_are_released_and_nba_captures_a_narrow_range() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let target = frame.target(&lhs()).unwrap();
@@ -77,6 +78,7 @@ fn packed_selection_reads_default_the_parent_before_applying_inner_bounds() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let target = frame.target(&lhs()).unwrap();
@@ -101,6 +103,7 @@ fn packed_selection_input_uses_a_synchronous_plan_descriptor() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let result = frame

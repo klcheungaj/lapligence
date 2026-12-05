@@ -341,14 +341,6 @@ impl Validator<'_> {
                 return self.fail(path, "static scope needs a variable and a location");
             }
             IrInitStep::StaticScopeEnter { .. } | IrInitStep::StaticScopeLeave => {}
-            IrInitStep::RegisterSampledValue(sig) => {
-                let Some(signal) = self.model.signals.get(*sig) else {
-                    return self.fail(path, format!("sampled signal index {sig} is out of bounds"));
-                };
-                if matches!(signal.ty, IrType::Real { .. }) || signal.ty.width() == 0 {
-                    return self.fail(path, "sampled value source must be packed");
-                }
-            }
             IrInitStep::Initialize(initialization) => match &initialization.target {
                 IrInitTarget::Fixed(lhs) => {
                     self.validate_lhs(lhs, &[], format_args!("{path}.target"))?;
@@ -405,7 +397,6 @@ impl Validator<'_> {
             IrInitStep::FillArrayX(_) => Ok(()),
             IrInitStep::RegisterSampled(_)
             | IrInitStep::RegisterSampledHistory { .. }
-            | IrInitStep::RegisterSampledValue(_)
             | IrInitStep::StaticScopeEnter { .. }
             | IrInitStep::StaticScopeLeave => Ok(()),
             // The body was validated above. Suspension is rejected by the

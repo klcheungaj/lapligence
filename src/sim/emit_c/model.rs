@@ -205,6 +205,7 @@ fn render_bounded(
         &execution,
         config.backend,
         &super::constants::PackedConstants::default(),
+        &super::context::SampledReads::default(),
         threshold,
     )
     .map_err(EmitError::new)?;
@@ -331,6 +332,7 @@ fn render_coroutine_functions(
     execution: &ExecutionModel,
     backend: crate::sim::value_backend::ValueBackend,
     constants: &super::constants::PackedConstants,
+    sampled_reads: &super::context::SampledReads,
     threshold: usize,
 ) -> Result<(CoroutineArtifacts, CoroutineUpperBounds), String> {
     let model = execution.ir();
@@ -348,6 +350,7 @@ fn render_coroutine_functions(
             sampled: false,
             activation_label: None,
             constants: Some(constants),
+            sampled_reads,
         };
         let location = origin_location(function.origin());
         let (source, layout) = super::owned::model::coroutine_function(
@@ -391,6 +394,7 @@ fn render_recursive_functions(
     execution: &ExecutionModel,
     backend: crate::sim::value_backend::ValueBackend,
     constants: &super::constants::PackedConstants,
+    sampled_reads: &super::context::SampledReads,
 ) -> Result<CoroutineArtifacts, String> {
     let model = execution.ir();
     let names = super::owned::StorageNames::new(model);
@@ -407,6 +411,7 @@ fn render_recursive_functions(
             sampled: false,
             activation_label: None,
             constants: Some(constants),
+            sampled_reads,
         };
         let (source, layout, sites) = super::owned::model::recursive_function(
             &ctx,
@@ -444,6 +449,7 @@ fn render_coroutine_processes(
     execution: &mut Cow<'_, ExecutionModel>,
     backend: crate::sim::value_backend::ValueBackend,
     constants: &super::constants::PackedConstants,
+    sampled_reads: &super::context::SampledReads,
     upper_bounds: &BTreeMap<usize, usize>,
     threshold: usize,
 ) -> Result<(Vec<Option<CoroutineArtifact>>, Vec<MemberFunction>), String> {
@@ -469,6 +475,7 @@ fn render_coroutine_processes(
             let tables = RenderTables {
                 backend,
                 constants,
+                sampled_reads,
                 names: &names,
                 policy: &policy,
             };
@@ -502,6 +509,7 @@ fn render_coroutine_processes(
             let tables = RenderTables {
                 backend,
                 constants,
+                sampled_reads,
                 names: &names,
                 policy: &policy,
             };
@@ -570,6 +578,7 @@ fn render_member_function(
         sampled: false,
         activation_label: None,
         constants: Some(tables.constants),
+        sampled_reads: tables.sampled_reads,
     };
     let process = &model.processes[executable.semantic_process];
     let (source, net_tables) =
@@ -588,6 +597,7 @@ fn render_member_function(
 struct RenderTables<'r, 'm> {
     backend: crate::sim::value_backend::ValueBackend,
     constants: &'r super::constants::PackedConstants,
+    sampled_reads: &'r super::context::SampledReads,
     names: &'r super::owned::StorageNames<'m>,
     policy: &'r OutlinePolicy,
 }
@@ -609,6 +619,7 @@ fn render_coroutine_process(
         sampled: false,
         activation_label: None,
         constants: Some(tables.constants),
+        sampled_reads: tables.sampled_reads,
     };
     let process = &model.processes[executable.semantic_process];
     if process.kind() == IrProcessKind::Final {
@@ -655,6 +666,7 @@ fn render_coroutine_branches(
     execution: &ExecutionModel,
     backend: crate::sim::value_backend::ValueBackend,
     constants: &super::constants::PackedConstants,
+    sampled_reads: &super::context::SampledReads,
     upper_bounds: &BTreeMap<usize, usize>,
     threshold: usize,
 ) -> Result<BTreeMap<CoroutineId, CoroutineArtifact>, String> {
@@ -673,6 +685,7 @@ fn render_coroutine_branches(
         sampled: false,
         activation_label: None,
         constants: Some(constants),
+        sampled_reads,
     };
     let names = super::owned::StorageNames::new(model);
     let mut artifacts = BTreeMap::new();
@@ -1397,13 +1410,20 @@ fn render_model(
     let artifact_stage = crate::profile::Stage::new("render.artifacts");
     let constants = super::constants::PackedConstants::new(config.backend);
     let unreferenced_descs = unreferenced_descs(&execution);
+    let sampled_reads = super::context::SampledReads::default();
     let redrive_drivers = redrive_driver_targets(&execution);
-    let (mut coroutine_functions, frame_upper_bounds) =
-        render_coroutine_functions(&execution, config.backend, &constants, threshold)?;
+    let (mut coroutine_functions, frame_upper_bounds) = render_coroutine_functions(
+        &execution,
+        config.backend,
+        &constants,
+        &sampled_reads,
+        threshold,
+    )?;
     let (mut coroutine_processes, mut member_functions) = render_coroutine_processes(
         &mut execution,
         config.backend,
         &constants,
+        &sampled_reads,
         &frame_upper_bounds,
         threshold,
     )?;
@@ -1414,11 +1434,12 @@ fn render_model(
         execution,
         config.backend,
         &constants,
+        &sampled_reads,
         &frame_upper_bounds,
         threshold,
     )?;
     let mut recursive_functions =
-        render_recursive_functions(execution, config.backend, &constants)?;
+        render_recursive_functions(execution, config.backend, &constants, &sampled_reads)?;
     let frame_types = share_frame_types(
         execution,
         &mut coroutine_functions,
@@ -1443,6 +1464,7 @@ fn render_model(
                 sampled: false,
                 activation_label: None,
                 constants: Some(&constants),
+                sampled_reads: &sampled_reads,
             };
             let (source, temps) = super::owned::model::function(
                 &ctx,
@@ -1473,6 +1495,7 @@ fn render_model(
         sampled: false,
         activation_label: None,
         constants: Some(&constants),
+        sampled_reads: &sampled_reads,
     };
     let mut evaluators = storage::condition_evaluator_sources(&ctx, &names)?;
     // Redrive functions share bodies like the condition evaluators; like
@@ -2039,13 +2062,21 @@ fn render_model(
         members.render(execution, &sharing.evaluators, &mut out);
     }
     out.push_str(&super::owned::assertions::callbacks(&ctx)?);
-    out.push_str(&super::owned::assertions::registrations(model)?);
+    // The registrations read the finished record of sampled reads, so they
+    // are rendered after the storage lifecycle, whose initializers are the
+    // last rendered code, and stand before it.
+    let registrations_at = out.len();
     super::owned::model::storage_lifecycle(
         &ctx,
         execution.analysis().virtual_dispatch(),
         &sharing.evaluators,
         &mut out,
     )?;
+    out.insert_str(
+        registrations_at,
+        &super::owned::assertions::registrations(model, &sampled_reads)?,
+    );
+    let registered = sampled_reads.signals().len();
     let redrives = super::owned::model::redrive_tables(
         model,
         &sharing.evaluators,
@@ -2058,6 +2089,11 @@ fn render_model(
     out.push_str(&unobserved);
     unobserved_real_columns(model, &mut out, &start);
     out.push_str(&start);
+    // Code rendered after the registrations must not read a sampled value
+    // of its own: the run would stop at that read (SIM-010).
+    if sampled_reads.signals().len() != registered {
+        return Err("a sampled read was rendered after the sampled registrations".to_owned());
+    }
     let referenced = referenced_descriptor_tables(&out, &event_tables);
     out.insert_str(event_tables_at, &referenced);
     let referenced = referenced_descriptor_tables(&out, &activation_descriptors);

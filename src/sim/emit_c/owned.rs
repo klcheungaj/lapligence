@@ -6,7 +6,7 @@
 //! registered scopes so queued writes can retain a stable target after exit.
 
 use super::constants::{c_string_literal, emit_const, periodic_constant, round_shortreal};
-use super::context::RCtx;
+use super::context::{RCtx, SampledReads};
 use super::frame_layout::{declaration, FrameLayout, FrameStorage};
 use super::names::{
     first_of, identifier_spans_in_comments, marker_starts, named_spans, named_spans_in_comments,
@@ -227,6 +227,10 @@ pub(super) struct Frame<'a, 'm> {
     native_bindings: Scopes<native::NativeBinding>,
     /// Which rendered statements can end the simulation.
     nested_exits: NestedEffects,
+    /// A plain frame's code jumps to `_llg_return` (`Frame::budget`, the
+    /// exit check after a statement that can end the run): a read-only
+    /// callback then needs that label (`Frame::callback_code`).
+    exits_to_return: bool,
     formal_overrides: Vec<Vec<Binding>>,
     callback_signal_overrides: Vec<HashMap<usize, usize>>,
     /// Per active inline call, the signal that is the function's result
@@ -641,6 +645,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             shared_cells: HashMap::new(),
             native_bindings: Scopes::new(),
             nested_exits: NestedEffects::default(),
+            exits_to_return: false,
             formal_overrides: Vec::new(),
             callback_signal_overrides: Vec::new(),
             callback_results: Vec::new(),

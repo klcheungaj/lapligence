@@ -56,6 +56,7 @@ fn tagged_member_retags_after_the_invalid_access_branch() {
                 sampled: false,
                 activation_label: None,
                 constants: None,
+                sampled_reads: &SampledReads::default(),
             };
             let mut frame = Frame::new(&ctx);
             let result = frame.expression(&member(signed, two_state)).unwrap();

@@ -53,7 +53,7 @@ fn check_capacity(width: u128) -> Result<(), EmitError> {
     }
 }
 
-pub use context::{RCtx, RenderedExpr};
+pub use context::{RCtx, RenderedExpr, SampledReads};
 pub use error::EmitError;
 pub use expressions::render_expr;
 pub use model::render;

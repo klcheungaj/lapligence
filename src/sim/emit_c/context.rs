@@ -15,6 +15,32 @@ pub struct RenderedExpr {
     pub fill: Option<u8>,
 }
 
+/// The signals generated code reads through the runtime's Preponed snapshot
+/// (`llg_sampled_copy`, `llg_sampled_real`), recorded where each read is
+/// rendered. It is the single source of the model's value-only sampled
+/// registrations (`owned/assertions/registration.rs`), so the snapshot each
+/// time step copies holds exactly the storage some sampled context reads:
+/// assertion, sequence and property operands, sampled clocking and history
+/// samples, sampled value functions in procedural code, and the bodies of
+/// functions those evaluate over sampled values. The registrations are
+/// rendered after every body, so the set is complete when they read it.
+#[derive(Debug, Default)]
+pub struct SampledReads {
+    signals: std::cell::RefCell<std::collections::BTreeSet<usize>>,
+}
+
+impl SampledReads {
+    /// Record that rendered code reads signal `index` through the snapshot.
+    pub(in crate::sim) fn record(&self, index: usize) {
+        self.signals.borrow_mut().insert(index);
+    }
+
+    /// The recorded signals in ascending index order.
+    pub(in crate::sim) fn signals(&self) -> Vec<usize> {
+        self.signals.borrow().iter().copied().collect()
+    }
+}
+
 /// Render context: the model tables plus the enclosing C function when
 /// rendering a function body (formal reads resolve through it).
 pub struct RCtx<'m> {
@@ -22,6 +48,9 @@ pub struct RCtx<'m> {
     pub value_backend: crate::sim::value_backend::ValueBackend,
     /// Per-model immutable packed constants, registered during typed emission.
     pub constants: Option<&'m super::constants::PackedConstants>,
+    /// The signals rendered code reads through the Preponed snapshot; every
+    /// context reaches it, so no sampled read goes unrecorded.
+    pub sampled_reads: &'m SampledReads,
     pub model: &'m IrModel,
     /// Effects of `model`'s subprograms.
     pub(in crate::sim) effects: &'m EffectSummaries,

@@ -71,6 +71,7 @@ fn rendered(expr: &IrExpr) -> String {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     model.validate_expr(expr, None).unwrap();
@@ -286,6 +287,7 @@ fn a_condition_tests_the_value_word_without_building_a_value() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let condition = frame
@@ -320,6 +322,7 @@ fn a_whole_target_conversion_joins_the_tree() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     // An unsigned 8-bit sum stored in a signed two-state 16-bit target: the
     // exact branch casts and converts, the native one only widens (a known

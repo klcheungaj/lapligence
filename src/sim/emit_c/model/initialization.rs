@@ -14,6 +14,7 @@ pub(super) fn render_main(execution: &ExecutionModel) -> Result<String, String> 
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
     };
     let mut out = format!(
         "int main(int argc, char** argv) {{\n    llg_rt_init_with_args_and_precision(argc, argv, {}ULL);\n    if (llg_rt_failed()) {{\n        llg_rt_cleanup();\n        return 1;\n    }}\n",
@@ -157,10 +158,6 @@ pub(super) fn render_main(execution: &ExecutionModel) -> Result<String, String> 
                 ));
             }
             IrInitStep::StaticScopeLeave => out.push_str("    llg_rt_static_init_leave();\n"),
-            IrInitStep::RegisterSampledValue(sig) => {
-                let s = model.signal(*sig);
-                out.push_str(&format!("    llg_sampled_register_value(&{});\n", s.c_name));
-            }
             IrInitStep::WriteNet { group, slot, value } => {
                 let g = model.net_group(*group);
                 out.push_str(&format!(
@@ -278,17 +275,10 @@ pub(super) fn render_main(execution: &ExecutionModel) -> Result<String, String> 
             }
         }
     }
-    // Concurrent assertion predicates resolve every packed signal through the
-    // runtime's immutable Preponed snapshot. Registering all active packed
-    // storage keeps the callback contract simple and also covers nested
-    // expression reads without a second dependency collector in the emitter.
-    for signal in &model.signals {
-        if !signal.omit && matches!(signal.ty, IrType::Packed { .. }) {
-            out.push_str(&format!(
-                "    llg_sampled_register_value(&{});\n",
-                signal.c_name
-            ));
-        }
+    // The owned model emitter registers the Preponed snapshots its sampled
+    // reads use (`SampledReads`); this superseded renderer has no recorder.
+    if !model.assertions().is_empty() {
+        return Err("concurrent assertions require the owned model emitter".to_owned());
     }
     // Sampled-value clocks and histories are registered by the owned model
     // emitter only; this superseded renderer never represented them.

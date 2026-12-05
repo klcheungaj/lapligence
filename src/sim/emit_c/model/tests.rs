@@ -521,6 +521,7 @@ fn sparse_array_reads_fail_closed_in_legacy_fragments() {
     let context = RCtx {
         value_backend: crate::sim::value_backend::ValueBackend::Legacy,
         constants: None,
+        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
         model: &model,
         effects: &effects,
         func: None,

@@ -20,6 +20,7 @@ fn fork_event_capture_copies_object_identity_and_binds_a_private_handle() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let storage = StorageRef::new(
         FrameId::new(0),
@@ -71,6 +72,7 @@ fn event_capture_rejects_numeric_sources_and_invalid_borrowing() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     let owned = StorageRef::new(
@@ -109,6 +111,7 @@ fn joined_event_capture_borrows_the_handle_for_sibling_rebinding() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let storage = StorageRef::new(
         FrameId::new(0),

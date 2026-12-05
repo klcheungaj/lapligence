@@ -115,7 +115,7 @@ pub(in crate::sim::codegen) fn merge_overridden_nbas(
     model: &mut IrModel,
     monitors: &MonitorReads,
 ) -> usize {
-    let Some(observed) = observed_storage(model, monitors, true) else {
+    let Some(observed) = observed_storage(model, monitors) else {
         return 0;
     };
     let mut processes = std::mem::take(&mut model.processes);
@@ -143,15 +143,14 @@ pub(in crate::sim::codegen) fn merge_overridden_nbas(
 /// while a write publishes. Also the exclusions of the static nonblocking
 /// shadows (`nba_shadows.rs`).
 ///
-/// A value-only sampled registration (`RegisterSampledValue`) has no
-/// per-write action: the runtime records each write only for a registration
-/// with history (`find_sampled_value`) and copies the others once at the
-/// start of a time step. This pass still counts it as observed
-/// (`value_sampled`); the shadows do not.
+/// A value-only sampled snapshot (an assertion operand, a procedural
+/// `$sampled`) is no such consumer and is not an init step: the emitter
+/// registers it (`emit_c::SampledReads`), and the runtime copies it once at
+/// the start of a time step and does nothing at a write. Only registrations
+/// with history (`find_sampled_value`) record each write.
 pub(super) fn observed_storage(
     model: &IrModel,
     monitors: &MonitorReads,
-    value_sampled: bool,
 ) -> Option<HashSet<String>> {
     let coverage_watches = model
         .assertion_coverage
@@ -195,14 +194,10 @@ pub(super) fn observed_storage(
             .map(|array| array.c_name.clone()),
     );
     for step in &model.init_steps {
-        match step {
-            IrInitStep::RegisterSampled(sig) | IrInitStep::RegisterSampledHistory { sig, .. } => {
-                observed.insert(model.signals[*sig].c_name.clone());
-            }
-            IrInitStep::RegisterSampledValue(sig) if value_sampled => {
-                observed.insert(model.signals[*sig].c_name.clone());
-            }
-            _ => {}
+        if let IrInitStep::RegisterSampled(sig) | IrInitStep::RegisterSampledHistory { sig, .. } =
+            step
+        {
+            observed.insert(model.signals[*sig].c_name.clone());
         }
     }
     Some(observed)

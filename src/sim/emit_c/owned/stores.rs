@@ -213,7 +213,11 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// indexes instead of the live cells (`IrArray::sampled_image`), or
     /// `None` outside sampled reads. Descriptor arrays peek their own saved
     /// cells.
-    fn sampled_image_read(&self, array: usize, writable: bool) -> Result<Option<String>, String> {
+    pub(super) fn sampled_image_read(
+        &self,
+        array: usize,
+        writable: bool,
+    ) -> Result<Option<String>, String> {
         let info = self.ctx.model.array(array);
         if !self.sampled_reads || writable || info.sparse() || info.activation {
             return Ok(None);

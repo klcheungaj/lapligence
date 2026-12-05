@@ -2274,20 +2274,14 @@ struct Codegen<'a> {
     /// generated-loop temporary, keyed by that temporary, so `item.index`
     /// and index results name declared indices (SIM-019).
     inline_fixed_ranges: HashMap<usize, (i32, i32)>,
-    /// Real variables read by `$sampled` outside history domains; each gets
-    /// a numeric Preponed snapshot registration at model initialization.
-    sampled_real_signals: std::collections::BTreeSet<usize>,
-    /// Packed signals a procedural `$sampled` reads, registered for their
-    /// Preponed value without clocking history.
-    sampled_value_signals: std::collections::BTreeSet<usize>,
     /// Arrays whose cells a `$sampled` argument selects; with the arrays
     /// that history domains and assertions select, they keep a Preponed
     /// cell image (`assertions::mark_sampled_cell_arrays`).
     sampled_cell_arrays: std::collections::BTreeSet<usize>,
     /// Functions a procedural `$sampled` argument calls. Their bodies, and
     /// those of the functions they call, read sampled values too, so the
-    /// signals and arrays they read are registered once every body is
-    /// lowered (`assertions::sampled_body_reads`).
+    /// arrays they read keep a cell image, marked once every body is
+    /// lowered (`assertions::sampled_body_arrays`).
     sampled_callees: std::collections::BTreeSet<usize>,
     /// Lexical bindings for fixed-array reduction maps, keyed by declaration
     /// identity so nested `with` expressions can retain outer iterators.
@@ -2956,8 +2950,6 @@ impl<'a> Codegen<'a> {
             container_iterator: None,
             inline_iterators: Vec::new(),
             inline_fixed_ranges: HashMap::new(),
-            sampled_real_signals: std::collections::BTreeSet::new(),
-            sampled_value_signals: std::collections::BTreeSet::new(),
             sampled_cell_arrays: std::collections::BTreeSet::new(),
             sampled_callees: std::collections::BTreeSet::new(),
             fixed_method_iterators: IdMap::new(),

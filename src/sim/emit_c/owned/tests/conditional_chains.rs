@@ -67,6 +67,7 @@ fn rendered(expr: &IrExpr) -> String {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
     model.validate_expr(expr, None).unwrap();
@@ -219,6 +220,7 @@ fn a_borrowed_alternative_is_copied_not_moved() {
         sampled: false,
         activation_label: None,
         constants: Some(&constants),
+        sampled_reads: &SampledReads::default(),
     };
     let call = IrExpr::new(
         IrExprKind::CallFn(Box::new(IrCallExpr::new(
@@ -316,6 +318,7 @@ fn string_and_handle_chains_render_each_alternative_once() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &SampledReads::default(),
     };
     let predicate = |value: u64| {
         IrExpr::new(

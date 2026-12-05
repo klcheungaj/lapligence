@@ -137,6 +137,10 @@ impl Frame<'_, '_> {
                 // Sampled contexts read an active free checker variable's
                 // current value (IEEE 1800-2009 17.7.2).
                 let sampled = self.sampled_reads && !self.ctx.model.reads_current_value(*index);
+                if sampled && (matches!(signal.ty, IrType::Real { .. }) || signal.ty.width() != 0) {
+                    // The snapshot this reads is registered from the record.
+                    self.ctx.sampled_reads.record(*index);
+                }
                 if sampled && matches!(signal.ty, IrType::Real { .. }) {
                     // Real variables keep their own numeric Preponed snapshot.
                     self.value(format!("llg_sampled_real(&{})", signal.c_name), 0, false)

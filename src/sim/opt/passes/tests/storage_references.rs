@@ -225,7 +225,7 @@ fn unused_storage_keeps_registrations_fills_and_runtime_dependencies() {
     model.init_steps = vec![
         crate::sim::ir::IrInitStep::RegisterSampled(1),
         crate::sim::ir::IrInitStep::RegisterSampledHistory { sig: 2, ticks: 1 },
-        crate::sim::ir::IrInitStep::RegisterSampledValue(3),
+        crate::sim::ir::IrInitStep::RegisterSampled(3),
     ];
     run(&mut model, &storage_only());
     assert_only_first_omitted(&model);

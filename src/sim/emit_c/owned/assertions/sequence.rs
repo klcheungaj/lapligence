@@ -31,9 +31,8 @@ pub(super) fn render(
     frame.line("return 0;");
     let atom_name = format!("llg_assertion_sequence_{index}_{role}_atom");
     let mut out = format!(
-        "static int {atom_name}(uint32_t atom, void* data) {{\n{}{}\n}}\n\n",
-        frame.prologue(),
-        frame.body()
+        "static int {atom_name}(uint32_t atom, void* data) {{\n{}\n}}\n\n",
+        frame.callback_code("return 0;")
     );
     let init_name = format!("llg_assertion_sequence_{index}_{role}_init");
     if !sequence.initializers().is_empty() {
@@ -50,9 +49,8 @@ pub(super) fn render(
         }
         frame.line("llg_value_scopes_end_since(_llg_frame_base);");
         out.push_str(&format!(
-            "static void {init_name}(void* data) {{\n{}{}\n}}\n\n",
-            frame.prologue(),
-            frame.body()
+            "static void {init_name}(void* data) {{\n{}\n}}\n\n",
+            frame.callback_code("return;")
         ));
     }
     let match_name = format!("llg_assertion_sequence_{index}_{role}_match");
@@ -72,9 +70,8 @@ pub(super) fn render(
         frame.line("default: break; }");
         frame.line("llg_value_scopes_end_since(_llg_frame_base);");
         out.push_str(&format!(
-            "static void {match_name}(uint32_t item, void* data) {{\n{}{}\n}}\n\n",
-            frame.prologue(),
-            frame.body()
+            "static void {match_name}(uint32_t item, void* data) {{\n{}\n}}\n\n",
+            frame.callback_code("return;")
         ));
     }
     let transition_name = format!(

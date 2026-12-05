@@ -1,0 +1,6 @@
+t=43000 sampled cnt=4 lag=3 level=2.0 now cnt=4
+t=45000 at edge sampled cnt=4 now cnt=4 peek=93
+eq 23/0 past 23/0 seq fail 0 odd fail 6
+body 23/0 sbody 23/0 real 23/0
+rose 6 fell 2 stable 22 changed 23
+mix 20/3 proc rose 12 past 24 unread 72

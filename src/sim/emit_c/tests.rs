@@ -153,6 +153,7 @@ fn runtime_width_limit_is_a_backend_policy_not_an_ir_invariant() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
     };
     for width in [LLG_WIDTH_LIMIT, LLG_WIDTH_LIMIT + 1, u32::MAX] {
         let ty = crate::sim::ir::IrType::packed(width, false).unwrap();
@@ -324,6 +325,7 @@ fn detached_fragments_reject_missing_storage_before_rendering() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
     };
     let expression = IrExpr::try_new(IrExprKind::SigRead(7), 1, false, None).unwrap();
     let error = match render_expr(&ctx, &expression) {
@@ -648,6 +650,7 @@ fn legacy_fragment_emitter_rejects_valid_ir() {
         sampled: false,
         activation_label: None,
         constants: None,
+        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
     };
     let expression = IrExpr::try_new(IrExprKind::Fill(0), 1, false, None).unwrap();
     model.validate_expr(&expression, None).unwrap();
