@@ -774,9 +774,10 @@ fn run_generated_sim_in_dir(
         },
     )
     .map_err(|error| format!("codegen: {error}"))?;
+    // The files `llg` builds: one `model.c`, or the units of a split model.
     let executable = sim::build::build_model_cmake_with_opts(
         dir,
-        &[("model.c", generated.model_c.as_str())],
+        &generated.sources(),
         &sim::build::CmakeBuildOpts {
             value_config,
             ..Default::default()

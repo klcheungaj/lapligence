@@ -1335,9 +1335,9 @@ fn write_cmakelists(
 /// shims start foreign call contexts (`llg_dpi_context.c`, ADV-018); other
 /// models never pull that archive member and keep their link line.
 fn foreign_context_link(extra: &[(&str, &str)]) -> &'static str {
-    let uses_contexts = extra
-        .iter()
-        .any(|(name, source)| name.ends_with(".c") && source.contains("llg_dpi_context_begin("));
+    let uses_contexts = extra.iter().any(|(name, source)| {
+        super::emit_c::is_model_source(name) && source.contains("llg_dpi_context_begin(")
+    });
     if uses_contexts {
         "\nfind_package(Threads REQUIRED)\ntarget_link_libraries(sim PRIVATE Threads::Threads)"
     } else {
@@ -1359,11 +1359,12 @@ fn catalog_link(extra: &[(&str, &str)]) -> &'static str {
 }
 
 /// Whether the leading comment and `#define` lines of a model source (its
-/// header, before the first `#include`) contain `define`. Reading only the
-/// header keeps the check independent of the model's size.
+/// header, before the first `#include`, which every unit of a split model
+/// repeats) contain `define`. Reading only the header keeps the check
+/// independent of the model's size.
 fn model_header_defines(text: &str, define: &str) -> bool {
-    text.lines()
-        .take_while(|line| line.starts_with("//") || line.starts_with("#define "))
+    super::emit_c::model_header(text)
+        .lines()
         .any(|line| line.trim_end() == define)
 }
 

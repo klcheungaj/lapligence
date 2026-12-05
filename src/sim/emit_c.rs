@@ -13,6 +13,7 @@ mod names;
 mod objects;
 mod owned;
 mod statements;
+mod units;
 
 /// Exclusive packed-width safeguard of the C runtime, not an IR restriction.
 /// Keep aligned with `LLG_SUPPORTED_WIDTH_LIMIT` in `rt/llg_value.h`.
@@ -60,6 +61,7 @@ pub use model::render;
 pub(crate) use model::render_with_symbols;
 pub(crate) use model::render_with_value_config;
 pub use statements::{render_pre_fn, render_stmt};
+pub(crate) use units::{is_model_source, model_header, split as split_units, unit_bytes};
 
 pub(crate) use names::{
     display_ident, event_global_name, function_ident, global_name, ident, path_ident,

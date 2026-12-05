@@ -110,7 +110,8 @@ names and identifiers from the embedded runtime headers, including header names
 absent from the model. Runtime API/macro names and foreign DPI names are exempt
 from the internal bound. The existing emitted-C identifier rewrite passes
 skip literals/comments/numeric suffixes; this does not admit opaque IR fragments.
-`GeneratedModel::sources()` includes `model.c` and `model.symbols.tsv`. The map
+`GeneratedModel::sources()` includes `model.c` (for a large model, `model.h`
+and the units cut from the text, `units.rs`) and `model.symbols.tsv`. The map
 contains every renamed symbol as `short<TAB>original<NEWLINE>`, sorted by short
 name, with no header; it is empty when no renames occur. The CLI writes it for
 normal builds and `--gen-only` exports. Pass both files as builder extras: CMake

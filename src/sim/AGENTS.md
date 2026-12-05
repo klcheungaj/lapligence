@@ -14,7 +14,8 @@ Component map and pipeline contracts: [readme](readme.md).
 - **`ExecutionModel`** (`execution/`) — executable blocks, effects, regions,
   suspend/resume plans; the only input to optimization and emission.
 - **`OptConfig`** (`opt/`) — the four optimization passes.
-- **`GeneratedModel`** — design name, `model.c`, symbol map and warnings.
+- **`GeneratedModel`** — design name, `model.c` text, the C files it builds
+  from (one `model.c` or the units of a large model), symbol map, warnings.
 - **`CmakeBuildOpts`** (`build.rs`) — model and runtime-archive builds.
 - **`ValueConfig`** (`value_backend.rs`) — packed-value backend selection.
 

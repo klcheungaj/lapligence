@@ -1,8 +1,9 @@
 # Agent guide: src/sim/emit_c
 
-Renders a validated `ExecutionModel` into one standalone C11 `model.c` (plus
+Renders a validated `ExecutionModel` into one standalone C11 model text (plus
 `model.symbols.tsv`) with ordered setup, evaluation and cleanup, linked against
-the embedded [runtime](../rt/AGENTS.md). Applies to `emit_c.rs`, `emit_c/` and
+the embedded [runtime](../rt/AGENTS.md); `units.rs` cuts a large one into
+`model.h` and parallel translation units. Applies to `emit_c.rs`, `emit_c/` and
 `owned/`. Module overview: [readme](readme.md).
 
 ## Core abstractions
@@ -59,6 +60,9 @@ the embedded [runtime](../rt/AGENTS.md). Applies to `emit_c.rs`, `emit_c/` and
   VPI/waveform names and diagnostics stay source-derived.
 - The owned (production) and borrowed (test) paths must produce
   byte-identical `model.c` and `model.symbols.tsv`.
+- The unit split reads only top-level C items: emit new file-scope text in
+  that grammar (a `#if` group of directives and types, typed declarations,
+  `static` definitions) or the model stays one unit (`units.rs` module docs).
 - The process-global runtime runs one model at a time; keep value ABI 4/5 and
   `LLG_MODEL_PROCESS_ABI 3` aligned with the runtime.
 - Component or hand-written C probes do not prove emitter behaviour; use real

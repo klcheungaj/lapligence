@@ -1,0 +1,336 @@
+use super::*;
+
+/// A model text in the emitter's shape: leading markers, header text, a
+/// copied constant, objects, a small single-caller helper, two large bodies,
+/// a table no other unit can declare, the start function and `main`.
+fn model(padding: usize) -> String {
+    let pad = |name: &str| {
+        (0..padding)
+            .map(|line| format!("    {name}_sink += {line};\n"))
+            .collect::<String>()
+    };
+    format!(
+        "// llg-generated C11 model for design `t`
+#define LLG_MODEL_VALUE_ABI 5
+#define LLG_MODEL_PROCESS_ABI 3
+#include \"llg_rt.h\"
+#if UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(int) == 4, \"int\");
+#endif
+typedef struct {{ int a; }} frame_t;
+LLG_CO_ROOT_FRAME_OK(frame_t);
+static const uint64_t llg_constant_1_bits[] = {{ 1, 2 }};
+static const sv4_t llg_constant_1 = SV4_LITERAL(llg_constant_1_bits, NULL, 65, 0);
+static int shared_counter, big_a_sink, big_b_sink;
+static int private_state;
+static void helper(int x);
+static void big_a(void);
+static void big_b(void);
+/* the helper of big_a */
+static void helper(int x) {{ shared_counter += x; }}
+static void big_a(void) {{
+    helper(1);
+    private_state++;
+{}}}
+static LLG_MODEL_SHARED void big_b(void) {{
+    shared_counter += (int)sizeof(llg_constant_1);
+{}}}
+static const struct {{ void (*fn)(void); }} table[] = {{ {{ big_a }}, {{ big_b }} }};
+int llg_model_start(int argc, char** argv) {{
+    (void)argc; (void)argv;
+    for (size_t n = 0; n < sizeof(table) / sizeof(table[0]); ++n) table[n].fn();
+    return shared_counter;
+}}
+#ifndef LLG_MODEL_NO_MAIN
+int main(int argc, char** argv) {{ return llg_model_start(argc, argv); }}
+#endif
+",
+        pad("big_a"),
+        pad("big_b")
+    )
+}
+
+/// The files of `text` split at `unit_bytes`, `model.c` alone when it stays
+/// one unit.
+fn files_of(text: &str, unit_bytes: usize) -> Vec<(String, String)> {
+    split(text, unit_bytes)
+        .unwrap()
+        .unwrap_or_else(|| vec![("model.c".to_owned(), text.to_owned())])
+}
+
+fn file<'a>(files: &'a [(String, String)], name: &str) -> &'a str {
+    files
+        .iter()
+        .find(|(file, _)| file == name)
+        .map(|(_, text)| text.as_str())
+        .unwrap_or_else(|| panic!("no {name} in {files:?}"))
+}
+
+/// The files that define function `name`.
+fn defining<'a>(files: &'a [(String, String)], name: &str) -> Vec<&'a str> {
+    let definition = format!(" {name}(");
+    files
+        .iter()
+        .filter(|(_, text)| {
+            text.lines().any(|line| {
+                !line.starts_with(' ')
+                    && line.contains(&definition)
+                    && line.contains('{')
+                    && !line.trim_end().ends_with(';')
+            })
+        })
+        .map(|(file, _)| file.as_str())
+        .collect()
+}
+
+#[test]
+fn a_model_within_one_unit_stays_one_file_byte_for_byte() {
+    let text = model(4);
+    assert_eq!(split(&text, text.len()).unwrap(), None);
+    assert_eq!(split(&text, usize::MAX).unwrap(), None);
+}
+
+#[test]
+fn model_header_is_the_leading_comment_and_define_lines() {
+    let text = model(1);
+    assert_eq!(
+        model_header(&text),
+        "// llg-generated C11 model for design `t`\n#define LLG_MODEL_VALUE_ABI 5\n#define LLG_MODEL_PROCESS_ABI 3\n"
+    );
+    assert_eq!(model_header("int x;\n"), "");
+}
+
+#[test]
+fn every_function_is_defined_once_and_named_symbols_are_declared() {
+    let text = model(200);
+    let files = files_of(&text, 4096);
+    let names = files
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names[0], HEADER_NAME, "{names:?}");
+    assert!(
+        names.contains(&"model.c") && names.contains(&"model_1.c"),
+        "{names:?}"
+    );
+    for function in ["helper", "big_a", "big_b", "llg_model_start", "main"] {
+        assert_eq!(
+            defining(&files, function).len(),
+            1,
+            "{function}: {files:#?}"
+        );
+    }
+    // The helper only big_a calls compiles with it; so does the object only
+    // big_a names, which keeps its internal linkage.
+    let big_a = defining(&files, "big_a")[0];
+    assert_eq!(defining(&files, "helper"), vec![big_a]);
+    assert!(file(&files, big_a).contains("static int private_state;"));
+    assert!(file(&files, big_a).contains("static void helper(int x) {"));
+    // The two bodies the table names in `model.c` are exported from their
+    // units and declared there.
+    let big_b = defining(&files, "big_b")[0];
+    assert_ne!(big_a, big_b);
+    assert!(file(&files, big_b).contains("LLG_INTERNAL LLG_MODEL_SHARED void big_b(void) {"));
+    let model_c = file(&files, "model.c");
+    assert!(
+        model_c.contains("LLG_INTERNAL void big_a(void);"),
+        "{model_c}"
+    );
+    assert!(
+        model_c.contains("LLG_INTERNAL LLG_MODEL_SHARED void big_b(void);"),
+        "{model_c}"
+    );
+    // The object both bodies' units use is defined in `model.c`, exported.
+    assert!(model_c.contains("LLG_INTERNAL int shared_counter, big_a_sink, big_b_sink;"));
+    assert!(file(&files, big_b).contains("extern LLG_INTERNAL int shared_counter;"));
+    // The table without a complete type stays with its only user.
+    assert_eq!(defining(&files, "llg_model_start"), vec!["model.c"]);
+    assert!(model_c.contains("static const struct { void (*fn)(void); } table[]"));
+}
+
+#[test]
+fn header_holds_types_and_copied_constants_and_units_repeat_the_markers() {
+    let text = model(200);
+    let files = files_of(&text, 4096);
+    let header = file(&files, HEADER_NAME);
+    assert!(header.starts_with("#include \"llg_rt.h\"\n"), "{header}");
+    assert!(!header.contains("#define LLG_MODEL_VALUE_ABI"));
+    for expected in [
+        "_Static_assert(sizeof(int) == 4, \"int\");",
+        "typedef struct { int a; } frame_t;",
+        "LLG_CO_ROOT_FRAME_OK(frame_t);",
+        "static const uint64_t llg_constant_1_bits[] = { 1, 2 };",
+        "static const sv4_t llg_constant_1 = SV4_LITERAL(llg_constant_1_bits, NULL, 65, 0);",
+    ] {
+        assert!(header.contains(expected), "{expected}: {header}");
+    }
+    for (name, unit) in files.iter().skip(1) {
+        assert!(unit.starts_with(model_header(&text)), "{name}: {unit}");
+        assert!(unit.contains("#include \"model.h\"\n"), "{name}");
+        assert!(
+            !unit.contains("llg_constant_1 ="),
+            "{name}: constants live in the header"
+        );
+    }
+    // Model function prototypes are rewritten per unit, never copied.
+    assert!(!header.contains("static void big_a(void);"));
+    // The `main` group stays whole in `model.c`.
+    assert!(file(&files, "model.c").contains("#ifndef LLG_MODEL_NO_MAIN\nint main("));
+}
+
+#[test]
+fn partition_is_deterministic_and_balances_bodies() {
+    let text = model(400);
+    let first = files_of(&text, 8192);
+    assert_eq!(first, files_of(&text, 8192));
+    // Two bodies and `model.c`: never more units than groups of work.
+    assert!(
+        first.len() <= 4,
+        "{:?}",
+        first.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn text_outside_the_grammar_stays_one_unit() {
+    for text in [
+        // An unbalanced body.
+        format!("{}static void f(void) {{\n", model(200)),
+        // A conditional group that never closes.
+        format!("#if A\n{}", model(200)),
+        // Header text that names a model object.
+        format!("{}typedef char check[sizeof(private_state)];\n", model(200)),
+    ] {
+        assert_eq!(
+            files_of(&text, 4096),
+            vec![("model.c".to_owned(), text.clone())]
+        );
+    }
+}
+
+#[test]
+fn declarator_names_skip_pointers_attributes_and_parentheses() {
+    let text = "static const llg_co_desc_t a_desc LLG_MAYBE_UNUSED;\n\
+                static llg_nba_shadow_t* const b[3] = { 0 };\n\
+                static void (*const c[2])(void) = { 0, 0 };\n\
+                static llg_co_status_t d(llg_co_frame_t* co, llg_co_chain_t* ch);\n\
+                static LLG_MODEL_SHARED void e(void* context) { (void)context; }\n\
+                sv4_t f = SV4_EMPTY, g[4];\n";
+    let tokens = lex(text.as_bytes());
+    let mut interner = HashMap::new();
+    let items = Parser {
+        text,
+        tokens: &tokens,
+        interner: &mut interner,
+    }
+    .items()
+    .unwrap();
+    let mut by_sym = interner
+        .iter()
+        .map(|(name, sym)| (*sym, *name))
+        .collect::<Vec<_>>();
+    by_sym.sort_unstable();
+    let name = |sym: Sym| by_sym[sym as usize].1;
+    let names = items
+        .iter()
+        .map(|item| item.names().into_iter().map(name).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        vec![
+            vec!["a_desc"],
+            vec!["b"],
+            vec!["c"],
+            vec!["d"],
+            vec!["e"],
+            vec!["f", "g"]
+        ]
+    );
+    assert!(matches!(items[3].kind, ItemKind::Prototype { .. }));
+    assert!(matches!(items[4].kind, ItemKind::Function { .. }));
+}
+
+/// Every function-like attribute macro the runtime defines for model code is
+/// known to the declarator scan, which must never take it for a name.
+#[test]
+fn attribute_macros_cover_the_compiler_header() {
+    let (_, header) = crate::sim::rt::platform_headers()
+        .iter()
+        .find(|(name, _)| *name == "llg_compiler.h")
+        .expect("llg_compiler.h");
+    let mut defined = header
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("#define "))
+        .filter(|rest| rest.contains("__attribute__") || rest.contains("__declspec"))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .filter(|name| !name.contains('('))
+        .collect::<Vec<_>>();
+    defined.sort_unstable();
+    defined.dedup();
+    for name in &defined {
+        assert!(
+            ATTRIBUTE_MACROS.contains(name),
+            "{name} is missing from ATTRIBUTE_MACROS"
+        );
+    }
+}
+
+/// The build reads DPI-C markers from model sources: an import's marker stays
+/// with its prototype in the header, an export's with its function.
+#[test]
+fn dpi_markers_stay_in_model_sources() {
+    let text = format!(
+        "{}/* llg DPI-C import: c_name=imp context=0 pure=0; external calls remain observable. */\n\
+         extern int imp(int a);\n\
+         /* llg DPI-C export: c_name=ex */\n\
+         int ex(int a);\n\
+         int ex(int a) {{ return imp(a) + shared_counter; }}\n",
+        model(200)
+    );
+    let files = files_of(&text, 4096);
+    let header = file(&files, HEADER_NAME);
+    assert!(
+        header.contains("/* llg DPI-C import: c_name=imp context=0"),
+        "{header}"
+    );
+    assert!(header.contains("extern int imp(int a);"));
+    let ex = defining(&files, "ex");
+    assert_eq!(ex.len(), 1);
+    let unit = file(&files, ex[0]);
+    assert!(
+        unit.contains("/* llg DPI-C export: c_name=ex */\nint ex(int a);\nint ex(int a) {"),
+        "{unit}"
+    );
+    for (name, _) in &files {
+        assert!(is_model_source(name), "{name}");
+    }
+    assert!(!is_model_source("model.symbols.tsv"));
+}
+
+/// A `static inline` helper that names only copied constants goes to the
+/// header; one that names model state stays in `model.c` with its users.
+#[test]
+fn inline_functions_are_copied_or_stay_with_their_users() {
+    let text = format!(
+        "{}static inline size_t digit(unsigned s) {{ return llg_constant_1_bits[0] + s; }}\n\
+         static inline void bump(void) {{ shared_counter++; }}\n\
+         static void user_a(void) {{\n    bump();\n    (void)digit(1);\n{}}}\n\
+         static void user_b(void) {{\n    (void)digit(2);\n{}}}\n",
+        model(200),
+        "    shared_counter += 1;\n".repeat(200),
+        "    shared_counter += 2;\n".repeat(200)
+    );
+    let files = files_of(&text, 4096);
+    let header = file(&files, HEADER_NAME);
+    assert!(
+        header.contains("static inline size_t digit(unsigned s) {"),
+        "{header}"
+    );
+    assert_eq!(defining(&files, "digit"), vec![HEADER_NAME]);
+    assert_eq!(defining(&files, "bump"), vec!["model.c"]);
+    assert_eq!(defining(&files, "user_a"), vec!["model.c"]);
+    assert_ne!(defining(&files, "user_b"), vec!["model.c"]);
+    assert!(!files
+        .iter()
+        .any(|(_, text)| text.contains("LLG_INTERNAL inline")));
+}

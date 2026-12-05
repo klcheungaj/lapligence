@@ -359,6 +359,10 @@ pub struct GeneratedModel {
     /// Complete `model.c` source: `#include "llg_rt.h"`, signal globals,
     /// process functions, and `main`.
     pub model_c: String,
+    /// The C files of a large model: a shared header and several
+    /// translation units cut from `model_c` (`sim::emit_c` units,
+    /// `LLG_MODEL_UNIT_BYTES`). Empty when `model_c` is the one `model.c`.
+    pub units: Vec<(String, String)>,
     /// Deterministic `model.symbols.tsv`: shortened C identifier, tab, original
     /// identifier, newline; sorted by shortened name and empty without renames.
     pub symbols_tsv: String,
@@ -373,13 +377,19 @@ pub struct GeneratedModel {
 }
 
 impl GeneratedModel {
-    /// Generated files for the CMake builder or a standalone source export.
-    /// The symbol map is a debugging sidecar and is never compiled.
-    pub fn sources(&self) -> [(&str, &str); 2] {
-        [
-            ("model.c", self.model_c.as_str()),
-            ("model.symbols.tsv", self.symbols_tsv.as_str()),
-        ]
+    /// Generated files for the CMake builder or a standalone source export:
+    /// the model's C files and the symbol map, a debugging sidecar that is
+    /// never compiled.
+    pub fn sources(&self) -> Vec<(&str, &str)> {
+        let symbols = ("model.symbols.tsv", self.symbols_tsv.as_str());
+        if self.units.is_empty() {
+            return vec![("model.c", self.model_c.as_str()), symbols];
+        }
+        self.units
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .chain(std::iter::once(symbols))
+            .collect()
     }
 }
 
@@ -1238,10 +1248,16 @@ fn finish_generation(
     drop(optimization_stage);
     let render_stage = crate::profile::Stage::new("render");
     let rendered = crate::sim::emit_c::render_with_value_config(execution, options.value_config)?;
+    let units_stage = crate::profile::Stage::new("render.units");
+    let units =
+        crate::sim::emit_c::split_units(&rendered.source, crate::sim::emit_c::unit_bytes()?)?
+            .unwrap_or_default();
+    drop(units_stage);
     drop(render_stage);
     Ok(GeneratedModel {
         design_name,
         model_c: rendered.source,
+        units,
         symbols_tsv: rendered.symbols_tsv,
         warnings: warnings
             .into_iter()

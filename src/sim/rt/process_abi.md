@@ -15,7 +15,8 @@ caller-owned frame or outer C scope through final scope release, which precedes
 frame reclamation. See [ownership and retainer rules](scheduler/readme.md#frame-resident-cells).
 
 Every generated `model.c` starts its runtime includes with an explicit marker
-and compile-time check:
+and compile-time check (each unit of a split model repeats the marker before
+`#include "model.h"`, which holds the include and the check):
 
 ```c
 #define LLG_MODEL_PROCESS_ABI 3

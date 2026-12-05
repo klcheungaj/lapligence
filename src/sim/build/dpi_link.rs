@@ -91,7 +91,8 @@ pub(super) fn declared_imports(out_dir: &Path) -> BTreeSet<String> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("c") {
+        let named = path.file_name().and_then(|name| name.to_str());
+        if !named.is_some_and(crate::sim::emit_c::is_model_source) {
             continue;
         }
         let Ok(source) = std::fs::read_to_string(&path) else {
@@ -113,7 +114,7 @@ pub(super) fn declared_imports(out_dir: &Path) -> BTreeSet<String> {
 pub(super) fn declared_imports_in(extra: &[(&str, &str)]) -> BTreeSet<String> {
     extra
         .iter()
-        .filter(|(name, _)| name.ends_with(".c"))
+        .filter(|(name, _)| crate::sim::emit_c::is_model_source(name))
         .flat_map(|(_, source)| super::lines_after(source, IMPORT_MARKER))
         .filter_map(|rest| rest.split_whitespace().next())
         .map(str::to_owned)
