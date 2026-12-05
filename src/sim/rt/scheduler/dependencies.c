@@ -202,23 +202,15 @@ static int32_t ev_matches_changed(sv4_t old, sv4_t new, int32_t kind) {
     return kind == LLG_EV_ANY || ev_matches(old, new, kind);
 }
 
-/* Publication precedes callbacks and wait registration. Clocking drives and
- * ##0 may first query a descriptor AFTER its edge, so a descriptor they name
- * is registered before any process runs (llg_rt_clocking_history_signal) and
- * recorded without a current subscriber. Only registered descriptors are
- * recorded: those occurrence readers name, and the sequence, sampled-value
- * and assertion clocks that register themselves. Ordinary waits use
- * snapshots, sampled inputs use sampling.c, and named-event .triggered uses
- * event objects; none of those reads this table. Entries persist until their
- * owner forgets them; occurrence flags are stamped with their time step, so
- * they expire without a pass at time advance. Registered sequence clocks keep
- * cumulative directional ticks because same-clock delays subtract ticks
- * across slots. Scoped descriptors are forgotten at final owner release (not
- * lexical exit: an NBA may still retain them). External owners must forget
- * before freeing or reusing a descriptor. Equality is exact pointer identity,
- * never payload or ordering of unrelated pointers. The list owns entries; the
- * index borrows them.
- */
+/* Publication precedes callbacks and wait registration. Clocking drives and ##0
+ * may query a descriptor after its edge, so such a descriptor is registered
+ * before any process runs (llg_rt_clocking_history_signal) and recorded without
+ * a subscriber. Only registered descriptors are recorded; waits use snapshots,
+ * sampled inputs use sampling.c, and named-event .triggered uses event objects.
+ * Entries persist until their owner forgets them; occurrence flags carry their
+ * time step and expire without a pass. Scoped descriptors are forgotten at final
+ * owner release (an NBA may still retain them). Equality is pointer identity;
+ * the list owns entries and the index borrows them. */
 enum {
     CLOCKING_ANY = 1u,
     CLOCKING_POSEDGE = 2u,
@@ -861,21 +853,13 @@ static int32_t wait_change_log_packed(llg_wait_change_log_t* log, sv4_t* target)
 
 // ── Checks (T1-D11) ──────────────────────────────────────────────────────────
 //
-// A process turn or an NBA region stores each write at once and runs the
-// per-write consumers, but what depends on the change itself waits for a
-// check: the first write of a row opens a record (llg_change_t) holding the
-// value before it, and the check compares that value with the current one.
-// Equal values publish nothing, so only the first and the last value count.
-// What runs at the check is `sig_settle`/`real_settle`: clock history, clocking
-// drives, sampled and assertion clocks, waiters, deferred triggers, and the
-// change markers of cells and bound storage. Waiter snapshots already hold the
-// value at the last check, so edges compare first to last with no extra logic.
-//
-// Writes outside both (startup, region callbacks, net settling after a turn) and
-// every other change marker publish at once, as do strings and containers.
-//
-// A write that nothing depends on opens no record: a signal nobody waits on
-// pays the row lookup it always paid.
+// A write stores at once and runs its per-write consumers, but what depends on
+// the change waits for a check. The first write of a row opens a record
+// (llg_change_t) holding the value before it; the check compares it with the
+// current value, so only the first and last values count. A check runs
+// sig_settle or real_settle: clock history, clocking drives, sampled and
+// assertion clocks, waiters, deferred triggers and change markers. A write that
+// nothing depends on opens no record.
 
 // Set during a process turn and during an NBA region's commit.
 static int32_t change_defer_active;

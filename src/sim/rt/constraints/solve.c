@@ -1204,36 +1204,11 @@ static void cr_comp_aig_free(cr_comp_aig_t* c) {
 
 /* ---- foreseen overflows ----------------------------------------------------
  *
- * A component whose exact model overflowed LLG_RAND_BDD_NODES goes straight
- * to the fallbacks when its inputs repeat (the exact cache keys them). With
- * state that changes on every call the key never repeats, so each call
- * would rebuild until the overflow again. A shape that overflowed before
- * gets one proof instead, valid for every later state:
- *
- * - The BDD manager never frees nodes, and an apply step only creates nodes
- *   of its own result's BDD (the recursion computes the result's cofactors).
- *   So a build ends with exactly the union of the BDDs of the functions it
- *   computed (every needed AIG node, and the negation of each complemented
- *   operand), and it exceeds the node bound if and only if that union does.
- * - A node is state-free when its whole operand cone holds only constants,
- *   operators and random variables of the component (no state leaf, call,
- *   inactive variable, element table or dist). Bit-blasting is a pure
- *   function of the operand literals and the structural hashing is
- *   canonical, so a state-free node's AIG cone computes the same functions
- *   under every state, with the same variable levels (the component's
- *   variable list fixes them).
- * - The proof converts only the cones of the state-free bits the root needs
- *   at the boundary to the rest (the witness). If that alone exceeds the
- *   node bound, then every later build whose root needs the same witness
- *   bits of the same state-free nodes computes a superset of those functions
- *   and must exceed it too: it would fail and fall back with the same draws,
- *   so skipping it changes no value. A build that would succeed never needs
- *   a witness that overflows, so the exact engine still runs whenever it
- *   would have succeeded.
- *
- * A proof that does not overflow (the overflow comes from the state-
- * dependent part) is not retried for that shape. LLG_RAND_OVERFLOW_MEMO=0
- * turns all of this off. */
+ * A component that overflowed LLG_RAND_BDD_NODES goes to the fallbacks at once
+ * when a later build would overflow the same way. The BDD manager never frees
+ * nodes, so the witness of the state-free bits decides the overflow for every
+ * state; a state-dependent overflow is not retried. LLG_RAND_OVERFLOW_MEMO=0
+ * disables this. */
 
 static void cr_shape_key(const uint32_t* conj, uint32_t ncon, const uint32_t* vars, uint32_t nvars,
                          cr_u32vec_t* out) {

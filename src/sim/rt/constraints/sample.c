@@ -1,24 +1,10 @@
 /* ---- layered and weighted exact sampling ---------------------------------
  *
- * SIM-029's exact engine draws uniformly over a component's solutions.
- * `randc` (18.4.2), `solve...before` (18.5.9) and `dist` (18.5.4) change that
- * measure (design: SIM-030 decisions S30-D1 to S30-D3):
- *
- * - Variables are split into ordered layers. Layer i is drawn from
- *   Q_i = exists(later layers). F with the earlier layers' bits fixed, so a
- *   value of an earlier layer is weighted by its own layer only, never by the
- *   number of completions in later layers.
- * - A dist constraint adds one selector level per weighted item below the
- *   variable bits; a selector's 1-literal carries the item's integer weight
- *   (per-literal weighted model counting), every variable bit weighs 1.
- * - A layer drawn by item (an unconditional dist, S30-D1) first chooses an
- *   item by its mass; its selector then weighs 1 and the others 0 while the
- *   layer is drawn.
- *
- * Counts depend on the fixed bits, so they are recomputed for each layer of
- * each sample over the compact model's nodes. Decisions draw a fresh
- * uniform integer below each node's weighted count, which is exact.
- */
+ * randc (18.4.2), solve...before (18.5.9) and dist (18.5.4) change the uniform
+ * measure of SIM-029 (decisions S30-D1 to S30-D3). Variables form ordered
+ * layers: layer i is drawn from Q_i, the later layers' solutions projected out
+ * with the earlier bits fixed, so a value is weighted only by its own layer.
+ * Counts are recomputed per layer over the compact nodes. */
 
 typedef struct {
     uint32_t levels;

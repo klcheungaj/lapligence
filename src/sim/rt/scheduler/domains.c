@@ -1,21 +1,11 @@
 // Clock domains (decision T1-D16).
 //
-// The model arms the plain clocked processes of src/sim/execution/domains.rs
-// with llg_domain_arm_*: each is an `always @(e) s` whose only suspension is
-// that event control, and whose other effects no other process can see (its
-// prints and nonblocking assignments aside). Members that wait on the same
-// storage with the same edges in the same order form one domain.
-//
-// A domain waits as one process: a runtime-owned carrier holds the single wait
-// on the list (llg_proc_t.domain_state, dispatched by wake_proc_at). When the
-// list fires, the carrier runs each woken member's turn in spawn order (T0-D2).
-// A member's arm in that turn registers nothing; the carrier re-arms the list
-// after every member has run. Member turns change nothing another process
-// reads before the NBA region, so running them back to back is one valid order
-// of their Active-region events (4.7 leaves that order open).
-//
-// A member's first arm at time 0 (T0-D2) creates the domain, or joins one that
-// has not woken yet. Only designs with members reach this code (LLG_OUTLYING).
+// The model arms its plain clocked processes (src/sim/execution/domains.rs) with
+// llg_domain_arm_*. Members waiting on the same storage with the same edges form
+// one domain, which waits as a single process: its carrier runs each woken
+// member's turn in spawn order (T0-D2) and re-arms the list afterwards. Member
+// turns change nothing another process reads before the NBA region, so running
+// them back to back is one valid Active-region order (4.7 leaves it open).
 
 typedef struct llg_domain {
     // Every domain, newest first (domains_release).

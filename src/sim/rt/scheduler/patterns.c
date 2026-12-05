@@ -1,21 +1,11 @@
 // ── Assignment-pattern formatting (`%p`/`%0p`, SV 21.2.1.7) ──────────────────
 //
-// A generated model describes each formatted type with immutable
-// llg_pattern_type_t tables and names the storage form of the root value.
-// The walker only reads: it never mutates, retains or frees its input, and
-// every temporary it creates is released before it returns.
-//
-// Class handles print their properties as a named pattern, following the
-// object's dynamic class. Each walk keeps the chain of objects being
-// printed; a handle to an object already on that chain prints `(cycle)` and
-// nesting deeper than LLG_PATTERN_MAX_DEPTH objects prints `(...)`, so cyclic
-// graphs terminate. Only objects reachable from a live value are visited, so
-// the walk never reaches a collected object; a reclaimed object kept by
-// LLG_GC_VERIFY prints `(reclaimed)` instead of being read. Other handles
-// print `null` or a fixed word (`chandle`, `event`, `interface`, `process`).
-// Output stops at LLG_PATTERN_OUTPUT_LIMIT bytes with a warning. The full
-// form follows the closing brace of a non-empty array with one space when the
-// generator marks its type `spaced` (decision S24-D2); `%0p` never does.
+// The walker only reads its input and releases every temporary before it returns.
+// A handle to an object already on the walk's chain prints `(cycle)`, and nesting
+// deeper than LLG_PATTERN_MAX_DEPTH prints `(...)`, so cyclic graphs terminate.
+// A reclaimed object (LLG_GC_VERIFY) prints `(reclaimed)`. Output stops at
+// LLG_PATTERN_OUTPUT_LIMIT bytes with a warning. The `spaced` type marker adds one
+// space after a non-empty array's closing brace (S24-D2); `%0p` never does.
 
 static const llg_pattern_class_t* g_pattern_classes;
 static uint32_t g_pattern_class_count;

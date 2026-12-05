@@ -233,18 +233,11 @@ static uint32_t llg_rng_argument(sv4_t value) {
     return result;
 }
 
-/* IEEE 1800-2009 18.14.1: every module, interface and program instance has
- * an initialization RNG, and a static process is seeded with the next value
- * of the initialization RNG of the instance that declares it. The instance is
- * the process label without its final kind component (`tb.u.always` ->
- * `tb.u`); an indexed initializer label (`tb.class_initializer.3`) also drops
- * its index. "Each initialization RNG is seeded with the default seed", so
- * every instance stream starts from the same state: identical instances draw
- * identical sequences, and processes added to one instance never move
- * another instance's seeds. The name only keys the table. Static process
- * seeds and static initializers keep separate states of that stream, so an
- * added initializer moves neither the instance's process seeds nor another
- * instance (T1-D3). */
+/* IEEE 1800-2009 18.14.1: a static process is seeded from the next value of its
+ * declaring instance's initialization RNG (the instance is the process label
+ * without its kind and index). Each instance stream starts from the default
+ * seed, so an added process or initializer moves no other instance's seeds
+ * (T1-D3). */
 typedef struct llg_rng_scope_entry {
     const char* scope;
     size_t length;

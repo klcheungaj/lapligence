@@ -1,27 +1,9 @@
 /* ---- objects and arrays: template expansion (SIM-030) ---------------------
  *
- * A problem with units is a template. Its constraints name variables,
- * arrays and handle properties per class (unit), and the caller registers
- * the objects of one randomize call as instances (llg_cr_link). Each solve
- * expands the template over the instances' object graph and array sizes
- * into an ordinary problem: FOREACH and REDUCE become conjunctions and
- * operator chains, handle and array accesses become the selected objects'
- * variables, a random array index becomes an LLG_CR_ELEM table. That
- * problem is then solved by the engines above.
- *
- * Sizes first (S30-D5): when a random dynamic array or queue exists, a first
- * expansion replaces each such size by a 32-bit variable ordered before
- * every other variable and drops the conjuncts that need the elements of an
- * array whose size is not known yet; the second expansion fixes the sizes
- * it chose and solves everything. A size that no kept conjunct of an
- * enabled block constrains keeps its current value.
- *
- * Expanded problems are cached by structure (instances, units, links,
- * sizes, which arrays are random), so repeated calls on the same object
- * graph reuse their sessions and exact-engine caches. Budgets:
- * LLG_RAND_ARRAY_ELEMENTS bounds the random array elements of one solve,
- * LLG_RAND_EXPAND_NODES the nodes of one expansion; exceeding either is
- * LLG_CR_RESOURCE.
+ * A problem with units expands at each solve into an ordinary problem over the
+ * registered instances' object graph and array sizes (llg_cr_link). Sizes are
+ * fixed first (S30-D5) by a first expansion; expansions are cached by structure.
+ * LLG_RAND_ARRAY_ELEMENTS and LLG_RAND_EXPAND_NODES bound one solve (LLG_CR_RESOURCE).
  */
 
 #define CR_TPL_FLATS 16u

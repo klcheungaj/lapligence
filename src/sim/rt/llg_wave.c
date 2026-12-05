@@ -1,33 +1,12 @@
 // llg_wave.c — bounded asynchronous VCD/FST waveform writer.
 //
-// One simulation thread is the producer and one file-writer thread is the
-// consumer. The 1024-slot ring owns exact-width packed snapshots, not borrowed
-// model limbs. File events own only their actual path bytes. Snapshot
-// allocations move producer -> ring -> writer using release/acquire publication
-// and are destroyed after processing, including ignored/error-path events.
-// Mutexes and condition variables are used for full/empty and flush waits.
-//
-// Value changes are recorded once per time step with the value at the end of
-// the step (IEEE 1364-2001 18.1.4, IEEE 1800-2009 21.7.1.4; llg decisions
-// S47-D1/D2): a store only marks its registration dirty, and the scheduler's
-// end-of-step call snapshots the dirty storage. A $dumpvars likewise starts
-// the dump at the end of its time step (18.1.3/21.7.1.3), so the $dumpvars
-// checkpoint holds the step's final values. The producer-side dump state
-// (`dump_state`) decides which controls take effect; their checkpoints are
-// written at the end of the step too, after the step's records and with its
-// final values (S47-D5), from the state the step started in (`step_state`)
-// to the state it ends in.
-//
-// The writer thread keeps the last value it wrote for each identifier code
-// and writes no end-of-step record that repeats it, so a value changed and
-// restored within a step leaves no record (S47-D14). It writes the records of
-// one end-of-step flush in registration order, so the file does not depend on
-// the order of the writes within the step (or on writes merged away in
-// lowering). Checkpoints are always written.
-//
-// A model built with LLG_WAVE_DELTAS (`llg --wave-deltas`, S47-D15) records
-// every change instead: each store queues its value at the current time, and
-// the writer writes every record in execution order.
+// The simulation thread produces records into a 1024-slot ring of exact-width
+// snapshots; one writer thread consumes them, with release/acquire publication.
+// Changes are recorded at the end of each time step (S47-D1/D2), so a value
+// changed and restored within a step leaves no record (S47-D14). The writer
+// keeps the last value per identifier and writes each flush in registration
+// order. Checkpoints follow the step's records (S47-D5). A model built with
+// LLG_WAVE_DELTAS (S47-D15) writes every change instead, in execution order.
 
 #define LLG_PLATFORM_POSIX_2008 1
 #include "llg_platform.h"

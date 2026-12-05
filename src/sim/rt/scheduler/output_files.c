@@ -1,16 +1,10 @@
 // ── Run-time output placement ───────────────────────────────────────────────
 //
-// Environment read by every runtime initialization, so one built model can run
-// many times with different destinations:
-//
-// - LLG_SIM_OUT_DIR:   base for relative paths the simulation writes
-//                      (waveform, $fopen write/append modes, $writemem*,
-//                      LLG_SIM_LOG_FILE). Created when missing. Reads keep
-//                      resolving from the current directory.
-// - LLG_SIM_WAVE_FILE: waveform file; replaces $dumpfile and `dump.vcd`.
-//                      Read by llg_wave.c itself, which stays independent of
-//                      this runtime; the directory is created here.
-// - LLG_SIM_LOG_FILE:  copy of stdout and stderr (POSIX only).
+// Read at runtime initialization, so one model runs with different destinations:
+// - LLG_SIM_OUT_DIR: base for relative output paths (waveform, $fopen write and
+//   append, $writemem*, LLG_SIM_LOG_FILE), created when missing; reads are not moved.
+// - LLG_SIM_WAVE_FILE: waveform file, replacing $dumpfile; read by llg_wave.c.
+// - LLG_SIM_LOG_FILE: copy of stdout and stderr (POSIX only).
 
 static char* llg_output_dir;  // NULL: relative writes use the CWD
 

@@ -586,15 +586,9 @@ static void llg_net_alias_refresh_all(llg_net_t* net) {
 
 // ── Strength views ───────────────────────────────────────────────────────────
 //
-// Only nets with a strength consumer carry a view, so ordinary resolution
-// keeps its value-only word-parallel path. Every driver contributes one
-// strength interval per bit on the signed scale (-7 = Su0 .. 7 = Su1): a
-// known value is a point, X spans [-strength0, strength1], and a highz
-// endpoint leaves only the other side, which models L/H. The resolved range
-// is the hull of the outcomes of every level choice inside those intervals
-// (IEEE 1364-2001 7.10.1-7.10.4): the strongest level wins, equal opposite
-// levels give X on a wire and the wired value on wand/wor. Only the strongest
-// definite and possible levels of each value decide that hull.
+// Only nets with a strength consumer carry a view. Each driver contributes a
+// signed strength interval per bit (IEEE 1364-2001 7.10.1-7.10.4); the resolved
+// range is the hull over the level choices. Value-only nets keep the word-parallel path.
 
 static int32_t llg_net_top_level(const uint64_t* levels, uint64_t bit) {
     for (int32_t level = LLG_STRENGTH_SUPPLY; level > LLG_STRENGTH_HIGHZ; level--)
@@ -857,22 +851,11 @@ void llg_net_resolve(llg_net_t* net) {
 }
 
 // ── Deferred net updates ─────────────────────────────────────────────────────
-// The zero-delay drivers that one drain of a region queue runs write their
-// driver slots at once, but a net with several driver slots is resolved and
-// published only when that queue is empty. The drivers' evaluations then all
-// precede the net's update, an order IEEE 1800-2009 4.7 leaves open, so one
-// tri-state driver turning off before another turns on in the same pass is
-// no glitch on the net. The table is empty outside run_region_queue and
-// commit_inertial_batch.
-//
-// The delayed drivers whose updates mature together commit as one batch
-// (commit_inertial_batch) and defer the same way: a net publishes once for the
-// batch, with every driver update due then, so two tri-state drivers released
-// together leave no intermediate value on a net they both drive (decision
-// SB-D4; the order of same-time update events is open, 4.7). A vector shared
-// by many per-bit delayed drivers (merged selected ports) is then published
-// and its readers checked once per batch, as the vector driven through port
-// copies was, instead of once per bit.
+// Zero-delay drivers write their slots at once, but a net with several slots is
+// resolved only when the region queue is empty, so all drivers' evaluations
+// precede its update (4.7 leaves that order open). The table is empty outside
+// run_region_queue and commit_inertial_batch. Delayed drivers that mature
+// together commit as one batch and publish once (SB-D4).
 typedef struct {
     llg_net_t* net;
     uint32_t low;

@@ -1,29 +1,15 @@
 /* Element references of descriptor-backed containers (SV 13.5.2, 7.10.3).
  *
- * A string, handle or record `ref` formal is a plain address and its callee is
- * unaware of what it is bound to, so an element, whose storage moves when the
- * container grows, shifts or is reassigned, binds through a reference instead.
- * The formal addresses `value`, which never moves:
- *
- * - A record shares its element's `items`: both headers see the same leaves,
- *   and copies keep items in place while a reference lives
- *   (llg_value_replace_in_place).
- * - A string or handle is a copy of the element. Stores through the formal
- *   reach the marker (the string's own notify, or the marker a handle store
- *   publishes), which runs llg_native_ref_stored. Container mutations reach
- *   llg_native_refs_notify, which the first reference installs as the
- *   container's notify function, so the mutation paths stay unchanged and
- *   element reads need no check at all.
- *
- * A reference tracks its element by position or key; each operation that moves
- * elements adjusts it. An element leaving its container outdates the
- * reference: `value` then owns the element's last value and stores stay
- * private to the reference.
- *
- * A member of a record binds a second reference whose `member` addresses the
- * leaf in place and whose `parent` keeps the record's reference, and so its
- * items, alive. A string member's notify runs its marker, and other stores go
- * through the formal's marker or llg_ref_t cell functions. */
+ * An element's storage moves when its container grows or shifts, so a `ref`
+ * formal binds through a reference whose `value` never moves. A record shares
+ * its element's leaves (llg_value_replace_in_place keeps them in place while a
+ * reference lives). A string or handle is a copy: stores through the formal
+ * reach the element's marker, and container mutations reach
+ * llg_native_refs_notify, which the first reference installs as the container's
+ * notify, so element reads need no check. A reference follows its element by
+ * position or key; once the element leaves the container, `value` keeps its
+ * last value and stores stay private. A record member binds a second reference
+ * whose `parent` keeps the record's items alive. */
 typedef struct llg_native_ref llg_native_ref_t;
 
 /* `contents` comes first: the container's notify function gets its address. */

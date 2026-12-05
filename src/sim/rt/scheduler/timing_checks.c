@@ -1,20 +1,12 @@
 // ── System timing checks (IEEE 1364-2001 15, IEEE 1800-2009 31) ─────────────
 //
-// Every terminal of a started set is watched on its storage row: a change
-// only marks the terminal and queues its set (timing_terminals_changed). The
-// first queued set rings a doorbell variable that wakes the model's one
-// generated timing process, which calls llg_timing_checks_run in the Active
-// region of the same time step, after the statements that caused the change.
-// A step derives each changed terminal's transitions, records the timestamp
-// events and evaluates the timecheck events of the checks that read a
-// changed terminal, schedules the delayed signals fed by it, then toggles
-// the notifiers of the violated checks with ordinary variable writes.
-// Delayed signals (31.9) are transport delay lines written from an
-// Active-region callback at their due time; their storage is itself a
-// watched terminal. Timer-based `$timeskew`/`$fullskew` windows expire from a
-// Pre-Postponed callback, after every event of the expiry time step. Times
-// are design-precision ticks; a stamp of 0 means no event because events at
-// time 0 never stamp (A9-D3).
+// A started set watches its terminals; a change marks the terminal and queues
+// the set. The first queued set rings a doorbell that wakes the one generated
+// timing process, which runs llg_timing_checks_run in the Active region of the
+// same step, after the causing statements. Delayed signals (31.9) are transport
+// delay lines written from an Active-region callback; $timeskew and $fullskew
+// windows expire from a Pre-Postponed callback. A stamp of 0 means no event,
+// because events at time 0 never stamp (A9-D3).
 
 static int32_t timing_check_messages = 1;
 static llg_timing_violation_fn timing_violation_hook;
