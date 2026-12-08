@@ -10,16 +10,13 @@ use std::collections::HashMap;
 
 const SUITE: &str = "feature_completion/sim_038";
 
-// ---------------------------------------------------------------------------
-// Annex F property interpreter (test side only; shares nothing with the
-// runtime property engine).
+// Annex F property interpreter (test side only; shares nothing with the runtime property
+// engine).
 //
-// Words are over 2^{a,b} plus the letters T (top) and ⊥ (bottom) of F.5: T
-// satisfies every Boolean, ⊥ none. A word is a finite letter list, optionally
-// followed by one letter repeated forever, so every suffix that starts in the
-// repeated tail is the same word. Negation evaluates its operand on the dual
-// word (T and ⊥ exchanged), as F.5.3.1 defines `not`.
-// ---------------------------------------------------------------------------
+// Words are over 2^{a,b} plus the letters T (top) and ⊥ (bottom) of F.5: T satisfies every
+// Boolean, ⊥ none. A word is a finite letter list, optionally followed by one letter repeated
+// forever, so every suffix that starts in the repeated tail is the same word. Negation evaluates
+// its operand on the dual word (T and ⊥ exchanged), as F.5.3.1 defines `not`.
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Letter {

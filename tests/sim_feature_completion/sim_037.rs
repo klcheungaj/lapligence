@@ -7,14 +7,11 @@ use std::collections::BTreeMap;
 
 const SUITE: &str = "feature_completion/sim_037";
 
-// ---------------------------------------------------------------------------
 // Annex F trace interpreter (test side only; shares nothing with the NFA).
 //
-// `matches(s, w, i)` maps each position `j` such that `s` tightly satisfies
-// the finite word `w[i..=j]` to the number of distinct matches ending there;
-// `j == i - 1` is the empty word.
+// `matches(s, w, i)` maps each position `j` such that `s` tightly satisfies the finite word
+// `w[i..=j]` to the number of distinct matches ending there; `j == i - 1` is the empty word.
 // Letters past the end of `w` do not exist, so no atom matches there.
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
 enum Atom {
