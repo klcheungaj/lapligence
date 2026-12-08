@@ -345,14 +345,10 @@ fn region_zero_delay_loop_guard() {
     );
 }
 
-/// 8. Fork/join + delta timing: the parent resumes after `join` in the ACTIVE
-///    region, BEFORE the NBA region commits the children's NBAs — so a plain
-///    $display right after `join` reads the pre-NBA values.  The children's NBAs
-///    are committed before the end of the time step, which a $strobe observes.
-///
-/// This pins the LRM-correct behavior: fork children's NBAs are NOT visible
-/// to the parent immediately after `join`; they become visible only through a
-/// post-NBA read (here $strobe).
+/// 8. Fork/join + delta timing: the parent resumes after `join` in the ACTIVE region, BEFORE the
+///    NBA region commits the children's NBAs, so a plain $display right after `join` reads the
+///    pre-NBA values. The children's NBAs are committed before the end of the time step, which a
+///    $strobe observes (LRM-correct: they are not visible to the parent immediately after `join`).
 const FORK_JOIN_DELTA_SV: &str = r#"`timescale 1ns/1ns
 module tb;
     reg [7:0] a = 8'd0;

@@ -360,16 +360,12 @@ fn concurrent_assertions_advance_legal_multiclock_sequence_boundaries() {
     );
 }
 
-/// Every assertion and sampled-value clock ticks on its own clock only.
-/// clka ticks 20 times (5..195, tick k samples n == k), clkb 12 times
-/// (8..184), never together; `noise` changes every time unit and clocks
-/// nothing. a: n[0] == 0 on even ticks (10/10). b: every clkb tick (12).
-/// m: n[1:0] == 3 on ticks 3, 7, 11, 15, 19 (15 failures); the matches end on
-/// the next clkb tick (40, 88, 120, 168; the one after 195 is past the end).
-/// m2: each clkb tick is followed by a clka tick before the end (12).
-/// d: the tick at 5 is disabled, rst falls at 12 (19). r: `$past(n)` is the
-/// previous tick's sample, the initial 0 on tick 0 (19/1). s: `noise` samples
-/// 1 on every clkb tick against the initial 0 on the first (11/1).
+/// Every assertion and sampled-value clock ticks on its own clock only. clka ticks 20 times
+/// (5..195, tick k samples n == k), clkb 12 times (8..184), never together; `noise` changes
+/// every time unit and clocks nothing. `m` matches on n[1:0] == 3 (ticks 3, 7, 11, 15, 19) and
+/// each match ends on the next clkb tick; `d` loses the tick at 5 to its disable (rst falls at
+/// 12); `r` reads `$past(n)` as the previous tick's sample (initial 0 on tick 0); `s` samples
+/// `noise` as 1 on every clkb tick except the first (initial 0).
 #[test]
 fn concurrent_assertions_tick_only_on_their_own_clocks() {
     sim_cli::run_case(

@@ -106,8 +106,7 @@ fn probe_built_runtime_sources_have_no_code_after_fatal_helpers() {
 /// `conditional-uninitialized` for a local set only on some paths; CI:
 /// `llg_vpi.c(4051)`). GCC and Clang accept all of them at `-Wall -Wextra`
 /// without optimization. Everything else is off (`-Wno-everything` first), so
-/// the check names only these classes. The uninitialized-use set reported
-/// nothing else on the runtime, probes and fixtures when it was added.
+/// the check names only these classes.
 const MSVC_W4_FLOW_ERRORS: &[&str] = &[
     "-Wno-everything",
     "-Werror=implicit-int-conversion",
@@ -409,12 +408,9 @@ fn runtime_units_have_no_gcc11_maybe_uninitialized_use() {
 /// inline (CI: GCC 13 on AArch64 rejected `coverage/database.c:999 'types'`),
 /// and without jump threading, dominator optimization and VRP the failure path
 /// on which it looks unset stays. `-O1` with the inliners takes a little over
-/// half the time of `-O3` and reported all 15 sites of the sweep that added
-/// this pass on the tree before that sweep, against 14; with those sites put
-/// back into the sources of November 2026 it reports 13 diagnostics against
-/// 14, each level one site the other misses and neither the `types` seed any
-/// more, so the counts belong to those trees and not to the flags. The last
-/// two flags undo hardening that a distribution's GCC may enable by default:
+/// half the time of `-O3`, and each level misses a site the other reports, so
+/// site counts belong to the tree they were measured on, not to the flags. The
+/// last two flags undo hardening that a distribution's GCC may enable by default:
 /// together, `_FORTIFY_SOURCE` and zeroed automatic variables hid a site the
 /// pass otherwise reports (measured with GCC 14.2).
 const HEAVY_INLINING_FLAGS: &[&str] = &[

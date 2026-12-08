@@ -1254,9 +1254,8 @@ pub fn process_shadow_base() -> std::path::PathBuf {
         // with the same PID and timestamp must never be silently shared — or
         // deleted by `cleanup_process_shadow`.  Retry with a fresh `rand`
         // component on collision; the bound only guards a pathological
-        // frozen-clock/filesystem case (the final fallback matches the
-        // historical lazy behavior — call sites create subdirs with
-        // `create_dir_all` anyway).
+        // frozen-clock/filesystem case, where the final fallback is fine
+        // because call sites create subdirs with `create_dir_all` anyway.
         for _ in 0..16 {
             let rand = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
