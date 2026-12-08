@@ -196,6 +196,32 @@ pub(crate) fn with_cwd_lock<T>(action: impl FnOnce() -> T) -> T {
     action()
 }
 
+/// The model C that `llg --gen-only` wrote to `directory`: `model.c`, plus
+/// `model.h` and `model_<k>.c` when the model was large enough to split.
+#[allow(dead_code)]
+pub(crate) fn generated_model_c(directory: &Path) -> String {
+    let mut names = std::fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()))
+        .map(|entry| {
+            let name = entry.expect("model directory entry").file_name();
+            name.to_string_lossy().into_owned()
+        })
+        .filter(|name| {
+            name == "model.c"
+                || name == "model.h"
+                || (name.starts_with("model_") && name.ends_with(".c"))
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+        .iter()
+        .map(|name| {
+            std::fs::read_to_string(directory.join(name))
+                .unwrap_or_else(|error| panic!("read {name}: {error}"))
+        })
+        .collect()
+}
+
 /// Compile one admitted source and return Slang's complete named diagnostics.
 /// Negative frontend tests use this instead of flattening diagnostics into a
 /// codegen error string.

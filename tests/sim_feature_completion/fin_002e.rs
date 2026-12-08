@@ -190,8 +190,7 @@ fn deeply_nested_blocks_keep_frames_within_the_portable_definition_depth() {
         let output = sim_harness::run_command(command.arg(&source), Duration::from_secs(120))
             .expect("generate the deep model");
         assert!(output.status.success(), "optimized={optimized}: {output:?}");
-        let model =
-            std::fs::read_to_string(directory.path().join("sim/tb/model.c")).expect("model.c");
+        let model = sim_harness::generated_model_c(&directory.path().join("sim/tb"));
         assert!(
             model.contains("typedef struct {\n    llg_co_frame_t co;\n")
                 && model.contains("} llg_frame_part_0_t;\n"),
