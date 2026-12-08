@@ -1,17 +1,15 @@
-//! Value-scope regions: a lexical block or a call takes a value-scope mark
-//! only when code emitted directly in it registers an owner.
+//! Value-scope regions: a lexical block or a call takes a value-scope mark only
+//! when code emitted directly in it registers an owner.
 //!
-//! Whether a region registers one is known exactly once its code is emitted:
-//! `Frame::line` recognizes the runtime entry points that return with an
-//! owner registered (`REGISTERING_CALLS`, the contract in `llg_rt.h`). A
-//! region that registered one declares its mark where it opened and ends the
-//! scopes since that mark where it closes; one that registered none emits
-//! neither, since every owner registered inside it belongs to a nested region
-//! that ended it. A jump out of open regions ends the scopes since the mark of
-//! the outermost region it leaves that has owners, which is older than every
-//! owner still registered in them. Both are decided when the body is taken
-//! (`Frame::resolve_regions`). The retention argument for every exit path is
-//! in [evaluation](../evaluation.md#value-scope-regions).
+//! `Frame::line` recognizes the runtime entry points that return with an owner
+//! registered (`REGISTERING_CALLS`, the contract in `llg_rt.h`). A region with one
+//! declares its mark where it opened and ends the scopes since that mark where it
+//! closes; a region with none emits neither, since every owner registered inside it
+//! belongs to a nested region that ended it. A jump out of open regions ends the
+//! scopes since the mark of the outermost region it leaves that has owners, which is
+//! older than every owner still registered in them. Both are decided when the body is
+//! taken (`Frame::resolve_regions`); the retention argument is in
+//! [evaluation](../evaluation.md#value-scope-regions).
 use super::*;
 
 /// The runtime entry points that return with an owner registered on the

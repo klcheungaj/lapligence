@@ -251,15 +251,11 @@ impl EmitCtx<'_, '_> {
         })
     }
 
-    /// A memory file task over storage other than model array cells: the
-    /// packed image of a subroutine or block local, `ref` formal or structure
-    /// member, or a container (fixed-size class property, dynamic array or
-    /// queue) addressed in place. For an image the root is lowered once (see
-    /// [`IrMemoryImage`]); the emitter loads a stable packed cell in place and
-    /// any other root through one copy stored back with a blocking
-    /// assignment. The loading process does not suspend in between, so no
-    /// other process can observe a partly loaded image (IEEE 1800-2009 4.7;
-    /// IEEE 1364-2001 5.4.2).
+    /// A memory file task over storage other than model array cells: the packed image
+    /// of a local, `ref` formal, member or container read in place. The emitter loads
+    /// a stable packed cell in place and any other root through a copy stored back,
+    /// with no suspension between, so no process sees a partly loaded image (IEEE
+    /// 1800-2009 4.7; IEEE 1364-2001 5.4.2).
     fn lower_memory_access_task(
         &mut self,
         name: &str,

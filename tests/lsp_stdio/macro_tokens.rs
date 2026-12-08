@@ -1,19 +1,12 @@
-//! Semantic tokens around text macros, in both serving paths.
-//
-// Contract:
-// * the project stream (an unopened file) and the isolated open-buffer parse
-//   see the same macros: in-source `` `define``s, the headers the project
-//   compile admitted (through `[compile] include_dirs`) and `[compile]
-//   defines`. The server compiles every file as its own compilation unit, so
-//   a macro defined only in another project file is unknown in both paths.
-// * a macro use site `` `NAME `` is one `keyword` token; no token of the
-//   expansion is painted over it. Text written in the actual arguments keeps
-//   its own kind at its written position, also through nested macros.
-// * directives are `keyword` (conditional ones with `controlFlow`); inactive
-//   `ifdef` branches carry no token.
-// * an unknown macro is a Slang diagnostic and has no token, like any name
-//   without a declaration; the rest of the buffer is still tokenized (a
-//   syntax error degrades the stream per token).
+//! Semantic tokens around text macros, in both serving paths. Contract:
+//! * both paths see the same macros: in-source `` `define ``s, admitted headers
+//!   (`[compile] include_dirs`) and `[compile] defines`; a macro defined only in another project
+//!   file is unknown in both.
+//! * a macro use `` `NAME `` is one `keyword` token; the expansion is not painted over it, and
+//!   arguments keep their own kind, also through nested macros.
+//! * directives are `keyword` (conditional ones `controlFlow`); inactive `ifdef` branches carry no
+//!   token.
+//! * an unknown macro is a diagnostic with no token; the rest of the buffer is still tokenized.
 
 use super::*;
 

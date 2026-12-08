@@ -1,30 +1,17 @@
-//! opt — optimization passes over the simulator IR.
+//! opt — conservative, correctness-preserving passes over an [`IrModel`], run between
+//! lowering ([`crate::sim::codegen`]) and C11 emission ([`crate::sim::emit_c`]). Passes
+//! never recompute wake behavior; wait sensitivity lists are fixed at lowering.
 //!
-//! Conservative, correctness-preserving passes over an [`IrModel`], run
-//! between lowering ([`crate::sim::codegen`]) and C11 emission
-//! ([`crate::sim::emit_c`]).  Passes never recompute wake behavior: wait
-//! sensitivity lists are fixed at lowering time and are not touched here.
-//!
-//! - `fold_constants`: bottom-up constant folding over [`core::elab::Value`]
-//!   math (X/Z-correct; casez/casex wildcards for the wildcard comparisons).
-//!   Division/modulo/power fold only for fully known operands of at most
-//!   64 bits as a conservative optimization-cost guard; wider operations stay
-//!   symbolic for the arbitrary-width runtime. Calls are never folded through.
-//!   Real arithmetic folds only when both operands are real literals. Unsized
-//!   fill markers are ignored while folding — the runtime ops see concrete
-//!   values only (fill affects assignment conversions, which stay untouched).
-//! - `identities`: algebraic identities applied to a bounded fixpoint
-//!   together with folding (folding exposes identities and vice versa).
-//! - `prune_branches`: statements whose conditions are constants collapse to
-//!   the taken branch, under the runtime truthiness contract (a known one bit
-//!   is true; an otherwise X/Z-ambiguous value is false).
-//!   A `wait (cond)` with a false or unknown constant stays suspended; it
-//!   must not become a fall-through path. Control-flow labels
-//!   whose only jump was pruned away are stripped afterwards.
-//! - `unused_storage`: signals that are neither read nor written anywhere get
-//!   `omit = true`; the emitter skips their declarations.  Indices are never
-//!   remapped. Its reference walk ([`walk_storage_references`]) also serves
-//!   lowering, which needs every write of a signal.
+//! - `fold_constants`: bottom-up folding over [`core::elab::Value`] math (X/Z-correct);
+//!   division, modulo and power fold only for known operands of at most 64 bits (wider
+//!   ones stay for the arbitrary-width runtime), real arithmetic only for two real
+//!   literals, and calls are never folded through.
+//! - `identities`: algebraic identities, iterated with folding to a bounded fixpoint.
+//! - `prune_branches`: constant conditions collapse to the taken branch under the runtime
+//!   truthiness; a `wait (cond)` with a false or unknown constant stays suspended, and
+//!   labels whose only jump was pruned are stripped.
+//! - `unused_storage`: signals neither read nor written get `omit = true`; indices are
+//!   never remapped.
 
 use std::collections::HashSet;
 

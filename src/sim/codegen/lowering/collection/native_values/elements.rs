@@ -2433,16 +2433,10 @@ impl Codegen<'_> {
             })
     }
 
-    /// Whether the member `node` names, read whole in place by statement
-    /// `h`, is lowered where its read starts by a lowering that runs the
-    /// bindings placed at it: an array item of an unpacked array
-    /// concatenation assigned to a queue or dynamic array
-    /// (`lower_container_concat_into`), an alternative of a conditional
-    /// operator assigned to one (`ContainerConditional`), a `%p` argument
-    /// of a display task or `$sformatf` (`lower_pattern_arg`), or an input
-    /// actual of a container
-    /// formal (the calls' `container_call_argument`), which a call takes
-    /// after the actuals before it (decision EO-D3).
+    /// Whether the member `node` names, read whole in place by statement `h`, is
+    /// lowered where its read starts: by a lowering that runs the bindings placed
+    /// there (a container concatenation or conditional, a `%p` argument, a container
+    /// formal's input actual), after the actuals before it (EO-D3).
     fn binds_whole_member_read(&self, h: NodeId, node: NodeId) -> bool {
         let Some(parent) = self.node(node).parent else {
             return false;
@@ -2702,16 +2696,12 @@ impl Codegen<'_> {
         Ok((before, after))
     }
 
-    /// Bind the queues, dynamic and associative arrays nested in container
-    /// elements that a statement names whole (`qq[i].push_back(x)`,
-    /// `sq[k] = src`, `x = sq[k][j]`) to lexical aliases of the nested type,
-    /// as `stage_element_members` does for record members: the statement
-    /// works on the element's own storage, and a changed element publishes
-    /// to its container after the statement. Each element is located once,
-    /// so its selector may have side effects and two aliases may name one
-    /// element. A changed element is located as a write target, which
-    /// creates a missing associative entry (SV 7.8.6); an invalid index
-    /// binds an empty array that is dropped (SV 7.4.6, 7.10.1).
+    /// Bind the queues, dynamic and associative arrays nested in container elements
+    /// that a statement names whole to lexical aliases, as `stage_element_members`
+    /// does for record members. Each element is located once, so its selector may have
+    /// side effects. A changed element publishes to its container after the statement;
+    /// a missing associative entry is created as a write target (SV 7.8.6), and an
+    /// invalid index binds an empty array that is dropped (SV 7.4.6, 7.10.1).
     fn stage_nested_elements(
         &mut self,
         path: &str,

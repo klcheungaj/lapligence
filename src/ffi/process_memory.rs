@@ -116,19 +116,12 @@ pub fn current_usage() -> Result<MemoryUsage, MemoryError> {
     platform::current_usage()
 }
 
-/// Install the strongest in-process native limit selected for this platform.
-///
-/// Windows always attempts a Job Object process-commit limit.  Unix installs
-/// `RLIMIT_AS` only when explicitly requested because address space is not the
-/// same as physical memory and allocators may reserve large virtual ranges:
-/// `stacks` requests it, and the stacks come on top of `maximum_bytes`.
-///
-/// On Linux the process may also keep every range it holds when the limit is
-/// installed, and maps at most `maximum_bytes` less what is resident then: the
-/// ranges it holds untouched, such as a mapped stack or the 1 GiB arena that
-/// mimalloc reserves at its first allocation (musl builds and `llg_ls`), are
-/// not memory, and counted against the budget they left no room even for the
-/// watchdog's thread. macOS adds only the stacks: its virtual size counts the
+/// Install the strongest in-process native limit for this platform. Windows always attempts
+/// a Job Object commit limit. Unix installs `RLIMIT_AS` only when `stacks` requests it, since
+/// address space is not memory and allocators reserve large virtual ranges; requested stacks
+/// come on top of `maximum_bytes`. On Linux the budget also excludes the ranges held untouched
+/// when the limit is installed (a mapped stack, mimalloc's 1 GiB arena), or the watchdog
+/// thread would have no room. macOS adds only the stacks, since its virtual size counts the
 /// shared system libraries.
 pub fn install_native_limit(
     maximum_bytes: u64,

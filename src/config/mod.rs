@@ -1,40 +1,21 @@
-//! `llg.toml` schema shared by the `llg` simulator driver and the `llg_ls`
-//! language server.
+//! `llg.toml` schema shared by the `llg` driver and `llg_ls`: parsing, validation, path
+//! resolution, source discovery and defaults. Neither tool re-parses TOML; each keeps its own
+//! handling (LSP watching and reload, command-line precedence).
 //!
-//! One file drives both tools. This module owns the editor- and
-//! process-independent contract: parsing, validation, path resolution,
-//! source discovery and the defaults. The language server keeps its
-//! LSP-specific parts (watching, reload, `initializationOptions`) and the
-//! driver keeps command-line handling and precedence; neither re-parses TOML.
-//!
-//! Contract:
-//!
-//! * `schema_version = 1` is required; unknown versions and unknown fields
-//!   are errors so a misspelled key cannot silently change a tool's behavior.
-//! * Every key is accepted by both tools. A key one tool does not use is
-//!   validated and then ignored there (see `docs/config.md` for the per-key
-//!   applicability).
-//! * Relative paths resolve from the directory containing the config file;
-//!   absolute paths are accepted. Program names (`build.cc`, `build.cmake`,
-//!   `build.launcher`, `build.generator`) and flag strings are not paths.
-//! * `sources.directories` defaults to `["."]` for the language server and may
-//!   point outside the workspace; [`SourcesConfig::directories_configured`]
-//!   records whether the file named them, which is what makes the driver
-//!   discover sources there.
-//! * `sources.include`/`exclude` are directory-relative globs evaluated against
-//!   each source directory; exclude wins. Only `.v`/`.sv` files become
-//!   compilation units.
-//! * `[compile.param_overrides]` maps top-level parameter names to string,
-//!   integer, float or boolean values, converted to `NAME=VALUE` (a string is
-//!   the VALUE text; the others become exact SystemVerilog literals).
-//! * `[analysis]` bounds each unique language-server input file (1 MiB by
-//!   default), the complete input set (8 MiB) and the semantic nodes of a full
-//!   analysis.
-//! * Structural errors (malformed TOML, unknown fields/versions, wrong types,
-//!   out-of-range values) reject the whole config atomically. Individual
-//!   malformed `defines` entries or `param_overrides` keys/values are dropped
-//!   with a warning instead, so one bad entry never discards the rest.
-//! * Reads are bounded by [`MAX_CONFIG_BYTES`].
+//! * `schema_version = 1` is required. Unknown versions and unknown fields are errors, so a
+//!   misspelled key cannot silently change behavior; keys a tool does not use are validated and
+//!   ignored there (`docs/config.md`).
+//! * Relative paths resolve from the config file's directory; program names (`build.cc`,
+//!   `build.cmake`, `build.launcher`, `build.generator`) and flag strings are not paths.
+//! * `sources.directories` defaults to `["."]`; [`SourcesConfig::directories_configured`]
+//!   records whether the file named them, which makes the driver discover sources there.
+//!   `include`/`exclude` globs are directory-relative and exclude wins; only `.v`/`.sv` files
+//!   become compilation units.
+//! * `[compile.param_overrides]` values become `NAME=VALUE` (a string is the VALUE text, other
+//!   types exact SystemVerilog literals).
+//! * Structural errors (malformed TOML, wrong types, out-of-range values) reject the whole file
+//!   atomically; one malformed `defines` or `param_overrides` entry is dropped with a warning.
+//!   Reads are bounded by [`MAX_CONFIG_BYTES`].
 
 mod load;
 pub mod paths;

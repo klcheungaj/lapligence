@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
-# Parallel test flow for the llg workspace.
+# Parallel test flow for the llg workspace: cargo-nextest runs every test in its own
+# process, and grouped integration-test binaries run concurrently (.config/nextest.toml).
+# `--test <suite>` for a suite inside a group binary becomes that binary plus a
+# `test(/^<suite>::/)` filterset (tests/readme.md#test-binaries).
 #
 # Usage:
-#   scripts/run-tests.sh                          # run the whole suite
-#   scripts/run-tests.sh --test sim_counter       # one suite of a grouped binary
-#   scripts/run-tests.sh --test model_tests --test elab_resolve
-#   scripts/run-tests.sh --test-work-dir /build --test sim_counter
-#   scripts/run-tests.sh --cargo-profile quick --test sim_counter
-#
-# Uses cargo-nextest: every test runs in its own process and the grouped
-# integration-test binaries execute concurrently (see .config/nextest.toml).
-# `--test <suite>` for a suite compiled into a group binary becomes that binary
-# plus a `test(/^<suite>::/)` filterset (tests/readme.md#test-binaries).
+#   scripts/run-tests.sh                                   # whole suite
+#   scripts/run-tests.sh --test sim_counter                # one suite
+#   scripts/run-tests.sh --test-work-dir /build --cargo-profile quick --test sim_counter
 #
 # Install nextest with: cargo install cargo-nextest --locked
 set -euo pipefail

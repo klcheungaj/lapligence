@@ -1,4 +1,4 @@
-//! Static nonblocking shadows (F2): a variable whose every write is an
+//! Static nonblocking shadows: a variable whose every write is an
 //! untimed nonblocking assignment of one module `always` procedure updates
 //! a static shadow that the NBA region commits once per batch
 //! (`src/sim/codegen/lowering/statements/nba_shadows.rs`,

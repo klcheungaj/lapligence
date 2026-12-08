@@ -150,20 +150,11 @@ impl EmitCtx<'_, '_> {
     }
 
     /// Lower a force whose RHS calls a legal helper with effects (visible or
-    /// persistent writes, unproved static results, descriptor transport or
-    /// printing).
-    ///
-    /// SV 10.6 treats a force RHS like a continuous assignment that is
-    /// re-evaluated whenever an operand changes while the force is in effect.
-    /// The force statement evaluates the RHS in its own process into a hidden
-    /// per-site source, then binds the target to that source with an ordinary
-    /// read-only evaluator, so the force takes effect immediately (SV 10.6.2).
-    /// A synthetic guard process per site waits on the RHS read set and
-    /// re-evaluates it into the source only while a live force binding still
-    /// reads that source. The helper's effects therefore publish from a
-    /// process in the Active region, like a continuous assignment's, and never
-    /// run after release or replacement. Evaluation counts are unspecified:
-    /// one at the force statement and one per guard wake while in effect.
+    /// persistent writes, unproved static results, descriptor transport or printing).
+    /// The RHS goes to a hidden per-site source the force binds to, so it takes effect at
+    /// once (SV 10.6.2); a guard process per site re-evaluates it while a live binding
+    /// reads it (SV 10.6), so the helper's effects publish from an Active-region process
+    /// and never run after release or replacement. Evaluation counts are unspecified.
     fn effectful_force(
         &mut self,
         h: NodeId,
@@ -473,23 +464,14 @@ fn released_array_variables(lhs: &IrLhs, out: &mut Vec<usize>) {
 }
 
 impl Codegen<'_> {
-    /// Give the continuous drivers of releasable variables their redrive
-    /// rows (IEEE 1800-2009 10.6.2). Continuous assignments and port links
-    /// are the synthetic evaluate-then-wait processes; procedural writers
-    /// have no row, so a variable they write keeps its forced value until
-    /// the next procedural assignment. For the variables and arrays
-    /// `release` statements name, a row holds a copy of the driver's
-    /// statements (or names the copied source, its constant, or the
-    /// driver's committed value when it is delayed), so later process
-    /// merging or reordering cannot invalidate it and the drivers
-    /// themselves stay as they are. With `vpi_release` a VPI application
-    /// may release any variable (38.34): every continuously driven variable
-    /// then gets the rows that are data only (source, constant, committed
-    /// value); expression drivers are woken instead, through the process
-    /// rows the emitter derives from the final processes, so such a model
-    /// carries no statements for them. Runs once after every process and
-    /// subroutine body is lowered; a design without a release statement and
-    /// without a VPI application has no rows.
+    /// Give the continuous drivers of releasable variables their redrive rows
+    /// (IEEE 1800-2009 10.6.2): a copy of the driver's statements, or its source,
+    /// constant or committed value, so later merging cannot invalidate the row.
+    /// Procedural writers get none, so their variable stays forced until the next
+    /// procedural assignment. With `vpi_release` (an application may release any
+    /// variable, 38.34) every continuously driven variable gets its data-only rows and
+    /// expression drivers are woken instead. Runs once every process and subroutine
+    /// body is lowered.
     pub(in super::super) fn collect_redrives(&mut self, vpi_release: bool) -> Result<(), String> {
         if !vpi_release && self.released_targets.is_empty() {
             return Ok(());

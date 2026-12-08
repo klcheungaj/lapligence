@@ -1,20 +1,10 @@
-//! Property tests for `core::elab` 4-state value math.
-//!
-//! The properties pin `elab::Value` semantics against naive per-bit reference
-//! implementations.  Every property is deterministic: inputs are drawn from
-//! proptest strategies through a fixed-seed `TestRunner`, and each property is
-//! executed twice over the same generated inputs, asserting that both runs
-//! produce identical result fingerprints.
-//!
-//! The C runtime twin (`sv4_t` in `src/sim/rt/llg_value.c`) is cross-checked
-//! against the same `elab::Value` semantics by the deterministic vector table
-//! in `src/sim/rt/llg_rt_selftest.c`.  Regenerate that table with:
-//!
-//! ```text
-//! cargo test --test general property_elab::gen_c_vectors -- --ignored --nocapture > /tmp/vectors.inc
-//! ```
-//!
-//! then replace the `VECTORS[]` body in `llg_rt_selftest.c`.
+//! Property tests for `core::elab` 4-state value math, pinned against naive per-bit reference
+//! implementations. Inputs come from proptest strategies through a fixed-seed `TestRunner`; each
+//! property runs twice over the same inputs and must produce identical result fingerprints. The C
+//! runtime twin (`sv4_t` in `src/sim/rt/llg_value.c`) is cross-checked by the vector table in
+//! `src/sim/rt/llg_rt_selftest.c`, regenerated with
+//! `cargo test --test general property_elab::gen_c_vectors -- --ignored --nocapture` and pasted
+//! into its `VECTORS[]` body.
 
 use llg::core::elab::{
     add, bit_and, bit_or, bit_xor, casex_eq, casez_eq, concat, cond, div, eq, ge, gt, le, lt, mul,
@@ -732,7 +722,7 @@ fn vector_specs() -> Vec<VecSpec> {
         VecSpec::new("V_LT", sstr("00000001"), sstr("11111111"), EMPTY),
         VecSpec::new("V_LT", sstr("11111111"), bstr("00000000"), EMPTY),
         VecSpec::new("V_LT", sstr("11111111"), bstr("x0000000"), EMPTY),
-        // 64-bit unsigned regression: u64::MAX < 1 is false
+        // 64-bit unsigned compare: u64::MAX < 1 is false
         VecSpec::new("V_LT", um(u64::MAX, 64), um(1, 64), EMPTY),
         // mux (c = selector)
         VecSpec::new("V_MUX", bstr("1010"), bstr("0101"), bstr("1")),

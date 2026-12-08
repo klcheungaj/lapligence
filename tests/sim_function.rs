@@ -1,15 +1,11 @@
-//! End-to-end simulator tests for function/task support: Slang compile →
-//! codegen → CMake build → run, asserting exact stdout against hand-simulated
-//! traces.
+//! End-to-end simulator tests for function/task support: compile → codegen → CMake build → run,
+//! checked against exact stdout. Regression coverage: empty bodies, non-blocking writes to output
+//! formals, function-call sensitivity for combinational processes, formal defaults referencing
+//! earlier formals, writes to input formals, and assignment-like width contexts (IEEE 1800-2009
+//! 10.8).
 //!
-//! Regression coverage for the function/task fixes: empty bodies, non-blocking
-//! writes to output formals, function-call sensitivity for combinational
-//! processes, formal defaults referencing earlier formals (semantic DB + codegen),
-//! writes to input formals, and assignment-like width contexts (§10.8).
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while holding
+//! a mutex that serializes CWD changes.
 
 use std::{path::Path, sync::Mutex};
 
@@ -183,18 +179,8 @@ fn sim_func_recursive_factorial() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  clk=0; the posedge processes register waiters, initial #30.
-    //   t=5  clk 0->1 posedge: first proc records out<=fact(5)=120; second
-    //        proc sees out=X (NBA not committed). Both operands of
-    //        `out !== 8'bx` are all X, so the guard is false. NBA: out=120.
-    //   t=15 posedge: out<=120; second proc: out=120 -> "t=15 fact(5)=120".
-    //   t=25 posedge: "t=25 fact(5)=120".
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   t=15 fact(5)=120
-    //   t=25 fact(5)=120
+    // `out` is 120 = fact(5) from the t=5 NBA; the guard skips the pre-NBA read at t=5,
+    // so the first print is at t=15.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "fact").expect("simulation should run");
     assert_eq!(stdout, "t=15000 fact(5)=120\nt=25000 fact(5)=120\n");
@@ -234,18 +220,8 @@ fn sim_func_empty_body_stmt() {
 endmodule
 "#;
 
-    // Hand-simulation (mirrors sim_func_recursive_factorial):
-    //   t=5  posedge: nop() no-op; out<=3 recorded; the guarded display sees
-    //        out=4'bxxxx before the NBA. Case inequality compares X bits
-    //        exactly (IEEE 1800-2009 §11.4.5), so `out !== 4'bx` is false
-    //        and nothing prints. NBA: out=3.
-    //   t=15 posedge: out<=3; display "t=15 out=3".
-    //   t=25 posedge: display "t=25 out=3".
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   t=15 out=3
-    //   t=25 out=3
+    // The guarded display skips the t=5 read (out is X before the NBA, and `!== 4'bx` is
+    // false), so the first print is at t=15, where out=3 (IEEE 1800-2009 11.4.5).
 
     let (stdout, _warnings) = run_sim(sv, "tb", "empty").expect("simulation should run");
     assert_eq!(stdout, "t=15000 out=3\nt=25000 out=3\n");
@@ -284,19 +260,8 @@ fn sim_task_output_blocking() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  clk=0.
-    //   t=5  posedge: d<=7 recorded (NBA, not yet visible); add_one reads
-    //        d=X -> y = X+1 = X, written to q; display "t=5 d=x q=x".
-    //        NBA: d=7.
-    //   t=15 posedge: add_one(d=7) -> q = 8 (blocking); display "t=15 d=7 q=8".
-    //   t=25 posedge: d=7 still; q=8; display "t=25 d=7 q=8".
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   t=5 d=x q=x
-    //   t=15 d=7 q=8
-    //   t=25 d=7 q=8
+    // The function reads `d` before the NBA at t=5 commits 7, so `q` is X at t=5 and 8 from
+    // t=15 on.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "taskblk").expect("simulation should run");
     assert_eq!(stdout, "t=5000 d=x q=x\nt=15000 d=7 q=8\nt=25000 d=7 q=8\n");
@@ -527,18 +492,8 @@ fn sim_func_comb_sensitivity() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  comb(out) evaluates reada()=a=X -> out=X, waits on {a};
-    //        comb(out2) -> out2=X, waits on {a}; initial: a=0 (X->0) wakes
-    //        both combs; combs re-run: out=0, out2=0.  #3.
-    //   t=3  initial: a=2 -> combs re-run: out=2, out2=2.  #2.
-    //   t=5  initial: a=3 -> combs re-run: out=3, out2=3.  #1.
-    //   t=6  display "t=6 a=3 out=3 out2=3".  #9.
-    //   t=15 display "t=15 a=3 out=3 out2=3"; $finish.
-    //
-    // Expected stdout (exactly):
-    //   t=6 a=3 out=3 out2=3
-    //   t=15 a=3 out=3 out2=3
+    // Both combs re-run on each write to `a` (t=0, 3 and 5), so `out` and `out2` track `a`
+    // and both print 3 at t=6 and t=15.
 
     let (stdout, warnings) = run_sim(sv, "tb", "combsens").expect("simulation should run");
     assert_eq!(
@@ -587,20 +542,8 @@ fn sim_func_default_refs_earlier_formal() {
 endmodule
 "#;
 
-    // Hand-simulation: f() binds a=1 (default), b=a+1=2 (default referencing
-    // the earlier formal) -> f = 1*10 + 2 = 12.
-    //
-    //   t=0  clk=0.
-    //   t=5  posedge: out<=12 recorded; second proc sees out=X (NBA not
-    //        committed). Both operands of `out !== 8'bx` are all X, so the
-    //        guard is false. NBA: out=12.
-    //   t=15 posedge: "t=15 out=12".
-    //   t=25 posedge: "t=25 out=12".
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   t=15 out=12
-    //   t=25 out=12
+    // f() takes its defaults (a=1, b=a+1=2), so out is 12; the guard `out !== 8'bx` is false
+    // at t=5 because out is still X before the NBA, so the first print is at t=15.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "defref").expect("simulation should run");
     assert_eq!(stdout, "t=15000 out=12\nt=25000 out=12\n");
@@ -697,18 +640,8 @@ fn sim_func_write_input_formal() {
 endmodule
 "#;
 
-    // Hand-simulation: f(41) increments its input copy: x=42, f=42.
-    //
-    //   t=0  clk=0.
-    //   t=5  posedge: out<=42 recorded; second proc sees out=X. Both operands
-    //        of `out !== 8'bx` are all X, so the guard is false. NBA: out=42.
-    //   t=15 posedge: "t=15 out=42".
-    //   t=25 posedge: "t=25 out=42".
-    //   t=30 $finish.
-    //
-    // Expected stdout (exactly):
-    //   t=15 out=42
-    //   t=25 out=42
+    // f(41) returns 42 (the input copy is incremented), and the guard skips the pre-NBA read
+    // at t=5, so the displays show 42 from t=15.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "wrin").expect("simulation should run");
     assert_eq!(stdout, "t=15000 out=42\nt=25000 out=42\n");
@@ -748,19 +681,8 @@ fn sim_task_delay_inlined() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  clk=0.
-    //   t=5  posedge: v<=1 recorded; inlined delay_inc: out = v = X; #5
-    //        suspends the process until t=10.  NBA: v=1.
-    //   t=10 resume: out = X+1 = X; display "t=10 after-call out=x".
-    //   t=15 posedge: v<=1 (same); inlined: out = 1; #5 -> t=20.
-    //   t=20 resume: out = 1+1 = 2; display "t=20 after-call out=2".
-    //   t=25 posedge: inlined: out = 1; #5 -> t=30 (never resumes: the
-    //        initial $finish fires at t=26 first).
-    //
-    // Expected stdout (exactly):
-    //   t=10 after-call out=x
-    //   t=20 after-call out=2
+    // The inlined delay in delay_inc suspends the caller until t=10 and t=20; `out` is
+    // computed from v before the NBA at t=5, so it is X at t=10 and 2 at t=20.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "taskdelay").expect("simulation should run");
     assert_eq!(
@@ -1089,7 +1011,7 @@ fn sim_packed_union_formal_overlay() {
     );
 }
 
-/// R14: a whole packed variable is a true alias, visible before return.
+/// A whole packed variable is a true alias, visible before return.
 #[test]
 fn sim_packed_aggregate_formal_ref_aliases() {
     sim_cli::run_case(
@@ -1101,7 +1023,7 @@ fn sim_packed_aggregate_formal_ref_aliases() {
     );
 }
 
-/// R14: the historical rejection fixture now requires private writable inputs.
+/// The rejection fixture requires private writable inputs.
 #[test]
 fn sim_packed_aggregate_input_write_is_isolated() {
     sim_cli::run_case(

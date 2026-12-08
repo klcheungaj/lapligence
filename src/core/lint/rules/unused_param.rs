@@ -1,30 +1,17 @@
 //! `unused-parameter` — parameters that are never read.
 //!
-//! Checks the non-local parameters of every instance (module instance or gen
-//! scope). The frontend records which parameter declarations the source reads
-//! (`NodeKind::Param::referenced`), including the reads elaboration folds
-//! away: ranges, types, generate conditions and bounds, elaboration tasks,
-//! other parameters' values and overrides. A declaration is
-//! shared by its instances, so a read in one of them, or one by a hierarchical
-//! name, counts for all; an override of the parameter is no read.
-//! Localparams are excluded.
+//! Checks the non-local parameters, type parameters included, of every instance or gen
+//! scope. The frontend records the reads the source makes (`NodeKind::Param::referenced`),
+//! including reads elaboration folds away (ranges, types, generate conditions, elaboration
+//! tasks, other parameters' values). A declaration is shared by its instances, so a read in
+//! one of them, or through a hierarchical name, counts for all; an override is no read.
+//! Localparams are excluded, and a parameter that an FSM pragma lists as a state (IEEE
+//! 1800-2009 40.4.3) is read by the coverage tool.
 //!
-//! A parameter that an FSM pragma (IEEE 1800-2009 40.4.3) lists as a state of
-//! an FSM of its instance is read by the coverage tool, so it counts as used
-//! ([`crate::core::db::Db::fsms`]).
-//!
-//! Type parameters are captured as `Param` nodes too and are checked alike.
-//! Flat (never-instantiated) module definitions carry no captured children in
-//! the db, so their parameters are not checked.
-//!
-//! The parameters of packages and classes are not checked either. Those of a
-//! package or a class body are localparams whatever their keyword (IEEE
-//! 1800-2009 6.20.1) and are mostly names offered to importers: of UVM 1.2's 45
-//! package constants 7 are read by nothing in the package, all of them such
-//! names (`UVM_ALL_ON`). A class parameter that nothing reads still selects
-//! the specialization, whose static members are its own (8.24): the only
-//! two that the fixture tree leaves unread (of 43) do that, and all 62 of UVM
-//! 1.2 are read.
+//! Not checked: flat (never-instantiated) module definitions, which carry no captured
+//! children, and package and class parameters, which are localparams whatever their keyword
+//! (IEEE 1800-2009 6.20.1) and mostly names offered to importers. A class parameter still
+//! selects its specialization (8.24).
 
 use std::collections::HashSet;
 

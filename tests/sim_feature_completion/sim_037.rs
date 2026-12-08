@@ -681,7 +681,7 @@ fn neg_goto_sequence() {
 
 #[test]
 fn neg_bad_clock_witness() {
-    // FND-002 L-F12-10-03 witness `neg_assert_bad_clock`, adopted unchanged.
+    // Witness `neg_assert_bad_clock`.
     sim_cli::reject_case(
         SUITE,
         "neg_bad_clock_witness",

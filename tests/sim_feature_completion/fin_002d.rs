@@ -1,37 +1,10 @@
-//! FIN-002 step 4: the allocation failure matrix on generated models.
-//!
-//! Each `alloc_*` fixture exercises one runtime subsystem. Its model is
-//! built once per optimizer mode with the allocation fault injection of
-//! `src/sim/rt/llg_alloc_fault.h` (`--cflags -DLLG_ALLOC_FAULT`) and then
-//! run once per chosen allocation request with that request failing
-//! (`LLG_ALLOC_FAULT=<n>`). Every such run must end in one of the defined
-//! results below; a signal other than the abort, an uncatalogued line on
-//! stderr (which is what a sanitizer or leak report is), output that is not
-//! the beginning of the fault-free transcript, or a hang fails the test.
-//!
-//! | Subsystem | Fixture | Defined result of a failed request |
-//! | --- | --- | --- |
-//! | packed values, GMP kernels | `alloc_values` | fatal `SIM-031`, abort |
-//! | strings | `alloc_strings` | fatal `SIM-031`, abort |
-//! | dynamic arrays, queues, associative arrays | `alloc_containers` | fatal `SIM-031`, abort |
-//! | class objects, collector | `alloc_classes` | fatal `SIM-031`, abort; a request of the collector's own bookkeeping is absorbed (the collection is put off) |
-//! | processes, coroutine frames, forks | `alloc_processes` | fatal `SIM-031`, abort |
-//! | mailboxes, semaphores, events | `alloc_sync` | fatal `SIM-031`, abort |
-//! | constraint solver, random choices | `alloc_random` | fatal `SIM-031`, abort |
-//! | covergroups, assertions, coverage database | `alloc_coverage` | fatal `SIM-031`, abort (after the last line when the database is written) |
-//! | file I/O, memory images, scanning, plusargs | `alloc_files` | fatal `SIM-031`, abort |
-//! | waveform dump | `alloc_waves` | error `SIM-018` and exit status 1: before time 0 when a signal cannot be registered, else the run completes without a usable dump; fatal `SIM-031` for the model's other requests |
-//! | DPI-C imports and exports, VPI application | `alloc_foreign` | fatal `SIM-031`, abort (also inside a VPI routine or a call context) |
-//!
-//! A fault-free run of each model is compared with its `.out` first: the
-//! industry-standard behaviour for the ten SystemVerilog-only fixtures, and
-//! for `alloc_foreign` the lines derived in the fixture readme.
-//!
-//! The checked-in run fails a bounded number of requests per model (the
-//! first and last ones and a spread between them); with
-//! `LLG_ALLOC_FAULT_ALL=1` it fails every request, and every request once
-//! more in the mode where all later requests fail too. Commands and the
-//! sanitizer lane: `tests/readme.md`, "Allocation fault injection".
+//! FIN-002 step 4: allocation failure matrix on generated models. Each `alloc_*` fixture is built
+//! with the fault injection of `src/sim/rt/llg_alloc_fault.h` and run with one allocation request
+//! failing (`LLG_ALLOC_FAULT=<n>`). The defined result is a fatal `SIM-031` abort, except
+//! `alloc_waves` (`SIM-018`, exit 1); `tests/readme.md` lists the subsystem results. Other signals,
+//! uncatalogued stderr, output that is not a prefix of the fault-free transcript and hangs fail the
+//! test. The checked-in run fails a bounded set of requests per model; `LLG_ALLOC_FAULT_ALL=1`
+//! fails every one. Commands: `tests/readme.md`, "Allocation fault injection".
 use super::{sim_cli, sim_harness};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

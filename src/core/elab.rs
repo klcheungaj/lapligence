@@ -250,15 +250,10 @@ impl Value {
         }
     }
 
-    /// Value-preserving conversion to `(width, signed)` — the elaboration-side
-    /// twin of the runtime's `sv4_cast` (LRM 1800-2009 §6.24.1: a cast yields
-    /// "the value that a variable of the casting type would hold after being
-    /// assigned the expression", and §10.7/§11.8.3 pad assignments by the
-    /// RIGHT-HAND side's signedness).  Widening extends by the SOURCE's
-    /// signedness (an unsigned 8'hFF widens to 255 even into a signed target;
-    /// a signed value sign-extends even into an unsigned target), narrowing
-    /// truncates; the result carries the target `signed` tag.  Fill literals
-    /// keep their fill semantics.
+    /// Value-preserving conversion to `(width, signed)`, the elaboration-side twin of the
+    /// runtime `sv4_cast` (LRM 1800-2009 6.24.1, 10.7, 11.8.3). Widening extends by the
+    /// source's signedness and narrowing truncates; the result carries the target `signed`
+    /// tag. Fill literals keep their fill semantics.
     pub fn cast(&self, width: usize, signed: bool) -> Value {
         if self.fill.is_some() {
             return self.resize(width, signed);
@@ -1611,7 +1606,6 @@ mod tests {
         let neg_one = v((-1i64) as u64, 64, true);
         assert_eq!(div(&min, &neg_one), min);
         assert_eq!(rem(&min, &neg_one), v(0, 64, true));
-        // Division by zero → X.
         assert!(div(&v(10, 32, false), &v(0, 32, false)).is_unknown());
     }
 
@@ -1625,7 +1619,6 @@ mod tests {
         assert_eq!(shr(&bits("10z1"), &v(1, 4, false)), bits("010z"));
         assert_eq!(shr(&bits("x001"), &v(1, 4, false)), bits("0x00"));
         assert_eq!(shl(&bits("0001"), &bits("0x01")), bits("xxxx"));
-        // Arithmetic right shift sign-extends.
         assert_eq!(
             arith_shr(&bits_signed("10000000"), &v(4, 8, false)),
             bits_signed("11111000")
@@ -1640,7 +1633,6 @@ mod tests {
             bits_signed("zzzz")
         );
         assert_eq!(arith_shl(&bits("0001"), &v(2, 8, false)), bits("0100"));
-        // Shift >= width → 0.
         assert_eq!(shl(&bits("0001"), &v(4, 8, false)), bits("0000"));
         // High set bits in a wide shift amount must not be truncated to the
         // low host word. The known amount is far beyond the LHS width.
@@ -1711,9 +1703,8 @@ mod tests {
 
     #[test]
     fn unsigned_64bit_compare_ordering() {
-        // Regression: `cmp_vals` used to cast u64 → i64 for unsigned
-        // comparisons, so `u64::MAX < 1` was wrongly true (the C runtime's
-        // limb compare returns false).
+        // Unsigned 64-bit limbs compare as unsigned: `u64::MAX < 1` is false, as
+        // in the C runtime's limb compare.
         let max = v(u64::MAX, 64, false);
         let one = v(1, 64, false);
         assert_eq!(lt(&max, &one), bits("0"));
@@ -1734,10 +1725,8 @@ mod tests {
         assert_eq!(casez_eq(&bits("1x00"), &bits("1x0z")), bits("1"));
         assert_eq!(casez_eq(&bits("1010"), &bits("1x0z")), bits("0"));
         assert_eq!(casez_eq(&bits("1000"), &bits("100z")), bits("1"));
-        // plain known match / mismatch
         assert_eq!(casez_eq(&bits("1000"), &bits("1000")), bits("1"));
         assert_eq!(casez_eq(&bits("1001"), &bits("1000")), bits("0"));
-        // matches are never X
         assert_eq!(casez_eq(&bits("1x0z"), &bits("1x0z")), bits("1"));
         assert!(!casez_eq(&bits("1x0z"), &bits("1x0z")).is_unknown());
         // width mismatch zero-extends both operands
@@ -1788,7 +1777,6 @@ mod tests {
         // opposite known bits never match
         assert_eq!(casex_eq(&bits("1100"), &bits("1000")), bits("0"));
         assert_eq!(casex_eq(&bits("1001"), &bits("1000")), bits("0"));
-        // matches are never X
         assert_eq!(casex_eq(&bits("1x0z"), &bits("1x0z")), bits("1"));
         assert!(!casex_eq(&bits("1x0z"), &bits("1x0z")).is_unknown());
     }
@@ -1988,9 +1976,7 @@ mod tests {
 
     #[test]
     fn conditional_op() {
-        // sel = 1 → a
         assert_eq!(cond(&bits("1"), &bits("1010"), &bits("0101")), bits("1010"));
-        // sel = 0 → b
         assert_eq!(cond(&bits("0"), &bits("1010"), &bits("0101")), bits("0101"));
         // A known one makes a multi-bit condition true even when another bit
         // is unknown (IEEE 1800-2009 §11.4.11).
@@ -1998,7 +1984,6 @@ mod tests {
             cond(&bits("1x"), &bits("1010"), &bits("0101")),
             bits("1010")
         );
-        // sel = X with equal branches → value
         let same = bits("1010");
         assert_eq!(cond(&bits("x"), &same, &same), bits("1010"));
         // sel = X merges equal bits and marks only differing bits unknown.

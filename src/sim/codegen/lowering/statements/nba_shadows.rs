@@ -1,57 +1,18 @@
-//! Static nonblocking shadows of single-writer variables and array cells (F2).
+//! Static nonblocking shadows of single-writer variables and array cells.
 //!
-//! A queued nonblocking update costs a heap record per executed assignment:
-//! allocated at issue, committed and freed in the NBA region. A variable
-//! whose every write is an untimed nonblocking assignment of one module
-//! `always` procedure instead keeps one static shadow (the runtime's
-//! `llg_nba_shadow_t`): each update applies to the shadow's value, and the
-//! NBA region writes that value to the variable once, at the position of
-//! the batch's first update of it among the queued updates (`nba_commit.c`).
-//! The variable is so first written where its first record would have been,
-//! with the value its last record would have left, so the change records
-//! open and the T1-D11 check settles them in the same order: waiters,
-//! VPI value-change callbacks, assertion clocks and clocking history see the
-//! same changes in the same order (`docs/lrm_decisions.md`). What the
-//! variable no longer takes is an intermediate value of the batch, which
-//! only a consumer of each write sees; those are excluded, as for the merge
-//! of overridden updates (`nba_merge.rs`).
-//!
-//! A variable gets a shadow when all of these hold:
-//!
-//! - It is a packed variable, through every name of its storage
-//!   (`nba_merge::plain_variable`), and the model has no consumer of each
-//!   write of it or of any storage (`nba_merge::observed_storage`, without
-//!   value-only sampled registrations, which act only at the start of a time
-//!   step), and no VPI catalog: an application may then write, delay-write
-//!   or force any variable.
-//! - Every write the storage walk reports
-//!   (`opt::walk_storage_references`) is a shadow site: an untimed
-//!   nonblocking assignment of the whole variable, a constant or run-time
-//!   bit or part of it, or a packed member chain of it, in the body of an
-//!   `always` or `always_ff` procedure of a module (no program, checker,
-//!   continuous driver or callback host), outside the brackets that bind,
-//!   hold or locate updates. A declaration initializer applied before every
-//!   process starts writes nothing a shadow holds; any other write, an
-//!   address that can store into the variable, and sites in two processes
-//!   keep the queued records.
-//!
-//! The single writer makes a selected update exact: the first one of a batch
-//! copies the variable into the shadow, and nothing else changes the variable
-//! before the commit.
-//!
-//! The cells of an unpacked array get a table of such shadows, one per cell,
-//! by the same rules with an element as the site's root: every store the
-//! walk reports into the array (`StorageRefs::array_write`: element lvalues,
-//! whole-array stores and actuals, views a virtual interface binds) is an
-//! untimed nonblocking assignment of an element, with any element select, in
-//! one module procedure, and nothing reads each write: no monitor report
-//! names the array (`observed_storage`). The array is dense variable storage
-//! of packed cells, at most [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] of them: the
-//! table costs 48 bytes per cell whether a cell is written or not, which an
-//! array written a few cells per clock (a memory) does not repay; such an
-//! array keeps a queued record per update. An index the update finds unknown
-//! or out of range writes nothing, as before (the emitted guard); each cell
-//! is committed where its first record would have been.
+//! A queued nonblocking update costs a heap record per executed assignment. A packed
+//! variable whose every write is an untimed nonblocking assignment in one module
+//! `always` or `always_ff` procedure keeps one static shadow (`llg_nba_shadow_t`)
+//! instead: updates apply to the shadow, and the NBA region writes it once, at the
+//! batch's first update position, so the T1-D11 check settles its changes in the same
+//! order. The single writer makes a selected update exact: the batch's first update
+//! copies the variable, which nothing else changes before the commit. Excluded are
+//! variables a consumer of each write sees (`nba_merge::observed_storage`, as in
+//! `nba_merge.rs`) and models with a VPI catalog, whose applications may write or force
+//! any variable. Unpacked arrays of at most [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] packed
+//! cells get one shadow per cell by the same rules; the table costs 48 bytes per cell,
+//! which a memory written a few cells per clock does not repay. An unknown or
+//! out-of-range index writes nothing.
 
 use super::nba_merge::{observed_storage, plain_variable, MonitorReads};
 use crate::sim::ir::{

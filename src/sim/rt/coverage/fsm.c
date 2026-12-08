@@ -1,27 +1,14 @@
 // ── FSM coverage (IEEE 1800-2009 40.4, 40.5.3) ──────────────────────────────
 //
-// The generated model owns one llg_fcov_fsm_t per FSM that the 40.4 pragmas
-// declare (a state vector and the parameters naming its states, in one
-// instance), present only when the model keeps its coverage tables. FSM
-// coverage is "the number of states in an FSM that this simulation reached"
-// (40.2.2): each FSM counts, per state, how often its state expression took
-// that state's value.
-//
-// The monitor rides on the value-change watches of the scheduler
-// (llg_value_watch_add): each part's storage is watched, and a changing
-// publication of a watched address calls llg_fcov_changed after every other
-// runtime consumer saw the new value. Only the FSMs' own signals pay, one
-// binary search per changing publication; a model without FSMs never
-// watches anything here. A stopped FSM drops its watches.
-//
-// Decision A17-D12: coverage starts with the state the expression holds
-// when collection starts (after the storage initializers, or at START), and
-// every later change into a state counts one visit, intermediate values of
-// one time step included. A value with unknown bits, or that no state names,
-// leaves the FSM in no state. A change from one state directly into another
-// counts that transition (40.2.1 b) 3) ii)); entering a state from no state,
-// or at START, counts none. RESET zeroes the visits and transitions and
-// keeps the current state uncounted.
+// Each FSM declared by a 40.4 pragma has one llg_fcov_fsm_t, present only when
+// the model keeps coverage tables. Its monitor is a value-change watch
+// (llg_value_watch_add), so only FSM signals pay; a stopped FSM drops them.
+// Decision A17-D12: coverage starts at the state held when collection starts;
+// each later change into a state counts a visit, intermediate values of a time
+// step included, and a direct state-to-state change counts a transition (40.2.1
+// b 3 ii). A value with unknown bits, or that no state names, is no state;
+// entering from no state counts no transition. RESET zeroes visits and
+// transitions and keeps the current state uncounted.
 
 static llg_fcov_fsm_t* llg_fcov_fsms;
 static size_t llg_fcov_n_fsms;

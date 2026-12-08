@@ -1,41 +1,16 @@
 //! Net groups lowered as plain storage (plain groups, decision SB-D6).
 //!
-//! A `wire`, `tri`, `uwire` or `logic` net group whose every bit has exactly
-//! one strong, undelayed driver resolves each bit to that driver's value, 0,
-//! 1, x and z alike (IEEE 1800-2009 6.6.1, Table 6-2 with one driver), so
-//! resolving it, comparing its driver slots and deferring its publication to
-//! the end of the region drain compute nothing a store would not. Such a
-//! group is plain ([`crate::sim::ir::IrNetGroup::plain`]): it keeps its
-//! `llg_net_t`, so its resolved value, its alias views and every reader and
-//! table stay as they are, but it has no driver slot, and each driver stores
-//! its bits into the resolved value through the members' plain-store rule
-//! (`llg_net_store`, `scheduler/combinational.c`).
-//!
-//! F8 (`collection/nets/plain_nets.rs`) still makes a net whose one driver
-//! is one continuous assignment to the whole net a variable before any group
-//! exists: a variable needs no `llg_net_t`, view refresh or range store.
-//! This pass decides the groups that remain, once every body, initializer
-//! and driver start is lowered, from the IR and the writers the lowering
-//! noted. Whatever needs the drivers or their strengths keeps the slots
-//! ([`Kept`]): a model that keeps the VPI catalog (net objects, drivers,
-//! puts, forces and the net type `vpiType` shows), `--wave-deltas` or SDF,
-//! which disable plain nets of every kind; a wired net type; a net delay, a
-//! module path, a timing check line or a switch; a strength reader; a force
-//! or release, and any other writer that is no zero-delay blocking
-//! assignment of a continuous driver (a clocking drive, an initialization
-//! step, a delayed or conditional driver); a driver slot that is not strong;
-//! a constant driver with z bits, whose bits start z (decision T0-D4) where
-//! plain bits start x; and a bit with two drivers or none. Every other
-//! driven bit starts x, the output of a driver that has not evaluated yet
-//! (6.7, decision T0-D3), as before.
-//!
-//! A write may stand in any body (a task, a fork, a class method driving a
-//! clocking output through a virtual interface), so the writes come from
-//! the storage reference walk (`opt::walk_storage_references`), which reports
-//! every store of every signal wherever it stands; only a driver site's own
-//! target writes are the driver's ([`GroupWrites`]). That walk counts every
-//! member of an interface instance a virtual interface may name as written,
-//! since an access through the handle names no signal, so such an
+//! A `wire`, `tri`, `uwire` or `logic` group whose every bit has exactly one
+//! strong, undelayed driver resolves to that driver's value (IEEE 1800-2009
+//! 6.6.1). It keeps its `llg_net_t` and readers but no driver slots: each driver
+//! stores through the plain-store rule (`llg_net_store`). Decided after every body
+//! is lowered ([`crate::sim::ir::IrNetGroup::plain`]). A group keeps its slots
+//! when something needs the drivers or strengths: a VPI catalog, wave deltas, SDF,
+//! a wired type, a delay, a module path, timing check or switch, a strength
+//! reader, a force, a non-strong, conditional or non-continuous writer, a bit with
+//! two drivers or none, or a constant driver with z bits (T0-D4); other driven bits
+//! start x (6.7, T0-D3). Writes come from the storage reference walk, which counts
+//! every member of an interface a virtual interface may name as written, so such an
 //! interface's nets keep their slots.
 
 use std::collections::{HashMap, HashSet};

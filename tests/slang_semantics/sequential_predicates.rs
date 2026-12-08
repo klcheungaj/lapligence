@@ -1,4 +1,4 @@
-//! R06: snapshot-owned clause order and branch roles survive native teardown.
+//! Snapshot-owned clause order and branch roles survive native teardown.
 use llg::core::{
     compile,
     db::{ConditionalPatternKind, Db, ExprKind, NodeKind, StmtKind},

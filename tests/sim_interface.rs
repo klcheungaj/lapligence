@@ -13,43 +13,10 @@ fn run_design(sv: &str, tag: &str) -> Result<String, String> {
     sim_harness::run_sim(sv, "top", tag)
 }
 
-/// Modport propagation through both directions: the master writes its per-port
-/// copy (`u_m.m`), the output links push the values into the actual interface
-/// (`u_bus`), the input links pull them into the slave's copy (`u_s.s`), and
-/// the slave's always_comb forwards them onto its output ports, which the
-/// plain port links copy into `top`.
-///
-/// Design (W=8, data + valid, master output / slave input modports):
-/// ```systemverilog
-/// interface bus_if #(parameter int W = 8);
-///     logic [W-1:0] data;
-///     logic valid;
-///     modport master (output data, output valid);
-///     modport slave (input data, input valid);
-/// endinterface
-/// ```
-/// The master drives constants (`m.data = 8'h2A; m.valid = 1;`) so the trace
-/// is deterministic (no X arithmetic).
-///
-/// Hand-simulated trace (spawn order at t=0: links, then procs):
-///   t=0  links spawn: u_bus.data=X ← copy_m.data=X; u_bus.valid=X;
-///        copy_s.data=X ← u_bus.data; copy_s.valid=X ← u_bus.valid;
-///        top.dout=X ← u_s.dout; top.vout=X ← u_s.vout.
-///        u_m always_comb: copy_m.data=X→0x2A, copy_m.valid=X→1; no reads →
-///        runs once and ends (codegen warns).
-///        u_s always_comb: u_s.dout=X (reads copy_s.data=X),
-///        u_s.vout=X; waits on {copy_s.data, copy_s.valid}.
-///        top initial: #1 → wakes at t=1.
-///        Scheduler re-runs woken links: copy_m.data 0x2A → u_bus.data=0x2A →
-///        copy_s.data=0x2A → u_s comb wakes → u_s.dout=0x2A → top.dout=0x2A;
-///        copy_m.valid 1 → u_bus.valid=1 → copy_s.valid=1 → u_s.vout=1 →
-///        top.vout=1.  Everything settles within t=0.
-///   t=1  initial: $display("dout=2a vout=1"); #5 → t=6.
-///   t=6  initial: $display("dout=2a vout=1"); $finish.
-///
-/// Expected stdout (exactly):
-///   dout=2a vout=1
-///   dout=2a vout=1
+/// Modport propagation in both directions: the master's per-port copy reaches the
+/// interface through output links, the slave's copy through input links, and `top`
+/// through the slave's always_comb. The master drives constants (no X arithmetic),
+/// so the expected `dout=2a vout=1` settles at t=0 and is printed twice.
 #[test]
 fn sim_interface_modport_propagation() {
     if !llg::sim::build::cmake_available() {
@@ -95,20 +62,9 @@ endmodule
     assert_eq!(stdout, "dout=2a vout=1\ndout=2a vout=1\n");
 }
 
-/// Interface instance with an overridden parameter width: `#(.W(4))` folds
-/// the interface vars (and the slave's output port) to 4 bits, and the master
-/// drives a 4-bit value through the modport output link.
-///
-/// Hand-simulated trace (same shape as the modport test, W=4):
-///   t=0  links spawn (all-X); u_m always_comb writes copy_m.data=4'ha
-///        (0xa), copy_m.valid=1; the output links push 0xa → u_bus.data and
-///        1 → u_bus.valid; the input links pull them into copy_s; u_s
-///        always_comb forwards u_s.dout=4'ha, u_s.vout=1; the plain port
-///        links copy those to top.dout / top.vout.  Settles within t=0.
-///   t=1  initial: $display("dout=a vout=1"); $finish.
-///
-/// Expected stdout (exactly):
-///   dout=a vout=1
+/// Interface instance with an overridden width `#(.W(4))`: the master's 4-bit
+/// constant `4'ha` propagates through the modport links and the slave's always_comb
+/// to `top`, so the output prints `a` (not `2a`) with `vout=1`.
 #[test]
 fn sim_interface_param_width() {
     if !llg::sim::build::cmake_available() {

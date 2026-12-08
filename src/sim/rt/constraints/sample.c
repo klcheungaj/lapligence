@@ -1,24 +1,13 @@
 /* ---- layered and weighted exact sampling ---------------------------------
  *
- * SIM-029's exact engine draws uniformly over a component's solutions.
- * `randc` (18.4.2), `solve...before` (18.5.9) and `dist` (18.5.4) change that
- * measure (design: SIM-030 decisions S30-D1 to S30-D3):
- *
- * - Variables are split into ordered layers. Layer i is drawn from
- *   Q_i = exists(later layers). F with the earlier layers' bits fixed, so a
- *   value of an earlier layer is weighted by its own layer only, never by the
- *   number of completions in later layers.
- * - A dist constraint adds one selector level per weighted item below the
- *   variable bits; a selector's 1-literal carries the item's integer weight
- *   (per-literal weighted model counting), every variable bit weighs 1.
- * - A layer drawn by item (an unconditional dist, S30-D1) first chooses an
- *   item by its mass; its selector then weighs 1 and the others 0 while the
- *   layer is drawn.
- *
- * Counts depend on the fixed bits, so they are recomputed for each layer of
- * each sample over the compact model's nodes. Decisions draw a fresh
- * uniform integer below each node's weighted count, which is exact.
- */
+ * randc (18.4.2), solve...before (18.5.9) and dist (18.5.4) change the uniform
+ * measure of SIM-029 (decisions S30-D1 to S30-D3). Variables form ordered
+ * layers: layer i is drawn from Q_i, the later layers' solutions projected out
+ * with the earlier bits fixed, so a value is weighted only by its own layer. A
+ * dist adds one selector level per weighted item whose 1-literal carries the
+ * item's weight; a layer drawn by item (S30-D1) first picks an item by its mass.
+ * Counts are recomputed per layer over the compact nodes, and each decision draws
+ * a fresh uniform integer below the weighted count, which is exact. */
 
 typedef struct {
     uint32_t levels;
@@ -282,19 +271,12 @@ static uint32_t cr_popcount64(uint64_t x) {
 
 /* ---- wide randc variables --------------------------------------------------
  *
- * A variable wider than LLG_CR_CYCLIC_BITMAP_WIDTH cannot keep a bit per
- * value. It cycles "through all the values in a random permutation of [its]
- * declared range" (18.4.2) literally: a keyed bijection of the w-bit range
- * stands for the permutation, and the state is the next position in it, the
- * key and the constraint signature. A call returns the value at the first
- * position from the stored one on that has a legal completion; the positions
- * it passes are spent, as values the constraints exclude are. Past the last
- * position, or after a change of the constraints, a new key starts a new
- * cycle. No history is kept, so a value cannot repeat inside a cycle even
- * when earlier randc variables change which values are legal.
- *
- * The bijection is rounds of x ^= x >> k and multiplication by an odd number
- * modulo 2^w, each invertible, so a value's position is computable too. */
+ * Wider than LLG_CR_CYCLIC_BITMAP_WIDTH, a randc variable cannot keep a bit per
+ * value, so it walks a keyed bijection of its range (18.4.2) from its stored
+ * position, spending the positions it passes. Past the last position, or after
+ * a constraint change, a new key starts a new cycle; without history a value
+ * cannot repeat inside a cycle. The bijection is rounds of x ^= x >> k and odd
+ * multiplications modulo 2^w, each invertible, so positions are computable. */
 
 typedef struct {
     uint32_t w;

@@ -1,30 +1,12 @@
 //! Request-level memoization for read-only LSP feature queries.
 //!
-//! Read-only requests (`textDocument/hover`, `references`, and the isolated
-//! open-buffer parse) are pure functions of explicit inputs: the query
-//! parameters plus the immutable per-root analysis snapshot they read.  This module bounds and stores those results so a
-//! repeat identical request is served from memory instead of recomputing.
-//!
-//! Correctness model — no TTLs, only input-derived keys:
-//!
-//! * Navigation results depend on `(query, analysis snapshot)`, and their
-//!   positions are those of the analysed text, also in the key, so they hold
-//!   while documents are edited; `lsp/handlers/positions.rs` maps them.  Every commit
-//!   that replaces a root's `last_good` snapshot stamps it with a fresh
-//!   process-global [`analysis_epoch`] (see `commit_job`), so any input change
-//!   that flows through an analysis commit (buffer edits, file saves via
-//!   watched-file events, config hot reload incl. `[compile]` defines /
-//!   param_overrides) changes the epoch and invalidates the affected entries
-//!   structurally.  Entries keyed by a superseded epoch can never be served
-//!   again; they age out through the LRU bound.
-//! * Open-buffer parses depend on `(buffer text, -D defines, include context)`
-//!   (isolated Slang compilation over one admitted buffer); all are folded into
-//!   the key, the context as the epoch, so a `[compile] defines` hot reload or
-//!   any edit misses the cache.
-//!
-//! The cache is thread-safe (`Mutex`) and bounded (small LRU); values are
-//! cheap clones (`Location`, `HoverText`, shared tables), so entries never pin a
-//! retired `Analysis`.
+//! Keys are input-derived, with no TTLs. Navigation results depend on the
+//! query and the root's analysis snapshot; each commit that replaces
+//! `last_good` stamps it with a fresh [`analysis_epoch`] (see `commit_job`),
+//! so superseded entries can never be served again and age out through the
+//! LRU bound. Open-buffer parses key on the buffer text, the `-D` defines and
+//! the include context (as the epoch). The cache is thread-safe and bounded;
+//! values are cheap clones, so entries never pin a retired `Analysis`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

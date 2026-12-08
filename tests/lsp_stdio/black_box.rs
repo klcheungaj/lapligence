@@ -11,7 +11,7 @@ const LEAF: &str = concat!(
 
 // The unknown `ghost` instance sits between two known siblings, and a
 // continuous assignment reads through it: Slang replaces that assignment with
-// an invalid expression, which used to fail the whole owned import.
+// an invalid expression, which must not fail the whole owned import.
 const MID: &str = concat!(
     "// llg-lsp-fixture: generated/black-box/mid.sv\n",
     "module mid(input logic i, output logic o, output logic probe);\n",

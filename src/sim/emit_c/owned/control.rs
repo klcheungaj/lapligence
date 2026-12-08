@@ -460,19 +460,13 @@ impl Frame<'_, '_> {
         Ok(())
     }
 
-    /// Render the chain `p0 ? a0 : p1 ? a1 : ... : last` (SV 11.4.11) as one
-    /// flat block in which every predicate and alternative appears once.
-    ///
-    /// `arm` evaluates an alternative into the caller's result. A true
-    /// predicate ends the chain there; a false one goes on. An ambiguous one
-    /// (X or Z) needs its alternative combined with the value of the rest of
-    /// the chain: `keep` moves the result to the caller's kept value (`true`:
-    /// nothing is kept yet) or combines it into the kept value, the chain
-    /// goes on, and at the end `finish` combines the kept value into the
-    /// result and releases it. Keeping the alternatives left to right instead
-    /// of combining from the innermost conditional outwards gives the same
-    /// value: each combination yields what all its operands agree on and the
-    /// type's default elsewhere, whatever the grouping.
+    /// Render the chain `p0 ? a0 : p1 ? a1 : ... : last` (SV 11.4.11) as one flat
+    /// block with each predicate and alternative once. `arm` evaluates an alternative
+    /// into the caller's result. For an ambiguous predicate (X or Z), `keep` moves that
+    /// result to the kept value (`true`: nothing kept yet) or combines it in, and the
+    /// chain goes on; `finish` combines the kept value into the result and releases it.
+    /// Each combination yields what its operands agree on, so any grouping gives the
+    /// same value.
     pub(super) fn conditional_chain<A: ?Sized>(
         &mut self,
         levels: &[(&IrExpr, &A)],

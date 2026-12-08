@@ -1,20 +1,13 @@
-//! Unused storage: a signal that no IR construct reads or writes gets
-//! `omit = true` and the emitter skips its declaration.
+//! Unused storage: a signal no IR construct reads or writes gets `omit = true` and the
+//! emitter skips its declaration.
 //!
-//! Omitting storage that generated code still names breaks the model, so the
-//! walk must see every reference, including those that are not expression
-//! reads: wait sources, event-handle indices, call receivers, C-address
-//! actuals and runtime registrations. Every IR enum and the model and call
-//! records are matched without a wildcard arm or rest pattern, so a new
-//! statement, expression, wait source, call argument or table fails to
-//! compile here until it is classified. Nested payloads are walked through
-//! their IR-owned `expressions()` visitors.
-//!
-//! The walk also tells writes from reads ([`StorageRefs`]): lowering's static
-//! nonblocking shadows (`codegen/lowering/statements/nba_shadows.rs`) need
-//! every write of a signal, so every reference that can store into one is
-//! reported as a write, and every store into a fixed array (an element
-//! lvalue, a whole-array store or a whole-array actual) as an array write.
+//! Omitting storage that generated code still names breaks the model, so the walk must
+//! see every reference, including wait sources, event-handle indices, call receivers,
+//! C-address actuals and runtime registrations. IR enums are matched without wildcards,
+//! so a new construct fails to compile here until it is classified. The walk also tells
+//! writes from reads ([`StorageRefs`]) for lowering's nonblocking shadows, which need
+//! every write: any reference that can store is a write, and any store into a fixed array
+//! an array write.
 
 use std::collections::HashMap;
 

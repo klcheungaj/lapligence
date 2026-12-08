@@ -57,7 +57,7 @@ fn semantic_tokens_remain_available_when_another_file_has_a_syntax_error() {
     assert!(!tokens.data.is_empty());
 }
 
-/// Regression: the semantic-token stream includes the `module` keyword as
+/// The semantic-token stream includes the `module` keyword as
 /// well as the declaration identifier.
 #[test]
 fn semantic_tokens_cover_the_module_declaration_keyword() {

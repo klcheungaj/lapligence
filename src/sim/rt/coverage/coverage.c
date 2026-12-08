@@ -1,18 +1,12 @@
 // ── Functional coverage (IEEE 1800-2009 19) ─────────────────────────────────
 //
-// Generated code emits one static `llg_cov_group_t` per covergroup
-// declaration site (its coverpoint specifications) and one `llg_cov_type_t`
-// per elaborated declaration (S44-D1); type coverage merges every instance
-// ever created for that declaration (19.11.3). Instance records are
-// runtime-owned and live until llg_rt_cleanup, so counters survive the
-// collection of the covergroup object. A model without covergroups never reaches this file's state.
-//
-// llg_cov_ready turns each coverpoint specification into a layout: the bins
-// as counter indices and the key segments a sampled value is looked up in.
-// A layout that depends on nothing per instance is built once per group and
-// shared; one that reads argument slots, or follows an auto_bin_max other
-// than the shared one's, belongs to its instance. Layouts live until
-// llg_rt_cleanup.
+// Generated code emits one static `llg_cov_group_t` per covergroup declaration
+// site and one `llg_cov_type_t` per elaborated declaration (S44-D1); type
+// coverage merges every instance of that declaration (19.11.3). Instance records
+// and layouts are runtime-owned until llg_rt_cleanup, so counters outlive the
+// covergroup object's collection. A layout that depends on nothing per instance
+// is built once per group and shared; one that reads argument slots, or another
+// auto_bin_max, belongs to its instance.
 
 typedef struct {
     uint64_t* keys;   // bin index + 1; zero marks an empty slot
@@ -2689,13 +2683,12 @@ static void llg_cov_point_bins(const llg_cov_inst_t* inst, uint32_t index, uint6
 
 // ── Merged type coverage (19.11.3) ────────────────────────────────────────
 //
-// With type_option.merge_instances, type coverage counts the union of the
-// bins of every instance, bins being equal when their names are (19.11.3):
-// a scalar bin by its declaration, `b[]` elements by value, `b[N]` elements
-// by index, automatic bins by their key range, transition bins by
-// declaration and sequence, cross bins by name. A merged bin's count is the
-// sum over the instances that have it; it is covered when the sum reaches
-// the largest at_least among them (decision S45-D18).
+// With type_option.merge_instances, type coverage counts the union of the bins of
+// every instance; bins are equal when their names are (19.11.3): a scalar bin by
+// declaration, `b[]` elements by value, `b[N]` elements by index, automatic bins
+// by key range, transition bins by declaration and sequence, cross bins by name.
+// A merged bin is covered when its summed count reaches the largest at_least
+// (decision S45-D18).
 
 typedef struct {
     uint32_t tag;  // 1 automatic range, 2 enum, 3 declaration element, 4 `b[]` value

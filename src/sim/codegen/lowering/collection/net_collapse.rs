@@ -317,18 +317,14 @@ impl NetCollapsePlan {
         Ok(())
     }
 
-    /// Collapse every port edge of one hierarchy depth as one batch. Each
-    /// edge compares the types its endpoints had before the batch, so the
-    /// order of sibling instances or ports cannot change the result. Winning
-    /// types of one merged component reduce to the types no other winner
-    /// dominates (Table 23-1 strict dominance, independent of sides); a
-    /// remaining warning-only tie selects the first in `tie_order`.
-    /// The delay owners are the winning declarations of the selected type
-    /// that declare a delay; without one, the outermost declarations with a
-    /// delay (decision T1-D4); without any, every winning declaration of the
-    /// selected type. Batches run from the top down, so the external side
-    /// already holds every delay above this depth.
-    /// Returns the per-edge pairwise warnings and any ties.
+    /// Collapse every port edge of one hierarchy depth as one batch. Each edge
+    /// compares the types its endpoints had before the batch, so sibling order cannot
+    /// matter. Winners reduce to the types no other winner strictly dominates (Table
+    /// 23-1); a remaining warning-only tie selects the first in `tie_order`. The delay
+    /// owners are the winning declarations of the selected type that declare a delay,
+    /// else the outermost declarations with one (T1-D4), else every winning declaration.
+    /// Batches run top down, so the external side already holds every delay above this
+    /// depth. Returns the per-edge warnings and any ties.
     pub(super) fn port_batch(
         &mut self,
         edges: &[(NetPoint, NetPoint)],

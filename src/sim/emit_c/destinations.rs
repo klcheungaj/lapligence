@@ -1,23 +1,14 @@
 //! Destination-passing packed assignments.
 //!
-//! Packed runtime operations return 32-byte (legacy) or 24-byte (compact)
-//! descriptors. Returned aggregates of that size travel through a caller stack
-//! temporary on every supported ABI, and GCC/Clang/MSVC give each call site its
-//! own temporary, so `sv4_replace(&dst, op(a, b))` statements make a generated
-//! function's frame grow with its body length. Every packed result the emitter
-//! installs therefore goes through [`assign`], which renders the documented
-//! destination-passing form from `value/destinations.h`:
-//! `sv4_xor_to(&dst, &a, &b)`. Packed operands are passed by address, so the
-//! AArch64/Win64 by-value argument copies disappear as well.
-//!
-//! Runtime calls returning `sv4_t` or `llg_string_t` (containers, references,
-//! strings, VPI, randomness) have the same destination forms, declared at the
-//! end of their runtime headers; string results go through [`assign_string`].
-//!
-//! The emitter builds each producer from a fixed runtime signature, so the
-//! translation recognizes exactly one call of a registered operation whose
-//! packed operands are addressable descriptors. Anything else (a user function
-//! or a runtime call without a destination form) keeps the returning form.
+//! Packed runtime operations return 24- or 32-byte descriptors that travel through
+//! a caller stack temporary on every supported ABI, so `sv4_replace(&dst, op(a, b))`
+//! makes a generated frame grow with its body. Packed results therefore go through
+//! [`assign`], which renders the destination form from `value/destinations.h`
+//! (`sv4_xor_to(&dst, &a, &b)`); operands passed by address also avoid the AArch64 and
+//! Win64 by-value copies. Runtime calls returning `sv4_t` or `llg_string_t` have
+//! destination forms at the end of their headers; string results go through
+//! [`assign_string`]. Only one call of a registered operation with addressable packed
+//! operands is recognized; anything else keeps the returning form.
 
 /// How one argument of a registered operation is passed in its `_to` form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

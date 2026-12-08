@@ -1,15 +1,10 @@
 //! The caller storage an inline-constraint randomize feed borrows.
 //!
-//! The feed of `obj.randomize() with { ... }` is lowered in its caller's
-//! lexical context (IEEE 1800-2009 18.7: unqualified names the object's class
-//! does not declare, and `local::` names, are the caller's), so its body
-//! names caller storage exactly as the caller's code at the call would. The
-//! caller's automatic storage the inline block names becomes one
-//! [`IrCapture`] per binding the body reads it through, each
-//! [`StorageOwnership::Borrowed`]: the call passes its address and the feed
-//! reads it in place. Static storage needs no capture (the feed reads it by
-//! name), nor do class properties (read through the object or the caller's
-//! `this`, which the feed receives as its receiver).
+//! The feed of `obj.randomize() with { ... }` is lowered in its caller's lexical
+//! context (IEEE 1800-2009 18.7), so its body names caller storage as the call
+//! would. Each automatic caller variable the body reads becomes one [`IrCapture`]
+//! that is [`StorageOwnership::Borrowed`]: the call passes its address and the feed
+//! reads it in place. Static storage and class properties need no capture.
 
 use super::*;
 use crate::sim::ir::{IrCallerFrame, StorageKind, StorageLifetime, StorageOwnership, StorageRef};

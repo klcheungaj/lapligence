@@ -1,4 +1,4 @@
-//! Static-review regression sources for the eight remaining findings.
+//! Static-review regression sources.
 //! These cases have not been executed as part of the patch delivery.
 use crate::sim_cli;
 

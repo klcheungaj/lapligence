@@ -1,17 +1,10 @@
-//! FIN-002 step 3c: malformed external inputs at the tool boundary.
-//!
-//! Bounded corpora from the fixed seed of `support/fuzz.rs`: mutated
-//! checked-in sources through the whole frontend (preprocessor, parser,
-//! elaboration, owned database, lint, lowering and C generation), mutated
-//! `llg.toml` and SDF files through their parsers, random command lines
-//! through `llg` and malformed JSON-RPC traffic through `llg_ls`. Every
-//! input must end in a defined result: a value or an error from a library
-//! entry, an exit status of 0, 1 or 2 from a tool; never a panic, a signal
-//! or a hang. These are component tests: no model is built or run here
-//! (the run-time readers are in `sim_feature_completion::fin_002b`). The
-//! source corpus continues where `broken_sources` ends: that suite proves
-//! token by token that a broken design still imports and lints; this one
-//! damages bytes of larger designs and follows the survivors through
+//! FIN-002 step 3c: malformed external inputs at the tool boundary, from the fixed seed of
+//! `support/fuzz.rs`: mutated sources through the whole frontend and C generation, mutated
+//! `llg.toml` and SDF files through their parsers, random command lines through `llg`, and
+//! malformed JSON-RPC through `llg_ls`. Every input must end in a defined result (a value or error
+//! from a library entry, or exit status 0, 1 or 2 from a tool), never a panic, a signal or a hang.
+//! No model is built or run here (run-time readers: `sim_feature_completion::fin_002b`). This suite
+//! continues `broken_sources`: it damages bytes of larger designs and follows the survivors through
 //! lowering, both optimizer modes and C generation.
 use crate::fuzz::{self, Fuzz};
 use crate::sim_harness;

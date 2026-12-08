@@ -1,14 +1,8 @@
-//! End-of-run report: a run that ends with no future events is a normal end
-//! when only permanent processes (continuous assignments, gates, links,
-//! `always*`) still wait, and a deadlock when an `initial` procedure, a fork
-//! branch it started or a task it called can never finish.
-//!
-//! The hand-written expected outputs come from IEEE 1800-2009 9.2 ("an
-//! always procedure ... activity shall cease only when the simulation is
-//! terminated"; "initial ... activity shall cease when the statement has
-//! finished") and 9.6.1 ("Simulation automatically terminates when there is
-//! no further activity of any kind"); the checked-in fixtures sit in
-//! `tests/fixtures/sim/end_of_run/` (readme quotes the lines).
+//! End-of-run report: a run with no future events ends normally when only permanent processes
+//! (continuous assignments, gates, links, `always*`) still wait, and reports a deadlock when an
+//! `initial`, a fork branch it started or a task it called can never finish. The expected outputs
+//! follow IEEE 1800-2009 9.2 and 9.6.1; the fixtures in `tests/fixtures/sim/end_of_run/` quote
+//! them.
 
 use crate::sim_cli;
 

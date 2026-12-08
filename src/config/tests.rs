@@ -565,8 +565,8 @@ fn default_excludes_cover_repository_outputs() {
 
 #[test]
 fn empty_sources_table_falls_back_to_default_includes() {
-    // A present `[sources]` table without `include` used to produce an
-    // empty glob list and silently discover nothing.
+    // A present `[sources]` table without `include` falls back to the default
+    // includes rather than an empty glob list that discovers nothing.
     let root = std::env::temp_dir().join(format!("llg_cfg_emptyinc_{}", std::process::id()));
     let load = write_and_load(
         &root,

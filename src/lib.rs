@@ -1,15 +1,12 @@
 //! Lapligence — SystemVerilog simulation and language tooling built on Slang.
 //!
-//! - [`ffi`] contains the checked C ABI and platform memory primitives.
-//! - [`core`] owns compilation, semantic capture, source analysis, values, and lint.
-//! - [`sim`] lowers owned semantics into executable IR, optimizes it, emits C11,
-//!   and builds models with the embedded runtime.
-//! - [`config`] defines the `llg.toml` schema shared by the `llg` driver and the
-//!   language server: parsing, validation, path resolution and discovery.
-//! - [`memory_limit`] supplies the shared process-memory safeguard.
-//! - [`cancel`] stops an analysis whose result is no longer wanted.
+//! - [`ffi`]: the checked C ABI and platform memory primitives.
+//! - [`core`]: compilation, semantic capture, source analysis, values and lint.
+//! - [`sim`]: lowering to executable IR, optimization, C11 emission and model builds.
+//! - [`config`]: the `llg.toml` schema; [`memory_limit`]: the process-memory safeguard;
+//!   [`cancel`]: analysis cancellation.
 //!
-//! LSP protocol and async dependencies remain in the `llg_ls` binary.
+//! LSP and async dependencies stay in the `llg_ls` binary.
 
 pub mod cancel;
 pub mod config;

@@ -1,24 +1,14 @@
 //! Pure analysis-scheduling state machine for per-root recompiles.
 //!
-//! The backend decides which events call for an analysis (`handlers/inputs.rs`)
-//! and collapses bursts of them with three cooperating rules:
+//! The backend decides which events call for an analysis; this state collapses
+//! bursts. A trigger on an idle root arms one timer, which later triggers join
+//! without restarting it, and whose job snapshots the latest state. A trigger
+//! during a running job marks the root dirty and cancels it, and a dirty root then
+//! schedules exactly one follow-up. After
+//! [`MAX_CONSECUTIVE_CANCELLATIONS`] cancelled runs in a row the next run finishes,
+//! so constant saving still yields results.
 //!
-//! * **Delay before a run**: the first trigger of an idle root arms one timer;
-//!   further triggers join it and do not restart it.  The job built when the
-//!   timer fires snapshots the LATEST state, so a burst produces exactly one
-//!   run over the freshest inputs.
-//! * **Latest-wins around a running job**: a trigger never queues a job behind
-//!   the running one.  It marks the root dirty and cancels the running job,
-//!   whose inputs it made old; when that job ends, a dirty root schedules
-//!   exactly ONE follow-up run (again delayed), which observes the newest
-//!   inputs.
-//! * **Progress under continuous triggers**: after
-//!   [`MAX_CONSECUTIVE_CANCELLATIONS`] cancelled runs in a row the next one is
-//!   left to finish, so that a user who saves more often than an analysis
-//!   takes still gets results.
-//!
-//! Pure state only: no clocks, no tasks, no I/O — the caller owns timers and
-//! jobs, which keeps every transition unit-testable.
+//! Pure state only: the caller owns timers and jobs, which keeps transitions testable.
 
 /// Runs of one root that may be cancelled in a row. The run after them is not
 /// cancelled.

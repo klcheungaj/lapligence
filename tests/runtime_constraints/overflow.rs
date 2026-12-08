@@ -1,19 +1,13 @@
-//! Foreseen exact-engine overflows (`cr_overflow_foreseen` in
-//! `constraints/solve.c`) and cached search encodings (`cr_search_cached`).
+//! Foreseen exact-engine overflows (`cr_overflow_foreseen` in `constraints/solve.c`) and cached
+//! search encodings (`cr_search_cached`).
 //!
-//! A component whose exact model overflowed `LLG_RAND_BDD_NODES` is proven
-//! to overflow for every later state when the state-free part of its cone
-//! alone exceeds the node bound; later builds of that shape whose root needs
-//! the same state-free bits are skipped. The shortcut must never change a
-//! drawn value: a skipped build is one that would have overflowed and fallen
-//! back with the same draws, and a build that would succeed (here: the state
-//! selects the other branch of a `?:`, a variable is inactive, a block is
-//! disabled) still runs the exact engine. The search fallback reuses an
-//! encoding only for the same cone and known values; a repeated state reuses
-//! it, a changed state, `rand_mode` or `constraint_mode` does not. The probe
-//! randomizes one site under a scripted sequence of states with both
-//! shortcuts on and off (`LLG_RAND_OVERFLOW_MEMO=0`, `LLG_RAND_SEARCH_CACHE=0`)
-//! and requires identical output.
+//! A component whose exact model overflowed `LLG_RAND_BDD_NODES` is skipped for later states when
+//! its state-free cone alone exceeds the bound. The shortcut must not change a drawn value: a build
+//! that would succeed (other `?:` branch, inactive variable, disabled block) still runs the exact
+//! engine. The search fallback reuses an encoding only for the same cone and known values, so a
+//! changed state, `rand_mode` or `constraint_mode` needs a new one. The probe runs one site under a
+//! scripted state sequence with `LLG_RAND_OVERFLOW_MEMO=0` and `LLG_RAND_SEARCH_CACHE=0` and
+//! requires identical output.
 
 use super::*;
 

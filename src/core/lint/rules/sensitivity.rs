@@ -1,18 +1,11 @@
-//! `incomplete-sensitivity-list` — missing signals in explicit level-sensitive
-//! `always` blocks.
+//! `incomplete-sensitivity-list` — missing signals in explicit level-sensitive `always`
+//! blocks.
 //!
-//! This rule is deliberately conservative.  It only considers a plain
-//! `always` whose immediate body is an explicit event control made entirely
-//! from simple signal references.  The database records enough of the event
-//! expression to verify that shape; if that record is incomplete or
-//! ambiguous, the process is skipped rather than guessed.
-//!
-//! A body write suppresses a dependency only after a conservative definite-
-//! assignment walk proves that the write precedes every read on every path.
-//! Blocking zero-delay assignments and fully covered branches are recognized;
-//! nonblocking/delayed writes and uncertain control-flow forms retain their
-//! reads as dependencies.
-//!
+//! Deliberately conservative: only a plain `always` whose body is an explicit event control
+//! of simple signal references is considered, and an incomplete or ambiguous event record
+//! skips the process. A body write suppresses a dependency only after a definite-assignment
+//! walk proves it precedes every read on every path. Blocking zero-delay writes and fully
+//! covered branches qualify; nonblocking, delayed and uncertain forms keep their reads.
 use std::collections::{BTreeSet, HashSet};
 
 use crate::core::db::{

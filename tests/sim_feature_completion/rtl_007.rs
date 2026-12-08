@@ -92,7 +92,7 @@ fn unused_results_keep_observable_calls() {
 
 #[test]
 fn stateful_event_helper_witness() {
-    // Adopted FND-002 witness for L-F09-06-01 (SV2009 9.4.2, 13.4).
+    // Witness for SV2009 9.4.2, 13.4.
     let expected =
         include_str!("../fixtures/sim/feature_completion/rtl_007/stateful_event_witness.out");
     sim_cli::run_case_with_args(
@@ -114,7 +114,7 @@ fn stateful_event_helper_witness() {
 
 #[test]
 fn real_readonly_helper_witness() {
-    // Adopted FND-002 witness for L-F09-06-01 (SV2009 13.4, 10.3, 6.12).
+    // Witness for SV2009 13.4, 10.3, 6.12.
     let expected =
         include_str!("../fixtures/sim/feature_completion/rtl_007/real_readonly_witness.out");
     sim_cli::run_case_with_args(

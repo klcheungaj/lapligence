@@ -1,14 +1,11 @@
 //! Translation of lowered constraint expressions into solver nodes.
 //!
-//! Constraint expressions are lowered with the ordinary expression lowering,
-//! with every random variable replaced by a placeholder local (see
-//! `RandLowering`). This module turns that typed IR into the post-order node
-//! table of `llg_constraint.h`: subtrees that read no random variable become
-//! constants or state leaves the generated code evaluates before solving;
-//! the rest map operator by operator. Every node carries the width and
-//! signedness the value facade gives the same operation (IEEE 1800-2009
-//! 11.6, 11.8), and operands are converted explicitly, so the solver never
-//! re-derives an expression type.
+//! Constraint expressions use the ordinary expression lowering with each random
+//! variable replaced by a placeholder local (see `RandLowering`). This module maps
+//! that typed IR to the post-order node table of `llg_constraint.h`: subtrees that
+//! read no random variable become constants or state leaves evaluated before
+//! solving. Every node carries the width and signedness the value facade gives the
+//! same operation (IEEE 1800-2009 11.6, 11.8), so the solver never re-derives types.
 
 use crate::core::db::NodeId;
 use crate::sim::ir::{

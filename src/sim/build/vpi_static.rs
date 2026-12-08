@@ -1,22 +1,14 @@
 //! Detection of a statically linked VPI application.
 //!
-//! A VPI application normally loads at run time from `LLG_VPI_PLUGIN` (a
-//! Windows DLL links against the model's import library, see
-//! `import_library.rs`). It can instead be linked into the model as a static
-//! archive with `--dpi-lib` (the same route as DPI-C companions). The model
-//! must then run that archive's `vlog_startup_routines` itself: the build
-//! defines `LLG_VPI_STATIC_STARTUP` for the generated model when an archive
-//! defines the table.
+//! A VPI application normally loads at run time from `LLG_VPI_PLUGIN`. An archive given with
+//! `--dpi-lib` is linked into the model instead; the build then defines
+//! `LLG_VPI_STATIC_STARTUP` when the archive defines `vlog_startup_routines`.
 //!
-//! GNU/System V, BSD and MSVC COFF `.lib` archives share the `ar` container.
-//! The scan reads the archive's symbol index, which lists only the global
-//! symbols its members define: the System V/MSVC first linker member `/`,
-//! the GNU 64-bit `/SYM64/` and the BSD `__.SYMDEF` tables. A member that is
-//! a COFF short import object belongs to an import library of a DLL, which is
-//! a run-time plugin and not a static application. An archive without any
-//! index (no `ranlib`) falls back to a whole-identifier byte scan, which
-//! cannot tell a definition from a reference; such an archive then fails at
-//! link time with an unresolved symbol. Shared libraries are never selected.
+//! The scan reads each archive's symbol index for global definitions (System V/MSVC, GNU
+//! `/SYM64/`, BSD `__.SYMDEF`). COFF short imports belong to a DLL and are not static. An
+//! archive without an index falls back to a byte scan, which cannot tell a definition from a
+//! reference; a false match then fails at link time with an unresolved symbol. Shared
+//! libraries are never selected.
 
 use std::io::Read;
 use std::path::Path;

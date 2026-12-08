@@ -1,17 +1,13 @@
 //! Clock resolution and clock flow of concurrent assertions (IEEE 1800-2009
-//! 16.14.3, 16.17, 16.17.1 and the Annex F.5.1 rewrite rules).
+//! 16.14.3, 16.17, 16.17.1, Annex F.5.1).
 //!
-//! Clock flow is structural: a clocking event clocks the subexpression it
-//! prefixes and nothing outside it ("the scope of a clocking event does not
-//! flow out of enclosing parentheses", 16.14.3), with one exception: the
-//! consequent of `|->` and `|=>` is clocked by the clock the antecedent ends
-//! on, the last clocking event of the antecedent that is neither inside
-//! parentheses nor inside a sequence instance
-//! ("clock flows ... left to right across linear operators (e.g., ...
-//! implication ...)", 16.14.3; decision A13-D1, which follows the
-//! industry-standard reading instead of the Annex F.5.1.2 rewrite).
-//! Followed-by keeps the clock flowing into it. The assertion is registered
-//! on its semantic leading clock (16.17.1).
+//! Clock flow is structural: a clocking event clocks the subexpression it prefixes
+//! and nothing outside it (16.14.3). The exception is the consequent of `|->` and
+//! `|=>`, clocked by the last clocking event of the antecedent that is neither
+//! inside parentheses nor a sequence instance: the industry-standard reading
+//! (decision A13-D1), not the Annex F.5.1.2 rewrite. Followed-by keeps the clock
+//! flowing into it. The assertion is registered on its semantic leading clock
+//! (16.17.1).
 
 use super::*;
 use crate::IdSet;

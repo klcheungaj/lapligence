@@ -2,54 +2,23 @@
 //!
 //! # Design
 //!
-//! Slang elaborates and the C++ wrapper captures the design into its working
-//! tables while the compilation is alive. Capture cannot emit a record the
-//! moment it first meets a symbol: placeholder nodes are filled later, edges
-//! change role or disappear, types patch their windows after recursion,
-//! overridden parameters and source identities are marked at the end, and the
-//! lexical pass reads the finished graph. Once capture is complete the wrapper
-//! destroys the Slang compilation (and trims the glibc heap), then streams the
-//! finished tables through the [`RawSink`] callback table into one
-//! [`StreamBuilder`], releasing each native table (semantic nodes chunk by
-//! chunk) as soon as it has been delivered. No native snapshot owner crosses
-//! the boundary and no second copy of the native tables is made.
+//! The wrapper captures the design into its tables while the compilation is alive (placeholders
+//! are filled late, so records cannot be emitted on first sight), then destroys the Slang
+//! compilation and streams the tables through [`RawSink`] into one [`StreamBuilder`], releasing
+//! each native table once delivered.
 //!
-//! ## Record catalogue and order
+//! Tables arrive in [`Table`] order with child tables before the parents whose windows index
+//! them, so every window is checked against a complete table. IDs are dense table indices: a
+//! forward reference is checked against the announced count, and closing a table checks its
+//! record count and the window ownership that only a complete parent shows.
 //!
-//! `begin` delivers the counts of every table ([`RawStreamHeader`]); the
-//! tables then follow in [`Table`] order, each as zero or more bounded batches,
-//! and `end` closes the stream. Child tables precede the parents whose windows
-//! index them (related diagnostics before diagnostics, value words before
-//! constants, type ranges and members before types, parameters before
-//! instances, edges before nodes, UDP rows before UDP tables), so every window
-//! is checked against a complete table. Type, instance and semantic-node IDs
-//! are their dense table indices; a forward reference (a member's type, a
-//! node's parent or target, an edge's target) is therefore checked against
-//! the announced count, and closing each table checks that exactly the
-//! announced number of records arrived. Window ownership that can only be
-//! known once a parent table is complete (every edge, range, member,
-//! parameter and UDP row claimed exactly once) is checked when that table
-//! closes. The builder never needs a second pass over native memory.
-//!
-//! ## Ownership and lifetime
-//!
-//! Records and their string views are borrowed only for the callback that
-//! delivers them; receivers copy and validate what they keep (UTF-8 for text,
-//! arbitrary bytes for string constants). The builder lives on the caller's
-//! stack for one blocking `llg_slang_compile` call and is reached only through
-//! the sink context pointer on the calling thread.
-//!
-//! ## Error flow
-//!
-//! Each receiver returns a `Result`; the trampoline records the first error,
-//! converts a Rust panic into an internal error (no unwind crosses C), and
-//! returns `LLG_SLANG_SINK_ABORT`. The wrapper then stops streaming, releases
-//! all native state and returns `LLG_SLANG_STATUS_SINK_ABORTED`; [`compile`]
-//! reports the recorded error. Native failures (C++ exceptions, budget
-//! exhaustion during capture) never reach the sink and keep their status and
-//! message. Count limits and the export byte budget are enforced from the
-//! header before any table is reserved, and every string is charged as it
-//! arrives, with the same diagnostics as the former snapshot decoder.
+//! Records are borrowed for their callback only; receivers copy and validate what they keep. The
+//! builder lives on the caller's stack for one blocking `llg_slang_compile` call and is reached
+//! only through the sink context pointer on the calling thread. A receiver error is recorded by
+//! the trampoline, which turns a panic into an internal error (no unwind crosses C) and aborts
+//! the stream; [`compile`] then reports it. Native failures never reach the sink and keep their
+//! own status. Count limits and the byte budget are checked from the header before any
+//! reservation.
 //!
 //! [`compile`]: super::compile
 

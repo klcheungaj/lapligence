@@ -1,4 +1,4 @@
-//! R04: the module assignment reaches typed array lowering without a wrapper call.
+//! The module assignment reaches typed array lowering without a wrapper call.
 use llg::core::compile;
 use llg::core::db::{Db, ExprKind, NodeKind, Operation, StmtKind, TypeShape};
 use llg::sim::{codegen, opt::OptConfig};

@@ -1,4 +1,4 @@
-//! Single-driver nets as plain storage (F8), and selected readers that wake
+//! Single-driver nets as plain storage, and selected readers that wake
 //! exactly when their bits change. A net whose only driver is one strong,
 //! undelayed continuous assignment to the whole net keeps no resolved group
 //! (`src/sim/codegen/lowering/collection/nets/plain_nets.rs`). Every output

@@ -1,29 +1,14 @@
 //! Stackless-coroutine analysis over validated execution IR.
 //!
-//! Processes and fork branches are roots and therefore anchors at depth zero.
-//! A statically known call site in a function at depth `d` has candidate depth
-//! `d + 1`. The site is polled when that candidate is at most
-//! [`ExecutionAnalysisOptions::poll_depth_max`]. Otherwise it is anchored and
-//! contributes depth zero to its callee. Calls within one strongly connected
-//! component use [`CallMechanism::Arena`] and also contribute depth zero. A
-//! function's depth is the maximum of every incoming contribution and zero.
-//! The SCC condensation DAG is visited caller-first, so a shared function is
-//! analyzed once at its worst-case depth.
-//!
-//! For example, with a limit of three, calls at depths one through three are
-//! polled, the next call is anchored, and the pattern repeats below that new
-//! anchor. If another root reaches the same caller at depth two, the caller's
-//! sites use depth two even if a shallower path was encountered first.
-//!
-//! SCC members never embed each other's frames: their internal edges use the
-//! chain arena. Phase 3 therefore needs only descriptor forward declarations
-//! between members of an SCC; frame definitions follow the deterministic
-//! callee-first SCC order, with ascending function indices inside each SCC.
-//! Phase 3 also computes frame-size upper bounds callee-first, assuming every
-//! one of a function's call sites is anchored and adds its 16-byte prefix. It
-//! then calls [`ExecutionAnalysis::analyze_with`] with callees whose upper bound exceeds
-//! `LLG_CO_EMBED_LIMIT`; every incoming static call to those callees becomes an
-//! arena call and depths are recomputed with those edges as anchors.
+//! Processes and fork branches are roots, anchors at depth zero. A static call site at
+//! depth `d` has candidate depth `d + 1`; it is polled while that candidate is at most
+//! [`ExecutionAnalysisOptions::poll_depth_max`], else anchored and contributes depth zero.
+//! Calls within one SCC use [`CallMechanism::Arena`], so SCC members never embed each
+//! other's frames and need only forward-declared descriptors. A function's depth is the
+//! maximum of its incoming contributions, computed caller-first over the SCC condensation
+//! so a shared function is analyzed once at its worst-case depth. Frame-size bounds (every
+//! site anchored, with its 16-byte prefix) select callees above `LLG_CO_EMBED_LIMIT`,
+//! whose static calls become arena calls; depths are then recomputed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;

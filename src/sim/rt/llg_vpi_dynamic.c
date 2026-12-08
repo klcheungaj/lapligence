@@ -1,20 +1,16 @@
 // llg_vpi_dynamic.c — VPI dynamic objects (IEEE 1800-2009 37.3.7, 37.17,
-// 37.27-37.29, 38.36.1): string, chandle and class variables, class
-// definitions, typespecs, objects and properties, and the elements of
-// dynamic arrays, queues and associative arrays.
+// 37.27-37.29, 38.36.1): string, chandle and class variables, class definitions,
+// typespecs, objects and properties, and dynamic, queue and associative array
+// elements.
 //
-// This file is appended to llg_vpi.c and compiled in the same translation
-// unit: it uses the slot, error and value helpers there, and llg_vpi.c calls
-// the dyn_* entry points from its public routines.
+// Appended to llg_vpi.c and compiled in the same translation unit; the dyn_*
+// entry points are called from its public routines.
 //
-// Lifetime (37.3.7, 37.3.8): a handle to a class object, one of its
-// properties or an element of a container property names the object by
-// address but does not keep it alive. The collector reports every object it
-// reclaims before finalizing any (llg_gc_reclaim_hook); cbReclaimObj and
-// cbEndOfObject run then, and every handle into a reclaimed object is
-// released, so a later use is a checked stale-handle error, never a use of
-// freed storage. Container elements are named by (container, index or key)
-// and resolved again at each access.
+// Handles name objects without keeping them alive (37.3.7, 37.3.8): reclaimed
+// objects are reported before any finalizes (llg_gc_reclaim_hook), cbReclaimObj
+// and cbEndOfObject run then, and their handles are released, so a later use is a
+// checked stale-handle error. Container elements are named by (container, index or
+// key) and resolved again at each access.
 
 /* Sub-kinds of an ITER_DYN iterator (slot->span). */
 enum {

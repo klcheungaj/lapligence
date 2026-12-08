@@ -3762,16 +3762,12 @@ fn resolve_path_include_dirs(include_dirs: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The include search list [`compile`] hands to Slang: each resolved
-/// directory, then its spelling as given when in-memory sources are present
-/// and the two differ. Path-mode headers are admitted under resolved names,
-/// but in-memory sources keep the names their caller gave them (the language
-/// server names a header `<root>/inc/defs.svh` after the client's spelling of
-/// the root), and Slang's cache-only lookup finds a buffer only through the
-/// spelling it was registered under: with resolved directories alone, every
-/// in-memory include under a symlinked root (macOS `/var`, a Windows 8.3
-/// short name such as `RUNNER~1`) failed to open. Both spellings name one
-/// directory, so the search order between directories is unchanged.
+/// The include search list [`compile`] hands to Slang: each resolved directory,
+/// then its as-given spelling when in-memory sources are present and the two
+/// differ. Slang's cache-only lookup finds a buffer only under the spelling it
+/// was registered with, so in-memory includes under a symlinked root (macOS
+/// `/var`, Windows 8.3 names) need the given spelling too. Both spellings name
+/// one directory, so the search order is unchanged.
 fn slang_include_dirs(given: &[String], resolved: &[String], in_memory: bool) -> Vec<String> {
     let mut dirs = Vec::with_capacity(resolved.len());
     for (given, resolved) in given.iter().zip(resolved) {
@@ -4853,17 +4849,12 @@ pub fn parse_source(
     )
 }
 
-/// Compile one supplied buffer as the only elaborated compilation unit, with
-/// the include context of a project compile: `include_dirs` are its logical
-/// search prefixes and `includes` the include-only buffers it admitted. An
-/// include outside that set is a frontend diagnostic, never a filesystem
-/// read, so the buffer sees exactly the headers (and the macros they define)
-/// that its project compile admitted. `dependencies` are other admitted units
-/// the buffer needs declarations from (the packages it imports): each is its
-/// own compilation unit, parsed as a library unit of the default library so
-/// its packages resolve without any of its modules becoming a top. Tokens
-/// and bindings are projected for `name` only. `cancel` stops it with
-/// [`StartupErrorKind::Cancelled`].
+/// Compile one supplied buffer as the only elaborated unit, with the include context of a
+/// project compile: `include_dirs` are its search prefixes and `includes` the include-only
+/// buffers it admitted, so an include outside that set is a diagnostic, never a filesystem
+/// read. `dependencies` are other admitted units whose packages the buffer imports; each
+/// parses as a library unit, so none of its modules becomes a top. Tokens and bindings are
+/// projected for `name` only. `cancel` stops it with [`StartupErrorKind::Cancelled`].
 pub fn parse_source_in_context(
     name: &str,
     text: &str,

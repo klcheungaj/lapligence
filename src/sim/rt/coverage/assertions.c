@@ -1,27 +1,14 @@
 // ── Assertion coverage and coverage access (IEEE 1800-2009 40.2-40.3) ───────
 //
-// The generated model owns one llg_acov_item_t per assertion statement
-// instance (concurrent assert/assume/cover property and cover sequence,
-// immediate and deferred immediate assertions) and the instance hierarchy
-// that $coverage_* scope arguments select. Models without a coverage access
-// call or VPI catalog have no table: every assertion then runs with a NULL
-// item and pays one pointer test per attempt and result.
-//
-// Counters follow 40.5.3. An attempt is a started evaluation; it concludes
-// as a nonvacuous success, a vacuous success, a failure (assert and assume
-// only; a cover that does not match concludes without a failure), or it is
-// disabled (disable iff) or killed ($assertkill). A stopped item counts
-// nothing; RESET zeroes the counters but leaves running attempts running.
-//
-// $coverage_* status values (40.3.1). FSM state coverage (SV_COV_FSM_STATE)
-// is kept by coverage/fsm.c: get_max counts the states of the FSMs in scope
-// and get the states reached. Statement and toggle coverage
-// (SV_COV_STATEMENT, SV_COV_TOGGLE) are kept by coverage/code.c in a model
-// generated with them (S46-D13): get_max counts the statements or signal
-// bits in scope and get the covered ones. A kind the model does not have
-// answers CHECK and START with SV_COV_NOCOV, STOP and RESET with SV_COV_OK
-// without effect (S46-D5), get and get_max with 0 (NOCOV), and save with
-// SV_COV_NOCOV.
+// Each assertion statement instance owns one llg_acov_item_t, NULL when the
+// model has no coverage table or VPI catalog, which costs one pointer test per
+// attempt and result. Counters follow 40.5.3: a nonvacuous or vacuous success, a
+// failure (not for a cover that does not match), disable or kill. A stopped item
+// counts nothing; RESET zeroes counters but not running attempts. FSM, statement
+// and toggle coverage live in coverage/fsm.c and coverage/code.c. A kind the
+// model lacks answers CHECK and START with SV_COV_NOCOV, STOP and RESET with
+// SV_COV_OK and no effect, get and get_max with 0, and save with SV_COV_NOCOV
+// (S46-D5).
 
 #define LLG_SV_COV_OVERFLOW (-2)
 #define LLG_SV_COV_ERROR (-1)

@@ -2336,19 +2336,12 @@ impl<'a> Codegen<'a> {
             ProcessKind::Always { always_type } => Some(*always_type),
             ProcessKind::Initial | ProcessKind::Final => None,
         };
-        // Slang projects a module-level concurrent assertion onto a synthetic
-        // always process whose block carries the assertion statement. It is
-        // an owned assertion instance, not an ordinary procedural body; emit
-        // it through the sampled assertion path and do not manufacture a
-        // process that would try to execute the assertion as a statement.
-        // A procedural `expect` is an executable statement that blocks its
-        // process (IEEE 1800-2009 16.18), never a projected assertion.
-        // A user procedure made only of such assertions is handled the same
-        // way, labeled or not and however its blocks nest, so that an
-        // `initial` one starts a single attempt below.
-        // Any other procedure, including an always_comb or always_latch made
-        // only of assertions, queues them as procedural concurrent
-        // assertions (16.15.6) through its ordinary body.
+        // Slang projects a module-level concurrent assertion onto a synthetic always
+        // process; it is emitted through the sampled assertion path, not executed. A
+        // procedural `expect` blocks its process (IEEE 1800-2009 16.18) and is never
+        // projected. A plain `always` or `initial` made only of assertions is emitted the
+        // same way (an `initial` one starts a single attempt below); any other procedure
+        // queues its assertions as procedural ones (16.15.6) through its ordinary body.
         let mut concurrent_assertions = Vec::new();
         let assertion_only_body = matches!(
             kind,

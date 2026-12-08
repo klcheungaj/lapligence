@@ -1,16 +1,12 @@
 //! Arena-dispatch helpers for recursive and suspendable dynamic calls.
 //!
 //! A recursive subprogram's coroutine calls its own component through class
-//! virtual or virtual-interface dispatch with a helper per slot or method.
-//! Class virtual dispatch to a slot with a suspending implementation (a
-//! timed task, SIM-011) uses the same helper from any coroutine.
-//! The helper takes the plain dispatch parameters plus the chain. For a
-//! selected implementation that has a coroutine (any recursive subprogram) it
-//! pushes and fills that coroutine's frame in the chain arena and returns the
-//! anchor, which the caller enters with `LLG_CO_CALL_ARENA`. Any other
-//! implementation is not recursive and runs as a plain call; the helper then
-//! returns NULL, as it does after a dispatch failure that wrote the default
-//! result.
+//! virtual or virtual-interface dispatch with one helper per slot or method; the
+//! helper serves any coroutine, including timed implementations (SIM-011). For an
+//! implementation with a coroutine it pushes and fills that frame in the chain
+//! arena and returns the anchor, which the caller enters with `LLG_CO_CALL_ARENA`.
+//! Any other implementation runs as a plain call and the helper returns NULL, as it
+//! does after a dispatch failure that wrote the default result.
 
 use super::*;
 

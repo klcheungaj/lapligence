@@ -1,16 +1,12 @@
 //! Records declared in procedural blocks.
 //!
-//! An unpacked record that is not a fixed packed value (it has string, real,
-//! chandle, class-handle or queue/dynamic/associative leaves) and is declared
-//! in an `initial`/`always`/`final` block uses the same declaration-owned leaf
-//! storage as a module record, so member, whole-value, pattern, container and
-//! comparison lowering apply unchanged. Each declaration of each instance owns
-//! its leaves. Static records keep their value and initialize once in the
-//! static schedule (SV 6.21, 10.5); automatic records are reset to their
-//! default-uninitialized value and initialized at every block entry. An
-//! automatic record that a fork can keep live while its block is entered
-//! again is a native value of each activation instead, as a subroutine
-//! record is (`block_activation_records`).
+//! An unpacked record that is not a fixed packed value, declared in an
+//! `initial`/`always`/`final` block, uses the same declaration-owned leaf storage
+//! as a module record, so member, pattern, container and comparison lowering apply
+//! unchanged. Static records initialize once in the static schedule (SV 6.21,
+//! 10.5); automatic records reset to their default at every block entry. An
+//! automatic record that a fork can keep live while its block is entered again is
+//! a native value of each activation instead (`block_activation_records`).
 use super::record_defaults::LeafDefault;
 use super::*;
 use crate::core::db::JoinKind;
@@ -259,18 +255,12 @@ impl Codegen<'_> {
         key
     }
 
-    /// Whether one activation of an automatic declaration can still be in
-    /// use when its block is entered again, which one storage per
-    /// declaration cannot represent. Only a `join_any`/`join_none` fork
-    /// keeps an activation alive past its block, so this holds when
-    ///
-    /// - a detached fork encloses the declaration and can start again, or
-    /// - the declaring block can run again while a detached fork inside it
-    ///   still references the declaration.
-    ///
-    /// A block that runs again is one inside a loop or an `always`
-    /// procedure; automatic variables cannot be referenced hierarchically
-    /// (SV 6.21), so references are lexical.
+    /// Whether one activation of an automatic declaration can still be live when its
+    /// block is entered again, which one storage per declaration cannot represent.
+    /// Only a `join_any`/`join_none` fork keeps an activation alive: it encloses the
+    /// declaration and restarts, or the block runs again (in a loop or an `always`) while
+    /// a detached fork inside still references it. Automatic variables cannot be named
+    /// hierarchically (SV 6.21), so references are lexical.
     pub(super) fn concurrent_block_activation(
         &self,
         statement: NodeId,

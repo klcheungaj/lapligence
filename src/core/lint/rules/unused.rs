@@ -1,36 +1,20 @@
 //! `unused-signal` — signals that are never read or never used.
 //!
-//! Per instance (module instance or gen scope), every declared net/var/array
-//! is checked against the read/write sites of every process, continuous
-//! assign and clocking block in the design, so a signal read only through a
-//! hierarchical reference (for example from a nested program, SV 24.3, or an
-//! interface port) counts as read.  Port-connected signals are
-//! exempt (the port binding is a use), as are signals with a continuous
-//! assignment driver (a driver exists — flagging them would hit every driven
-//! output that is only consumed at a port).
+//! Per instance (module instance or gen scope), each declared net, variable and array
+//! is checked against every read and write in the design: processes, continuous
+//! assigns, clocking blocks and subroutine bodies. A read through a hierarchical
+//! reference (SV 24.3) or an interface port counts. Port-connected signals are exempt
+//! (the binding is a use), and so are signals with a continuous-assignment driver.
 //!
-//! Input terminals of gate and UDP instances count as reads and output
-//! terminals as continuous drivers. Timing check terminals and conditions
-//! count as reads; a notifier counts as read and written. A port connection
-//! reads what its actual reads (operands of an input expression, selectors
-//! of any actual, as `e[k +: 2]` of an instance array reads `k`), through the
-//! `port_link_reads` that `undriven-signal` shares.
+//! Gate and UDP inputs and timing-check terminals count as reads, gate and UDP outputs
+//! as drivers, and a notifier is read and written. A port connection reads what its
+//! actual reads (shared with `undriven-signal` through `port_link_reads`). A
+//! declaration initializer reads the names it uses except the declared signal itself
+//! (`int a = a;` leaves `a` unused) and is not a write. A member accessed through a
+//! virtual interface counts for that member of every instance of the interface.
 //!
-//! Reads and writes inside any subroutine body count as well (a variable read
-//! only by a DPI-exported function is used); a write there alone leaves the
-//! signal "never read".
-//!
-//! A declaration initializer (`int b = a + 1;`, `real r[2] = '{x, x};`, in a
-//! module, generate block, package, `$unit`, class or subroutine) reads the
-//! signals it names, except the declared signal itself: `int a = a;` leaves
-//! `a` unused. The initializer itself is not a write, so a variable with
-//! only an initializer stays "never used" when nothing reads it. Net
-//! declaration assignments are continuous assignments and count as such. A member read or written through a virtual interface
-//! counts for that member of every instance of the interface.
-//!
-//! Severity is Warning for both findings; the two cases are:
-//! - zero writes *and* zero reads → "never used" (dead declaration);
-//! - zero reads but at least one write → "never read" (driven but unconsumed).
+//! Both findings are warnings: no reads and no writes is "never used"; no reads with a
+//! write is "never read".
 
 use std::collections::HashSet;
 

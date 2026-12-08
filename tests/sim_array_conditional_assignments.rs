@@ -1,4 +1,4 @@
-//! R04: module-procedural fixed-array expressions in both public CLI modes.
+//! Module-procedural fixed-array expressions in both public CLI modes.
 use crate::sim_cli;
 
 #[test]

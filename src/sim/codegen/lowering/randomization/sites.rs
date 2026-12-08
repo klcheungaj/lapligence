@@ -1411,7 +1411,7 @@ impl Codegen<'_> {
     }
 
     /// A constraint form that read a random variable's storage instead of
-    /// its placeholder would silently treat it as state (A03): reject it.
+    /// its placeholder would silently treat it as state: reject it.
     fn check_direct_reads(
         &self,
         path: &str,

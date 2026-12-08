@@ -1,26 +1,13 @@
 //! rt — the C11 simulation runtime embedded as strings.
 //!
-//! [`value_sources`] returns the scheduler-independent value types, operations,
-//! and conversions (`llg_value.h` / `llg_value.c`), [`random_sources`] the
-//! scheduler-independent legacy probabilistic functions (`llg_random.h` /
-//! `llg_random.c`), [`rng_sources`] the
-//! scheduler-independent random-stream service (`llg_rng.h` / `llg_rng.c`),
-//! [`coroutine_sources`] the stackless coroutine library (`llg_co.h` /
-//! `llg_co.c`),
-//! [`vpi_sources`] the bounded public VPI declarations and plugin bridge
-//! (`vpi_user.h` / `llg_vpi.c`),
-//! [`container_sources`] and [`string_sources`] the dynamically sized value
-//! stores, [`runtime_sources`] the event scheduler (`llg_rt.h` / `llg_rt.c`),
-//! [`waveform_sources`] the optional
-//! asynchronous VCD/FST writer and vendored libfst sources,
-//! [`gmp::bundled_gmp_sources`] the GMP subset behind compact GMP kernels, and
-//! [`selftest_source`] the runtime's C self-test.  The driver and integration
-//! tests write these into a build directory and build them together with the
-//! generated model through CMake (`sim::build`) — the runtime is deliberately
-//! *not* linked into the Rust binaries.
-//!
-//! See `llg_value.h` for value semantics and `llg_rt.h` for the scheduler API;
-//! correctness of the 4-state math mirrors `core::elab`.
+//! Each `*_sources` accessor returns one group of the runtime's C files, for
+//! example [`value_sources`] (`llg_value.h`, `llg_value.c`) and
+//! [`runtime_sources`] (the scheduler `llg_rt.h`, `llg_rt.c`);
+//! [`gmp::bundled_gmp_sources`] and [`selftest_source`] are the bundled GMP
+//! subset and the self test. The driver writes them into a build directory and
+//! builds them with the generated model through CMake (`sim::build`). The
+//! runtime is deliberately not linked into the Rust binaries. Its 4-state math
+//! mirrors `core::elab`.
 
 pub mod gmp;
 

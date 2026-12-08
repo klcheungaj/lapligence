@@ -1,15 +1,12 @@
 //! Constrained randomization (IEEE 1800-2009 clause 18).
 //!
 //! A randomize call lowers into ordinary IR around the solver primitives of
-//! [`crate::sim::ir::IrRandStmt`]: the receiver is checked once, a chain of
-//! dynamic-class cases selects the problem of the object's class (randomize
-//! is virtual, 18.6.1), `pre_randomize` runs, the session is fed the current
-//! values, modes and state, the step loop evaluates ready constraint
-//! functions, and only a successful solve commits values and runs
-//! `post_randomize`. Constraint expressions reuse the ordinary expression
-//! lowering with random variables replaced by placeholders (`problems.rs`).
-//! Constructs outside this scope are located compile errors; nothing is
-//! silently left unconstrained.
+//! [`crate::sim::ir::IrRandStmt`]: the receiver is checked, the problem of the
+//! object's dynamic class is selected (18.6.1), `pre_randomize` runs, the session
+//! is fed the current values, modes and state, and only a successful solve commits
+//! values and runs `post_randomize`. Constraint expressions reuse the ordinary
+//! expression lowering (`problems.rs`). Constructs outside this scope are located
+//! compile errors; nothing is silently left unconstrained.
 
 use super::*;
 use crate::core::db::{AggregateMember, ConstraintKind, RandQualifier, RandomizeForm};

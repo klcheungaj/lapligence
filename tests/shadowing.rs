@@ -1,18 +1,9 @@
-//! Variable-shadowing navigation contract tests.
-//!
-//! SystemVerilog lets declarations in an inner scope shadow outer-scope
-//! declarations of the same name.  These tests pin the navigation behavior
-//! for each inner-scope kind: named `begin : blk … end` blocks, function and
-//! task locals, named generate blocks, two-level nesting, nested module
-//! instances' namespaces, a cross-file variant, and an opened buffer whose
-//! inner block was added client-side.  Like `lsp_stdio.rs`, they speak only
-//! framed LSP JSON-RPC over the spawned server's stdio; every test writes its
-//! own inline temp workspace (no shared fixtures).
-//!
-//! Expectations that the current llg build did NOT satisfy used to be kept
-//! as `#[ignore = "known gap: …"]` tests; the shadowing-resolution follow-up
-//! closed those gaps, the ignores are gone, and the whole suite runs as
-//! ordinary contract tests.
+//! Variable-shadowing navigation contract tests: an inner declaration shadows an outer one of the
+//! same name. Covered inner scopes: named `begin : blk … end` blocks, function and task locals,
+//! named generate blocks, two-level nesting, nested module instances, a cross-file variant and an
+//! opened buffer with a client-side inner block. They speak only framed LSP JSON-RPC over the
+//! server's stdio (like `lsp_stdio.rs`) and write their own inline temp workspace. Former
+//! `#[ignore = "known gap"]` cases are ordinary tests now.
 #![cfg(feature = "lsp")]
 
 use crate::support;

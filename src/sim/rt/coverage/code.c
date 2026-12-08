@@ -1,28 +1,14 @@
 // ── Statement and toggle coverage (IEEE 1800-2009 40.2.2, 40.3.2) ──────────
 //
-// Statement coverage (decision S46-D13): the generated model counts each
-// statement entity in its own element of one `uint64_t` array (one
-// increment as the statement starts). The runtime writes those counters
-// only to zero them when a model starts again: an entity's coverage count
-// is its counter minus `base`, read at `mark` while stopped, so START,
-// STOP, RESET and merges are offsets kept here, and a stopped entity costs
-// its statement the same increment. Counts are modulo 2^64. The offsets
-// exist only once a control or merge needs them (until then every entity
-// is as the model started it), and the packed entity table is decoded on
-// the first query that needs positions, instances or code rows.
-//
-// Toggle coverage (decision S46-D14): "for each bit of every signal ...
-// whether that bit has both a 0 value and a 1 value" (40.2.2). Each bit
-// records whether it was seen at 0 and at 1 while collecting, and counts
-// its changes from a known 0 to a known 1 and back (X and Z are neither
-// value: 0, X, 1 counts one 0->1 change). The value a started signal holds
-// counts as seen, later a bit's value counts when it changes; changes are
-// watched like FSM state signals
-// (llg_value_watch_add), so only started signals pay, one binary search per
-// changing publication of their storage. START samples the current value
-// without counting a change; RESET clears the sightings and counts and
-// leaves the current value unseen until it changes (as A17-D12 does for
-// FSM states).
+// Statement coverage (S46-D13): the model counts each statement entity in a
+// `uint64_t` array (modulo 2^64); the runtime keeps per-entity offsets against
+// `mark` for START, STOP, RESET and merges, so model counters are never rewritten
+// and a stopped entity costs the same increment.
+// Toggle coverage (S46-D14, 40.2.2): each bit records whether it was seen at 0
+// and at 1 and counts 0->1 changes (X and Z are neither value: 0, X, 1 counts
+// one). Only started signals are watched (llg_value_watch_add). START samples the
+// current value without counting a change; RESET clears sightings and counts and
+// leaves the current value unseen until it changes (as A17-D12 for FSM states).
 
 // ── Statement coverage ─────────────────────────────────────────────────────
 

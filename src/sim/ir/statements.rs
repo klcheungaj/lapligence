@@ -154,15 +154,12 @@ pub enum IrMemoryAddressingPolicy {
     SystemVerilog2009,
 }
 
-/// A fixed unpacked memory view captured at the system-task call site.
-///
-/// `origin` and `strides` address the original flat array storage while
-/// `dims` describes the remaining unpacked dimensions after any higher
-/// selectors and optional lowest-specified-dimension slice. The runtime uses
-/// the first remaining dimension for file addresses and walks all lower
-/// dimensions in row-major order. Keeping selectors as owned expressions
-/// prevents a generated model from retaining a transient frontend expression
-/// or pointer.
+/// A fixed unpacked memory view captured at the system-task call site: `origin` and
+/// `strides` address the flat storage, `dims` the unpacked dimensions left after higher
+/// selectors and an optional slice of the lowest specified one. The runtime uses the
+/// first remaining dimension for file addresses and walks the lower ones row-major.
+/// Selectors are kept as owned expressions, so a generated model never retains a
+/// frontend expression.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IrMemoryView {
     pub array: usize,

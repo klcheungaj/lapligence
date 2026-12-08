@@ -1,21 +1,11 @@
-//! `case-default-missing` — `case`/`casex`/`casez` statements without a
-//! `default` arm outside the combinational-process scope of `incomplete-case`.
+//! `case-default-missing` — `case`, `casex` and `casez` statements without a `default` arm
+//! that the `incomplete-case` rule does not cover (combinational and latch processes are
+//! its domain, so one location is reported once).
 //!
-//! The [`IncompleteCaseRule`](super::latch::IncompleteCaseRule) already flags
-//! an exact-match `case` without `default` inside combinational/latch
-//! processes (the latch-inference hazard).  This rule covers the remaining
-//! careless-mistake surface, where a missing default silently keeps the old
-//! value instead:
-//!
-//! - `casez`/`casex` statements anywhere (wildcard items make the "all values
-//!   are listed" assumption especially error-prone), and
-//! - exact `case` statements in processes that are NOT combinational/latch —
-//!   edge-sensitive (`always_ff` / `always @(posedge …)`) blocks, `initial`
-//!   and `final` blocks — plus case statements outside any process (function
-//!   and task bodies).
-//!
-//! Statements already in the `incomplete-case` domain are skipped so a single
-//! location is never reported by both rules.
+//! Covered here: every `casez` and `casex` (wildcard items make "all values are listed"
+//! especially error-prone), and exact `case` statements in edge-sensitive, `initial` and
+//! `final` blocks and in function and task bodies, where a missing default silently keeps
+//! the old value.
 
 use crate::core::db::{CaseKind, Db, NodeId, NodeKind, StmtKind};
 use crate::core::lint::rules::analysis::is_comb_or_latch_process;

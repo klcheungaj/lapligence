@@ -1,25 +1,16 @@
-//! Standard Delay Format input: a versioned streaming parser, the typed
-//! records it produces, and the resolution of those records into an owned
-//! annotation plan against a generated model's timing targets.
+//! Standard Delay Format input: a versioned streaming parser, its typed records and
+//! their resolution into an owned annotation plan against a model's timing targets.
 //!
-//! The grammar is the published OVI Standard Delay Format Specification,
-//! version 3.0 (May 1995), and, for files whose SDFVERSION names 2.1, the
-//! OVI version 2.1 grammar (February 1994). IEEE 1800-2009 clause 32 and
-//! IEEE 1364-2001 clause 16 define how the records map to specify paths,
-//! timing checks and interconnect. Other SDF versions are rejected.
+//! Grammar: OVI SDF 3.0 (May 1995), and OVI 2.1 for files whose SDFVERSION is 2.1;
+//! other versions are rejected. IEEE 1800-2009 clause 32 and IEEE 1364-2001 clause 16
+//! define how records map to specify paths, timing checks and interconnect.
 //!
-//! * [`SdfReader`] streams a file cell by cell with bounded memory
-//!   ([`SdfLimits`]); [`parse`] collects a whole file.
-//! * [`SdfTargets`] describes what a model can annotate: its instance tree,
-//!   ports, specify paths and timing checks with their model indices.
-//! * [`resolve`] turns a file into an [`SdfPlan`]: every record matched to
-//!   its targets in file order, unmatched records as warnings, or no plan
-//!   at all when the file is malformed. Resolution never changes the model
-//!   and never opens a file: SDF names are matched against the in-memory
-//!   targets only.
-//! * [`apply`] values a plan for one `$sdf_annotate` call ([`SdfCallOptions`],
-//!   from its arguments and [`parse_config`]): selected, scaled and rounded
-//!   tick values per target, ready to be written into the model's tables.
+//! * [`SdfReader`] and [`parse`] read a file cell by cell or whole ([`SdfLimits`]).
+//! * [`SdfTargets`] describes what a model can annotate.
+//! * [`resolve`] matches each record to its targets in file order as an [`SdfPlan`]
+//!   (unmatched records warn; a malformed file gives no plan); it never changes the
+//!   model or opens a file.
+//! * [`apply`] values a plan for one `$sdf_annotate` call ([`SdfCallOptions`]).
 
 mod apply;
 mod expr;

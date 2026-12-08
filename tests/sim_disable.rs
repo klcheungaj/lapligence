@@ -1,21 +1,12 @@
-//! End-to-end simulator tests for `disable <label>;` (1364-1995 §11) and
-//! `break` / `continue` and `do … while` (1800-2005 §12.7): Slang compile → codegen → CMake
-//! build → run, asserting exact stdout against hand-simulated traces.
+//! End-to-end simulator tests for `disable <label>;` (IEEE 1364-1995 §11), `break`/`continue` and
+//! `do … while` (IEEE 1800-2005 §12.7), checked against exact stdout. Covered: disabling an
+//! enclosing named block mid-loop, `disable` of a task as an early return (plain and inlined
+//! wait-bearing forms), break/continue in each loop kind, nesting rules (break exits the innermost
+//! loop; disable exits the named level), post-test loops, and cross-process and named-fork
+//! cancellation.
 //!
-//! Covered: disabling an enclosing named begin block mid-loop (statements
-//! after the disable are skipped), the classic `for … begin : loop … if
-//! (cond) disable loop; end` early-exit idiom, `disable <taskname>;` inside
-//! the task as an early return (both the plain C-function compilation and the
-//! inlined wait-bearing expansion), break/continue in for/while/repeat/forever
-//! with pinned iteration counts, nesting rules (break exits the innermost
-//! loop only; disable exits the named level across any nesting), the clean
-//! cross-process block and named-fork cancellation, and optimization parity.
-//! Post-test loops are pinned for execute-once behavior and for `continue`
-//! evaluating the condition before the next iteration.
-//!
-//! These tests temporarily change the process working directory, so the
-//! tests run with the CWD pointed at a fresh temp dir (serialized through a
-//! mutex, to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp dir while
+//! holding a mutex that serializes CWD changes.
 
 use crate::sim_cli;
 use crate::sim_harness;
@@ -110,15 +101,8 @@ fn disable_enclosing_named_block_midloop() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  block blk: acc=0.  Loop: i=0 -> acc=0; i=1 -> acc=1; i=2 ->
-    //        acc=3; at i=3 the guard fires BEFORE the accumulate, so
-    //        `disable blk` jumps past the end of the whole named block:
-    //        iterations i>=3 never accumulate and "after loop" never runs.
-    //   t=1  second initial prints acc (=3).
-    //
-    // Expected stdout (exactly):
-    //   final acc=3
+    // `disable blk` at i=3 jumps past the whole named block, so later iterations and "after
+    // loop" never run, and the second initial prints acc=3.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "enclosing").expect("simulation should run");
     assert_eq!(stdout, "final acc=3\n");
@@ -155,16 +139,8 @@ fn disable_self_named_loop_block() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  i=0: mem[0]=10 != 0 -> print "check 0 value 10"; i=1: 20 != 0 ->
-    //        print "check 1 value 20"; i=2: mem[2]==0 -> `disable search`
-    //        exits the named block before this iteration's display runs.
-    //        Execution resumes AFTER the block with i still 2.
-    //
-    // Expected stdout (exactly):
-    //   check 0 value 10
-    //   check 1 value 20
-    //   first zero at index 2
+    // `disable search` exits the named block at i=2 before its display runs, so the search
+    // resumes after the block with i still 2.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "selfnamed").expect("simulation should run");
     assert_eq!(
@@ -204,15 +180,8 @@ fn disable_task_inside_task_plain_early_return() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  call(5): v != 0 -> r=5, print "assigned 5".
-    //        call(0): v == 0 -> `disable set_if_nonzero` returns from the
-    //        task immediately: r keeps 5, no display for this call.
-    //        Then print r.
-    //
-    // Expected stdout (exactly):
-    //   assigned 5
-    //   r=5
+    // `disable set_if_nonzero` returns from the task at once for v == 0, leaving r at 5 and
+    // printing no line for that call.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "taskret").expect("simulation should run");
     assert_eq!(stdout, "assigned 5\nr=5\n");
@@ -253,18 +222,8 @@ fn disable_inlined_task_early_return() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  call(3): inline expansion: v != 0 -> suspend #2.
-    //   t=2  r=3, print "wait assigned 3".  Second call's expansion: v == 0
-    //        -> print "skip zero" then `disable wait_set` jumps to that
-    //        expansion's done label, skipping ITS #2 and display.  No time
-    //        passes for the skipped delay.
-    //        Then print r=3 at t=2.
-    //
-    // Expected stdout (exactly):
-    //   wait assigned 3
-    //   skip zero
-    //   r=3 t=2000
+    // `disable wait_set` skips the second call's delay and display (v == 0), so no time
+    // passes for it and `r=3` is printed at t=2 (2000 ticks).
 
     let (stdout, _warnings) = run_sim(sv, "tb", "inlret").expect("simulation should run");
     assert_eq!(stdout, "wait assigned 3\nskip zero\nr=3 t=2000\n");
@@ -326,20 +285,8 @@ fn break_continue_all_loop_shapes() {
 endmodule
 "#;
 
-    // Hand-simulation (all at t=0):
-    //   for:     i=0,1,2 increment b (b=3); i=3 continue; i=4,5,6 increment
-    //            (b=6); i=7 break (increment skipped) -> b=6, i stays 7.
-    //   while:   i=1..3 count c (c=3); i=4 continue; i=5..7 count (c=6);
-    //            i=8 break -> c=6, i=8.
-    //   repeat:  iterations produce c=1,2,3 (no jump); c=4 continue ends
-    //            iteration four; c=5 break during iteration five -> c=5.
-    //   forever: i reaches 5 -> break.
-    //
-    // Expected stdout (exactly):
-    //   for: b=6 i=7
-    //   while: c=6 i=8
-    //   repeat: c=5
-    //   forever: i=5
+    // Each loop's break or continue stops at the stated iteration, which fixes the final
+    // b, c and i values checked below.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "jumpshapes").expect("simulation should run");
     assert_eq!(
@@ -380,18 +327,8 @@ fn nested_break_vs_disable_levels() {
 endmodule
 "#;
 
-    // Hand-simulation (all at t=0):
-    //   i=0: j=0 hits=1; j=1 hits=2 (guards need i>=1); j=2 hits=3. Inner
-    //        completes -> out=16.
-    //   i=1: j=0 hits=4 (`i==1 && j==1` needs j==1 too). j=1 -> break exits
-    //        the INNER loop only; out=32; the mid loop continues with i=2.
-    //   i=2: j=0 `disable outer_blk` -> jumps past the WHOLE named block,
-    //        skipping the mid-loop's out update and all further iterations.
-    //        Display runs (it sits outside the disabled block): hits=4,
-    //        out=32.
-    //
-    // Expected stdout (exactly):
-    //   hits=4 out=32
+    // `disable outer_blk` at i=2 skips the rest of the named block, so the display sees
+    // hits=4 and out=32; the inner break leaves only the inner loop.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "nested").expect("simulation should run");
     assert_eq!(stdout, "hits=4 out=32\n");
@@ -499,20 +436,8 @@ fn disable_loop_body_block_is_iteration_scoped() {
 endmodule
 "#;
 
-    // Hand-simulation (all at t=0):
-    //   i=0: count=1, print "iter 0".
-    //   i=1: count=2, print "iter 1".
-    //   i=2: count=3, `disable body` ends THIS block execution -> "iter 2"
-    //        skipped, but the increment still runs.
-    //   i=3,4,5: count=4,5,6, each prints.
-    //
-    // Expected stdout (exactly):
-    //   iter 0
-    //   iter 1
-    //   iter 3
-    //   iter 4
-    //   iter 5
-    //   count=6
+    // `disable body` ends the current iteration of the block: the increment still runs,
+    // so "iter 2" is skipped and the loop goes on to count=6.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "bodyblock").expect("simulation should run");
     assert_eq!(stdout, "iter 0\niter 1\niter 3\niter 4\niter 5\ncount=6\n");
@@ -547,17 +472,8 @@ fn disable_line_with_utf8_comment_recovers_target() {
 endmodule
 "#;
 
-    // Hand-simulation: identical to (b') — the nested-construct disable
-    // target is recovered from this exact source line,
-    // whose leading multi-byte characters must not disturb the byte scan.
-    //
-    // Expected stdout (exactly):
-    //   iter 0
-    //   iter 1
-    //   iter 3
-    //   iter 4
-    //   iter 5
-    //   count=6
+    // The nested-construct disable target is recovered from this source line, so its leading
+    // multi-byte characters must not disturb the byte scan.
 
     let (stdout, _warnings) = run_sim(sv, "tb", "utf8dis").expect("simulation should run");
     assert_eq!(stdout, "iter 0\niter 1\niter 3\niter 4\niter 5\ncount=6\n");
@@ -639,16 +555,9 @@ endmodule
     assert_eq!(off, on, "opt-on and opt-off runs diverged");
 }
 
-/// A named block enters one activation per execution: its scope symbol
-/// (and the scopes of named blocks nested in it) only declares and is not
-/// lowered as a second, empty activation. `disable` of either level keeps its
-/// meaning.
-///
-/// Hand-simulation (n starts at 0):
-///   i=0: +1, +10, +100 -> 111
-///   i=1: +1, `disable inner` skips +10, +100 -> 212
-///   i=2: +1, `disable outer` ends this iteration's body -> 213
-///   i=3: +1, +10, +100 -> 324
+/// A named block enters one activation per execution (nested scope symbols only declare), so
+/// `disable` of either level keeps its meaning. The expected totals follow from which
+/// increments each iteration reaches before its `disable`.
 #[test]
 fn named_blocks_enter_one_activation_and_keep_disable_semantics() {
     if !llg::sim::build::cmake_available() {

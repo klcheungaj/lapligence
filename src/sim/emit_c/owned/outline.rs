@@ -1,47 +1,16 @@
 //! Long statement runs of a body moved into separate plain C functions.
 //!
-//! C compilers optimize a function in time superlinear in its size, while a
-//! process or subprogram body becomes one C function whose size grows
-//! linearly with its statements. A statement sequence heavier than
-//! [`LLG_OUTLINE_RUN_WEIGHT`] is therefore cut into runs of consecutive
-//! statements of at most that weight, and each run of at least
-//! [`LLG_OUTLINE_MIN_RUN_WEIGHT`] becomes a `static int` helper that the body
-//! calls once. Lighter sequences, and bodies that instance sharing may merge,
-//! are emitted exactly as before.
-//!
-//! A helper is an ordinary plain frame, so it can hold only what a plain
-//! function can execute and only what needs no state of the body that calls
-//! it. A statement joins a run only when, from the IR alone:
-//!
-//! - it cannot suspend, so every resume label stays in the coroutine that
-//!   owns the frame: no wait, delay, fork, `$stop`, coroutine callee or
-//!   dynamic dispatch;
-//! - it is no cancellation point (`disable`, a callee that may disable), so
-//!   the caller's activation checks are unchanged;
-//! - every local, formal, label or activation it names is declared inside the
-//!   statement itself; other names resolve to model storage, exactly as they
-//!   do in the body (an automatic variable declared earlier in the body, a
-//!   formal or `return` keeps its statement inline). A run is checked again
-//!   against the bindings in scope just before it is emitted;
-//! - it consists only of the statement and expression forms `Check` admits,
-//!   whose rendering depends on nothing else of the frame.
-//!
-//! The helper takes the caller's temporary array (`_llg_t`) and allocates
-//! its temporaries from the slots the caller has free at that point, so a
-//! call costs no scope allocation; its own lexical scopes and stack cells are
-//! unwound before it returns. A helper returns nonzero when it left through a
-//! termination check (`$fatal` from a callee, a failed class access, the
-//! process step limit): the caller then leaves exactly as the same check
-//! inline would have. A flag that a statement only sets (`$finish`) is left
-//! to the caller's next check, as inline.
-//!
-//! The weight counts IR statements, lvalues and expression nodes, plus the
-//! fixed C a construct renders around its nodes (each formatting argument's
-//! transfer, each block's value scope). A unit then renders to one or two C
-//! lines in every statement form, so the weight bounds the C size of a
-//! helper while being known before rendering. A statement heavier than one
-//! run is rendered in place, and every sequence inside it is then split even
-//! when lighter than a run, so its own runs leave the body too.
+//! A body becomes one C function whose compile time grows superlinearly with its
+//! size, so a sequence heavier than [`LLG_OUTLINE_RUN_WEIGHT`] is cut into runs of
+//! at most that weight; each run of at least [`LLG_OUTLINE_MIN_RUN_WEIGHT`] becomes
+//! a `static int` helper called once. Lighter sequences, and bodies instance sharing
+//! may merge, are unchanged. A helper is a plain frame, so a statement joins a run only
+//! when it cannot suspend or be a cancellation point and every name it uses is local to
+//! it (checked from the IR, again before emission). A helper allocates temporaries from
+//! the caller's free `_llg_t` slots and returns nonzero when it leaves through a
+//! termination check, so the caller leaves as the inline check would; a flag a statement
+//! only sets (`$finish`) waits for the caller's next check. A statement heavier than a
+//! run stays inline, and its inner sequences are split.
 use super::*;
 use crate::sim::ir::{LLG_OUTLINE_MIN_RUN_WEIGHT, LLG_OUTLINE_RUN_WEIGHT};
 use std::collections::HashSet;

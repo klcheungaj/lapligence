@@ -1,23 +1,12 @@
 //! Deferred effects of static initializers.
 //!
-//! SV 13.4.4 lets a function schedule work that becomes active only after
-//! it returns (a `fork`-`join_none`, a nonblocking assignment or a
-//! nonblocking event trigger) only when the calling thread was created by an
-//! initial or always procedure or a fork of one. A static declaration
-//! initializer runs before any process exists (SV 6.8, 10.5), so such a
-//! statement must not execute under one; the text requires an error at
-//! compile time or at run time (S22-D3 takes run time).
-//!
-//! Reaching such a statement is not executing it, so the error is raised when
-//! the statement runs. Call-graph reachability only chooses where the checks
-//! go: `prepare_static_effect_sites` selects the statements a static
-//! initializer can reach, through calls, constructors, property initializers,
-//! `randomize` callbacks, virtual overrides and, from a context DPI import,
-//! every DPI export, and only those get
-//! `IrObjectStmt::StaticEffectCheck`. Only initializers that reach one record
-//! themselves in the static schedule. A design with neither has no check.
-//! Verilog-2001 initializers run as active-region processes, where these
-//! statements are legal, so that edition selects nothing.
+//! SV 13.4.4 makes a statement that schedules work after its function returns
+//! (`fork`-`join_none`, a nonblocking assignment or event trigger) legal only in
+//! an initial or always thread. A static initializer runs before any process
+//! exists (SV 6.8, 10.5), so such a statement needs a check; llg raises the error
+//! at run time (S22-D3). `prepare_static_effect_sites` selects the reachable
+//! statements, and only those get `IrObjectStmt::StaticEffectCheck`. Verilog-2001
+//! initializers run as active-region processes, so that edition selects nothing.
 
 use super::*;
 use crate::sim::ir::IrObjectStmt;

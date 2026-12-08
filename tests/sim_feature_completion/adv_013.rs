@@ -117,7 +117,7 @@ fn clocking_event_forms_and_clock_resolution_functions() {
 /// A02 / 16.13.17, F.7: recursive properties, including the 16.13.17
 /// examples, mutual recursion, swapped and constant actuals, two recursive
 /// call sites, synchronous aborts, recursion under a second clock and the
-/// F.7 dependency example (formerly SIM-038's `neg_recursive_property`).
+/// The F.7 dependency example for `neg_recursive_property`.
 #[test]
 fn recursive_properties() {
     sim_cli::run_case_checked_matrix(SUITE, "recursion", &[], &|label, output| {

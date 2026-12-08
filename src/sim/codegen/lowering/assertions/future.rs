@@ -1,15 +1,11 @@
 //! Global clocking future sampled value functions (IEEE 1800-2009 16.9.4).
 //!
-//! `$future_gclk(v)` is the sampled value of `v` at the next global clock
-//! tick, while the attempt's interval is defined "as though the future
-//! sampled values were known in advance". An assertion calling these
-//! functions is therefore evaluated one global clock tick late
-//! ([`IrAssertionFuture`]): every subexpression that reads sampled values at
-//! the clock event becomes a [`IrSampledFunc::Captured`] operand, evaluated
-//! when the event occurs; the future function arguments are evaluated when the
-//! event is, at the next global clock tick, where their current sampled value
-//! is the future one. Sequence locals stay live, since the deferred engine
-//! itself maintains them.
+//! `$future_gclk(v)` is the sampled value of `v` at the next global clock tick, and
+//! an attempt's interval is defined as if future sampled values were known in
+//! advance. An assertion calling these functions is therefore evaluated one global
+//! clock tick late ([`IrAssertionFuture`]): sampled-value subexpressions become
+//! [`IrSampledFunc::Captured`] operands evaluated at the clock event, and the future
+//! arguments are evaluated at the next tick. Sequence locals stay live.
 
 use super::*;
 use crate::sim::ir::{IrAssertionFuture, IrPropertyNode, IrSampledCall, IrSampledFunc};

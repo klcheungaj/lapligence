@@ -43,21 +43,8 @@ fn sim_casez_priority_encoder() {
     end
 endmodule
 "#;
-    // Hand-simulation:
-    //   t=0  spawn order: comb(o) -> initial.  sel=X -> comb: casez(4'bxxxx)
-    //        vs 4'b1??? (bit3 item 1 vs sel x -> no), 4'b01?? (no), 4'b001?
-    //        (no) -> default -> o=0.  initial sets sel=4'b1000 (wakes comb,
-    //        queued), then #1.
-    //        comb: 4'b1000 matches 4'b1??? (bits 2..0 are ?) -> o=3.
-    //   t=1  $display("sel=1000 o=3"); sel=4'b0100 wakes comb: 4'b01?? bit3=0
-    //        vs sel bit3=0, bit2=1 vs 1 -> o=2; then #1.
-    //   t=2  $display("sel=0100 o=2"); sel=4'b0010 -> 4'b001? matches -> o=1.
-    //   t=3  $display("sel=0010 o=1"); sel=4'b0001: bit1 of 4'b001? is 1 vs
-    //        sel bit1=0 -> no; 4'b1???/4'b01?? no -> default -> o=0.
-    //   t=4  $display("sel=0001 o=0"); sel=4'b0000 -> default -> o=0.
-    //   t=5  $display("sel=0000 o=0"); sel=4'b1x00: bit3=1 matches 4'b1???,
-    //        bits 2..0 are ? -> o=3.
-    //   t=6  $display("sel=1x00 o=3"); $finish.
+    // The casez priority encoder re-evaluates after each `sel` change, so each `o` printed
+    // at t=1..6 is the first item whose pattern matches the current `sel`.
     let stdout = run_sim("llg_casez", sv).expect("casez simulation should run");
     assert_eq!(
         stdout,
@@ -90,14 +77,8 @@ fn sim_casex() {
     end
 endmodule
 "#;
-    // Hand-simulation:
-    //   t=0  comb evaluates casex(4'bxxxx) vs 4'b1x0x: bit3 item 1 vs sel x ->
-    //        in casex a known item bit matches a selector x too -> o=1 (item
-    //        bits 2/0 are x, don't-care).  initial then drives sel.
-    //   t=1  sel=4'b1000: bit3 1v1, bit1 0v0, bits 2/0 x -> o=1.
-    //   t=2  sel=4'b1101: bit3 1v1, bit1 0v0 -> o=1.
-    //   t=3  sel=4'b0110: bit3 0 vs item 1 (opposite known) -> default -> o=0.
-    //   t=4  $finish.
+    // casex treats the item's x bits as don't-cares, so `o` follows the known bits 3 and 1 of
+    // `sel`, including X selector bits, and falls to 0 once they stop matching.
     let stdout = run_sim("llg_casex", sv).expect("casex simulation should run");
     assert_eq!(stdout, "sel=1000 o=1\nsel=1101 o=1\nsel=0110 o=0\n");
 }
@@ -180,14 +161,8 @@ fn sim_z_literal_display() {
     end
 endmodule
 "#;
-    // Hand-simulation:
-    //   t=0  spawn order: comb(zz), comb(w), initial.  comb(zz) writes z into
-    //        zz (its RHS is a constant; runs once); comb(w) writes 10zx.
-    //   t=1  $display("zz=z") — the z written by the assign stays z (a
-    //        single-driver continuous assignment writes Z into the net).
-    //   t=2  $display("w=10zx") — %b prints 'z' for bit 1 and 'x' for bit 0.
-    //   t=3  $display("wh=X") — the nibble 10zx has some, not all, bits x, so
-    //        %h prints uppercase 'X' (IEEE 1800-2009 21.2.1.4).
+    // Continuous assigns carry z through unchanged, and `%h` prints the partly unknown nibble
+    // 10zx as an uppercase `X` (IEEE 1800-2009 21.2.1.4).
     let stdout = run_sim("llg_zdisp", sv).expect("z display simulation should run");
     assert_eq!(stdout, "zz=z\nw=10zx\nwh=X\n");
 }
@@ -216,10 +191,8 @@ fn sim_case_equality() {
     end
 endmodule
 "#;
-    // Hand-simulation:
-    //   t=0  comb evaluates: a === b (X==X at bit 1, Z==Z at bit 0) -> r1=1;
-    //        a === c -> bit 0 is Z vs X -> r2=0; a !== c -> r3=1.
-    //   t=1  $display("r1=1 r2=0 r3=1"); $finish.
+    // `===` and `!==` compare X and Z bits literally, so `a === c` is false when a Z bit meets
+    // an X bit, giving r2=0 and r3=1.
     let stdout = run_sim("llg_caseq", sv).expect("case-equality simulation should run");
     assert_eq!(stdout, "r1=1 r2=0 r3=1\n");
 }

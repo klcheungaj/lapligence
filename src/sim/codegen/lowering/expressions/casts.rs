@@ -277,18 +277,11 @@ impl<'a> Codegen<'a> {
         ))
     }
 
-    /// Lower the two-argument `$cast` system subroutine. A destination with
-    /// a storage slot is retained as an IR LHS so the emitter can evaluate
-    /// selectors once and leave it unchanged when enum membership validation
-    /// fails. Any other destination is written through its assignment family
-    /// (`lower_cast_through_assignment`). `failure_location` selects the task
-    /// form: a failed cast is then a run-time error (SV 6.24.2).
-    ///
-    /// Design rule: the path is chosen here, at compile time, from the kind
-    /// of destination alone (a storage slot or an IR LHS takes the direct
-    /// store, which needs no temporary or copy; everything else goes through
-    /// the assignment). Neither path falls back to the other and nothing is
-    /// retried at run time.
+    /// Lower the two-argument `$cast`. A destination with a storage slot is kept as an
+    /// IR LHS, so selectors evaluate once and a failed enum check leaves it unchanged;
+    /// any other destination goes through its assignment family. The path is chosen at
+    /// compile time from the destination kind alone. `failure_location` selects the
+    /// task form, where a failure is a run-time error (SV 6.24.2).
     pub(in super::super) fn lower_dynamic_cast(
         &mut self,
         path: &str,

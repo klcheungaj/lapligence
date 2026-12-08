@@ -1,21 +1,13 @@
-//! Whether a `$monitor` argument that calls a function or method can be
-//! watched exactly ([`ReportReadPlan::Exact`]).
+//! Whether a `$monitor` argument that calls a function or method can be watched
+//! exactly ([`ReportReadPlan::Exact`]).
 //!
-//! The exact plan reuses the wait planner's callee walk
-//! (`callee_dependencies`): the storage the callee body reads through its
-//! receiver, its class-handle formals, handle properties of those, static
-//! handles and automatic handle locals that hold one such handle. That walk
-//! lowers handles and interns native accesses, and a read it cannot bind is
-//! a located error, so the plan is decided here first from the same static
-//! facts, without lowering anything. A call this check does not accept is
-//! watched at every settled slot; a call it accepts that the walk then
-//! cannot bind is a located error, never a quiet change of plan.
-//!
-//! The check is at least as strict as the walk: a root actual or receiver
-//! binds only when it names a static handle variable or a chain of handle
-//! properties from one, a handle property read binds as a new handle every
-//! time (as `property_handle` interns a new access), and a callee local binds
-//! only when every write stores the same bound handle.
+//! The exact plan reuses the wait planner's callee walk (`callee_dependencies`),
+//! which lowers handles and interns accesses, so the decision is made first from
+//! static facts: a call this check rejects is watched at every settled slot, and
+//! one it accepts that the walk then cannot bind is a located error, never a
+//! silent change of plan. Roots and receivers bind only through a static handle
+//! variable or a chain of handle properties from one, and a callee local only when
+//! every write stores the same bound handle.
 
 use super::*;
 

@@ -206,7 +206,7 @@ fn statements_after_a_failed_loop_header_keep_their_blocks() {
     // A `for` whose header fails to bind skips its body, so the labeled and
     // named blocks inside it are never consumed. Later labeled statements,
     // named blocks and `foreach` loops must still find their own blocks: the
-    // frontend used to dereference a missing block and crash here.
+    // The frontend must not dereference a missing block and crash here.
     let source = "module t; integer y; initial begin\n\
                   for (x = 0; x < 3; x = x + 1) begin : inner l1: y = 1; end\n\
                   named: begin l2: y = 2; z = 1; end\n\

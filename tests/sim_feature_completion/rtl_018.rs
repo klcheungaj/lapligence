@@ -317,7 +317,7 @@ fn missing_unreachable_and_ambiguous_bindings_reject() {
     );
 }
 
-/// Adopted FND-002 positive witnesses (L-F03-08-05, L-F03-08-06): an include
+/// Positive witnesses: an include
 /// directory without headers and a macro-generated library name.
 #[test]
 fn adopted_library_witnesses_execute() {
@@ -359,7 +359,7 @@ fn adopted_library_witnesses_execute() {
     );
 }
 
-/// L-F03-08-05: an in-memory caller can admit an empty logical directory, so a
+/// An in-memory caller can admit an empty logical directory, so a
 /// map -incdir may name it; search continues to the next listed directory.
 #[test]
 fn component_logical_empty_include_directory_is_admitted() {

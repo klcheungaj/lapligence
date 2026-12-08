@@ -1,14 +1,11 @@
-//! FIN-002 step 3a: mutated IR models against the validator.
+//! Mutated IR models checked against the validator.
 //!
-//! Models lowered from small designs are damaged in one or two tables each
-//! (removed or repeated entries, so that references dangle or name the
-//! wrong kind of entry; zero, one-bit and oversized widths; exchanged
-//! types; empty bodies; aliases that form a cycle) from the fixed corpus
-//! seed. The contract of `IrModelParts` in the simulator guide: validation
-//! rejects a damaged model with an error and never panics, and a model it
-//! accepts goes through execution lowering, every optimizer pass and
-//! emission without a panic and to C the host compiler accepts (checked on
-//! a sample of the accepted models, to bound the time).
+//! Models lowered from small designs are damaged in one or two tables each (removed
+//! or repeated entries, bad widths, exchanged types, empty bodies, alias cycles) from
+//! a fixed corpus seed. The contract of `IrModelParts`: validation rejects a damaged
+//! model with an error and never panics, and an accepted model goes through
+//! execution lowering, every optimizer pass and emission without panic, and to C the
+//! host compiler accepts (checked on a sample of accepted models).
 use super::*;
 use crate::fuzz::{self, Fuzz};
 use std::panic::{catch_unwind, AssertUnwindSafe};

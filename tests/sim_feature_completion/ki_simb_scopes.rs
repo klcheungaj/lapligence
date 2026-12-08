@@ -1,4 +1,4 @@
-//! simb-scopes: value scopes only where an owner can register. Frame cells
+//! Value scopes only where an owner can register. Frame cells
 //! that own nothing register no scope node; the fixtures run every exit path
 //! of the cells and owners around them. Every `.out` is the output of an
 //! industry-standard simulator on the same source; the fixture readme says

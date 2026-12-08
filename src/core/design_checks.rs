@@ -105,15 +105,11 @@ pub const RUNTIME_SELECTED_CONTINUOUS_TARGET: &str =
      and part-selects (IEEE 1800-2009 10.2, Table 10-1); this target selects through an index \
      or bound that is not constant (decision SB-D2)";
 
-/// `CODEGEN-002` (decision SB-D2): Table 10-1 lists only constant bit-selects
-/// and part-selects of a variable as continuous assignment targets, and the
-/// local Slang patch binds run-time selects there (on variables only), so the
-/// rule is checked over the owned database
-/// ([`Db::runtime_selected_continuous_target`]). One finding per continuous
-/// assignment, at its target member that selects at run time, in node order;
-/// a generate block elaboration did not instantiate has none. `llg` stops on
-/// the first in lowering, which checks the same assignments with the same
-/// text; `llg_ls` publishes them all.
+/// `CODEGEN-002` (decision SB-D2): Table 10-1 allows only constant bit and part selects of a
+/// variable as continuous assignment targets, and the local Slang patch binds run-time
+/// selects there. Checked over the owned database ([`Db::runtime_selected_continuous_target`]):
+/// one finding per such target, in node order. `llg` stops on the first in lowering; `llg_ls`
+/// publishes all.
 pub fn runtime_selected_continuous_targets(db: &Db) -> Vec<DesignDiag> {
     db.runtime_selected_continuous_targets()
         .into_iter()

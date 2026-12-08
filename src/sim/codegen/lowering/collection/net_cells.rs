@@ -1,20 +1,12 @@
 //! Cell-interval classification of net arrays.
 //!
-//! The bit-level alias graph, type plan and partitioner cost memory and time
-//! per bit, and every published cell costs an electrical group, a declared
-//! view and generated C. Only *connected* cells need that: cells that a
-//! structural driver, a true alias, a selected inout connection, a selected
-//! input port that always merges with them (a dominating cell type) or a
-//! force/release target reaches, plus every whole-array inout peer of such a
-//! cell. Every other cell, with all of its whole-array inout peers, is an
-//! undriven net: its value is the constant fill of its effective net type
-//! and it never changes, so it becomes part of an `IrNetCellRun` instead.
-//!
-//! Effective types still follow the dissimilar-port collapse rules. Undriven
-//! classes with the same shape (member arrays, relative cell offsets and
-//! connecting ports) collapse identically, so only one representative class
-//! per shape enters the type plan. That keeps the plan, its warnings and its
-//! delay checks proportional to distinct connection shapes, not cells.
+//! Electrical groups, declared views and generated C cost memory per published
+//! cell, so only *connected* cells (reached by a structural driver, a true alias,
+//! a selected inout or input port that merges, a force or release, or a whole-array
+//! inout peer of one) are published. Every other cell is an undriven net whose
+//! value is the constant fill of its effective type; it becomes part of an
+//! `IrNetCellRun`. Undriven cells of the same shape collapse to one representative
+//! class in the type plan, so the plan scales with distinct connection shapes.
 use super::net_collapse::{NetCollapsePlan, NetPoint};
 use super::*;
 use crate::sim::ir::{IrNetArray, IrNetCellRun};

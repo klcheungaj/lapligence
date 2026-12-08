@@ -1,18 +1,11 @@
-//! G1-34 composed practical-RTL acceptance (`rtl_composition_gate` and
-//! `rtl_no_silent_omissions`).
-//!
-//! Each fixture combines several Group 1 features instead of exercising them in
-//! isolation: parameterized hierarchy with generate and a nested module instance
-//! array, interfaces with shared modports carrying a packed structure, fixed
-//! arrays/structures with copy and slices, zero-time subroutines, arithmetic and
-//! expression sizing with wide values, resettable sequential logic, tri-state
-//! and wired nets, declaration-initialized memory, and edition-scoped 2001/2009
-//! variants. Designs run through `llg` with and without optimization on the
-//! shared `support/sim_cli.rs` harness, which matches exact stdout and exact
-//! stderr, so an unexpected lowering or migration diagnostic fails the test.
-//!
-//! Every expected trace is derived here from Rust integer arithmetic and the
-//! LRM bit-width rules; no expected value is captured from the simulator.
+//! G1-34 composed practical-RTL acceptance (`rtl_composition_gate`, `rtl_no_silent_omissions`).
+//! Each fixture combines several Group 1 features: parameterized hierarchy with generate and
+//! instance arrays, interfaces with packed-struct modports, fixed arrays with copy and slices,
+//! zero-time subroutines, wide arithmetic, resettable sequential logic, tri-state and wired nets,
+//! and declaration-initialized memory, in 2001 and 2009 editions. Designs run with and without
+//! optimization through `support/sim_cli.rs`, which matches exact stdout and stderr, so an
+//! unexpected lowering or migration diagnostic fails. Expected traces come from Rust integer
+//! arithmetic and the LRM bit-width rules, never from the simulator.
 
 use crate::sim_cli;
 

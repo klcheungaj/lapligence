@@ -1,17 +1,12 @@
-//! Same-named definitions in several project files, in both serving paths.
-//
-// Contract (`docs/config.md#lsp-duplicate-definitions`):
-// * two files that both declare `module dup_top` (variants of one design)
-//   each navigate within their own body: definition, hover, references and
-//   rename of a name the body declares stay in that file;
-// * a use written before the declaration (an error the frontend reports) has
-//   no token, definition or hover, and is no reference, like any name without
-//   a declaration in effect;
-// * the frontend elaborates one of the definitions and warns on the other
-//   one's name (`DuplicateDefinition`); both bodies keep their declaration
-//   symbols and semantic tokens;
-// * the project stream (an unopened file) and the isolated open-buffer parse
-//   agree token for token, with one or both files open.
+//! Same-named definitions in several project files, in both serving paths. Contract
+//! (`docs/config.md#lsp-duplicate-definitions`):
+//! * each file declaring `dup_top` navigates within its own body: definition, hover, references and
+//!   rename of a name the body declares stay in that file;
+//! * a use before the declaration has no token, definition, hover or reference, like any name with
+//!   no declaration in effect;
+//! * the frontend elaborates one definition and warns on the other (`DuplicateDefinition`); both
+//!   keep their declaration symbols and semantic tokens;
+//! * the project stream and the isolated open-buffer parse agree token for token.
 
 use super::*;
 

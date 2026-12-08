@@ -605,24 +605,10 @@ impl Codegen<'_> {
         )
     }
 
-    /// A packed or real destination that is not a whole variable, ref
-    /// formal or other directly addressable cell.
-    /// Whether a blocked `get`/`peek` writes `target` when `put` delivers
-    /// the message rather than when the receiver resumes (decision AB-O3):
-    /// a whole packed, real or string variable, formal or `ref` formal. Its
-    /// storage is static or belongs to the waiting activation, so it stays
-    /// valid for the whole wait. A class property may be reached through a
-    /// handle that is rebound (and its object reclaimed) during the wait,
-    /// and a handle destination publishes its change from the receiver, so
-    /// both are written on resume.
-    /// Whether a blocked `get`/`peek` writes `target` when the put delivers
-    /// the message (decision AB-O3): whole packed, real and string storage
-    /// (variables, unpacked-record members held as their own leaves, class
-    /// properties, locals, formals and `ref` formals) and user class handles,
-    /// whose change the runtime publishes. The storage stays valid for the
-    /// whole wait: static storage, the waiting activation's own frame, or a
-    /// property of the object the call captured. Selected, aggregate and
-    /// other handle destinations are written when the receiver resumes.
+    /// Whether a blocked `get`/`peek` writes `target` when `put` delivers the message
+    /// (decision AB-O3): whole packed, real and string storage and user class handles
+    /// qualify, since their storage stays valid for the whole wait. Selected,
+    /// aggregate and other handle destinations are written when the receiver resumes.
     fn mailbox_target_at_delivery(&self, node: NodeId, target: &IrMailboxTarget) -> bool {
         let direct = match target {
             IrMailboxTarget::Typed { target, .. } => target.as_ref(),

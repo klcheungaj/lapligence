@@ -85,7 +85,7 @@ fn variable_concatenations_replace_and_release_per_variable() {
 
 #[test]
 fn selected_net_force_witness() {
-    // FND-002 L-F05-13-01 (V2001 9.3.2; SV 10.6.2).
+    // Witness for V2001 9.3.2; SV 10.6.2.
     sim_cli::run_case_backend_parity(
         SUITE,
         "selected_net_force_witness.v",
@@ -123,7 +123,7 @@ fn hierarchical_targets_in_verilog_2001() {
 
 #[test]
 fn hierarchical_force_witness() {
-    // FND-002 L-F05-13-02, L-F05-13-03 (V2001 9.3.2; SV 10.6.2).
+    // Witness for V2001 9.3.2; SV 10.6.2.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_023/hierarchical_force_witness.out");
     sim_cli::run_case_backend_parity(
@@ -183,7 +183,7 @@ fn neg_force_finish_helper() {
 
 #[test]
 fn neg_force_automatic_witness() {
-    // FND-002 L-F05-13-02 (SV 6.21, 13.3.2).
+    // Witness for SV 6.21, 13.3.2.
     sim_cli::reject_case(
         SUITE,
         "neg_force_automatic_witness",
@@ -246,7 +246,7 @@ fn neg_variable_select() {
 
 #[test]
 fn neg_force_variable_select_witness() {
-    // FND-002 L-F05-13-01 (SV 10.6.2).
+    // Witness for SV 10.6.2.
     sim_cli::reject_case(
         SUITE,
         "neg_force_variable_select_witness",
@@ -256,7 +256,7 @@ fn neg_force_variable_select_witness() {
 
 #[test]
 fn neg_force_dynamic_net_select_witness() {
-    // FND-002 L-F05-13-01 (SV 10.6.2: constant net selects only).
+    // Witness for SV 10.6.2: constant net selects only.
     sim_cli::reject_case(
         SUITE,
         "neg_force_dynamic_net_select_witness",
@@ -279,7 +279,7 @@ fn neg_array_element_in_verilog_2001() {
 
 #[test]
 fn static_memory_element_force_witness() {
-    // FND-002 L-F05-13-02 reads an element of a static unpacked array as a
+    // Reads an element of a static unpacked array as a
     // singular variable (SV 6.4, 10.6.2).
     sim_cli::run_case_backend_parity(
         SUITE,

@@ -1,16 +1,12 @@
 //! Detection of PLI 1.0 TF/ACC use in user DPI/VPI libraries.
 //!
-//! `llg` ships no `veriuser.h` or `acc_user.h`, no `veriusertfs` registration
-//! table and no `tf_*`/`acc_*` routines (user decision 2026-10-08). A library
-//! that registers through `veriusertfs` or calls one of those routines could
-//! only fail at load or run time with an unresolved symbol, so the build step
-//! names the first such symbol instead.
+//! `llg` ships no `veriuser.h`, `acc_user.h`, `veriusertfs` table or `tf_*`/`acc_*` routine
+//! (user decision 2026-10-08). A library using them would fail at load or run time with an
+//! unresolved symbol, so the build names the first such symbol instead.
 //!
-//! The scan reads the library's bytes for whole identifier runs, so it needs
-//! no object-format parser and covers ELF, Mach-O, COFF and archive symbol
-//! tables alike. It cannot tell a definition from a reference, and a library
-//! that spells these names only in obfuscated or computed form is not
-//! detected; those limits are documented in `docs/sim_features.md`.
+//! The scan reads the library's bytes for whole identifier runs, so it needs no object-format
+//! parser. It cannot tell a definition from a reference; obfuscated or computed names are not
+//! detected (`docs/sim_features.md`).
 
 use std::io::Read;
 use std::path::Path;
