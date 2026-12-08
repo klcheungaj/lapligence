@@ -2064,6 +2064,73 @@ processes or clock edges, at the cost of a few bytes per object.
   a host spread of up to 14%). The model C of `sfu` has 12 dispatches and
   0.6% fewer lines.
 
+### Cheaper stores and publications
+
+- **Trade-off:** after the scheduling work the runtime's store and
+  publication functions led the profiles: in `sfu` 95.5% of 4.7 G committed
+  nonblocking writes left their variable as it was, yet each update linked
+  its shadow, and the commit copied it and found it unchanged (22.6% of the
+  samples); in `tmac_engine` a member's plain store loaded the wait-source
+  row to decide that it was plain (`llg_comb_store` 10.6%); and row lookups,
+  38 to 86% of them misses, walked chained nodes of other storage
+  (`wait_source_find` 6.0% of `tmac_engine`, 10.3% of `head_post`). Each
+  cheaper path must leave every wake, its order and every value-change
+  callback as they are.
+- **Decision:** five runtime changes, no generated-code change
+  (`src/sim/rt/scheduler/`):
+  - A shadowed nonblocking update that leaves its target as it is holds
+    nothing (`nonblocking.c`): no other process writes a shadow's target, so
+    the commit would find it unchanged, which is no update event (IEEE
+    1800-2009 4.3). The shadow keeps the sequence number of the batch's
+    first update, and a later update of the batch that changes the target
+    joins a late list at that number, which the commit merges by sequence;
+    targets are first written, and their waiters woken, in the same order as
+    before. Holding a changing update at its own position instead was
+    simpler but reordered wakes, and was dropped.
+  - A member's plain-store test reads its subscription's back-link
+    (`combinational.c`): every other subscriber of a row stands in front of
+    the members' subscription, so it is alone exactly when the back-link is
+    the row's head; the row itself is not loaded.
+  - Marking keeps the member states in a byte array and the rank-queue links
+    in an array of their own, and a store of at most 64 bits computes its
+    changed bits once instead of per reader.
+  - The wait-source index is open addressing with linear probing, the key
+    beside each row pointer, at most half full, with backward-shift deletion
+    (`wait_queues.c`): a miss reads index entries only, and rows lose their
+    hash links. It takes 32 to 64 bytes per row against the chained index's
+    11 to 21 plus a link of 8 in the row. A 4-byte hash tag beside the row
+    (12-byte slots) was measured: at three quarters load it saved 0.5 MB of
+    peak RSS on `head_post` but made `scheduler.sv` 5% slower (longer probe
+    sequences); at half load it saved 0.15 MB and was about 2% slower than
+    the key form there. It was not kept.
+  - Dependency bindings are indexed by storage with the key beside each
+    entry (`dependency_key_head` in `dependencies.c`), so a write of storage
+    without bindings, the common case, is answered from the index instead of
+    walking other storage's bindings in its bucket. The growth points and
+    the relink rule are the bucket index's, so bindings are walked, and
+    markers toggled, in the same order. The index takes 32 to 64 bytes per
+    binding against the buckets' 8 to 16.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  testbench executables, pinned to one CPU from one fixed path; medians of
+  three pairs (one for `tmac_engine` and `vpu_real`); outputs identical.
+  `vpu` runs 1.13 times as fast, `sfu` 1.11 (113.1 s to 101.7 s),
+  `attn_block` 1.11, `vpu_real` 1.11, `head_post` 1.09, `tmac_slice` 1.06,
+  `tmac_engine` 1.05, `tmac_tile` 1.04 and `seq_top` 0.99 (its runs
+  overlap). Shares of the profiles: `sfu`'s nonblocking cluster fell from
+  22.6% to 12.4% of the samples, `tmac_engine`'s `llg_comb_store` from 10.6%
+  to 6.5%, `wait_source_find` from 10.3% to 7.9% on `head_post`. Against
+  the other four changes alone, the binding index makes `head_post` 1.12
+  times as fast (1.08 in a second session) and `scheduler.sv` at ten times
+  its size about 5% faster. Peak RSS rises with the two indexes: `head_post`
+  by 8.8% (3.8 MB, 2.8 MB of it the binding index), `attn_block` 7.6%,
+  `vpu_real` 6.2%, `vpu` 5.9%, `tmac_slice` 3.8%, `tmac_tile` 2.8%,
+  `seq_top` 2.6%, `tmac_engine` 2.3%; `sfu` is unchanged. Of the 18 perf
+  rows (5 batched pairs), seven run 0.7% to 2.7% slower in the host's spread
+  of 2 to 14%; at ten times their size or with 64-byte function alignment
+  `rtl_datapath.sv` (wide) stays 0.4% to 0.9% slower, which fits the width
+  test of the narrow mark path on wide stores, and the others do not
+  repeat. Peak RSS of the rows moves by at most two 256 KiB steps, both ways.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
@@ -2083,4 +2150,5 @@ processes or clock edges, at the cost of a few bytes per object.
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
 | Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `attn_block` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `attn_block` within the A/A spread of the host (3 pairs), `seq_top` flat; peak RSS +768 kB (+4%) on `attn_block` and +512 kB on `seq_top` from a wait-source row and a fanout per shadow target | Rejected |
+| Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `sfu`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken: widens the runtime/model interface for one design |
 | Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `sfu` and their arms 0.8%, 1.3% of `attn_block` in all; a member still needs its own process record for its random stream, name and step budget | Deferred |
