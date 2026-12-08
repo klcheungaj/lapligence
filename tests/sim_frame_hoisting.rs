@@ -835,6 +835,60 @@ fn uncalled_subroutines_are_marked_unused_not_referenced() {
     assert_strict_c11(&source);
 }
 
+/// Fixed arrays start in declaration order, in a shared table loop or in their
+/// own: their cells' dependency bindings are runtime allocations whose order
+/// every later write walks, so a reorder changes simulation speed.
+#[test]
+fn array_storage_starts_in_declaration_order() {
+    let source = render_source_with_execution_options(
+        "array_order.sv",
+        "module tb; logic [7:0] a [4]; real r [3]; bit [15:0] b [2]; logic [7:0] c [5]; \
+         logic signed [8:0] d [2]; \
+         initial begin a[1] = 8'd3; b[0] = 16'd7; c[2] = a[1]; d[1] = -9'sd2; r[2] = 1.5; \
+         #1 $display(\"%0d %0d %0d %0d %0.1f\", a[1], b[0], c[2], d[1], r[2]); $finish; end \
+         endmodule",
+        ExecutionAnalysisOptions::default(),
+    );
+    let rows = |table: &str| {
+        let header = format!("static const llg_array_storage_t {table}[");
+        let start = &source[source.find(&header).unwrap_or_else(|| panic!("{source}"))..];
+        start[..start.find("\n};").unwrap()]
+            .lines()
+            .skip(1)
+            .map(|row| {
+                row.trim_start_matches("    { ")
+                    .split(',')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let start = &source[source
+        .find("static void llg_model_storage_defaults(void) {")
+        .unwrap()..];
+    let mut order = Vec::new();
+    for line in start[..start.find("\n}\n").unwrap()].lines() {
+        let line = line.trim();
+        if let Some(table) = line
+            .strip_prefix("const llg_array_storage_t* _llg_a = &")
+            .and_then(|rest| rest.strip_suffix("[_llg_n];"))
+        {
+            order.extend(rows(table));
+        } else if line.ends_with("_llg_contents_dep);") {
+            let name = line.split('&').nth(1).unwrap().split('[').next().unwrap();
+            order.push(name.to_owned());
+        }
+    }
+    assert_eq!(
+        order,
+        ["G_tb_a", "G_tb_r", "G_tb_b", "G_tb_c", "G_tb_d"],
+        "{start}"
+    );
+    assert_eq!(rows("llg_storage_0"), ["G_tb_b", "G_tb_c", "G_tb_d"]);
+    assert_strict_c11(&source);
+}
+
 #[test]
 fn generated_net_contribution_slots_are_instance_record_fields() {
     // A `tri0` net keeps its driver slots (a `wire` with one driver per bit
