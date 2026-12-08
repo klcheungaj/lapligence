@@ -243,7 +243,7 @@ fn systemverilog_element_types_load_like_the_equivalent_file_image() {
     );
 }
 
-// Step 1: every storage form that `$readmemh` accepts is a memory_name of
+// Every storage form that `$readmemh` accepts is a memory_name of
 // `$sreadmemh`.
 #[test]
 fn every_storage_form_loads_from_strings() {
@@ -331,7 +331,7 @@ fn by_time(text: &str) -> BTreeMap<u64, BTreeSet<String>> {
     groups
 }
 
-// Step 3: a `$sreadmemh` into a watched memory wakes processes, updates
+// A `$sreadmemh` into a watched memory wakes processes, updates
 // continuous assignments and fires VPI callbacks exactly like `$readmemh` of
 // the same image.
 #[test]

@@ -155,7 +155,7 @@ fn context_import_in_strobe_without_exports() {
 
 #[test]
 fn class_handle_sensitivity_witness() {
-    // Adopted FND-002 witness for L-F06-02-01 and L-F02-13-05 (SV2009 9.4.2).
+    // Witness for SV2009 9.4.2.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_013/class_sensitivity_witness.out");
     sim_cli::run_case_backend_parity(
@@ -169,7 +169,7 @@ fn class_handle_sensitivity_witness() {
 
 #[test]
 fn automatic_event_capture_witness() {
-    // Adopted FND-002 witness for L-F06-03-02 (SV2009 9.4.2, 6.21).
+    // Witness for SV2009 9.4.2, 6.21.
     let expected = include_str!(
         "../fixtures/sim/feature_completion/sim_013/automatic_event_capture_witness.out"
     );
@@ -184,7 +184,7 @@ fn automatic_event_capture_witness() {
 
 #[test]
 fn real_anychange_witness() {
-    // Adopted FND-002 witness for L-F06-03-01 (V2001 3.9.1, 9.7.2): a real
+    // Witness for V2001 3.9.1, 9.7.2: a real
     // any-change event is legal.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_013/real_anychange_witness.out");
@@ -199,7 +199,7 @@ fn real_anychange_witness() {
 
 #[test]
 fn real_boolean_edge_witness() {
-    // Adopted FND-002 witness for L-F06-03-01 (V2001 3.9.1, 4.1.8, 9.7.2):
+    // Witness for V2001 3.9.1, 4.1.8, 9.7.2:
     // the edge of a Boolean derived from a real is legal.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_013/real_boolean_edge_witness.out");

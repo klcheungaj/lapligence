@@ -1,23 +1,13 @@
 //! Problems with units (SIM-030): random arrays, `foreach`, array methods,
 //! `inside` an array and objects reached through `rand` handles.
 //!
-//! Such a problem is a template that the solver expands per object, array
-//! element and loop iteration (`llg_constraint.h`, `constraints/expand.c`).
-//! Unit 0 is the randomized object (or the scope of `std::randomize`);
-//! every other unit is one class that an object reached through a `rand`
-//! handle can have (18.4: such objects are randomized with their parent,
-//! recursively). Variables, arrays and handle slots are problem-wide, one
-//! per property, so a property has the same index in every unit.
-//!
-//! Constraint expressions still use the ordinary expression lowering:
-//! before an expression is lowered, the forms the solver expands (array
-//! elements, `size()`, reductions, `inside` an array, another object's
-//! variable or null test, `item` and `item.index`) become template nodes,
-//! and the expression lowering returns their placeholders for those nodes
-//! (see `Codegen::random_placeholder`). The generated code feeds every
-//! instance the runtime registers (variables, blocks, leaves, arrays,
-//! handles), solves, then commits and runs `post_randomize` for every
-//! random instance.
+//! Such a problem is a template the solver expands per object, element and loop
+//! iteration (`constraints/expand.c`). Unit 0 is the randomized object (or the scope of
+//! `std::randomize`); every other unit is a class an object reached through a `rand`
+//! handle can have (18.4). Variables and handle slots are problem-wide, one per
+//! property, so a property has the same index in every unit. Expression forms the
+//! solver expands become template nodes, and the expression lowering returns their
+//! placeholders (`Codegen::random_placeholder`).
 
 use super::problems::{placeholders_in, CallPlan, LeafPlan, ProblemBuilder};
 use super::sites::{OrderSide, RandSelection, VarPlan};

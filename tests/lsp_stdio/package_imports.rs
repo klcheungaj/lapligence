@@ -1,19 +1,11 @@
-//! Package items used through imports and scope qualifiers, in both serving
-//! paths.
-//
-// Contract:
-// * a package item used through a wildcard import at compilation-unit
-//   scope, in a module header or in a module body, through an explicit
-//   import item or through `pkg::name` has its own kind's token (parameter
-//   and localparam `variable.readonly`, typedef `type`, enum item
-//   `enumMember.readonly`, function `function`), and definition, hover and
-//   references reach its declaration in the package, also when the package
-//   is in another project file or exports an item of a third package.
-// * the names of an import item are references, never declarations: the
-//   package is `namespace` and the member has the kind of what it imports.
-// * the project stream (an unopened file) and the isolated open-buffer parse
-//   agree token for token; an unsaved edit resolves package items through
-//   the package units of the committed analysis.
+//! Package items used through imports and scope qualifiers, in both serving paths. Contract:
+//! * a wildcard, explicit-item or `pkg::name` use of a package item from a compilation unit or
+//!   module has its own kind's token, and definition, hover and references reach its declaration,
+//!   also across project files.
+//! * import-item names are references, never declarations: the package is `namespace` and the
+//!   member has the kind of what it imports.
+//! * the project stream and the isolated open-buffer parse agree token for token; an unsaved edit
+//!   resolves package items through the committed analysis.
 
 use super::*;
 

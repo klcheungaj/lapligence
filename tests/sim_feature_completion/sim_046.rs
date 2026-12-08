@@ -867,7 +867,7 @@ fn final_procedures_query_and_save_live_coverage() {
     });
 }
 
-/// Step 3: assertion handles (39.3), their coverage properties and coverage
+/// Assertion handles (39.3), their coverage properties and coverage
 /// control through VPI (40.5) for an application loaded at run time.
 #[test]
 fn vpi_reads_and_controls_assertion_coverage() {

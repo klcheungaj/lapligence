@@ -1,22 +1,10 @@
-//! Conditional operators over queues, dynamic and associative arrays and
-//! records with string, handle or container members (IEEE 1800-2009
-//! 11.4.11), nested 4 to 32 deep.
-//!
-//! Nested conditionals of these types used to lower to code that doubled
-//! with every level. `ki_cond_containers/readme.md` states where each expected
-//! transcript comes from.
-//!
-//! | Fixture | What it holds |
-//! | --- | --- |
-//! | `chain_containers` | chains over each container kind, bounded queues, wide and two-state elements; every predicate position 1, X or Z |
-//! | `chain_effects` | which predicates and alternatives are evaluated, in which order; a target that is one of its own alternatives |
-//! | `chain_shapes` | conditionals nested in the first alternative, in both, as a tree |
-//! | `chain_records_known` | records with string, real, handle, container, nested and array members under known predicates |
-//! | `chain_records` | the same under every predicate, with nonblocking, element and continuous targets, a tagged union and conditionals in call arguments |
-//! | `chain_arguments` | conditionals over records in call arguments, 5 to 8 levels deep, with callees that write the alternatives and the target |
-//! | `chain_late_reads` | a later alternative that writes an earlier one |
-//! | `chain_predicates` | vector, signed, real, string, constant and fill predicates |
-//! | `chain_patterns` | `matches` predicates whose identifiers the alternatives use |
+//! Conditional operators over queues, dynamic and associative arrays, and records with string,
+//! handle or container members (IEEE 1800-2009 11.4.11), nested 4 to 32 deep. Nested conditionals
+//! of these types once lowered to code that doubled with every level.
+//! `ki_cond_containers/readme.md` states where each expected transcript comes from. Fixtures:
+//! `chain_containers`, `chain_effects` (predicate and alternative evaluation order),
+//! `chain_shapes`, `chain_records*` (nonblocking, element and continuous targets),
+//! `chain_arguments`, `chain_late_reads`, `chain_predicates` and `chain_patterns`.
 use super::{sim_cli, sim_harness};
 use std::path::Path;
 use std::process::Command;

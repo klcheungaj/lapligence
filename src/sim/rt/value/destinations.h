@@ -2,23 +2,14 @@
 #define LLG_VALUE_DESTINATIONS_H
 /* Destination-passing forms of the value-returning packed operations.
  *
- * `sv4_<op>_to(dst, operands..., scalars...)` has exactly the semantics of
+ * `sv4_<op>_to(dst, operands..., scalars...)` equals
  * `sv4_replace(dst, sv4_<op>(*operands..., scalars...))`: dst must be an
- * initialized owner (SV4_EMPTY or a live value), operands are borrowed for the
- * call, and dst may alias any operand. Results are independent owners exactly
- * as for the returning form; an implementation may reuse dst's payload when
- * that cannot be observed through the borrowed operands.
- *
- * Generated code uses only these forms. A returned or by-value 32/24-byte
- * descriptor needs a caller stack temporary at every call site (returned
- * aggregates are passed in memory on SysV x86-64, AArch64 and Win64, and
- * by-value aggregates are copied to the caller's frame on AArch64 and Win64);
- * compilers do not reuse those temporaries, so a generated function's frame
- * would grow with its body length. Pointer operands and a pointer destination
- * keep every generated frame independent of the number of operations.
- *
- * These are additive declarations over the selected backend's public names;
- * they do not change the value descriptor ABI. */
+ * initialized owner and may alias an operand, operands are borrowed, and results
+ * are independent owners. Generated code uses only these forms: returned and
+ * by-value 24/32-byte descriptors need caller temporaries (in memory on SysV
+ * x86-64, AArch64 and Win64) that compilers do not reuse, so pointer operands keep
+ * each frame independent of the number of operations. The descriptor ABI is
+ * unchanged. */
 /* Compact builds keep backend-prefixed link names, like the operations they
  * wrap, so a differential executable can link both backends. */
 #if LLG_SV4_USE_GMP

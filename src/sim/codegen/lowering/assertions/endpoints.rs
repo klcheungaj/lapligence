@@ -1,15 +1,13 @@
-//! Sequence endpoints (IEEE 1800-2009 16.9.11, 16.14.5-16.14.6, 9.4.2.4,
-//! 9.4.4).
+//! Sequence endpoints (IEEE 1800-2009 16.9.11, 16.14.5-16.14.6, 9.4.2.4, 9.4.4).
 //!
-//! `.triggered`, `.matched` and an event control on a sequence observe the
-//! end points of one sequence instance, whatever tick each match started on.
-//! Each distinct instance becomes one hidden cover of every match (an
-//! [`IrAssertionEndpoint`]) that starts an attempt on every tick of its
-//! clock. A match triggers the endpoint's event in the Observed region, so
-//! `@(seq)`, `wait(seq.triggered)` and `.triggered` read ordinary event
-//! state, and latches `.matched` for each destination clock. Endpoints are
-//! created before the assertions that read them, so within one Observed pass
-//! a consumer sees the matches of the same time step.
+//! `.triggered`, `.matched` and an event control on a sequence observe the end
+//! points of one sequence instance, whatever tick each match started on. Each
+//! distinct instance becomes one hidden cover ([`IrAssertionEndpoint`]) that starts an
+//! attempt on every tick of its clock. A match triggers the endpoint event in the
+//! Observed region, so `@(seq)` and `.triggered` read ordinary event state, and latches
+//! `.matched` for each destination clock. Endpoints are created before the assertions
+//! that read them, so a consumer in one Observed pass sees the matches of the same time
+//! step.
 
 use super::*;
 use crate::sim::ir::{IrAssertionEndpoint, IrEventRef, IrRuntimeQuery};

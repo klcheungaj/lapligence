@@ -1,4 +1,4 @@
-//! R02: owned foreach slots preserve expression-type bounds across import.
+//! Owned foreach slots preserve expression-type bounds across import.
 
 use llg::core::db::{NodeKind, StmtKind};
 use llg::core::{compile, db};

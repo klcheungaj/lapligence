@@ -1,23 +1,13 @@
 //! Run-time indices into fixed-array members of native records (SIM-007).
 //!
-//! A native value and a record element of container storage are trees of
-//! items, so a selection below them locates its element with a position
-//! computed at run time (`IrChandleExpr::ItemElement`): the code of one site
-//! and the cost of one access do not grow with the array. An invalid index
-//! locates a default scratch value, so reads see the default and writes are
-//! dropped (SV 7.4.6).
-//!
-//! A module native record keeps each element of a member array as its own
-//! object or signal, with its own change marker, unless the record is stored
-//! as columns (`record_columns/choice.rs`). A run-time index then selects
-//! one leaf by comparing the index with every declared index; an index that
-//! matches none (out of range, X or Z) reads the element default and writes
-//! nothing. Small arrays compare in a chain; above
-//! [`NATIVE_MEMBER_SELECT_LINEAR`] elements a balanced decision tree over the
-//! declared indices keeps each access logarithmic. The generated code stays
-//! linear in the array per access site, so such selections are bounded by
-//! [`NATIVE_MEMBER_SELECT_LIMIT`]. An index with side effects is evaluated
-//! once into a local before the comparisons.
+//! A selection below a native value or record element locates its item with a
+//! position computed at run time (`IrChandleExpr::ItemElement`), so the code per
+//! site does not grow with the array. An invalid index reads the default and
+//! writes nothing (SV 7.4.6). Module records keep each member element as its own
+//! object unless stored as columns (`record_columns/choice.rs`); the index is then
+//! compared with each declared index, as a chain for small arrays and a decision
+//! tree above [`NATIVE_MEMBER_SELECT_LINEAR`]. The tree keeps each access
+//! logarithmic; [`NATIVE_MEMBER_SELECT_LIMIT`] bounds the array sizes.
 
 use super::elements::{element_leaf_value, ElementSelection};
 use super::nba::element_leaf_nba;

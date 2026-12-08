@@ -724,7 +724,7 @@ fn record_member_cells_are_selected_at_run_time() {
     }
 }
 
-/// FIN-001 R2: cells of a member array of a record element of a member
+/// Cells of a member array of a record element of a member
 /// array of a container element, constant, run-time and mixed indices, in both
 /// record storage forms.
 #[test]

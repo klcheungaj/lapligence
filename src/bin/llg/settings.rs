@@ -1,24 +1,14 @@
-//! Effective driver settings: the explicit `llg.toml` and the precedence
-//! between the command line, the environment, the config file and built-in
-//! defaults.
+//! Effective driver settings and the precedence between the command line, the
+//! environment, the explicit `llg.toml` and built-in defaults. [`layered`] is the
+//! one place that expresses this order, and every option with an environment
+//! variable goes through it. `llg` reads a config file only when `--config` names it.
 //!
-//! Precedence, highest first: command line, environment (`$LLG_CC`,
-//! `$LLG_CFLAGS`, `$LLG_C_LAUNCHER`, ...), `llg.toml`, built-in default. [`layered`] is the one
-//! place that expresses this order; every option that has an environment
-//! variable goes through it. `llg` reads a config file only when `--config`
-//! names it; it never discovers `llg.toml` in the current directory.
-//!
-//! A scalar from a higher layer replaces the lower one. A list option given on
-//! the command line replaces the config list (several occurrences accumulate
-//! among themselves); its `--append-<list>` twin adds to the list instead, after
-//! the replacing values when both are given. Source files on the command line
-//! replace `sources.files` and the directory discovery, and `--` replaces the
-//! configured plusargs even when nothing follows it. Only the config supplies
-//! lists (no list option has an environment variable). Duplicates: a later
-//! `NAME[=VALUE]` define or `NAME=VALUE` parameter override replaces an earlier
-//! one for the same `NAME`; any other list keeps the first occurrence of an
-//! identical entry, and source files are compared by canonical path. Plusargs
-//! are never deduplicated.
+//! A scalar from a higher layer replaces the lower one. A command-line list
+//! replaces the config list (source files also replace directory discovery, and
+//! `--` replaces the plusargs even when nothing follows it), and `--append-<list>`
+//! adds to it instead. Duplicate defines and parameter overrides keep the last
+//! `NAME`; other lists keep the first identical entry; plusargs are never
+//! deduplicated.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

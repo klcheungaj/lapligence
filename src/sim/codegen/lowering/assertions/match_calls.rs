@@ -1,15 +1,11 @@
 //! Subroutine calls attached to a sequence match (IEEE 1800-2009 16.11).
 //!
-//! "The subroutines are scheduled in the Reactive region, like an action
-//! block", and arguments passed by value "use sampled values of the
-//! underlying variables and are consistent with the variable values used to
-//! evaluate the sequence match". A call is therefore lowered like a deferred
-//! assertion action: its by-value arguments become captures of an owned
-//! frame, filled by the match item in the Observed region from sampled
-//! values and the thread's locals, and its body is a callback that runs with
-//! that frame in the Reactive region. Reference arguments are read when the
-//! call runs. The callback lives on a synthetic process that is never
-//! spawned, so every model pass sees its reads and writes.
+//! The subroutines run in the Reactive region like an action block (16.11), and
+//! by-value arguments use sampled values. A call is lowered like a deferred
+//! assertion action: its by-value arguments are captured into an owned frame that
+//! the match item fills in the Observed region, and its body is a callback run with
+//! that frame in the Reactive region. Reference arguments are read when the call
+//! runs. The callback lives on a synthetic process that is never spawned.
 
 use super::*;
 

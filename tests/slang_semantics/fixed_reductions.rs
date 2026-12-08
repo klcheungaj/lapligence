@@ -1,4 +1,4 @@
-//! R03: owned method result types and lexical iterator identities reach lowering.
+//! Owned method result types and lexical iterator identities reach lowering.
 
 use llg::core::compile;
 use llg::core::db::{Db, NodeKind, TypeShape};

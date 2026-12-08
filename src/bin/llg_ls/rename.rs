@@ -1,14 +1,9 @@
-//! rename — `textDocument/prepareRename` + `textDocument/rename` feature
-//! logic.
+//! rename — `textDocument/prepareRename` and `textDocument/rename` logic.
 //!
-//! Pure functions over [`Analysis`] like the rest of `features.rs`: no
-//! `Client`, no async, no filesystem access.  The reference set is computed by
-//! exactly the same machinery find-references uses
-//! ([`references_at_with_options`] with `include_declaration = true`), so
-//! rename and find-references can never disagree about what an occurrence is.
-//!
-//! An occurrence is a name the frontend bound to the declaration, so names in
-//! macro text and names that do not resolve are left unchanged.
+//! Pure functions over [`Analysis`], like the rest of `features`: no `Client`, no
+//! async, no filesystem access. The reference set comes from find-references with
+//! `include_declaration = true`, so rename and find-references agree on what an
+//! occurrence is. Macro text and unresolved names are left unchanged.
 
 use std::collections::HashMap;
 
@@ -228,15 +223,10 @@ impl std::fmt::Display for RenameError {
 impl std::error::Error for RenameError {}
 
 /// Compute the workspace edit renaming the symbol at the 0-based `(line, col)`
-/// cursor to `new_name`.
-///
-/// Occurrences are the find-references set for that position (declaration
-/// included); each edit replaces ONLY the identifier span.  Returns:
-/// * `Ok(None)` when nothing renamable sits at the position or the occurrence
-///   set is empty — the LSP answer is then a null edit, not an error;
-/// * `Err(message)` when `new_name` is not a plain identifier or is a
-///   reserved SystemVerilog keyword — surfaced as an invalid-params JSON-RPC
-///   error.
+/// cursor to `new_name`. Occurrences are the find-references set, declaration
+/// included, and each edit replaces only the identifier. `Ok(None)` when nothing
+/// renamable sits there (a null edit); `Err` when `new_name` is not a plain
+/// identifier or is a reserved keyword (an invalid-params error).
 pub fn rename(
     a: &Analysis,
     file: &str,

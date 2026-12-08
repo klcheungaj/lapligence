@@ -1,16 +1,11 @@
 /* llg_constraint.h - constraint solver for randomize() (IEEE 1800-2009 18).
  *
- * The solver is independent of the scheduler and of the packed-value backend:
- * values cross this interface as exact 2-state little-endian 64-bit words
- * (bit i of a value is bit i%64 of word i/64; bits above the width are zero).
- * Generated models describe each randomize problem with static const tables
- * and drive one persistent session per call site; the scheduler glue
- * (llg_rt.h) converts packed values and reports outcomes.
- *
- * Determinism: the result is a pure function of the tables, the inputs, the
- * budgets and the random stream. No floating point, pointer ordering or host
- * word size affects a decision, so every platform draws the same values from
- * the same seed.
+ * Values cross this interface as exact 2-state little-endian 64-bit words
+ * (bit i is bit i%64 of word i/64; bits above the width are zero). The solver
+ * is independent of the scheduler and of the packed-value backend. Its result
+ * depends only on the tables, inputs, budgets and random stream: no floating
+ * point, pointer order or host word size affects a decision, so every platform
+ * draws the same values from the same seed.
  */
 #ifndef LLG_CONSTRAINT_H
 #define LLG_CONSTRAINT_H
@@ -423,18 +418,15 @@ uint32_t llg_cr_var_words(const llg_cr_session_t* s, uint32_t var);
 
 /* ---- objects and arrays (problems with units, SIM-030) -------------------
  *
- * llg_cr_begin registers instance 0: unit 0, random, its pre_randomize
- * already called by the caller. llg_cr_inst_root gives it its handle (NULL
- * for std::randomize). The caller then feeds every instance llg_cr_next_inst
- * returns: its variables, blocks, leaves, cyclic states and arrays, and its
- * handle properties through llg_cr_link, which registers a new object
- * (identified by its handle) or returns the existing instance; an object
- * first reached through a non-random link and later through a random one is
- * returned again to be fed as random. llg_cr_inst_pre is 1 the first time an
- * instance is fed as random: the caller then calls its pre_randomize.
- * llg_cr_set_var and the other instance-0 forms set instance 0's variables
- * and the global ones. After LLG_CR_OK, commit with llg_cr_ivalue,
- * llg_cr_icyclic, llg_cr_array_size and llg_cr_elem_value. */
+ * llg_cr_begin registers instance 0, whose pre_randomize the caller already ran;
+ * llg_cr_inst_root gives it its handle (NULL for std::randomize). The caller
+ * feeds each instance llg_cr_next_inst returns. llg_cr_link registers an object
+ * by handle or returns the known instance, which is fed again as random when it
+ * is first reached through a random link. llg_cr_inst_pre is 1 the first time an
+ * instance is fed as random: the caller then runs its pre_randomize.
+ * llg_cr_set_var and the other instance-0 forms set instance 0's and the global
+ * variables. After LLG_CR_OK, commit with llg_cr_ivalue, llg_cr_icyclic,
+ * llg_cr_array_size and llg_cr_elem_value. */
 void llg_cr_inst_root(llg_cr_session_t* s, void* handle);
 uint32_t llg_cr_next_inst(llg_cr_session_t* s);
 /* The k-th random instance llg_cr_next_inst returned (depth-first preorder

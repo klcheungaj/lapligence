@@ -1,4 +1,4 @@
-//! Regression coverage for explicit merged and separate compilation-unit models.
+//! Explicit merged and separate compilation-unit models.
 
 use std::fs;
 use std::path::{Path, PathBuf};

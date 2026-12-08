@@ -58,7 +58,7 @@ fn event_clock_gates_are_read_when_the_event_occurs() {
 
 #[test]
 fn expression_clock_witness() {
-    // L-F12-11-02: `$past` on an expression edge clock. The draft expected 0;
+    // `$past` on an expression edge clock. The draft expected 0;
     // with no strictly earlier tick 16.9.3 returns the initial value of `x`.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_035/expression_clock_witness.out");
@@ -67,7 +67,7 @@ fn expression_clock_witness() {
 
 #[test]
 fn real_sample_witness() {
-    // L-F12-11-03: `$sampled` of a real keeps its numeric Preponed value.
+    // `$sampled` of a real keeps its numeric Preponed value.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_035/real_sample_witness.out");
     sim_cli::run_case_backend_parity(SUITE, "real_sample_witness", expected, &[], &[]);

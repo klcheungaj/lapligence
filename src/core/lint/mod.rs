@@ -1,20 +1,8 @@
-//! core::lint — shared Verilog/SystemVerilog linter.
+//! core::lint — shared Verilog/SystemVerilog linter: a rule engine over the owned
+//! database and design model, consumed by the LSP (diagnostics) and the simulator
+//! (the `llg` lint gate). No native AST access, raw FFI or LSP dependencies.
 //!
-//! Rule engine over the owned database + design model.  Consumed by the LSP
-//! (lint diagnostics) and the simulator (`llg --lint` gate).  No native AST
-//! access, no raw FFI, no LSP dependencies.
-//!
-//! The default rule set lives in [`rules::default_rules`] and currently runs
-//! 26 rules in a stable order (`unused-signal`, `width-mismatch`,
-//! `incomplete-case`, `combinational-loop`, `multi-driver`, `casez-misuse`,
-//! `if-latch`, `naming-style`, `blocking-in-always_ff`, `nba-in-always_comb`,
-//! `unused-parameter`, `implicit-net`, `case-default-missing`,
-//! `comparison-width-mismatch`, `unconnected-port`, `mixed-assignments`,
-//! `undriven-signal`, `incomplete-sensitivity-list`, `out-of-range-select`,
-//! `xz-logical-equality`, `duplicate-case-item`,
-//! `empty-implicit-sensitivity`, `assignment-in-condition`,
-//! `casex-statement`, `wide-index`, `missing-timescale`);
-//! treat that registry as the source of truth rather than this list.
+//! The registry in [`rules::default_rules`] is the source of truth for the rule set.
 
 pub mod rules;
 
@@ -399,32 +387,12 @@ pub fn lint_with_config(db: &Db, model: &DesignModel, config: &LintConfig) -> Ve
     registry.lint(&LintCtx::new(db, model), config)
 }
 
-/// Serialize lint findings as a single machine-readable JSON object
-/// (hand-built; the crate has no JSON dependency).
-///
-/// Schema:
-///
-/// ```json
-/// {
-///   "diagnostics": [
-///     {
-///       "rule": "unused-signal",
-///       "severity": "warning",
-///       "file": "/abs/path.sv",
-///       "line": 3,
-///       "col": 10,
-///       "message": "signal `b` in `unused` is never used"
-///     }
-///   ],
-///   "summary": {"errors": 0, "warnings": 1, "infos": 0, "total": 1}
-/// }
-/// ```
-///
-/// `severity` is one of `"error"`, `"warning"`, `"info"`; `file` is a string
-/// or `null`; `line`/`col` are 1-based integers. When a `` `line`` directive
-/// maps the position, `"logical_file"` and `"logical_line"` follow `col`.  Strings are escaped per
-/// JSON: `"` → `\"`, `\` → `\\`, and control characters U+0000..U+001F use
-/// the standard `\b`/`\f`/`\n`/`\r`/`\t` or `\u00xx` forms.
+/// Serialize lint findings as one JSON object (hand-built; the crate has no JSON
+/// dependency): `{"diagnostics": [{"rule", "severity", "file", "line", "col",
+/// "message"}], "summary": {"errors", "warnings", "infos", "total"}}`. `severity` is
+/// `"error"`, `"warning"` or `"info"`; `file` is a string or `null`; `line` and `col`
+/// are 1-based. A `` `line `` directive that maps the position adds `"logical_file"`
+/// and `"logical_line"`. Strings escape `"`, `\` and control characters per JSON.
 pub fn diags_to_json(diags: &[LintDiag]) -> String {
     let errors = diags
         .iter()

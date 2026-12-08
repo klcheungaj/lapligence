@@ -1,15 +1,9 @@
-//! The full record shape grid: every supported source into every supported
-//! target for each record type, built with a member array of 16 cells (one
-//! column) and of 3 cells (one leaf per cell), which must print the same.
-//!
-//! Ignored by default (hundreds of builds); the covering subset in
-//! `sim_feature_completion/ki_record_shapes.rs` runs in the default suite.
-//! Run it with
+//! The full record shape grid: every supported source into every supported target for each record
+//! type, built with a 16-cell member array (one column) and with 3 cells (one leaf per cell), which
+//! must print the same. Ignored by default (hundreds of builds); the covering subset in
+//! `sim_feature_completion/ki_record_shapes.rs` runs in the default suite. Run with
 //! `scripts/run-tests.sh --test-work-dir /build --test sim_record_shape_grid --run-ignored only`.
-//! The designs come from the tracked generator, which writes them to a
-//! scratch directory.
-//! Runs pass `--no-index-checks`, as `ki_record_shapes.rs` does, so both sizes
-//! give the text's result for a `ref` to an element an input actual removes.
+//! Runs pass `--no-index-checks`, as `ki_record_shapes.rs` does.
 
 use crate::sim_harness;
 use std::path::{Path, PathBuf};

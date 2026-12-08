@@ -1,34 +1,16 @@
 // ── Coverage database (IEEE 1800-2009 19.9, 40.3.2.4, 40.3.2.5) ─────────────
 //
-// One simulator-owned file format, version 2, holds functional coverage (the
-// covergroup records of a run), assertion coverage (coverage/assertions.c),
-// FSM coverage (coverage/fsm.c), and statement and toggle coverage
-// (coverage/code.c).
-// Every integer is written little-endian, field by field, so a database is
-// independent of the host's byte order and structure layout:
-//
+// One file format holds functional, assertion, FSM, statement and toggle
+// coverage. Every integer is written little-endian field by field, so a database
+// does not depend on the host's byte order or structure layout:
 //   "LLGCOVDB" | u32 version | u32 sections | u64 functional hash |
 //   u64 assertion hash | u64 payload bytes | payload | u64 FNV-1a 64 checksum
-//
-// The payload holds each section of `sections`, in bit order (functional,
-// assertion, FSM, statement, then toggle), as a u64 byte length and its
-// body, so a reader finds one section without parsing the others. Version 2
-// ends the functional section with the type options in effect at the save
-// for every covergroup type (19.7.1: weight, goal, merge_instances and
-// comment, then per coverpoint and cross weight, goal and comment), so the
-// file records the run completely; a load checks them and applies none
-// (S46-D15). A loader reads versions 1 and 2. The FSM,
-// statement and toggle sections carry their schema hash at the start of
-// their body; a reader without a section bit rejects the file as having
-// unknown sections.
-//
-// The hashes identify the model's coverage schema: every covergroup
-// declaration's static shape (names, widths, bins, transitions, crosses; no
-// options or source sites) and the assertion item table. A database is only
-// read into a model with the same hash. A load validates the whole file and
-// rebuilds every record before it publishes any, so a corrupt or foreign
-// database changes nothing. A save writes a temporary file and replaces the
-// target only when the file is complete.
+// Each section is a u64 length and its body, in bit order. Version 2 adds the
+// covergroup type options, checked on load and applied to nothing (S46-D15);
+// versions 1 and 2 load. The FSM, statement and toggle sections start with their
+// schema hash; a database loads only into a model with the same hashes, and a
+// reader rejects unknown section bits. A load rebuilds every record before
+// publishing any, and a save replaces the target only when the file is complete.
 
 #define LLG_COV_DB_VERSION 2u
 // The oldest version a load accepts.

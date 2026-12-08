@@ -1,22 +1,15 @@
 //! Streaming SDF lexer (OVI SDF 3.0 "SDF File Characters").
 //!
-//! The lexer reads bytes from a [`BufRead`] without holding the file: memory
-//! is bounded by the longest token, which [`SdfLimits`] caps. It has two
-//! modes chosen by the parser for each token:
+//! Bytes are read from a [`BufRead`] without holding the file; memory is bounded by the
+//! longest token ([`SdfLimits`]). The parser picks a mode per token:
 //!
-//! * [`Mode::Structure`] splits the input at white space, parentheses and
-//!   double quotes. Everything else (keywords, numbers, triples, paths with
-//!   escapes and bit specs) is one [`Tok::Word`] that the parser interprets
-//!   in context, because `.` and `/` are hierarchy dividers in a path but
-//!   part of a number elsewhere.
-//! * [`Mode::Expression`] splits conditions into identifiers, constants and
-//!   operators (`a&&b` is three tokens).
+//! * [`Mode::Structure`] splits at white space, parentheses and quotes; a path or number
+//!   is one [`Tok::Word`] read in context, since `.` and `/` divide only in paths.
+//! * [`Mode::Expression`] splits conditions into identifiers, constants and operators.
 //!
-//! A peeked token can be returned to the input ([`Lexer::unread`]) so the
-//! parser can switch modes at a token boundary. Comments are C (`/* */`, not
-//! nested) and C++ (`//` to the end of the line) style; the specification
-//! leaves the legal places of C comments open, so both are accepted between
-//! any two tokens.
+//! A peeked token can be returned ([`Lexer::unread`]) so the parser can switch modes.
+//! The specification leaves the legal places of C comments open, so C (`/* */`, not
+//! nested) and C++ comments are accepted between any two tokens.
 
 use super::{SdfError, SdfLimits, SdfPos};
 use std::io::BufRead;

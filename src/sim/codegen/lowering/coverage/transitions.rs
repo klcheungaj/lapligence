@@ -1,18 +1,13 @@
-//! Transition bins (IEEE 1800-2009 19.5.1, 19.5.4, 19.5.5) as runtime
-//! tables, built at compile time.
+//! Transition bins (IEEE 1800-2009 19.5.1, 19.5.4, 19.5.5) as runtime tables,
+//! built at compile time.
 //!
-//! The keys of every transition item split the coverpoint's values into
-//! classes: maximal key ranges that each item contains entirely or not at
-//! all. A step accepts a set of classes, so a sample is classified once and
-//! every pending attempt advances by a bit test. Each transition set is a
-//! nondeterministic automaton over (step, repetition count) states; the
-//! runtime keeps one attempt per state (the latest start) and starts an
-//! attempt at every sample whose class the set's first step accepts.
-//!
-//! The coverable count of a bin (19.11.1) is decided here: a scalar bin
-//! counts when one of its sequences survives the removal of ignored and
-//! illegal sequences, and an array bin counts its distinct surviving
-//! sequences. Both work on classes, which every item treats alike.
+//! The keys of all transition items split the coverpoint's values into classes, so
+//! a sample is classified once and each pending attempt advances by a bit test. A
+//! transition set is a nondeterministic automaton over (step, repetition) states;
+//! the runtime keeps one attempt per state (the latest start) and starts one at every
+//! sample the first step accepts. The coverable count of a bin (19.11.1) is decided
+//! here: a scalar bin counts when one of its sequences survives removing ignored and
+//! illegal ones, an array bin counts its distinct surviving sequences.
 use std::collections::{HashSet, VecDeque};
 
 use crate::sim::ir::{

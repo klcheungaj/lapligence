@@ -1,20 +1,13 @@
 /* ---- conflict-driven clause learning (search fallback) --------------------
  *
- * Runs only after the exact engine and rejection sampling have both given
- * up on a component. The component's AIG cone is Tseitin-encoded (three
- * clauses per AND node) and searched with two watched literals, first-UIP
- * learning with local minimization, integer VSIDS, phase saving and Luby
- * restarts. Learned clauses are reduced by literal block distance at
- * restarts, together with level-0 simplification.
- *
- * Randomness enters through the initial phases and decision order (drawn
- * from the stream) and the free input bits outside the cone, so repeated
- * calls vary; the result is NOT uniform over the solutions (S29-D10). A
- * finished search without a solution is a proof of unsatisfiability. The
- * conflict budget (LLG_RAND_CONFLICTS) bounds the search; 0 disables it.
- * Everything is integer arithmetic over 32-bit indices, so the search is
- * identical on every platform for the same stream.
- */
+ * Runs only after the exact engine and rejection sampling give up on a
+ * component: a Tseitin-encoded AIG cone, two watched literals, first-UIP
+ * learning, integer VSIDS and Luby restarts. Randomness enters through the
+ * initial phases, the decision order and the free input bits outside the cone,
+ * so repeated calls vary but the result is not uniform (S29-D10); a finished
+ * search without a solution proves unsatisfiability. LLG_RAND_CONFLICTS bounds
+ * the search (0 disables it). Everything is integer arithmetic over 32-bit
+ * indices, so the search is identical on every platform for the same stream. */
 
 #define CR_SAT_NONE UINT32_MAX
 #define CR_LV_FALSE 0u

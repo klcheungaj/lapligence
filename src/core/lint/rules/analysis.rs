@@ -1,20 +1,12 @@
-//! Shared analysis helpers for lint rules.
+//! Shared analysis helpers for lint rules: read and write collection, expression widths,
+//! scope and instance iteration, and port-link bookkeeping. Everything runs on the owned
+//! database, and results are deduplicated and returned in first-encounter order.
 //!
-//! Read/write collection, expression-width computation, scope/instance
-//! iteration and port-link bookkeeping.  Everything is owned-db based (no native AST
-//! access) and deterministic: results are deduped and returned in
-//! first-encounter order.
-//!
-//! Conventions shared by the rules:
-//! - "signal" means a `Net`/`Var`/`Array` arena node (parameters are handled
-//!   separately by [`object_width`]).
-//! - `collect_reads`/`collect_writes` walk a statement/expression tree and
-//!   exclude an assignment's LHS base from reads (the base is the write
-//!   target), while select indices/bounds on the LHS still count as reads.
-//! - `force`/`release`/`deassign` LHS objects count as writes (the signal is
-//!   used), but do not contribute reads.
-//! - `collect_driver_writes` is the active-driver variant used by rules that
-//!   must distinguish `force` from `release`/`deassign`.
+//! - A "signal" is a `Net`, `Var` or `Array` node; parameters go through [`object_width`].
+//! - `collect_reads` and `collect_writes` exclude an assignment's LHS base from reads, but
+//!   LHS select indices still count as reads.
+//! - `force`, `release` and `deassign` targets count as writes but contribute no reads;
+//!   `collect_driver_writes` is the active-driver variant that tells them apart.
 
 use crate::IdSet;
 use std::collections::{HashMap, HashSet};

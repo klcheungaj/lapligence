@@ -1,13 +1,8 @@
 //! Small, stdio-safe logger for the LSP binary.
 //!
-//! `LLG_LOG` accepts `off`, `error`, `warn`, `info`, `debug`, and `trace`;
-//! the default is `warn`.  `LLG_LOG_FILE` selects an append-only destination;
-//! invalid or unwritable paths fall back to stderr.  The logger never writes
-//! to stdout because stdout carries LSP frames.
-//!
-//! Note: `LLG_LOG_FILE` is shared across processes that point it at the same
-//! path; concurrent servers append interleaved lines.  Use a distinct path per
-//! process when that matters.
+//! `LLG_LOG` sets the level (default `warn`); `LLG_LOG_FILE` selects an append-only
+//! file, falling back to stderr when unwritable. The logger never writes to stdout,
+//! which carries LSP frames. Servers sharing one `LLG_LOG_FILE` interleave lines.
 #![allow(dead_code)]
 
 use std::env;

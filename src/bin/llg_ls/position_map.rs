@@ -1,24 +1,12 @@
 //! Where one text of a document has the positions of another.
 //!
-//! An analysis names positions of the text it compiled, and the editor shows a
-//! text that may have been edited since. [`PositionMap`] relates the two by
-//! their lines, which end as the analysis counts them ([`SourcePositions`]).
-//! Line endings, indentation and white space at the end of a line do not
-//! distinguish lines. Columns are UTF-16 code units.
-//!
-//! A place is mapped only where the two texts show which line became which:
-//!
-//! * The lines at the beginning and at the end that both texts have.
-//! * Between them, the lines that occur once in both texts and in the same
-//!   order, and then what adjoins those lines, as above. A line that occurs
-//!   several times says nothing about which of them it is, so it maps only
-//!   where its neighbours do.
-//! * Of an edited line, its unchanged first and last characters. Edited lines
-//!   belong together when as many replace as were there and each resembles its
-//!   counterpart most, or when one line was only split or several were only
-//!   joined.
-//!
-//! Every other place is gone: the map has no answer rather than a likely one.
+//! An analysis names positions in the text it compiled; the editor may show an
+//! edited text. [`PositionMap`] relates the lines of the two texts (white space
+//! and line endings ignored, columns in UTF-16 code units) and maps a place only
+//! where the texts show which line became which: unchanged lines at the start
+//! and end, unique lines in the same order between them, and edited lines by
+//! their unchanged first and last characters. Every other place is unmapped:
+//! no answer rather than a likely one.
 
 use std::collections::HashMap;
 use std::ops::Range as Span;

@@ -51,42 +51,10 @@ fn run_design_with_opts(
     })
 }
 
-/// The bus design from the feature spec: two child drivers plus a parent
-/// driver on one collapsed inout net, traced with `$monitor`.
-///
-/// The design text is verbatim from the spec; the trace below is the ACTUAL
-/// runtime behavior, which differs from the spec's hand-sim in three ways:
-///   - registration queues the first report until the settled observation
-///     point, so the initial assignments coalesce into one t=0 `zz` line;
-///   - the monitor also displays `$time` and `en1`; `en1` changes at t=20,
-///     while the display-only `$time` query does not trigger a report at t=70
-///     when all signal arguments are unchanged (the equal-driver no-re-fire
-///     is covered by `sim_inout_equal_drivers_no_refire`, whose monitor watches
-///     only the bus);
-///   - 0x0a + 0x0b conflict only in bit 0 (low nibble), so `%h` prints
-///     `0X` (partially unknown digit, IEEE 1800-2009 21.2.1.4), not `ax`.
-///
-/// Hand-simulated trace (spawn order at t=0: combs, links, procs; every
-/// signal starts all-X):
-///   t=0  pass 1: ca_tb drives slot drv=X; ca_u0/ca_u1 drive their slots X
-///        (child-side en/d still X before the input links run); resolved = X.
-///        Input links copy en0/d0/en1/d1 into the children.  initial:
-///        $monitor registration queues a report, then drv=zz, d0=0a, d1=0a,
-///        en0=0, en1=0; #10.  The assignments wake the combs, which settle the slots to
-///        zz+zz+zz -> resolved zz; check_monitor -> "0 bus=zz drv=zz en0=0
-///        en1=0".
-///   t=10 en0=1 -> u0 drives 0a -> "10 bus=0a drv=zz en0=1 en1=0".
-///   t=20 en1=1 -> u1 drives 0a; resolved stays 0a (equal drivers), but en1
-///        changed -> "20 bus=0a drv=zz en0=1 en1=1".
-///   t=30 d1=0b -> 0a+0b: only bit 0 conflicts -> "30 bus=0X drv=zz en0=1
-///        en1=1".
-///   t=40 d0=f0 -> f0+0b: every high bit conflicts (`x`), the low nibble
-///        conflicts in bits 3, 1 and 0 only (`X`) -> "40 bus=xX drv=zz en0=1
-///        en1=1".
-///   t=50 en0=0, en1=0, drv=5a -> children release (zz), parent drives 5a ->
-///        "50 bus=5a drv=5a en0=0 en1=0".
-///   t=60 drv=xx -> "60 bus=xx drv=xx en0=0 en1=0".
-///   t=70 $finish; only the display-only `$time` query changed, so no line.
+/// The bus design from the feature spec, traced with `$monitor`. The runtime differs
+/// from the spec trace: registration coalesces the t=0 assignments into one `zz` line,
+/// `0a + 0b` conflicts only in bit 0 and prints `0X` (IEEE 1800-2009 21.2.1.4), and a
+/// `$time`-only change prints no report, so t=70 is silent.
 #[test]
 fn sim_inout_bus_resolution() {
     if !llg::sim::build::cmake_available() {
@@ -129,28 +97,9 @@ endmodule
     );
 }
 
-/// The equal-driver no-re-fire property the bus design is meant to show: two
-/// drivers holding the SAME value must not re-fire the net's readers.  The
-/// monitor watches only the bus (no `$time`/`en1`, which would re-fire every
-/// step), and the initial block assigns + `#0` before registering it so the
-/// registration print sees the settled all-Z bus.
-///
-/// Hand-simulated trace (combs then links then procs at t=0; `#0` lets the
-/// combs settle before the monitor registers):
-///   t=0  pass 1: combs evaluate with the child-side inputs still X ->
-///        resolved X; links copy en0/d0/en1/d1 into the children.  initial:
-///        drv=zz, d0=0a, d1=0a, en0=0, en1=0 -> wakes ca_tb + links; #0.
-///        Re-run: slots settle to zz+zz+zz -> resolved zz.  #0 resume:
-///        $monitor registration -> "bus=zz" (snapshot zz).  #10.
-///   t=10 en0=1 -> u0 drives 0a -> "bus=0a".
-///   t=20 en1=1 -> u1 drives 0a; resolved unchanged (equal drivers) -> NO
-///        line.
-///   t=30 d1=0b -> 0a+0b: bit 0 conflicts -> "bus=0X".
-///   t=40 d0=f0 -> f0+0b: bits 7:4, 3, 1 and 0 conflict -> "bus=xX".
-///   t=50 en0=0, en1=0, drv=5a -> children release, parent drives 5a ->
-///        "bus=5a".
-///   t=60 drv=xx -> "bus=xx".
-///   t=70 $finish; nothing changed -> no line.
+/// The equal-driver property: two drivers holding the same value must not re-fire the
+/// net's readers, so the monitor (which watches only the bus) prints only when the
+/// resolved value changes. The `#0` before registration lets the combs settle first.
 #[test]
 fn sim_inout_equal_drivers_no_refire() {
     if !llg::sim::build::cmake_available() {

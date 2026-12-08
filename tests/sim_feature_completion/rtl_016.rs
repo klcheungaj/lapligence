@@ -107,7 +107,7 @@ fn largest_finite_payload_below_capacity_keeps_one_owner() {
 
 #[test]
 fn q03_same_tag_witness() {
-    // Adopted FND-002 witness for L-F02-09-02 (SV2009 4.9.4, 10.4.2, 11.9).
+    // Witness for SV2009 4.9.4, 10.4.2, 11.9.
     let stderr = "INFO: q03_same_tag_witness.sv:7:1: [SIM-001] (tb @ 1 ns) $finish called\n";
     sim_cli::run_case(SUITE, "q03_same_tag_witness", "7\n", stderr, &[]);
     sim_cli::run_case_backend_parity(SUITE, "q03_same_tag_witness", "7\n", &[], &[]);
@@ -123,7 +123,7 @@ fn q03_member_nbas_commit_when_their_member_is_active() {
 
 #[test]
 fn q03_retag_witness() {
-    // Adopted FND-002 witness for L-F02-09-02, now with its resolved oracle
+    // Witness, now with its resolved oracle
     // (SV2009 4.9.4, 10.4.2, 7.3.2, 11.9).
     assert_runtime_errors(
         "q03_retag_witness",

@@ -1,14 +1,10 @@
-//! SIM-099: the common verification gate. An integrated class-based
-//! testbench drives a fixed RTL design through a virtual interface with
-//! timed tasks, mailboxes, semaphores, constrained randomization,
-//! randsequence, assertions, a covergroup with coverage queries, a DPI-C
-//! reference model and a VPI value-change callback; step-2 fixtures pin the
-//! cross-task contracts (collector roots held by DPI, VPI and assertion
-//! state, selected write notifications, source mapping, shuffle stream
-//! ownership and deterministic random replay); the rest are regressions of
-//! defects the gate audit found. Every expected line is derived in the
-//! fixture readme from IEEE 1800-2009. Positive cases run in both optimizer
-//! modes on the legacy, compact/portable and compact/GMP value backends.
+//! SIM-099: the common verification gate. An integrated class-based testbench drives a fixed RTL
+//! design through a virtual interface with timed tasks, mailboxes, semaphores, constrained
+//! randomization, randsequence, assertions, a covergroup, a DPI-C reference model and a VPI
+//! value-change callback. Step-2 fixtures pin cross-task contracts (collector roots, write
+//! notifications, source mapping, shuffle stream ownership, deterministic replay); the rest are
+//! regressions of defects the gate audit found. Expected lines are derived in the fixture readme
+//! from IEEE 1800-2009; positive cases run in both optimizer modes on all three value backends.
 use super::{sim_cli, sim_harness};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,7 +74,7 @@ const TESTBENCH_MESSAGES: &[&str] = &[
     RANDOMIZE_WARNING,
 ];
 
-/// Step 1: the integrated testbench with its DPI-C reference model and VPI
+/// The integrated testbench with its DPI-C reference model and VPI
 /// application linked as static archives (every host).
 #[test]
 fn integrated_testbench_with_linked_dpi_and_vpi() {
@@ -94,7 +90,7 @@ fn integrated_testbench_with_linked_dpi_and_vpi() {
     );
 }
 
-/// Step 1: the same testbench with the DPI-C model as a shared companion
+/// The same testbench with the DPI-C model as a shared companion
 /// and the VPI application loaded at run time (`LLG_VPI_PLUGIN`).
 #[test]
 fn integrated_testbench_with_shared_companion_and_plugin() {
@@ -140,7 +136,7 @@ fn integrated_testbench_under_collector_stress() {
     );
 }
 
-/// Step 2: objects reachable only from a pending deferred-assertion action,
+/// Objects reachable only from a pending deferred-assertion action,
 /// from an activation that called C which allocated through an export, and
 /// from activations woken by a VPI callback's write survive collections.
 #[test]
@@ -180,7 +176,7 @@ fn time_step_sets(text: &str) -> Vec<(u64, Vec<String>)> {
     groups
 }
 
-/// Step 2: selected writes through a virtual interface notify exactly the
+/// Selected writes through a virtual interface notify exactly the
 /// waiters, continuous assignments and VPI callbacks whose operand changed.
 #[test]
 fn selected_writes_notify_waiters_assignments_and_callbacks() {
@@ -204,7 +200,7 @@ fn selected_writes_notify_waiters_assignments_and_callbacks() {
     );
 }
 
-/// Step 2: run-time reports name the line of the package function, class
+/// Run-time reports name the line of the package function, class
 /// method, randomize call and interface assertion that produced them, in
 /// public CLI runs and in models generated after the frontend snapshot and
 /// the owned database are destroyed.
@@ -247,7 +243,7 @@ fn reports_keep_their_source_positions() {
     );
 }
 
-/// Step 2: shuffle() draws from the calling thread and randomize() from the
+/// shuffle() draws from the calling thread and randomize() from the
 /// object, also when post_randomize() shuffles.
 #[test]
 fn shuffle_and_randomize_keep_their_stream_owners() {
@@ -260,7 +256,7 @@ fn shuffle_and_randomize_keep_their_stream_owners() {
     );
 }
 
-/// Step 2 / A03: restoring saved thread and object states replays every
+/// Restoring saved thread and object states replays every
 /// random source; the generator-dependent checksum is the same in every
 /// optimizer mode, value backend and collector setting.
 #[test]
@@ -297,7 +293,7 @@ fn random_sources_replay_deterministically() {
     }
 }
 
-/// Regression: built-in functions in void casts run as functions instead of
+/// Built-in functions in void casts run as functions instead of
 /// becoming VPI task calls that fail for want of a registration.
 #[test]
 fn void_cast_builtins_run_as_functions() {
@@ -310,7 +306,7 @@ fn void_cast_builtins_run_as_functions() {
     );
 }
 
-/// Regression: a user-defined VPI function in a void cast is called as a
+/// A user-defined VPI function in a void cast is called as a
 /// function (its calltf runs once and its value is discarded).
 #[test]
 fn void_cast_vpi_function_runs_its_calltf() {
@@ -340,7 +336,7 @@ fn void_cast_vpi_function_runs_its_calltf() {
     );
 }
 
-/// Regression: semaphore methods on a semaphore selected through class
+/// Semaphore methods on a semaphore selected through class
 /// handles.
 #[test]
 fn semaphores_selected_through_handles() {
@@ -353,7 +349,7 @@ fn semaphores_selected_through_handles() {
     );
 }
 
-/// Regression: whole and selected, blocking and nonblocking writes through a
+/// Whole and selected, blocking and nonblocking writes through a
 /// virtual-interface formal of an automatic task.
 #[test]
 fn virtual_interface_formal_writes() {

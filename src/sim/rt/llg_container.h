@@ -218,15 +218,13 @@ typedef void (*llg_value_visit_fn)(void* const* slot,
 void llg_value_trace(const llg_value_t* value, llg_value_visit_fn visit,
                      void* context);
 
-/* Descriptor-backed native aggregate storage (subroutine formals, results and
- * locals). `init` default-constructs an empty (zeroed) value: packed leaves
- * take their state-domain default, strings are empty and handles null.
- * `destroy` releases a value constructed by init/copy and leaves it empty; its
- * `void*` signature matches registered value-scope object destructors.
- * `copy` replaces `dst` with a converted deep copy of `src` (which may alias
- * `dst`); `try_copy` returns 0 on an item allocation failure and then leaves
- * `dst` unchanged and releases the partial copy, while `copy` reports it as a
- * fatal error. Leaf payload allocators keep their own fatal OOM policy. */
+/* Descriptor-backed native aggregate storage. `init` default-constructs an empty
+ * value (packed leaves at their state-domain default, empty strings, null handles).
+ * `destroy` releases a value and leaves it empty, with the `void*` signature of
+ * value-scope destructors. `copy` replaces `dst` with a converted deep copy of
+ * `src`, which may alias it; `try_copy` returns 0 on item allocation failure and
+ * leaves `dst` unchanged, while `copy` makes that fatal. Leaf payload allocators
+ * keep their own fatal OOM policy. */
 void llg_native_value_init(llg_value_t* value, const llg_value_desc_t* desc);
 void llg_native_value_destroy(void* value);
 int32_t llg_native_value_try_copy(llg_value_t* dst, const llg_value_t* src);
@@ -248,15 +246,13 @@ enum {
 int32_t llg_value_equality(const llg_value_t* a, const llg_value_t* b,
                        int32_t case_equality);
 
-/* Explicit native roots. Every live descriptor-backed value owned by model
- * storage, an activation scope or a call temporary is one registered root, so
- * a collector can enumerate the identity handles they keep reachable without
- * scanning C stacks. `value` is the first member: a root is addressed by its
- * value. init default-constructs and links the root; destroy releases the
- * value and unlinks it (registered value-scope objects use it as their
- * destructor, so lexical exit, cancellation and model close all unregister).
- * Destroying an unlinked root is a no-op. The registry is per process and
- * single-threaded, like the scheduler. */
+/* Explicit native roots: every live descriptor-backed value owned by model storage,
+ * an activation scope or a call temporary is one registered root, so a collector can
+ * enumerate reachable identity handles without scanning C stacks. `value` is the
+ * first member. init links the root; destroy releases and unlinks it (value-scope
+ * objects use it as their destructor, so lexical exit, cancellation and model close
+ * all unregister), and destroying an unlinked root is a no-op. The registry is per
+ * process and single-threaded, like the scheduler. */
 typedef struct llg_native_root_t {
     llg_value_t value;
     struct llg_native_root_t* prev;
@@ -421,13 +417,13 @@ sv4_t llg_fixed_stream_source(const sv4_t* values, int64_t declaration_left,
                               int64_t declaration_right, uint32_t element_width,
                               sv4_t fallback, int32_t selector_kind,
                               sv4_t first, sv4_t second);
-/* Fixed-array `with` helpers for arrays without model storage, represented
- * by their whole declaration-order image (left declared element in the MSBs).
- * `storage_offset` returns -1 outside the bounds. `image_stream_source`
- * packs the selection like `llg_fixed_stream_source`; `image_stream_scatter`
- * writes the leading selected elements of `segment` into the in-bounds
- * positions of `image`; `image_element_lsb` locates one in-bounds element.
- * Packed operands are borrowed; only `image` is modified. */
+/* Fixed-array `with` helpers for arrays without model storage, held as their whole
+ * declaration-order image (left element in the MSBs). `storage_offset` returns -1
+ * outside the bounds; `image_stream_source` packs the selection like
+ * `llg_fixed_stream_source`; `image_stream_scatter` writes the leading selected
+ * elements of `segment` into the in-bounds positions of `image`;
+ * `image_element_lsb` locates one in-bounds element. Packed operands are borrowed;
+ * only `image` is modified. */
 /* Consume `bits` from the left of an unpack source, then reorder them by the
  * stream operator. A wider source keeps its leftmost bits (SV 11.4.14.3);
  * a narrower one is a fatal error. Borrows `value`. */
@@ -676,16 +672,10 @@ void llg_dyn_value_touch(llg_dyn_value_array_t* array);
 void llg_queue_value_touch(llg_queue_value_array_t* queue);
 void llg_assoc_value_touch(llg_assoc_value_t* array);
 
-/* Element references of descriptor-backed containers (SV 13.5.2, 7.10.3).
- * A `ref` formal is a plain address, so it cannot follow storage that moves;
- * it addresses the reference's stable copy of the element instead. Every
- * store through that address reaches the element at once (see
- * container/native_references.c). An acquire binds the element selected now;
- * an associative acquire creates a missing entry, and an invalid selector
- * binds a reference that reads the default and ignores writes. The caller
- * owns one count, released by llg_native_ref_release or, from a value scope
- * object holding the reference, llg_native_ref_scope_release. `fixed` says
- * the array is fixed-size: assigning it never outdates a reference. */
+/* Element references of descriptor-backed containers (SV 13.5.2, 7.10.3): the
+ * reference's stable copy of the element is addressed, so stores reach the element
+ * at once (container/native_references.c). The caller owns one count, released by
+ * llg_native_ref_release or llg_native_ref_scope_release. */
 void* llg_dyn_value_ref_acquire(llg_dyn_value_array_t* array, sv4_t index,
                                 int32_t fixed);
 void* llg_queue_value_ref_acquire(llg_queue_value_array_t* queue, sv4_t index);
@@ -806,16 +796,13 @@ void llg_native_ref_stored(sv4_t* marker);
  * element or a non-container value. */
 size_t llg_value_container_size(const llg_value_t* value);
 void llg_value_element_read(llg_value_t* dst, const llg_value_t* element);
-/* Queue and dynamic-array members of records (SIM-007). A container element
- * keeps such a member as a nested sequence in the member's slot `item`
- * (LLG_VALUE_CONTAINER, llg_nested_seq_t); a native record value keeps a null
- * slot and one companion container instead. These move a whole value between
- * the two forms: `to` replaces initialized `dst` with a converted copy of the
- * slot's elements (a null slot is empty; a bounded queue keeps its head and
- * warns); `from` gives the slot's sequence a deep copy of the elements of
- * `src`, in place, so an alias of it stays bound; an empty one no alias names
- * is null. Neither notifies the slot's owner. A statement that names such a
- * member of an element binds it in place instead (llg_nested_seq_bind). */
+/* Queue and dynamic-array members of records (SIM-007) are a nested sequence in
+ * the element's slot `item`, or a null slot plus a companion container in a native
+ * record. `to` replaces initialized `dst` with a converted copy of the slot's
+ * elements (a bounded queue keeps its head and warns); `from` deep-copies `src`
+ * into the slot's sequence in place, so an alias of it stays bound. Neither
+ * notifies the owner; a member of an element is bound in place
+ * (llg_nested_seq_bind). */
 void llg_value_item_to_dyn(llg_dyn_array_t* dst, const llg_value_t* item);
 void llg_value_item_to_queue(llg_queue_t* dst, const llg_value_t* item);
 void llg_value_item_to_dyn_value(llg_dyn_value_array_t* dst,
@@ -1317,15 +1304,12 @@ void llg_nested_assoc_unpin(void* pin);
 void* llg_nested_assoc_bind_live(llg_value_t* value, llg_nested_assoc_t** pin,
                                  sv4_t* contents, llg_container_notify_fn notify);
 void llg_nested_assoc_unpin_live(void* pin);
-/* A queue or dynamic array nested in a value: an element of a container or
- * a member of a record element. It keeps the storage a variable of its type
- * has (`llg_dyn_array_t` or `llg_queue_t` for packed elements, else
- * `llg_dyn_value_array_t` or `llg_queue_value_array_t`) in one stable
- * allocation, so container operations address it in place and a bounded
- * queue keeps its bound. The owning value holds one pin and a lexical alias
- * another: an element deleted or replaced while a statement uses it stays
- * valid until the statement ends. A null value is the empty sequence. The
- * storage publishes nothing itself; its owner does (`llg_*_value_touch`). */
+/* A queue or dynamic array nested in a value (element or record member) keeps its
+ * storage in one stable allocation, so container operations address it in place
+ * and a bounded queue keeps its bound. The owning value holds one pin and a lexical
+ * alias another, so an element deleted or replaced while a statement uses it stays
+ * valid until the statement ends. A null value is the empty sequence. Publishing
+ * is up to the owner (`llg_*_value_touch`). */
 enum {
     LLG_NESTED_SEQ_DYN = 0,
     LLG_NESTED_SEQ_QUEUE = 1,
@@ -1578,16 +1562,13 @@ int32_t llg_assoc_value_inside(const llg_assoc_value_t* array,
 /* The one-bit result of a search, a fresh owner. */
 sv4_t llg_inside_result(int32_t match);
 
-/* Array-method results computed by generated loops (SIM-019). Generated code
- * evaluates a `with` expression once per element in index or key order and
- * records ordinal positions (int elements of a packed queue) or one key per
- * element; these calls build the result without calling back into the model.
- * Positions name elements by ordinal (associative entries in key order); an
- * unknown, negative or out-of-range position is skipped. `gather` copies the
- * selected elements into `dst`, or with `keys` their indices (dynamic arrays
- * and queues: the positions; associative arrays: the integral keys);
- * `gather_string_keys` copies string keys. Destinations are replaced like a
- * queue assignment, so `dst` may alias `src`. */
+/* Array-method results built from positions recorded by the generated loops
+ * (SIM-019; `with` evaluated once per element in index or key order). Positions
+ * are ordinals (associative entries in key order); unknown, negative or
+ * out-of-range positions are skipped. The gather calls copy selected elements into
+ * `dst`, or with `keys` their indices (positions for dynamic arrays and queues,
+ * integral keys for associative arrays; `gather_string_keys` copies string keys).
+ * Destinations are replaced like a queue assignment, so `dst` may alias `src`. */
 /* Index results of a dynamic array or queue of `count` elements: the valid
  * positions themselves. */
 void llg_method_gather_positions(llg_queue_t* dst, const llg_queue_t* positions,

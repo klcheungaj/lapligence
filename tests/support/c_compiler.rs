@@ -386,24 +386,10 @@ pub(crate) fn native_flag(flag: &str, msvc: bool) -> &str {
     }
 }
 
-/// Build `source` (strict C11, warnings as errors, then `$LLG_CFLAGS` and the
-/// extra `flags`) into a shared library named after `stem` in `directory`,
-/// with `src/sim/rt` on the include path.
-///
-/// - GCC/Clang: `lib<stem>.so` with `-shared -fPIC`; on macOS
-///   `-undefined dynamic_lookup` leaves the model's symbols to dyld.
-/// - MSVC: `<stem>_dll.dll` with `/LD`, plus its import library
-///   `<stem>_dll.lib` for `--dpi-lib`. A DLL resolves every symbol when it
-///   is linked, so a companion that calls `svdpi.h` or VPI routines or a
-///   DPI-C export links against `model_import_library`, the model
-///   executable's import library (`llg --dpi-import-lib`). `/W4 /WX` is the
-///   MSVC counterpart of `-Wall -Wextra -Werror`. `/MD` links the DLL to the
-///   shared UCRT that CMake builds the model with: `/LD` alone implies the
-///   static CRT (`/MT`), whose separate `stdout` buffer would hold the
-///   companion's `printf` output until the DLL unloads, after every line
-///   the model printed.
-///
-/// `Err` carries both output streams of a failed build.
+/// Build `source` (strict C11, warnings as errors, then `$LLG_CFLAGS` and `flags`) into the shared
+/// library `stem` in `directory`, with `src/sim/rt` on the include path; `Err` carries both output
+/// streams of a failed build. MSVC links the DLL with `/MD` (shared UCRT): with the static CRT the
+/// companion's `printf` output would wait in a separate buffer until the DLL unloads.
 pub(crate) fn shared_library(
     source: &Path,
     directory: &Path,

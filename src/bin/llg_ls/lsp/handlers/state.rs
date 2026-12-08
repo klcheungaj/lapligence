@@ -142,15 +142,10 @@ impl DiscoveryOrder {
         true
     }
 }
-/// Keeps client-visible state in the order the server computed it.
-///
-/// Diagnostics are computed under the state lock but sent after it is
-/// released, from the debounced job tasks and from notification handlers, so
-/// two senders can swap places: the client would end up showing the older
-/// payload while the server's digests say the newer one was delivered. Each
-/// payload takes a ticket under the state lock, and a send is dropped when a
-/// later-ticketed payload already went out for the same URI. `publish_gate`
-/// makes the check and the send one step.
+/// Keeps client-visible state in the order the server computed it. Diagnostics are
+/// computed under the state lock but sent after release, so two senders could swap
+/// places. Each payload takes a ticket under the lock, and a send is dropped when a
+/// later ticket already went out for the URI; `publish_gate` makes check and send one step.
 #[derive(Default)]
 pub(super) struct ClientOrder {
     last_ticket: u64,
@@ -260,18 +255,11 @@ pub(super) struct CommitOutcome {
     pub(super) semantic_tokens_refresh: bool,
 }
 
-/// The semantic-token streams served for one root, so a commit asks the
-/// client to re-request them (`workspace/semanticTokens/refresh`) only when one
-/// may now differ. A client requests tokens when a document opens or its text
-/// changes, and never because another file or the first analysis committed;
-/// without the refresh, a stream served before the first commit (no package or
-/// include context yet) or before a package file changed stays on screen.
-///
-/// The stream of an open document is a function of its text, which the client
-/// covers, and of either the committed snapshot, when that was compiled from
-/// the text, or the root's `[compile] defines` and committed include context.
-/// The stream of a closed file is the committed snapshot's, which every
-/// replacement may change. Nothing is recorded for a client without
+/// The semantic-token streams served for one root. A commit asks the client to
+/// re-request them (`workspace/semanticTokens/refresh`) only when one may now
+/// differ, since clients request tokens on open and edit only; without the
+/// refresh, a stream served before the first commit or a package change stays
+/// on screen. Nothing is recorded for a client without
 /// `workspace.semanticTokens.refreshSupport`.
 #[derive(Debug, Default)]
 pub(super) struct ServedTokens {

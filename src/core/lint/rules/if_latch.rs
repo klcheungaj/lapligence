@@ -1,30 +1,21 @@
 //! `if-latch` — dataflow latch detection inside combinational processes.
 //!
-//! A combinational process (`always_comb`, `always_latch` or `always @*`)
-//! that can leave a signal unassigned on some execution path infers a latch.
-//! The rule runs a conservative dataflow over the process body: a signal is
-//! *definitely* assigned when every path through the current statement
-//! assigns it, and *maybe* assigned when only some paths do.  The conditional
-//! shapes are:
+//! A combinational process (`always_comb`, `always_latch`, `always @*`) that can leave a
+//! signal unassigned on some path infers a latch. The rule runs a conservative dataflow
+//! over the body: a signal is *definitely* assigned when every path assigns it, and
+//! *maybe* assigned when some do.
 //!
-//! - `if (c) {A}` without an `else`: every write of `A` is conditional;
-//!   with an `else` branch the definite set is the intersection of the two
-//!   branches and the rest is conditional.
-//! - `case` with a `default`: definite is the intersection over all items and
-//!   the default; a write in only some items is conditional.  Without a
-//!   `default`: a write present in some but not all items is conditional.
-//! - `begin` blocks compose their children in sequence: a signal assigned
-//!   on every path by one child is definite even when another child assigns
-//!   it conditionally (a default assignment before an `if`); plain
-//!   assignments add their LHS base signal; loop bodies
-//!   (`for`/`while`/`repeat`/`forever`, and `wait`/`fork` for
-//!   conservativeness) make every write conditional.
+//! - `if` without `else`: its writes are conditional; with `else`, the definite set is the
+//!   intersection of the branches.
+//! - `case`: definite is the intersection over all items and the `default`; without a
+//!   `default`, a write in only some items is conditional.
+//! - `begin` blocks compose children in sequence, so an earlier unconditional default makes
+//!   a later conditional write definite. Loops (`for`, `while`, `repeat`, `forever`) and
+//!   `wait` or `fork` make their writes conditional.
 //!
-//! Every maybe-assigned signal is reported once, positioned at the process
-//! node.  The analysis is deliberately conservative (it does not account for
-//! other drivers, e.g. a continuous assignment) — false positives are
-//! tolerated and documented.  `always_latch` is reported too: a conditional
-//! write there is still worth a hint.
+//! Each maybe-assigned signal is reported once, at the process node. Other drivers (for
+//! example a continuous assignment) are ignored, so false positives are tolerated.
+//! `always_latch` is reported too.
 
 use std::collections::HashSet;
 

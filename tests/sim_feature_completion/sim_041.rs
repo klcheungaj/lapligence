@@ -324,7 +324,7 @@ fn library_call_to_an_undeclared_export_is_named_at_link() {
 
 /// On macOS the companion is a dylib built with `-undefined dynamic_lookup`,
 /// whose undefined symbols ld64 does not check, so the model linked and the
-/// run reached the runtime's scope error instead (CI round 6). llg reads a
+/// run reached the runtime's scope error instead. llg reads a
 /// Mach-O library's imports before the build and names the undeclared
 /// exports as the ELF link does; this synthetic dylib imports what the macOS
 /// build of `errors.c` imports, so the check runs on every host.

@@ -2,32 +2,16 @@
 #define LLG_VALUE_NARROW_H
 /* Native evaluation of narrow packed expressions.
  *
- * A generated model evaluates an expression tree whose operands and results
- * are 1 to 64 bits wide in one of two ways, decided at every evaluation:
- *
- *     if (LLG_NV_EXACT((LLG_NV_B(&x, 8, 0) | LLG_NV_B(&y, 8, 0)) != 0)) {
- *         sv4_add_to(&t, &x, &y);                  // the exact 4-state routines
- *     } else {
- *         llg_nv_put(&t, LLG_NV_ADD(LLG_NV_A(&x, 8, 0), LLG_NV_A(&y, 8, 0), 8), 8, 0);
- *     }
- *
- * The exact routines define every operation. The test is true when a leaf has
- * an X or Z bit or its descriptor is not of the shape the tree was planned
- * with. The macros below are the same functions restricted to operands
- * without X or Z: each takes and yields the A-plane word of a value,
- * canonical for its static width (zero above it), as a `uint64_t` rvalue.
- * Widths, signs and constant shift counts are literal arguments, so a native
- * tree is one C expression the compiler folds; the exact routines read the
- * same shapes from the descriptors at run time.
- * `tests/runtime_value_storage/narrow_differential_probe.c` compares every
- * macro with its exact routine at widths 1 to 64.
- *
- * They are macros, not inline functions, and use each value argument once
- * (an argument documented as "leaf" may be used again and must be a storage
- * read or a literal): nothing is declared and no helper call returns into a
- * temporary, so an unoptimized build's native frame does not grow with the
- * number of operations (`tests/sim_stack_bounds.rs`). Emitter:
- * `emit_c/owned/narrow.rs`. */
+ * A tree of 1- to 64-bit operands is evaluated by the exact 4-state routines
+ * (sv4_*), which define every operation, unless no operand has X or Z and the
+ * descriptors match the planned shape; then the LLG_NV_* macros evaluate it as one
+ * C expression. Each macro takes and yields a value's A-plane word, canonical for
+ * its static width (zero above), as a `uint64_t` rvalue; widths, signs and constant
+ * shifts are literals the compiler folds. The macros use each value argument once
+ * (leaf arguments are storage reads or literals), so no helper frame grows with
+ * the operations (tests/sim_stack_bounds.rs). Differential check:
+ * tests/runtime_value_storage/narrow_differential_probe.c. Emitter:
+ * emit_c/owned/narrow.rs. */
 
 /* The test of a tree: true when a leaf has an X or Z bit or an operator is
  * undefined for the leaves' values, which is rare in a running design. */

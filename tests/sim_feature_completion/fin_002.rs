@@ -1,14 +1,9 @@
-//! FIN-002 steps 1 and 2: composed cross-feature scenarios. Six class-based
-//! testbench designs (RTL with generate hierarchies, interfaces with
-//! clocking blocks, classes, mailboxes, randomization, assertions, a
-//! checker, covergroups, DPI-C and VPI applications, waveforms) and six
-//! gate-level designs (cell netlists, UDPs with notifiers, strengths,
-//! switch networks, specify paths with SDF annotation, timing checks, VPI
-//! inspection) each run in both optimizer modes on the legacy,
-//! compact/portable and compact/GMP value backends. The expected outputs
-//! are industry-standard behaviour, or derived from IEEE 1800-2009 where
-//! the fixture readme says so; lines of one time step compare as a set
-//! because the order of processes within a time step is not defined (4.7).
+//! FIN-002 steps 1 and 2: composed cross-feature scenarios. Six class-based testbench designs and
+//! six gate-level designs (cell netlists, UDPs, strengths, switch networks, specify paths with SDF,
+//! timing checks, VPI inspection) each run in both optimizer modes on all three value backends.
+//! Expected outputs are industry-standard behaviour or IEEE 1800-2009 as the readme says; lines of
+//! one time step compare as a set because the order of processes within a time step is undefined
+//! (4.7).
 use super::sim_047::fst_dump;
 use super::sim_099::llg_lines;
 use super::{sim_cli, sim_harness, vcd};
@@ -382,7 +377,7 @@ fn gate_level_pad_forced_through_vpi() {
     );
 }
 
-/// Step 2 boundary: the gate-level features llg does not simulate stop with
+/// The gate-level features llg does not simulate stop with
 /// their own diagnostics, never as a silent no-op.
 #[test]
 fn unsupported_gate_level_features_stop_with_diagnostics() {
@@ -417,7 +412,7 @@ fn unsupported_gate_level_features_stop_with_diagnostics() {
     );
 }
 
-/// Defect regression (found by scenario 1): a release through VPI
+/// A release through VPI
 /// re-establishes the continuous assignments of the released variable.
 #[test]
 fn vpi_release_reestablishes_continuous_assignments() {

@@ -78,7 +78,7 @@ fn monitor_over_a_property_path_evaluates_only_on_change() {
     sim_cli::run_case(SUITE, "exact_class_triggers", expected, "", &[]);
 }
 
-/// FIN-001 R0: a `$monitor` of a member of a record with a string member
+/// A `$monitor` of a member of a record with a string member
 /// follows the record's contents marker, for a class property and a static
 /// subroutine record.
 #[test]
@@ -89,7 +89,7 @@ fn monitor_follows_record_members_exactly() {
     sim_cli::run_case_backend_parity(SUITE, "monitor_record_property", expected, &[], &[]);
 }
 
-/// FIN-001 R1: a `$monitor` of a function or nonvirtual method call
+/// A `$monitor` of a function or nonvirtual method call
 /// evaluates when storage the callee reads through the call's handles
 /// changes, not at every slot.
 #[test]
@@ -100,7 +100,7 @@ fn monitor_of_a_call_follows_what_the_callee_reads() {
     sim_cli::run_case_backend_parity(SUITE, "monitor_method_calls", expected, &[], &[]);
 }
 
-/// FIN-001 R1: a callee local that holds different handles on different
+/// A callee local that holds different handles on different
 /// paths names no receiver, so the monitor evaluates at every slot.
 #[test]
 fn monitor_of_a_call_through_an_unbound_local_evaluates_every_slot() {

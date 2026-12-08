@@ -1,17 +1,10 @@
 //! Tagged unions with string, real or handle members (SIM-007).
 //!
-//! Such a union has no packed payload, so module and static storage keep a
-//! four-state tag signal and every member's own leaves
-//! (`collect_native_tagged_union`). Every member access checks the tag
-//! first, exactly like a packed tagged union: an inactive read reports a
-//! source-addressed runtime error and yields the member's default, an
-//! inactive write reports the error and stores nothing (SV 7.3.2, 11.9).
-//! Matching reads the tag and the selected member's leaves in place.
-//! Subroutine storage holds the same tag and member leaves in one native
-//! value (`native_tagged_element`), checked the same way. Elements of
-//! queues, dynamic, associative and fixed arrays are such values inside
-//! their container; their tag and members are read in place through
-//! element accesses, which re-evaluate the element's locator, so a checked
+//! Such a union has no packed payload, so storage keeps a four-state tag signal and
+//! each member's own leaves (`collect_native_tagged_union`). Every member access
+//! checks the tag first, as for a packed tagged union: an inactive read reports a
+//! located runtime error and yields the default, an inactive write stores nothing
+//! (SV 7.3.2, 11.9). Container elements are such values read in place, so a checked
 //! element access needs a locator free of side effects.
 
 use super::*;

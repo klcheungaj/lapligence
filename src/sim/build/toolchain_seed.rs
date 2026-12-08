@@ -1,39 +1,18 @@
 //! Toolchain-detection seeds for fresh CMake build trees.
 //!
-//! Every fresh configure normally re-runs CMake's toolchain detection: system
-//! inspection, compiler identification (compiling and linking
-//! `CMakeCCompilerId.c`), the ABI `try_compile`, and on MSVC the resource
-//! compiler. With `cl.exe`/`link.exe` that costs seconds per model directory.
+//! A fresh configure re-runs CMake's toolchain detection, which costs seconds per model
+//! directory with `cl.exe`. CMake skips detection when `CMake<LANG>Compiler.cmake` exists
+//! under `<build>/CMakeFiles/<version>/` and the cache carries
+//! `CMAKE_PLATFORM_INFO_INITIALIZED` (without it CMake discards the directory). A seed
+//! stores those files and the cache entries detection creates; [`Seed::apply`] recreates
+//! them in a fresh tree.
 //!
-//! CMake skips detection for a language whose `CMake<LANG>Compiler.cmake`
-//! already exists in `<build>/CMakeFiles/<version>/`, provided the cache
-//! carries `CMAKE_PLATFORM_INFO_INITIALIZED` (without it CMake discards the
-//! directory as left over from another version). That is the path every
-//! re-configure of an existing tree takes. A seed stores the platform files of
-//! one probe configure plus the cache entries detection creates (for example
-//! `CMAKE_AR` and `CMAKE_EXECUTABLE_FORMAT`, which later modules read), and
-//! [`Seed::apply`] recreates that state in a fresh tree.
-//!
-//! A seed is published only after a self-check: a probe project is configured
-//! from scratch and once more (CMake's steady re-configure state), then from
-//! the seed into a second tree. The generated build files of both trees must
-//! match after replacing the tree paths and dropping lines that name CMake's
-//! own modules (re-run dependency lists). A mismatch, or platform files that
-//! name the probe tree, records a `rejected` marker so the key is never probed
-//! again; builds for it configure unseeded as before.
-//!
-//! The key covers everything that steers detection: the CMake program and its
-//! `--version`, generator, compiler (spelling, `--version`/banner and
-//! reported target), flags, launcher, host OS/architecture, the environment
-//! variables CMake or the MSVC/Apple toolchains read (including `PATH`, which
-//! selects tools such as `rc.exe`, `ar` and `ninja`), and the working
-//! directory when the compiler is a relative path. A compiler or CMake upgrade
-//! therefore selects a new entry. Seeds live in their own [`SEED_DIR`]
-//! subdirectory of the runtime cache root, so every other child of the root
-//! with a `ready` marker remains a runtime archive entry. They use the same
-//! per-entry lock file and exact-key ready marker as the archives; files are
-//! written before the marker is renamed into place and are never changed
-//! afterwards. `LLG_CMAKE_TOOLCHAIN_SEED=0` disables seeding.
+//! A seed is published only after a self-check (a seeded tree must generate files matching
+//! a clean configure); a failed check records a `rejected` marker, so the key is never
+//! probed again and its builds configure unseeded. The key covers everything that steers
+//! detection, including `PATH`. Seeds live in [`SEED_DIR`] with the archives' lock and
+//! exact-key ready marker, and are never changed once ready. `LLG_CMAKE_TOOLCHAIN_SEED=0`
+//! disables seeding.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -110,17 +89,10 @@ pub(super) struct Toolchain<'a> {
 /// The models themselves build in Release as well.
 const TRY_COMPILE_CONFIGURATION: &str = "Release";
 
-/// `-G`, launcher, compiler, flag and detection arguments shared by the probe
-/// and the generated projects' configures, so they cannot drift apart.
-///
-/// The install prefix is explicit (and empty) because llg's trees never
-/// install, while CMake's Windows default depends on detection order:
-/// `CMakeGenericSystem.cmake` picks `Program Files (x86)` when it runs before
-/// `CMAKE_SIZEOF_VOID_P` is known (a clean configure) and `Program Files`
-/// when a seeded tree already has it, so a seeded tree would otherwise differ
-/// from a clean one in `cmake_install.cmake`. The prefix also feeds
-/// `CMAKE_SYSTEM_PREFIX_PATH`; `CMAKE_FIND_NO_INSTALL_PREFIX` keeps the empty
-/// value out of the find search paths.
+/// `-G`, launcher, compiler, flag and detection arguments shared by the probe and the
+/// generated configures. The install prefix is explicit and empty: CMake's Windows default
+/// depends on whether detection already ran, so a seeded tree would otherwise differ.
+/// `CMAKE_FIND_NO_INSTALL_PREFIX` keeps the empty prefix out of the find search paths.
 pub(super) fn toolchain_args(
     generator: &str,
     launcher: &str,

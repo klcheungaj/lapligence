@@ -1,4 +1,4 @@
-//! Regression cases for the source-only review continuation.
+//! Regression cases for source-only review.
 //! Added as future coverage; no compile or test run was made during the review.
 use crate::sim_cli;
 

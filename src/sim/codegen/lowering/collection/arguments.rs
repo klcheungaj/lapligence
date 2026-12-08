@@ -161,15 +161,10 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    /// Lower a bound numeric argument to typed IR and record it for later
-    /// formals' default expressions. C emission happens only after lowering;
-    /// an expression fragment cannot represent packed-value ownership.
-    ///
-    /// A formal's default expression (`input logic b = a + 1`) is written in
-    /// the callee's scope and may reference earlier formals; it is lowered
-    /// under a temporary formal-aware context mapping those formals to their
-    /// already-lowered argument expressions.  Caller provided arguments are
-    /// lowered in the caller's own context.
+    /// Lower a bound numeric argument to typed IR and record it for later formals'
+    /// default expressions. A formal's default (`input logic b = a + 1`) is written in
+    /// the callee's scope and may name earlier formals, so it is lowered under a
+    /// context that maps those formals to their already-lowered arguments.
     pub(in super::super) fn lower_bound_arg(
         &mut self,
         scope_path: &str,

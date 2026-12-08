@@ -2,23 +2,10 @@
 
 use super::*;
 
-/// Hand-built `Analysis` for /x/c.sv:
-///
-/// ```text
-/// class Counter;                  ← class name at 1-based (1,7)
-///   int count;                    ← field at 1-based (2,7)
-///   function new();               ← constructor at 1-based (3,3)
-///     count = 0;
-///   endfunction
-///   function int get();           ← get at 1-based (6,3)
-///     get = count;
-///   endfunction
-/// endclass
-/// ```
-///
-/// Model positions mirror the real pipeline: the class points at the
-/// `class` keyword, methods at the `function` keyword, and the field at its
-/// identifier. Tokens use Slang's explicit declaration kinds.
+/// Hand-built `Analysis` for a small class fixture (`/x/c.sv`: a class with a
+/// field and two methods). Model positions mirror the real pipeline: the class
+/// points at the `class` keyword, methods at `function`, the field at its
+/// identifier; tokens use Slang's explicit declaration kinds.
 fn class_analysis() -> Analysis {
     let int_ty = || TypeInfo {
         kind: "int".to_owned(),

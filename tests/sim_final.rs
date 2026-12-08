@@ -1,17 +1,9 @@
-//! End-to-end simulator tests for `final begin … end` blocks (SV 1800-2005
-//! §10.7): Slang compile → codegen → CMake build → run, asserting exact
-//! stdout against hand-simulated traces.
-//!
-//! Regression coverage: finals execute ONCE after the scheduler exits
-//! ($finish ordering), they observe NBA-committed values and the end-of-run
-//! time, a deadlock termination still runs them, multiple finals run in
-//! source order, `$finish` inside a final terminates the final phase, timing
-//! controls and task calls are frontend rejects, nonblocking assignments are
-//! diagnosed by Slang and rejected by executable lowering, and deferred output
-//! tasks are also rejected during lowering,
-//! and optimizer on/off runs agree.
-//!
-//! `final` is a SystemVerilog construct, so every design here uses `.sv`.
+//! End-to-end simulator tests for `final begin … end` blocks (SV 1800-2005 §10.7): compile →
+//! codegen → CMake build → run, checked against exact stdout. Finals run once after the scheduler
+//! exits, observe NBA-committed values and the end-of-run time, run after a deadlock, in source
+//! order, and `$finish` inside a final ends the final phase. Timing controls, task calls, NBAs and
+//! deferred output tasks in finals are rejected (by the frontend or by lowering); optimizer on/off
+//! runs agree. `final` is a SystemVerilog construct, so every design here uses `.sv`.
 
 use crate::sim_harness;
 
@@ -81,15 +73,8 @@ fn sim_final_runs_after_finish() {
 endmodule
 "#;
 
-    // Hand-simulation:
-    //   t=0  x=5a; display "mid x=5a".
-    //   t=10 x=11; display "end x=11"; $finish stops the scheduler.
-    //   THEN the finals phase runs: "final sees x=11".
-    //
-    // Expected stdout (exactly):
-    //   mid x=5a
-    //   end x=11
-    //   final sees x=11
+    // The final block runs after `$finish` ends the run, so it sees x=11 as committed before the
+    // stop.
     let (stdout, _stderr) = run_sim(sv, "afterfinish").expect("simulation should run");
     assert_eq!(stdout, "mid x=5a\nend x=11\nfinal sees x=11\n");
 }
@@ -118,13 +103,8 @@ fn sim_final_sees_nba_values_and_end_time() {
 endmodule
 "#;
 
-    // Hand-simulation: clk toggles at t=5/10/15/20, so the POSEDGES are at
-    // t=5 and t=15 only; each commits one NBA increment -> cnt=2.  $finish
-    // fires at t=22.  The final reads the committed cnt=2 and the end-of-run
-    // time 22.
-    //
-    // Expected stdout (exactly):
-    //   cnt=2 at t=22
+    // Two posedges (t=5 and t=15) each commit one NBA increment before $finish at t=22, so the
+    // final reads cnt=2.
     let (stdout, _stderr) = run_sim(sv, "nba").expect("simulation should run");
     assert_eq!(stdout, "cnt=2 at t=22000\n");
 }
@@ -188,12 +168,8 @@ fn sim_final_runs_after_deadlock() {
 endmodule
 "#;
 
-    // Hand-simulation: nobody ever triggers `ev`, no timed events remain ->
-    // the scheduler reports a deadlock on STDERR and returns; the finals
-    // phase then prints the final line on stdout.
-    //
-    // Expected stdout (exactly):
-    //   final ran after deadlock
+    // No event can fire, so the scheduler reports a deadlock on stderr and returns; the final still
+    // prints on stdout.
     let (stdout, stderr) = run_sim(sv, "deadlock").expect("simulation should run");
     assert_eq!(stdout, "final ran after deadlock\n");
     assert!(

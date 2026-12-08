@@ -1,26 +1,18 @@
 //! ir — typed intermediate representation for the simulator model.
 //!
-//! The simulator pipeline is `core::db` → [`crate::sim::semantic::SemanticModel`]
-//! → typed operation staging here → [`crate::sim::execution::ExecutionModel`]
-//! → optimization passes ([`crate::sim::opt`]) → C11 text
-//! ([`crate::sim::emit_c`]). Every lowering decision — widths, signedness,
-//! unsized-fill markers, sensitivity/read sets, timescale scaling, C names —
-//! is made once at lowering time and recorded here; the backend renders the
-//! recorded decisions verbatim and the optimizer transforms the model
-//! conservatively without recomputing any wake behavior.
+//! Lowering from the semantic model ([`crate::sim::semantic`]) records every decision
+//! once: widths, signedness, unsized-fill markers, sensitivity and read sets, timescale
+//! scaling and C names. The backend renders these verbatim and the optimizer
+//! ([`crate::sim::opt`]) never recomputes wake behavior.
 //!
-//! IR conventions:
-//!
-//! - an expression whose `width` is 0 is a *real* (double) value; packed
-//!   values are never zero-width (`REAL_EXPR_WIDTH`);
-//! - `fill: Option<u8>` marks a bare unsized fill literal (`'0`/`'1`/`'x`/`'z`,
-//!   bit values 0/1/2=x/3=z); assignment/call/return conversions render it as
-//!   `sv4_fill` instead of `sv4_resize`;
-//! - signal/array/function references are indices into the [`IrModel`] tables,
-//!   which are complete before any statement lowering runs;
-//! - process order equals spawn order (comb, links, then always/initial;
-//!   final blocks are rendered with the rest but spawn into a separate
-//!   post-simulation phase).
+//! - an expression whose `width` is 0 is a *real* (double) value; packed values are
+//!   never zero-width (`REAL_EXPR_WIDTH`);
+//! - `fill: Option<u8>` marks a bare unsized fill literal (bit values 0/1/2=x/3=z),
+//!   which conversions render as `sv4_fill` instead of `sv4_resize`;
+//! - signal, array and function references index the [`IrModel`] tables, which are
+//!   complete before any statement lowering runs;
+//! - process order equals spawn order (comb, links, then always/initial); final blocks
+//!   spawn into a post-simulation phase.
 
 mod containers;
 pub(in crate::sim) use containers::{
@@ -240,15 +232,12 @@ pub const LLG_RECORD_COLUMN_MIN_CELLS: u64 = 16;
 /// See `docs/sim_performance_tradeoffs.md` for the measurement behind it.
 pub const LLG_DENSE_CELL_RUN_MIN: usize = 6;
 
-/// Largest weight (IR statements, lvalues and expression nodes, plus the fixed
-/// C of formatting arguments and block scopes) of one run of consecutive
-/// statements the emitter moves out of a process or
-/// subprogram body into its own C function (`emit_c/owned/outline.rs`), and
-/// the statement-sequence weight from which it starts doing so. C compilers
-/// optimize a function in time superlinear in its size while the generated C
-/// grows linearly with the weight, so bounding each function's share keeps
-/// compile time near linear. Bodies at or below it are emitted unchanged.
-/// See `docs/sim_performance_tradeoffs.md` for the measurement behind it.
+/// Largest weight of one run of consecutive statements that the emitter outlines into
+/// its own C function (`emit_c/owned/outline.rs`), and the sequence weight from which it
+/// starts; lighter bodies are emitted unchanged. The weight counts IR statements, lvalues
+/// and expression nodes plus the fixed C of formatting arguments and block scopes.
+/// Compile time is superlinear in function size, so each function's share is bounded.
+/// See `docs/sim_performance_tradeoffs.md`.
 pub const LLG_OUTLINE_RUN_WEIGHT: usize = 1024;
 
 /// Smallest weight of an outlined run: a shorter run stays inline, where it
@@ -466,30 +455,23 @@ pub enum IrDependency {
     /// marker its frame owns; a handle's frame slot keeps it beside the
     /// handle (`llg_frame_opaque_marker`).
     SharedNative { local: String, handle: bool },
-    /// The storage behind `ref` formal `index` of the enclosing typed
-    /// subroutine, named at run time through its descriptor (a real `ref`
-    /// formal is the cell address itself): the variables, element cells or
-    /// class properties it names, the leaves of a view's or composite's
-    /// storage, or the contents marker of the container whose element it
-    /// retains. A packed descriptor may name several storages (an unpacked
-    /// aggregate formal, or a view into one), so only dependency waits,
-    /// which expand it when they arm, name it as a dependency; plain and
-    /// edge controls use [`IrWaitSrc::RefFormal`].
+    /// The storage behind `ref` formal `index` of the enclosing typed subroutine, named at
+    /// run time through its descriptor (a real `ref` formal is the cell address itself).
+    /// A packed descriptor may name several storages, so only dependency waits, which
+    /// expand it when they arm, use it; plain and edge controls use
+    /// [`IrWaitSrc::RefFormal`].
     RefFormal { index: usize, real: bool },
     /// The change marker of the string (or, when `handle`, the class
     /// handle variable) that string or handle `ref` formal `index` of the
     /// enclosing typed subroutine names at run time. Storage without a
     /// marker selects one that never changes.
     NativeRefFormal { index: usize, handle: bool },
-    /// The packed or real storage that native access `name` (a class
-    /// property or virtual-interface member, see
-    /// [`crate::sim::ir::IrNativeAccess`]) currently selects; for a class
-    /// handle property, the marker its object toggles when a handle property
-    /// is rebound. The receiver is evaluated when the wait arms, so only
-    /// waits that arm again after every wake (`WaitAny`, `WaitCond` and
-    /// sensitivity loops) may name it; rebinding the receiver then moves the
-    /// next wait to the new storage. A null or invalid receiver selects
-    /// storage that never changes.
+    /// The packed or real storage that native access `name`
+    /// ([`crate::sim::ir::IrNativeAccess`]) selects when the wait arms; for a class handle
+    /// property, the marker its object toggles when the property is rebound. Only waits
+    /// that arm again after every wake (`WaitAny`, `WaitCond`, sensitivity loops) may name
+    /// it, so rebinding the receiver moves the next wait; a null or invalid receiver
+    /// selects storage that never changes.
     NativeAccess(String),
     /// The contents marker of model-lifetime native value `.0` (a static
     /// subroutine record with string, real, handle or container members,

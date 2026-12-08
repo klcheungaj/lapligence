@@ -2,15 +2,12 @@
 
 use crate::core::lint::{LintCtx, LintDiag, LintRule, LintSeverity};
 
-/// Warns once per design when modules, interfaces, programs or packages
-/// declare no time scale (no `` `timescale`` directive, `timeunit`,
-/// `timeprecision` or compilation-unit time unit applies; IEEE 1800-2009
-/// 3.14.2.3) and so take the implementation-specific default, 1ns/1ps
-/// (decision F2-D3). The finding is located at the first such element in
-/// source order and counts the others. A default chosen with `--timescale`
-/// (or `compile.timescale`) is explicit and not reported. `$unit` and nested
-/// definitions are not elements of their own: nested ones inherit their
-/// parent's scale.
+/// Warns once per design when modules, interfaces, programs or packages take the default
+/// time scale (no `timescale`, `timeunit`, `timeprecision` or compilation-unit time unit
+/// applies; IEEE 1800-2009 3.14.2.3), which is 1ns/1ps (decision F2-D3). Reported at the
+/// first such element, counting the others. A scale chosen with `--timescale` or
+/// `compile.timescale` is explicit. `$unit` and nested definitions are not elements: nested
+/// ones inherit their parent's scale.
 pub struct MissingTimescaleRule;
 
 impl LintRule for MissingTimescaleRule {

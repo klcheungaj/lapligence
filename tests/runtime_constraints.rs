@@ -1,14 +1,10 @@
-//! Standalone tests for the constraint solver runtime (`llg_constraint.c`).
-//!
-//! A deterministic generator builds small random problems over every node
-//! operation, with guards, state leaves, inactive variables, disabled blocks
-//! and function calls. An independent Rust evaluator enumerates every
-//! assignment (SIM-029 acceptance A01): the solver's status must match
-//! (satisfiable, unsatisfiable or evaluation error), every sample must be a
-//! solution, and exact-engine samples must pass a chi-square bound. Forced
-//! budgets drive the rejection and search fallbacks and the resource status
-//! (A03). SIM-030 adds random divisors, indices and `**` here and the
-//! weighted, ordered and randc probes in `runtime_constraints/weighted.rs`.
+//! Standalone tests for the constraint solver runtime (`llg_constraint.c`). A deterministic
+//! generator builds small random problems over every node operation, with guards, state leaves,
+//! inactive variables, disabled blocks and function calls. An independent Rust evaluator enumerates
+//! every assignment (SIM-029 A01): the status must match (satisfiable, unsatisfiable or evaluation
+//! error), every sample must be a solution, and exact-engine samples must pass a chi-square bound.
+//! Forced budgets drive the rejection and search fallbacks and the resource status (A03). SIM-030
+//! probes are in `runtime_constraints/weighted.rs`.
 
 use crate::{c_compiler, sim_harness};
 

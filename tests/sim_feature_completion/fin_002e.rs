@@ -1,22 +1,9 @@
-//! FIN-002 step 4: conditional operator chains (IEEE 1800-2009 11.4.11) and
-//! deeply nested designs.
-//!
-//! A chain of `?:` operators used to emit C that doubled with every level.
-//! The fixtures run chains 4 to 32 levels deep with known, X and Z
-//! predicates at every position; `fin_002e/readme.md` states where each
-//! expected transcript comes from.
-//!
-//! | Fixture | What it holds |
-//! | --- | --- |
-//! | `cond_chain_packed` | priority chains in a continuous assignment, a procedure and a function; a two-state chain |
-//! | `cond_chain_effects` | which predicates and alternatives are evaluated, and in which order |
-//! | `cond_chain_types` | wide, signed, mixed-width, two-state, real, string, enumeration and packed structure operands |
-//! | `cond_chain_shapes` | conditionals nested in the first alternative, in both, in the predicate; mixed types along a chain |
-//! | `cond_chain_clause` | unpacked arrays and structures, class handles, reals and increments under the clause text |
-//! | `deep_nesting` | every construct nested tens to hundreds of levels deep; `deep_nesting` in the `general` binary goes up to the limit without building |
-//! | `call_diamonds` | functions that reach the last one along 2^30 call paths, in every context that looks into bodies |
-//! | `task_diamonds` | tasks that reach the last one along 2^30 call paths: the C compiler's time does not follow them |
-//! | `recursive_specializations` | classes and a module that name themselves with other parameter values until the chain ends |
+//! FIN-002 step 4: conditional operator chains (IEEE 1800-2009 11.4.11) and deeply nested designs.
+//! A `?:` chain must not emit C that doubles with every level; the fixtures run chains 4 to 32
+//! levels deep with known, X and Z predicates at each position. `fin_002e/readme.md` states where
+//! each expected transcript comes from. Fixtures cover packed priority chains, evaluation order,
+//! wide, signed, real, string and packed-structure types, conditionals nested in each position,
+//! `deep_nesting`, and call and task diamonds that reach the last function along 2^30 call paths.
 use super::{sim_cli, sim_harness};
 use std::path::Path;
 use std::process::Command;
@@ -100,7 +87,7 @@ fn aggregate_handle_and_real_chains_follow_the_clause() {
     );
 }
 
-/// A model whose generation used to overflow the stack builds and runs. The C
+/// A model whose generation once overflowed the stack must build and run. The C
 /// compiler's optimizer is not under test, and takes longer than the rest.
 #[test]
 fn deeply_nested_constructs_build_and_run() {

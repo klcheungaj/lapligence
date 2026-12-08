@@ -154,7 +154,7 @@ fn record_element_members_take_event_controls_and_selects() {
     sim_cli::run_case_backend_parity(SUITE, "record_element_selects", selects, &[], &[]);
 }
 
-/// FIN-001 R2: record declarations initialized from an element of a nested
+/// Record declarations initialized from an element of a nested
 /// container, static and automatic, in both record storage forms. The static
 /// ones read before time 0, when the associative key does not exist yet: the
 /// default record, with the SV 7.8.6 warning for each missing-key read.
@@ -619,7 +619,7 @@ fn container_elements_hold_records_with_container_members() {
         "bad_record_element_member_ref",
         "a queue or dynamic-array member of a container record element as the ref actual of `q` in `tb` is not supported",
     );
-    // FIN-001 R0 (e): kept for the run-time select of C1, now with its location.
+    // Kept for the run-time select of C1, now with its location.
     sim_cli::reject_case(
         SUITE,
         "bad_module_record_element_queue",

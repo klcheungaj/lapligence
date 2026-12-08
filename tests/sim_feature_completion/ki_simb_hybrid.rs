@@ -1,4 +1,4 @@
-//! simb-hybrid: cycle logic inside the event-driven kernel. Every `.out` is
+//! Cycle logic inside the event-driven kernel. Every `.out` is
 //! the output of an industry-standard simulator on the same source; the
 //! fixture readme says what each source exercises.
 use super::sim_cli;

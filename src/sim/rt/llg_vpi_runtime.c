@@ -385,7 +385,7 @@ static int32_t rts_simple_expr(int32_t object_type) {
  * the bridge keeps per process (llg_vpi_frame_enter/exit, emitted only in
  * catalog models). Handles copy those names and are checked at every use,
  * so a handle to an ended thread or frame fails with an error and nothing
- * points into scheduler or model memory (ADV-019-A02). */
+ * points into scheduler or model memory. */
 
 int32_t llg_vpi_frames_on;
 uint32_t llg_vpi_next_origin;
@@ -609,17 +609,13 @@ static vpiHandle rts_automatics(const llg_vpi_slot_t* frame_slot) {
 
 /* ── parts of automatics: elements of fixed-size arrays, members ── */
 
-/* A SLOT_AUTO handle names a part of its automatic variable when `count`
- * (element offset + 1, row-major from the leftmost element) or `lsb` (a
- * typespec member node + 1) is set: an element of a fixed-size array kept
- * as one packed image (LLG_VPI_AUTO_IMAGE), as real cells
- * (LLG_VPI_AUTO_REALS) or as keyed cells (LLG_VPI_AUTO_FIXED), a member of
- * a structure or union kept as a packed image (an unpacked one with
- * LLG_VPI_AUTO_IMAGE, a packed one by its value shape), or a member of such
- * an element (decisions A19-D83, A19-D88). With `lsb` naming an unpacked
- * array member, `span` (element offset + 1, row-major) names one of its
- * elements. Parts are read and written through the variable's storage;
- * nothing is kept per part. */
+/* A SLOT_AUTO handle names a part of its automatic variable when `count` (element
+ * offset + 1, row-major) or `lsb` (member node + 1) is set: an element of a
+ * fixed-size array (LLG_VPI_AUTO_IMAGE, _REALS or _FIXED storage), a member of a
+ * structure or union kept as a packed image, or a member of such an element; with
+ * `lsb` naming an unpacked array member, `span` (element offset + 1) names one of
+ * its elements. Parts are read and written through the variable's storage;
+ * nothing is kept per part (A19-D83, A19-D88). */
 static int32_t rts_is_part(const llg_vpi_slot_t* slot) { return slot->count || slot->lsb || slot->span; }
 
 struct rts_part {

@@ -1,4 +1,4 @@
-//! Regression coverage for completing existing simulator features.
+//! Completion of existing simulator features.
 
 #[path = "sim_partial_features/activation_frames.rs"]
 mod activation_frames;

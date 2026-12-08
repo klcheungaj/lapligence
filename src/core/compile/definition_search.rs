@@ -1,20 +1,14 @@
 //! Definition search through path-mode include directories.
 //!
-//! After the given sources and their includes are admitted, names they
-//! reference but nobody declares (instantiated modules, interfaces, programs
-//! and primitives, imported or `::`-scoped packages and classes, interface
-//! port types) are looked up in the `.v`/`.sv` files directly inside each
-//! include directory. A file that declares a missing name is admitted as a
-//! library unit of the default library, so it never becomes an implicit top,
-//! and its own includes and missing names are processed the same way until no
-//! more files are found. A missing name declared by several candidate files is
-//! a startup error naming every file; a name declared nowhere is left to
-//! Slang's unknown-definition diagnostic.
-//!
-//! Names come from the native parse-only metadata request
-//! ([`slang::parse_metadata`]); candidate files are read with the same bounded,
-//! handle-checked admission as other sources and scanned at most once, in one
-//! batch, without their own includes.
+//! Names that admitted sources reference but nobody declares (instantiated definitions,
+//! imported or `::`-scoped packages and classes, interface port types) are looked up in the
+//! `.v`/`.sv` files directly in each include directory. A file that declares a missing name
+//! is admitted as a library unit, so it never becomes an implicit top, and its own missing
+//! names are searched the same way until none remain. A name declared by several candidates
+//! is a startup error naming them all; a name declared nowhere is left to Slang's
+//! unknown-definition diagnostic. Names come from the parse-only metadata request
+//! ([`slang::parse_metadata`]); candidates are read with the same bounded admission as other
+//! sources and scanned at most once.
 
 use super::*;
 use std::collections::BTreeSet;

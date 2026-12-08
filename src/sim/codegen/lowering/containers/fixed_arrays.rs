@@ -22,15 +22,10 @@ pub(in super::super) enum P30PatternSource {
 impl<'a> Codegen<'a> {
     // Fixed unpacked-array assignment (P30).
 
-    /// Lower a positional assignment-pattern lvalue (SV 10.9).  Slang
-    /// represents each lvalue position as an assignment operation whose RHS
-    /// is an `EmptyArgument`; the pattern itself therefore needs a small
-    /// target-side walk before the ordinary lvalue lowerer can be used.
-    ///
-    /// The source values are lowered through the existing fixed-array source
-    /// path. Procedural destinations are frozen as a group before any scatter
-    /// write, so an earlier output cannot change a later output's selector.
-    /// Continuous destinations retain their constant topology for net mapping.
+    /// Lower a positional assignment-pattern lvalue (SV 10.9). Slang represents each
+    /// position as an assignment with an `EmptyArgument` RHS, so the pattern needs a
+    /// target-side walk first. Procedural destinations are frozen as a group before
+    /// any scatter write; continuous ones keep their constant topology for net mapping.
     pub(in super::super) fn lower_p30_pattern_lvalue_assignment(
         &mut self,
         path: &str,
@@ -1739,7 +1734,7 @@ impl<'a> Codegen<'a> {
         }
         // A conditional (or other fixed integral array expression) need not
         // look like a storage view. Its owned type is sufficient to select the
-        // existing value lowerer, including R01's aggregate-aware ArrayMux.
+        // existing value lowerer, including its aggregate-aware ArrayMux.
         if let Some(values) = self.p30_lower_fixed_source_value(path, lhs, rhs, captures)? {
             return Ok(values);
         }

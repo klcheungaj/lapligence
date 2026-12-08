@@ -1,33 +1,16 @@
-//! Net strength views for `%v` (IEEE 1364-2001 17.1.1.5, IEEE 1800-2009
-//! 21.2.1.5).
+//! Net strength views for `%v` (IEEE 1364-2001 17.1.1.5, IEEE 1800-2009 21.2.1.5).
 //!
-//! A strength view is a two-state signal with eight bits per net bit that the
-//! runtime republishes after every resolution of its net (`llg_net_t.strength`).
-//! It exists only for nets that a `%v` argument reads or whose strength-only
-//! changes something waits for, so ordinary nets keep their value-only
-//! resolution. Monitors depend on the view itself, which is how a strength-only
-//! change, such as St1 to Pu1, still reaches them.
-//!
-//! An event control on a net or a constant projection of nets, an implicit
-//! event list, `wait` and `$monitor` also watch the views of the nets they read
-//! (decision T1-D8). Only a net whose strength can change without its value
-//! has a view for them ([`Codegen::note_strength_nets`]): one with nothing but
-//! strong drivers shows one strength for each value, so it costs nothing.
-//!
-//! A select with a dynamic index (`v[i]`, `v[i +: 2]`) of a net reads the
-//! bytes of its net's view that the index selects when it is evaluated, so
-//! `%v` shows and an event wakes on the strength of the bits selected now
-//! (decision T1-D12). Bits past the net, or an unknown index, read StX, the
-//! strength a value select there gives.
-//!
-//! A port link that converts (a width or type change between two nets)
-//! drives its sink with one strength. When a reader names the sink's strength
-//! (`%v`, or an event, implicit event list, `wait` or `$monitor` while the
-//! source's strength can change alone), the lowering records the port
-//! ([`Codegen::note_strength_link_reader`]) and the model is lowered again
-//! with the port's overlapping bits joined into one net, so the sink shows
-//! and wakes on the source's strength (decision T1-D13,
-//! `nets/port_merges.rs`). A design without such a reader keeps every link.
+//! A strength view is a two-state signal of eight bits per net bit, republished
+//! by the runtime after every resolution of its net. It exists only for nets that
+//! a `%v` argument reads or whose strength-only changes something waits for, so
+//! ordinary nets keep value-only resolution; monitors depend on the view, which is how
+//! a change such as St1 to Pu1 reaches them. Event controls, implicit event lists,
+//! `wait` and `$monitor` watch the views of nets whose strength can change without
+//! their value (decision T1-D8, [`Codegen::note_strength_nets`]). A dynamic select of a
+//! net reads the view bytes it selects when evaluated, StX past the net or for an
+//! unknown index (decision T1-D12). A port link that converts drives its sink with one
+//! strength; when a reader names that strength, the model is lowered again with the
+//! port joined into one net (decision T1-D13, `nets/port_merges.rs`).
 
 use super::*;
 use crate::sim::emit_c::LLG_MAX_WIDTH;
@@ -77,15 +60,11 @@ pub(in super::super) struct StrengthLinks {
 }
 
 impl Codegen<'_> {
-    /// Record the groups whose strength can change without their value, once
-    /// every driver slot and switch is known and before the first process.
-    ///
-    /// With strong drivers alone each value has one strength. Any other drive
-    /// strength can differ from the next driver's, or from the strong value of
-    /// a force; a `tri0` or `tri1` net has its pull as a second strength; a
-    /// switch reduces strength or hands a net another net's. A reader of a group
-    /// whose view would pass the packed width limit rejects
-    /// ([`Self::net_strength_view`]); the group costs nothing while none reads it.
+    /// Record the groups whose strength can change without their value, once every
+    /// driver slot and switch is known and before the first process. Strong drivers
+    /// alone give each value one strength; any other drive strength, a `tri0`/`tri1`
+    /// pull or a switch can change it. A reader whose view would pass the packed width
+    /// limit is rejected ([`Self::net_strength_view`]); unread groups cost nothing.
     pub(in super::super) fn note_strength_nets(&mut self) {
         let mut groups: Vec<bool> = self
             .model

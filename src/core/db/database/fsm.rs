@@ -1,15 +1,12 @@
-//! FSM recognition pragmas (IEEE 1800-2009 40.4) bound to the signals and
-//! parameters of each elaborated instance.
+//! FSM recognition pragmas (IEEE 1800-2009 40.4) bound to the signals and parameters of each
+//! elaborated instance.
 //!
-//! The wrapper reports every comment whose text starts with the word `tool`,
-//! the declaration a comment directly precedes the first declarator of, and
-//! the instances of each definition that holds such a comment. This module
-//! parses the `tool state_vector` and `tool enum` pragmas, checks their
-//! placement, and resolves their names in each instance: one [`Fsm`] per
-//! state vector and instance. Comments whose second word is another one are
-//! not FSM pragmas and are ignored. A malformed or unresolved pragma is an
-//! [`FsmPragmaError`] (the simulator rejects the design with it), never a
-//! silently missing FSM.
+//! The wrapper reports each `tool`-prefixed comment with the declaration its first declarator
+//! belongs to, and the instances of each holding definition. This module parses the
+//! `tool state_vector` and `tool enum` pragmas, checks their placement and resolves their names
+//! per instance (one [`Fsm`] per state vector and instance). Pragmas with another second word
+//! are ignored. A malformed or unresolved pragma is an [`FsmPragmaError`] that rejects the
+//! design, never a silently missing FSM.
 
 use super::*;
 use crate::ffi::slang::{FsmDeclaratorKind, FsmPragma, SourceRange};

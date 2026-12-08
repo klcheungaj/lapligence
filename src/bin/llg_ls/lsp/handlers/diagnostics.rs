@@ -245,23 +245,11 @@ pub(super) fn retained_diagnostics(
 /// Compute the diagnostic union for every file tracked by more than one root
 /// and publish the unions that changed since the last commit.
 ///
-/// v1 model ("owner root wins"): each shared file is analyzed only by its
-/// single longest-prefix owner root, so the union usually is just the owner's
-/// diagnostics — but it is published for tracked files even when they are not
-/// open.  Should multiple roots ever hold results for the same file (e.g.
-/// right after an ownership transfer), identical findings collapse to one and
-/// conflicting ones are labeled per root.
-///
-/// Suppression edges handled here (review P1-2): a file whose underlying
-/// state changed must never stay hidden behind an unchanged digest.
-///
-/// * A file that leaves the shared set because a folder was removed keeps a
-///   previously published union; the SURVIVING root's view is republished
-///   (owner-wins), falling back to clearing when the survivor has no
-///   diagnostics.
-/// * A still-shared file whose diagnostics vanished everywhere (fixed or
-///   cleared by a reload) gets its stale union cleared instead of keeping the
-///   old errors at the client.
+/// Owner-wins: a shared file is analyzed by its longest-prefix owner root, so
+/// the union is usually that root's diagnostics; conflicting results from
+/// several roots are labeled per root. A file whose findings vanished, or that
+/// left the shared set, must not keep stale diagnostics: the survivor's view is
+/// published, or the union is cleared.
 pub(super) fn aggregate_shared_publications(
     state: &mut BackendState,
     skip_uris: &BTreeSet<Url>,

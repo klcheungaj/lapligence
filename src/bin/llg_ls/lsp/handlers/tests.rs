@@ -2759,7 +2759,7 @@ fn two_root_state_with_shared_file(
     state
 }
 
-/// Regression (review P1-2): a changed underlying state must never stay
+/// A changed underlying state must never stay
 /// hidden behind an unchanged/stale digest.  When a folder removal leaves
 /// one surviving tracker for a formerly shared file, that survivor's
 /// diagnostics are republished instead of the stale union (or a blind
@@ -2807,7 +2807,7 @@ fn aggregate_republishes_surviving_root_after_folder_removal() {
     );
 }
 
-/// Regression (review P1-2): when every tracking root's diagnostics
+/// When every tracking root's diagnostics
 /// vanish (fixed or cleared by a reload), the previously published union
 /// must be cleared at the client rather than suppressed behind its old
 /// digest.

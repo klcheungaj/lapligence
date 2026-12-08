@@ -1,12 +1,9 @@
 //! Owned semantic node database.
 //!
-//! [`Db::from_slang`] validates and projects one fully owned Slang snapshot
-//! into an arena indexed by [`NodeId`]. Simulator, lint, model, and language
-//! server consumers share this frontend-neutral representation. Typed side
-//! tables retain array categories, packed dimensions, aggregate layouts,
-//! exact constants, implicit conversions, source identity, and source text.
-//! Unsupported constructs remain explicit and are rejected by the consumer
-//! that requires them.
+//! [`Db::from_slang`] projects one fully owned Slang snapshot into an arena
+//! indexed by [`NodeId`], shared by the simulator, lint and language server.
+//! Side tables keep the typed facts consumers need; unsupported constructs stay
+//! explicit and are rejected by the consumer that requires them.
 
 use super::slang_types::SlangTypeProjector;
 use super::{
@@ -350,10 +347,9 @@ pub struct Db {
     /// Resolved field and nested-pattern roles for structure conditional
     /// patterns. These metadata edges are kept out of executable children.
     conditional_pattern_fields: HashMap<NodeId, Vec<ConditionalPatternField>>,
-    /// Elaborated module-instance/definition IDs whose definition is a
-    /// SystemVerilog program.  Program identity is kept as owned semantic
-    /// metadata rather than inferred from names or source text so simulator
-    /// scheduling can distinguish it after the Slang snapshot is released.
+    /// Elaborated instances whose definition is a SystemVerilog program. Kept as
+    /// owned metadata rather than inferred from names, so scheduling can tell
+    /// programs apart after the Slang snapshot is released.
     program_instances: HashSet<NodeId>,
     /// Checker instances (IEEE 1800-2009 17.3). Each is a hierarchy instance
     /// ([`NodeKind::ModuleInst`]) whose children are the elaborated checker
@@ -403,11 +399,9 @@ pub struct Db {
     /// parent): the nearest enclosing class, package, compilation unit,
     /// module instance, generate block or definition.
     class_declaring_scopes: HashMap<NodeId, NodeId>,
-    /// Every node of a generate block that elaboration did not instantiate
-    /// (an untaken if or case generate branch, IEEE 1800-2009 27.3, 27.5),
-    /// the block included. Such nodes stay in the arena for navigation but
-    /// are no scope's children and no root; nothing in them exists in the
-    /// model.
+    /// Nodes of an uninstantiated generate block (an untaken if or case branch,
+    /// IEEE 1800-2009 27.3, 27.5), the block included. They stay in the arena for
+    /// navigation but are no scope's child or root and have no model counterpart.
     uninstantiated_nodes: IdSet<NodeId>,
     /// The class each forward typedef names (IEEE 1800-2009 6.18, 8.25), by
     /// typedef node.
@@ -1235,18 +1229,12 @@ impl Db {
             .collect()
     }
 
-    /// The value the frontend folded for expression `expression` where
-    /// consumers need a constant: a select selector (a bit-select index, a
-    /// part-select bound, an indexed part-select base or width, an element
-    /// index), a replication count, a delay value (each expression of a
-    /// `#` delay control: procedural, intra-assignment, continuous
-    /// assignment, gate, net and clocking skew delays), a module path delay
-    /// or a timing-check limit. The frontend folds every constant
-    /// expression it binds there (IEEE 1800-2009 11.2.1), constant system
-    /// and constant function calls included, so consumers read this value
-    /// instead of evaluating the expression again. `None` for a literal (its
-    /// node holds the value), an expression read at run time, and an integer
-    /// outside `i128`.
+    /// The value the frontend folded for `expression` where consumers need a
+    /// constant: a select selector, a replication count, a delay value or a
+    /// timing-check limit. The frontend folds every constant expression it binds
+    /// there (IEEE 1800-2009 11.2.1), so consumers read this instead of
+    /// evaluating it again. `None` for a literal (its node holds the value), for
+    /// an expression read at run time, and for an integer outside `i128`.
     pub fn folded_constant(&self, expression: NodeId) -> Option<FoldedConstant> {
         if let Some(value) = self.folded_constants.integers.get(&expression) {
             return Some(FoldedConstant::Integer(*value));

@@ -237,29 +237,18 @@ pub fn discover_units(descriptor: &RootDescriptor) -> io::Result<Vec<PathBuf>> {
     llg::config::discover_sources(&descriptor.effective_config())
 }
 
-/// Whether `path` is inside the process shadow tree (under the OS temp dir).
-///
-/// The check is robust to symlinked temp dirs (e.g. macOS `/tmp`→`/private/tmp`,
-/// or a `TMPDIR` whose path resolves through a symlink): a watched-file event
-/// for a staged copy may arrive with a canonically-resolved path that does not
-/// lexically share the recorded base prefix.  The lexical fast path covers the
-/// common case; when it misses, the canonicalized forms of both sides are
-/// compared so the server's OWN staging writes (which it must never react to)
-/// are still recognized regardless of symlink layout.
+/// Whether `path` is inside the process shadow tree (under the OS temp dir). Symlinked
+/// temp dirs can make a watched path differ lexically from the recorded base, so the
+/// lexical check is backed by a comparison of canonical forms. The server must never
+/// react to its own staging writes.
 pub fn is_shadow_tree_path(path: &Path) -> bool {
     path_is_under(path, &crate::features::process_shadow_base())
 }
 
-/// Whether `path` lies under `base`, tolerating symlink resolution on either
-/// side.  `path` must be absolute; the lexical check is cheap and handles the
-/// normal layout, while the canonical fallback catches symlinked bases.
-///
-/// The canonical fallback only applies when `base` actually exists: staged
-/// files only ever appear after the server created the base directory, so an
-/// event for a staged copy always arrives with the base already present.
-/// Requiring the base to exist also prevents a real file under the temp dir
-/// (e.g. a project living there) from being mistaken for a shadow file while
-/// the base has not been created yet.
+/// Whether `path` lies under `base`, tolerating symlink resolution on either side.
+/// `path` must be absolute. The canonical fallback applies only when `base` exists:
+/// staged files appear only after the base is created, and requiring it keeps a real
+/// file in a temp-dir project from matching first.
 pub(crate) fn path_is_under(path: &Path, base: &Path) -> bool {
     let Some(normalized) = normalize_absolute_path(path) else {
         return false;

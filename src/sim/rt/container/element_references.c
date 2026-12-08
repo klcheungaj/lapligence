@@ -4,15 +4,13 @@ enum {
     LLG_ELEMENT_CELL_ASSOC_STRING = 2,
 };
 
-/* One retained `ref` element. While `owner` is set the cell names live
- * storage: a dynamic-array index, or an associative key looked up on every
- * access so entry insertion and reallocation do not move it. Outdating
- * snapshots the element into `value` and clears `owner`. `valid` is zero for
- * an actual whose selector was out of range or unknown: reads return the
- * element default and writes do nothing, as for the selected expression.
- * `dependency` is the container's contents marker, which a `ref` wait on the
- * cell follows (llg_ref_wait_spec); writes to an outdated cell publish it
- * too. Destroying the container clears it. */
+/* One retained `ref` element: while `owner` is set the cell names live storage
+ * (an index, or an associative key looked up at each access so insertion and
+ * reallocation do not move it); outdating snapshots the element into `value` and
+ * clears `owner`. `valid` is zero for an out-of-range or unknown selector (reads
+ * yield the default, writes are ignored). `dependency` is the contents marker that
+ * a `ref` wait follows (llg_ref_wait_spec); writes to an outdated cell publish it
+ * too, and destroying the container clears it. */
 struct llg_element_cell {
     void* owner;
     sv4_t* dependency;

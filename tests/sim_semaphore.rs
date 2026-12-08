@@ -1,4 +1,4 @@
-//! H17 semaphore acceptance tests.
+//! Semaphore acceptance tests.
 //!
 //! The checked-in fixtures exercise the IEEE 1800-2009 semaphore constructor,
 //! key-count operations, strict FIFO contention, and removal of a blocked get

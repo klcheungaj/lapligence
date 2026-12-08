@@ -1,19 +1,13 @@
 // llg_msg.h: the runtime message reporter.
 //
-// Every runtime message is rendered from llg_msg_layout.def (the layout the
-// llg host renders from too) and carries an id from llg_msg_ids.def. All
-// functions here run on cold paths: a message is assembled in one buffer and
-// written with one stdio call, so a message from another thread (or a
-// waveform report) never lands inside it. Short messages stay in the inline
-// buffer; longer ones grow on the heap, and an allocation failure truncates a
-// message rather than aborting a report.
-//
-// The runtime is several translation units. A generated model compiles each
-// of them with LLG_MSG_SHARED (its CMake project), and llg_rt.c defines
-// LLG_MSG_IMPLEMENTATION, so the reporter and the message counts the
-// end-of-run summary reads exist once per model. A unit built alone (value,
-// string, constraint and component probes) has neither macro and gets
-// private `static inline` copies counting its own messages.
+// Messages are rendered from llg_msg_layout.def and carry ids from
+// llg_msg_ids.def. Each is assembled in one buffer and written with one stdio
+// call, so messages from other threads never interleave with it; an allocation
+// failure truncates a long message rather than aborting the report. A generated
+// model compiles the units with LLG_MSG_SHARED and defines
+// LLG_MSG_IMPLEMENTATION once (llg_rt.c), so the counts for the end-of-run
+// summary exist once per model; a unit built alone (the probes) gets private
+// `static inline` copies.
 #ifndef LLG_MSG_H
 #define LLG_MSG_H
 
@@ -30,16 +24,10 @@
 #include "llg_alloc_fault.h"
 #endif
 
-// The runtime's one sort, here because every runtime unit includes this
-// header. C leaves the order of elements that compare equal to the library:
-// glibc's qsort is a stable merge sort, the Microsoft CRT's and musl's are
-// not, so a comparator under which two distinct elements tie gives a result
-// that differs per platform. Every comparator passed here is therefore a
-// total order: it ties only elements that are interchangeable (equal in
-// every field a reader uses). Under LLG_CO_DEBUG the input is reversed
-// first, so on a stable library tied distinct elements come out in the
-// opposite order and a result that depends on ties changes on Linux too.
-// Without it this is qsort itself.
+// The runtime's one sort. C leaves the order of equal elements to the library
+// (glibc's qsort is stable; others are not), so each comparator must be a total
+// order that ties only interchangeable elements. LLG_CO_DEBUG reverses the input
+// first to expose ties that depend on order.
 typedef int32_t (*llg_sort_compare_t)(const void* left, const void* right);
 
 static inline void llg_sort(void* base, size_t count, size_t size, llg_sort_compare_t compare) {

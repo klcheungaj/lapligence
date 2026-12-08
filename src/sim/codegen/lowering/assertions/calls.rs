@@ -1,15 +1,12 @@
 //! Function calls in concurrent assertion expressions (IEEE 1800-2009 16.6).
 //!
-//! 16.6: "Functions that appear in expressions shall not contain output or
-//! ref arguments (const ref is allowed)" and "shall be automatic (or preserve
-//! no state information) and have no side effects". A call is evaluated by
-//! the assertion callback itself: its body runs inline in a private
-//! read-only frame. Its actuals take their sampled values (current ones in a
-//! disable condition or clock gate); its body reads current values, or
-//! sampled ones in a sampled value function argument (decision AC-D1). The
-//! checks are those of that frame
-//! (`ir::callback_call_blocker`, `ir::callback_safe_statements`) plus the
-//! effects emission alone would find, worded as the 16.6 rule each enforces.
+//! Such functions must be automatic, side-effect free and without output or ref
+//! arguments (const ref allowed) (16.6). The assertion callback evaluates the call
+//! inline in a private read-only frame: actuals take sampled values (current ones in
+//! a disable condition or clock gate), and body reads are current except in a
+//! sampled value function argument (decision AC-D1). The checks are those of that
+//! frame (`ir::callback_call_blocker`, `ir::callback_safe_statements`) plus any
+//! effect emission alone would find, each worded as the 16.6 rule it enforces.
 
 use super::*;
 use crate::sim::ir::{CallbackBlocker, CallbackEffect, IrCallExpr, CALLBACK_CALL_DEPTH};

@@ -1,16 +1,10 @@
-//! ADV-019 families 1 to 5. The C walkers print the typespec tree of each
-//! declaration (37.23); read, find, watch and write structure and union
-//! members (37.17, 37.24); and walk the structure objects of a design:
-//! ports, interface ports, processes, continuous assignments, tasks and
-//! functions, primitives, instance arrays and named events (37.5-37.15,
-//! 37.25, 37.31, 37.37, 37.43, 37.58); and walk the expression and
-//! statement trees under them (37.54-37.74); and walk the dynamic objects:
-//! class objects, definitions and typespecs, strings, chandles and dynamic,
-//! queue and associative arrays, with creation and reclamation callbacks
-//! (37.3.7, 37.17, 37.27-37.29, 38.36.1). All link as static archives with
-//! `--dpi-lib`, so they run on every host. Expected outputs are derived by
-//! hand in the fixture readme. The catalog walk (A03) checks every answer of
-//! every object it reaches against `src/sim/rt/vpi_catalog.txt`.
+//! ADV-019 families 1 to 5: the C walkers print the typespec tree of each declaration (37.23),
+//! read, find, watch and write structure and union members (37.17, 37.24), walk the structure
+//! objects of a design (37.5–37.15, 37.25, 37.31, 37.37, 37.43, 37.58), the expression and
+//! statement trees under them (37.54–37.74), and the dynamic objects with creation and reclamation
+//! callbacks (37.3.7, 37.17, 37.27–37.29, 38.36.1). All link as static archives with `--dpi-lib`,
+//! so they run on every host. Expected outputs are derived by hand in the fixture readme; the
+//! catalog walk (A03) checks every answer against `src/sim/rt/vpi_catalog.txt`.
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::sim_cli;

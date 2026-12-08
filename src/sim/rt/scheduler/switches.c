@@ -1,42 +1,17 @@
 
 // ── Bidirectional pass switches (IEEE 1800-2009 4.9.5, 28.8, 28.13-28.14) ──
 //
-// A node is one bit of one net group; tran, tranif0/1, rtran and rtranif0/1
-// join two nodes. Every member net resolves through its network: its member
-// bits take the network's value and %v strength (`switch_overlay_value`,
-// `switch_overlay_strength`), so every existing reader, force overlay, net
-// delay and alias refresh sees the network's result.
-//
-// A solve covers one dynamic component: the nodes reachable from a dirty node
-// through switches that are not off (an off switch passes nothing either way,
-// so such components are independent). Each node starts from its own
-// resolution input, summarised as the strongest known and possible 0 and 1
-// levels (K0, K1, P0, P1; the representation of the %v view in nets.c). The
-// levels are processed from supply down to small through one FIFO bucket per
-// level. A level L of value v leaves its node only if no stronger known
-// opposite value is there (L >= K_{!v}): a node passes on only what survives
-// its own resolution. It reaches a neighbour at the reduced level (supply to
-// strong across tran*, Table 28-8 across rtran*); across a switch whose state
-// is unknown it arrives as possible only, which yields the union of the
-// conducting and nonconducting cases that 4.9.5 describes, strengths
-// included. A forced bit is a fixed source with its forced value at strong
-// strength and takes no arrivals.
-//
-// The switches of a node that are not off come first in its adjacency
-// (`n_active`); a state change moves a switch across that boundary in O(1),
-// so a solve reaches only conducting or unknown switches and a hub node with
-// many off switches costs nothing for them.
-//
-// A direct control (llg_switch_control_t) watches its signal's storage: a
-// change compares the stored words with the last seen ones and updates only
-// the switches whose control bit changed. Other controls run in a process
-// that calls llg_switch_control.
-//
-// Termination: levels only rise, items are taken in non-increasing level
-// order and a reduction never raises a level, so the first raise of an entry
-// is its final level. Each of a node's four entries is raised at most once
-// after its own value, so a solve pushes at most eight items per node and
-// costs O(nodes + switches) of its component; no iteration count is involved.
+// A node is one bit of one net group; tran, tranif0/1, rtran and rtranif0/1 join
+// two nodes, and member bits take the network's value and %v strength
+// (`switch_overlay_value`, `switch_overlay_strength`). A solve covers one dynamic
+// component (off switches pass nothing): each node starts from its resolution
+// input as known and possible 0/1 levels, and levels propagate from supply down,
+// leaving a node only if no stronger known opposite level is there, reduced across
+// tran* (Table 28-8 for rtran*). Across a switch of unknown state a level arrives
+// as possible only (4.9.5). A forced bit is a fixed strong source that takes no
+// arrivals. Each node lists its non-off switches first (`n_active`), so a state
+// change is O(1). Levels only rise and are taken in non-increasing order, so each
+// entry's first raise is final and a solve costs O(nodes + switches).
 
 #define LLG_SWITCH_ENTRIES 4u
 #define LLG_SWITCH_ITEMS_PER_NODE 8u
@@ -278,16 +253,12 @@ static uint32_t switch_other(uint32_t s, uint32_t node) {
     return g_sw.switches[s].a == node ? g_sw.switches[s].b : g_sw.switches[s].a;
 }
 
-// Wired groups, for a network with a wired net. Nets that `tran` and `rtran`
-// join (switches without a control, always on) collapse into one net, whose
-// type follows Table 23-1 (23.3.3.7): with a wand/triand member the group
-// resolves equal strengths to 0 at every member, with a wor/trior member to
-// 1 (28.12.4). A controlled switch joins no group, so a wired net reached
-// only through `tranif*`/`rtranif*` resolves its own drivers and what
-// arrives with its own wired function, and a plain net there keeps the wire
-// rule. The codegen rejects networks that join both wired kinds or a wired
-// net and a pull or supply net. The groups are static: computed once over
-// the uncontrolled switches. Uses `component` as scratch.
+// Wired groups: nets joined by uncontrolled `tran`/`rtran` switches collapse into
+// one net typed by Table 23-1 (23.3.3.7): with a wand/triand member equal
+// strengths resolve to 0 at every member, with a wor/trior member to 1 (28.12.4).
+// A controlled switch joins no group, so its net resolves its own drivers. The
+// codegen rejects networks that mix wired kinds, or a wired net with pull or
+// supply nets. Computed once; uses `component` as scratch.
 static void switch_wired_groups(void) {
     for (uint32_t n = 0; n < g_sw.n_nodes; n++) g_sw.dominant[n] = -2;
     for (uint32_t root = 0; root < g_sw.n_nodes; root++) {

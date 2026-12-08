@@ -1,19 +1,10 @@
 //! dump — offline `llg --dump-tokens <PATH>` diagnostic mode.
 //!
-//! Runs the SAME analysis pipeline the LSP serves features from (config load,
-//! `.v`/`.sv` discovery, longest-root ownership, `config::compile_opts`,
-//! [`features::analyze_with_config`]) without staging any buffers, then prints
-//! one deterministic line per indexed token occurrence: location, name, raw
-//! lexical kind, declaration/reference classification, semantic-token legend
-//! classification and the elaboration binding target.  The output is meant to
-//! be diffed or pasted verbatim when navigation correctness on a real project
-//! must be checked away from an editor.
-//!
-//! The routine runs BEFORE the LSP runtime starts (see `main.rs`) and writes
-//! plain lines to stdout — the stdout-is-LSP-framing rule only applies while
-//! serving.  Output is LF-only, uncolored, timestamp-free and sorted by
-//! `(relative file, line0, col0)`, so identical inputs produce byte-identical
-//! dumps.
+//! Runs the analysis pipeline the LSP serves from, without staging buffers, and
+//! prints one line per indexed token occurrence (location, name, lexical and
+//! semantic class, elaboration binding target). Output is LF-only and
+//! timestamp-free, sorted by (file, line, column), so it can be diffed. It runs
+//! before the LSP runtime starts, so the stdout-is-LSP-framing rule does not apply.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -308,15 +299,9 @@ fn sym_field(
     Some((ty.clone(), modifiers))
 }
 
-/// Collect the dump rows for one analysis, relativizing display paths against
-/// `display_root`.
-///
-/// When `filter_candidates` is non-empty only rows whose token file matches
-/// one of the candidates survive; the LSP `llg/dumpTokens` handler passes the
-/// shadow-first candidate set of the requested document (open buffers compile
-/// under shadow paths, so the analysis' internal file strings may be shadow
-/// paths that appear verbatim among the candidates).  An empty slice keeps
-/// every row — the CLI directory-dump shape.
+/// Collect the dump rows for one analysis, relativized against `display_root`. A
+/// non-empty `filter_candidates` keeps only rows whose file is a candidate (shadow
+/// paths included, since open buffers compile under shadow paths); an empty slice keeps all.
 pub(crate) fn collect_rows_for(
     analysis: &Analysis,
     display_root: &Path,
@@ -542,15 +527,9 @@ pub(crate) struct BindParts<'a> {
     pub via_connection: bool,
 }
 
-/// Render one report line in the stable machine-parseable format:
-///
-/// ```text
-/// <relfile>:<line0>:<col0>-<col1>\t<name>\tkind=<TokenKind>\tDECL|REF\tsym=<type>[/<mods>]\tbind=<relfile>:<line0>:<col0>[<name>,<kind>]|\t[via=label][\tvia=connection]
-/// ```
-///
-/// `bind=-` marks an unbound occurrence; `via=label` / `via=connection` are
-/// appended as extra tab-separated fields when the binding came from the
-/// port-connection folds (label side / connected-signal side).
+/// Render one report line in the stable, machine-parseable, tab-separated format
+/// (name, `kind=`, `DECL|REF`, `sym=`, `bind=` with `-` when unbound), with optional
+/// `via=label` or `via=connection` fields from the port-connection folds.
 pub(crate) fn format_line(parts: &LineParts) -> String {
     let classification = if parts.is_decl { "DECL" } else { "REF" };
     let sym = match parts.sym {

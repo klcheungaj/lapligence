@@ -1,25 +1,12 @@
 //! features — LSP feature implementations over the shared compile/model layer.
 //!
-//! Cached feature queries are pure: they take a shared [`Analysis`] plus a
-//! position and return LSP payloads.  [`semantic_tokens_for_open_document`]
-//! is the narrow exception: it performs one blocking, isolated compile of an
-//! admitted open buffer with the include and package context of the committed
-//! analysis ([`IncludeContext`]). No `Client` and no async here — the
-//! tower-lsp backend (`lsp.rs` and `lsp/`) owns caching, staging, scheduling,
-//! and request handling.
+//! Cached feature queries are pure functions of a shared [`Analysis`] and a
+//! position; [`semantic_tokens_for_open_document`] is the one exception, a blocking
+//! isolated compile of an admitted open buffer. No `Client` and no async here: the
+//! backend (`lsp.rs`, `lsp/`) owns caching, staging, scheduling and requests.
 //!
-//! # Position conventions
-//!
-//! * [`Diag`] positions are **1-based**; 0 means
-//!   "unknown".  [`lsp_diagnostics`] converts them to 0-based LSP ranges.
-//! * `TokenInfo` / `FileTokens` positions are **1-based** (as returned by
-//!   Slang lexical snapshot); [`semantic_tokens_for`] converts them.
-//! * Every other public feature function (`hover_at`, `definition_at`,
-//!   `references_at`, `document_symbols`, `completion_at`) takes **0-based**
-//!   line/column values, matching the LSP wire format directly, and converts
-//!   internally when comparing against the 1-based token data.
-//! * [`Analysis`] is fully owned and `Send`.
-
+//! [`Diag`] and `TokenInfo`/`FileTokens` positions are 1-based; the other feature
+//! functions take 0-based LSP line and column values.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

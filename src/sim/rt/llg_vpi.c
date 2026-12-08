@@ -1,13 +1,11 @@
 // llg_vpi.c — VPI object model, value access and system-task bridge for
 // generated models (IEEE 1800-2009 clauses 36-38, Annex K/M).
 //
-// Handles are opaque encodings of (slot index, generation): the runtime never
-// dereferences an application-supplied handle, so a stale, released or
-// malformed handle is a checked vpi_chk_error() error instead of a
-// use-after-free. Catalog objects live in static model storage (the generated
-// catalog and its value cells). Handles into class objects (llg_vpi_dynamic.c)
-// never pin them: the collector reports each reclaimed object and every handle
-// into it is released first.
+// Handles are opaque (slot index, generation) encodings the runtime never
+// dereferences: a stale or malformed handle is a checked error, not a
+// use-after-free. Catalog objects live in static model storage; class objects
+// (llg_vpi_dynamic.c) are released from their handles when the collector
+// reclaims them.
 
 #include "llg_vpi.h"
 #include "sv_vpi_user.h"
@@ -2434,22 +2432,17 @@ static vpiHandle port_bit_conn(const llg_vpi_slot_t* slot, int32_t high) {
     return make_select(row, LLG_VPI_NO_ELEMENT, offset, 1, index, index, NULL);
 }
 
-/* 37.14 access by index of a port (vpi_handle_by_index, and
- * vpi_handle_by_multi_index with one index per packed dimension): the port
- * bit that `indices` select in the packed ranges of the declaration the port
- * connects, the same object as the vpiBit iteration gives; a port declared
- * with a module-side select or concatenation has the range [size-1:0] of
- * its expression. As in that iteration, a one-bit port has no bits (decision
- * A19-D47) and an interface or modport port refuses them. An index outside
- * the range answers as on the declaration itself: NULL, with an error for
- * a packed array (decisions S42-D7, A19-D67). */
-/* 37.14: the size of a port, which detail 6 makes the base of vpiScalar and
- * vpiVector. A port whose value has no packed width of its own follows
- * decision A19-D94: an interface or modport port and an unpacked structure or
- * union count as one bit, an unpacked array port has the size of one element
- * (64 for a string element), and a string port has vpiUndefined. `*string`
- * is set for a string port or a port of an array of strings, which is a
- * vector. */
+/* 37.14 access by index of a port (vpi_handle_by_index and the multi-index form):
+ * the port bit that `indices` select in the declaration's packed ranges, as the
+ * vpiBit iteration gives it (a module-side select or concatenation has the range
+ * [size-1:0]). A one-bit port has no bits (A19-D47) and an interface or modport
+ * port refuses them; an out-of-range index is NULL, or an error for a packed array
+ * (S42-D7, A19-D67).
+ * 37.14 port size is the base of vpiScalar and vpiVector (detail 6). Ports with no
+ * packed width of their own follow A19-D94: an interface or modport port and an
+ * unpacked structure or union count as one bit, an unpacked array port has one
+ * element's size (64 for a string element), and a string port is vpiUndefined.
+ * `*string` marks a string port or an array of strings. */
 static PLI_INT32 port_size(const llg_vpi_model_object_t* port, int32_t* string) {
     *string = 0;
     if (port->detail) return 1;
@@ -11776,16 +11769,12 @@ static void udp_put_due_now(void* data) {
     llg_inertial_due_now(((llg_vpi_udp_put_t*)data)->inertial);
 }
 
-/* 38.34: a sequential UDP is set to the value with no delay whatever the
- * delay of the instance, with vpiNoDelay only. The state digit changes at
- * once; the gate process is woken as by an input change and publishes it,
- * and a delayed output drops its pending transition and has the update that
- * evaluation schedules made due now. Neither adds a wait dependency or a
- * check to the gate's evaluation. A put while the gate is already due to
- * evaluate an input change (from a value change callback of that input)
- * is taken by that evaluation, through the instance delay. A put before the
- * procedures start sets the state the first evaluation starts from. Z sets X, as a table output
- * can only be 0, 1 or X. */
+/* 38.34: a sequential UDP put takes no delay, with vpiNoDelay only: the state
+ * changes at once and the gate process publishes it, and a pending delayed output
+ * is dropped. A put while the gate is already due to evaluate an input change is
+ * taken by that evaluation through the instance delay; a put before the
+ * procedures start sets the first evaluation's starting state. Z sets X, as a
+ * table output can only be 0, 1 or X. */
 static vpiHandle udp_put_value(const llg_vpi_model_object_t* object, p_vpi_value input,
                                int32_t mode) {
     if (object->detail != vpiSeqPrim) {
@@ -14757,15 +14746,12 @@ static int64_t instance_item(uint32_t row) {
     return -1;
 }
 
-/* 39.4.2: a callback on one assertion statement, or on a sequence or
- * property instance. The attempt reasons run from the runtime's attempt
- * events, the control reasons from vpi_control (39.5.2). An instance takes
- * cbAssertionStart, cbAssertionSuccess and cbAssertionFailure, raised by the
- * attempts of the assertion whose whole property it is (decision A17-D5);
- * a nested instance would need a hook in every sequence engine and fails
- * with vpiError (decision A17-D6). cbAssertionDisable and cbAssertionEnable
- * also run from the control tasks. A step callback is accepted but never
- * runs: stepping cannot be enabled (decision A17-D2). */
+/* 39.4.2: callbacks on one assertion statement, or on a sequence or property
+ * instance. Attempt reasons run from the runtime's attempt events, control reasons
+ * (cbAssertionDisable, cbAssertionEnable) from vpi_control (39.5.2) and the control
+ * tasks. An instance's start, success and failure callbacks run from its attempts
+ * (decision A17-D5); a nested instance fails with vpiError (A17-D6), and a step
+ * callback is accepted but never runs (A17-D2). */
 vpiHandle vpi_register_assertion_cb(vpiHandle assertion, PLI_INT32 reason,
                                     vpi_assertion_callback_func* cb_rtn, PLI_BYTE8* user_data) {
     vpi_enter();

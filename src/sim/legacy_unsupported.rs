@@ -1,19 +1,13 @@
-//! Legacy constructs `llg` rejects by design.
-//!
-//! User decisions 2026-10-08/09: procedural `assign`/`deassign` in every
-//! form (any target, local or hierarchical; `force`/`release` and module
-//! continuous assignments, including hierarchical ones, stay supported), MOS and
-//! resistive switches, `trireg` charge storage, the optional charge and
-//! delay-mode directives, `$dumpports*`, stochastic-queue forms beyond the
-//! supported `$q_*` subset, PLA tasks, the legacy driver/pattern/scale/scope
-//! inspection tasks and the PLI 1.0 TF/ACC interface are not simulated. Each
-//! must stop the run before C generation with one source-located message,
-//! never run as a no-op or fail generically. [`diagnostic`] is the single
-//! message shape; [`scan`] finds the constructs the owned database exposes
-//! directly, and lowering uses [`diagnostic`] for the forms it must classify
-//! itself or that the scan cannot reach. Protected source envelopes (user
-//! decision 2026-10-27) use the same shape but are rejected by the checked
-//! frontend compile (`core::compile`), before any database exists.
+//! Legacy constructs `llg` rejects by design (user decisions 2026-10-08/09 and
+//! 2026-10-27): procedural `assign`/`deassign` in every form (force/release and module
+//! continuous assignments, hierarchical ones included, stay), MOS and resistive switches,
+//! `trireg`, the optional charge and delay-mode directives, `$dumpports*`,
+//! stochastic-queue forms beyond `$q_*`, PLA tasks, legacy driver/pattern/scale/scope
+//! tasks and PLI 1.0 TF/ACC. Each stops the run before C generation with one
+//! source-located message, never a no-op or generic failure; [`diagnostic`] is the single
+//! message shape. [`scan`] finds the constructs the owned database exposes and lowering
+//! classifies the rest. Protected envelopes use the same shape but are rejected earlier,
+//! by `core::compile`.
 
 use super::semantic::SemanticModel;
 use crate::core::db::{NetType, NodeKind, PrimitiveType, StmtKind};

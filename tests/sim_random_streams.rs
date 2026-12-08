@@ -1,4 +1,4 @@
-//! H07 random-stream contracts in both optimizer configurations.
+//! Random-stream contracts in both optimizer configurations.
 
 use std::path::Path;
 

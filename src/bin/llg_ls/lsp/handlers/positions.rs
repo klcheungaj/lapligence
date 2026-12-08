@@ -1,16 +1,12 @@
 //! Positions between the text an analysis compiled and the text in the editor.
 //!
-//! An analysis starts on a save, so it describes an older text while a document
-//! has unsaved edits. A request asks it at the analysed position of the place
-//! the user sees ([`Placement::analysed`]), and what it names leaves the server at
-//! its place in the current texts or not at all ([`Places::location`]). Sent
-//! diagnostics move the same way ([`BackendState::place_diagnostics`]).
-//!
-//! The analysed text of an open document ([`AnalysedTexts`]) is the document's
-//! own text, shared with it, until an edit replaces that. So a document is
-//! unedited exactly if both are one allocation, and only an edited one pays for
-//! a second text and, on the first request that needs it, for a map
-//! ([`TextPair`]).
+//! An analysis runs on save, so it can describe older text than an open
+//! document with unsaved edits. Requests ask it at the analysed position
+//! ([`Placement::analysed`]) and map what it names back into the current texts
+//! ([`Places::location`]); diagnostics move the same way
+//! ([`BackendState::place_diagnostics`]). An unedited document shares its
+//! analysed text, so it is unedited exactly when both are one allocation, and
+//! only an edited one pays for a second text and a map ([`TextPair`]).
 
 use super::*;
 use crate::position_map::PositionMap;

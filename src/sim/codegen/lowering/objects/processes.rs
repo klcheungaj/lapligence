@@ -157,15 +157,10 @@ impl Codegen<'_> {
         })
     }
 
-    /// Bind an output, inout or `ref` process formal at a statement call.
-    ///
-    /// A `ref` formal aliases the caller's counted slot, so the callee's
-    /// writes retain and release through it; only counted process variables
-    /// qualify. An output or inout bound to a counted variable goes through a
-    /// handle temporary that the callee fills with pinned values, then a
-    /// counted assignment after the call. Other actuals (plain handle
-    /// storage, container elements) return `None` and keep the generic
-    /// handle paths, which store pinned values.
+    /// Bind an output, inout or `ref` process formal at a statement call. A `ref`
+    /// formal aliases the caller's counted slot, so writes retain and release through
+    /// it. An output or inout bound to a counted variable goes through a handle
+    /// temporary and a counted assignment after the call; other actuals return `None`.
     pub(in super::super) fn process_formal_binding(
         &mut self,
         path: &str,

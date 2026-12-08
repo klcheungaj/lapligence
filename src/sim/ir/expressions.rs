@@ -34,17 +34,12 @@ pub struct IrEnumQuery {
     pub default: IrExpr,
 }
 
-/// Leaf boundaries of one period of a fixed aggregate conditional merge
-/// (IEEE 1800-2009 11.4.11).
-///
-/// A period is one element of a fixed unpacked array of records, or the
-/// whole record when the operand is a record. `default` is the period's
-/// default-uninitialized value, without declaration initializers, with the
-/// payload's LSB alignment. `starts` has the same width and is two-state:
-/// bit `i` is set when a leaf (a packed, real or other scalar value) has
-/// its least-significant bit at bit `i`, so bit 0 is always set. An
-/// ambiguous selector keeps each leaf that is known equal in both arms and
-/// replaces every other leaf with its bits of `default`.
+/// Leaf boundaries of one period (an element of a fixed unpacked array of records, or the
+/// whole record) of a fixed aggregate conditional merge (IEEE 1800-2009 11.4.11):
+/// `starts` marks each leaf's least significant bit (bit 0 always set, two-state), and
+/// `default` is the period's default-uninitialized value, without declaration
+/// initializers, LSB-aligned. An ambiguous selector keeps the leaves known equal in both
+/// arms and replaces the others with their bits of `default`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IrLeafMerge {
     pub default: IrConst,
@@ -239,19 +234,14 @@ pub enum IrExprKind {
         a: Box<IrExpr>,
         b: Box<IrExpr>,
     },
-    /// Fixed unpacked-array conditional (IEEE 1800-2009 11.4.11) whose
-    /// leaves all have one width and one default. Operands are
-    /// declaration-order flattened payloads; an ambiguous selector compares
-    /// each leaf (an element of the innermost unpacked dimension, or a
-    /// record member of uniform shape) with logical equality. Only a
-    /// known-true comparison preserves a leaf; otherwise it becomes
-    /// `element_default`.
-    ///
-    /// All payloads have the same nonzero width and are unsigned. The default
-    /// is a concrete, packed, default-uninitialized leaf (no member
-    /// initializers or fill marker); its width must divide the payload width.
-    /// Known selectors evaluate only the selected arm; ambiguous selectors
-    /// evaluate both arms exactly once before merging their captured values.
+    /// Fixed unpacked-array conditional (IEEE 1800-2009 11.4.11) over declaration-order
+    /// flattened payloads of one nonzero, unsigned width. A leaf is an element of the
+    /// innermost unpacked dimension or a record member of uniform shape; the default is
+    /// a packed default-uninitialized leaf (no initializers or fill marker) whose width
+    /// divides the payload's. An ambiguous selector keeps each leaf known equal (logical
+    /// equality) in both arms and replaces the rest with `element_default`. Known
+    /// selectors evaluate only the selected arm; ambiguous ones evaluate both exactly
+    /// once before merging.
     ArrayMux {
         sel: Box<IrExpr>,
         a: Box<IrExpr>,
@@ -929,16 +919,13 @@ pub enum IrSysFunc {
         max: Box<IrExpr>,
         min: Option<Box<IrExpr>>,
     },
-    /// `randcase` branch selection (IEEE 1800-2009 18.16): evaluates the
-    /// weights in source order as self-determined unsigned values and yields
-    /// the signed 32-bit index of the chosen item, or -1 when every weight is
-    /// zero. The draw comes from the calling process stream like
-    /// `$urandom_range`. `sum_width` holds the exact weight sum (widest weight
-    /// plus `ceil(log2(items))` bits); `origin` names the statement in the
-    /// all-zero and negative-weight warnings. `strict` selects a
-    /// randsequence production's rule (IEEE 1800-2009 18.17.1): a negative
-    /// or unknown weight is then a run-time error that marks the run failed
-    /// and selects nothing, instead of a warning.
+    /// `randcase` branch selection (IEEE 1800-2009 18.16): evaluates the weights in source
+    /// order as self-determined unsigned values and yields the signed 32-bit index of the
+    /// chosen item, or -1 when every weight is zero; the draw comes from the calling process
+    /// stream like `$urandom_range`. `sum_width` holds the exact sum (widest weight plus
+    /// `ceil(log2(items))` bits); `origin` names the statement in warnings. `strict`
+    /// (randsequence, 18.17.1) makes a negative or unknown weight a run-time error that
+    /// fails the run and selects nothing, instead of a warning.
     Randcase {
         weights: Vec<IrExpr>,
         sum_width: u32,
@@ -954,15 +941,12 @@ pub enum IrSysFunc {
         lengths: Vec<IrExpr>,
         ratio: Box<IrExpr>,
     },
-    /// One solve step of randomize problem `problem` (IEEE 1800-2009
-    /// 18.6.1, 18.12): the signed 32-bit result is
-    /// [`super::RAND_STEP_NEED_CALLS`] while constraint functions are ready
-    /// to be called, then [`super::RAND_STEP_OK`], or
-    /// [`super::RAND_STEP_FAILED`] after the runtime reported the failure.
-    /// `stream` is the object whose stream supplies the draws; `None` uses
-    /// the calling thread's stream (S29-D3). `site` names the call; it is
-    /// `None` in the feed function of `problem` ([`super::IrFunc::rand_feed`]),
-    /// where the record of the calling site ([`super::IrRandSite`]) names it.
+    /// One solve step of randomize problem `problem` (IEEE 1800-2009 18.6.1, 18.12): the
+    /// signed 32-bit result is [`super::RAND_STEP_NEED_CALLS`] while constraint functions
+    /// are ready to be called, then [`super::RAND_STEP_OK`], or [`super::RAND_STEP_FAILED`]
+    /// after the runtime reported the failure. `stream` supplies the draws (`None`: the
+    /// calling thread, S29-D3); `site` is `None` in the feed function, where
+    /// [`super::IrRandSite`] names it.
     RandStep {
         problem: usize,
         stream: Option<Box<IrChandleExpr>>,

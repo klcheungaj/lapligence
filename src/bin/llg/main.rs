@@ -1,107 +1,12 @@
 //! llg — Lapligence Verilog/SystemVerilog → C11 simulator driver.
 //!
-//! Usage:
-//!
-//! ```text
-//! llg [generate options] [lint options] [wave options] [build options] [<file.sv>...] [-- <plusargs>...]
-//! generate: --config <file>  --top <module>  --edition <v2001|sv2009>  --compilation-units <separate|merged>  --delay-select <min|typ|max>  --timescale <unit>/<precision>  --include-dir <path>  --define <NAME[=VALUE]>  --param-override <NAME=VALUE>  --define-system-task <prototype>  --libmap <file>  --libfile [<library>=]<file>  --library-order <library>[,<library>...]  --default-library <library>  --gen-only  --no-gen-only  --no-opt  --opt  --vpi  --vpi-port-delays  --stop-policy <resume|exit>  --pulse-reject <0-100>  --pulse-error <0-100>  --pulse-style <onevent|ondetect>  --show-cancelled  --no-show-cancelled  --no-timing-checks  --timing-checks  --no-notifiers  --notifiers  --no-timing-check-messages  --timing-check-messages  --neg-timing-checks  --no-neg-timing-checks  --index-checks  --no-index-checks  --code-coverage[=statement,toggle]  --no-code-coverage  --sdf [min:|typ:|max:][<scope>=]<file.sdf>
-//! lint:     --lint-only  --no-lint-only  --lint-json [<path>]  -Werror  -Wno-error
-//! wave:     --wave-tasks  --no-wave-tasks  --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas
-//! build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --cmake <program>  --build-jobs <N>
-//! output:   --out-dir <dir>  --runtime-cache <dir>
-//! append:   --append-<list> <value>  (source, include-dir, define, param-override, define-system-task, libmap, libfile, library-order, dpi-lib, plusarg)
-//! ```
-//!
-//! Configuration: the file named by `--config` (which must exist) supplies
-//! defaults for the options above and the lint rule settings (`[lint]`);
-//! `llg` never discovers `llg.toml` on its own. See `docs/config.md` and
-//! `settings.rs` for the key list and the precedence (command line >
-//! environment > config file > built-in default). A list option on the command
-//! line (`-I`, `-D`, source files, `--`, ...) replaces the file's list; its
-//! `--append-<list>` twin adds to the list instead, after any replacing values.
-//! With no arguments the driver prints usage and exits 2.
-//! On Windows on ARM (`llg_ls` only) the driver is unsupported: it prints an
-//! "unsupported platform" error and exits 2 before parsing any argument.
-//!
-//! Every message goes to stderr in the layout of `core::report` (catalog:
-//! `docs/messages.md`), counted per tool; before the model starts (or at an
-//! earlier exit) each tool that reported a warning or worse prints its
-//! `TOOL-000` summary.
-//!
-//! Every run lints the elaborated design (`core::lint`) before codegen: each
-//! finding prints as message `LINT-NNN` with the rule name as its hint. Lint
-//! errors exit 1 before codegen; warnings do not stop the run unless
-//! `-Werror` reports them as errors. `--lint-only` stops after lint (exit 0
-//! clean or warnings only, 1 on errors) and always prints the lint summary.
-//!
-//! `--lint-json` is a report-only mode (it implies `--lint-only`): it emits one
-//! machine-readable JSON object (see `core::lint::diags_to_json`) instead of
-//! the human-readable lines. The JSON goes to stdout, or to the file given as
-//! `--lint-json <path>` (the token after the flag is the output path when it
-//! does not start with `-`). Frontend diagnostics remain on stderr. Exit
-//! codes: 0 clean, 1 on lint errors, 2 usage errors.
-//!
-//! `--code-coverage[=statement,toggle]` (`simulator.code_coverage`) compiles
-//! statement and toggle coverage (both without a list) into the model and
-//! starts it at time 0, as a `$coverage_control` START at time 0 would, so a
-//! design needs no `$coverage_*` call; `--no-code-coverage` cancels the
-//! configured kinds.
-//!
-//! Waveform dumping is off by default (decision S47-D16): the design's
-//! `$dump*` tasks do nothing, the model is built without waveform support,
-//! and the first such task a run executes prints one `SIM-024` note.
-//! `--wave-tasks` (`waveform.tasks`) runs the design's tasks.
-//! `--wave <file>` makes the model dump every signal (or `--wave-depth N`
-//! levels below each top) into a `.vcd` or `.fst` file from time 0, without
-//! `$dumpfile`/`$dumpvars` in the design; the file replaces any `$dumpfile`
-//! name, the design's `$dumpvars` selections are ignored and its other
-//! `$dump*` tasks run. `--no-wave` cancels a configured file and
-//! `--no-wave-tasks` a configured `waveform.tasks`.
-//! `--wave-deltas` (`waveform.deltas`) records every value change of a dumped
-//! variable in execution order instead of its end-of-step value, for `--wave`
-//! and `$dumpvars` dumps alike; it is compiled into the model and its runtime.
-//!
-//! The frontend export is not budgeted: a simulator compile may use all
-//! available memory (`LLG_MEMORY_LIMIT_MB` remains an optional process guard).
-//!
-//! Model build (CMake is the only supported model builder):
-//!
-//! - After C emission the driver writes the model plus stackless runtime sources
-//!   into `<out-dir>/sim/<design>` (`--out-dir`, default `build`) and
-//!   automatically configures + builds them with CMake
-//!   (`sim::build::build_model_cmake_with_opts`). Each tool option wins over
-//!   its environment fallback, which wins over the config file:
-//!   `--cmake` > `$LLG_CMAKE` > `build.cmake` > `cmake`;
-//!   `--cc` > `$LLG_CC` > `$CC` > `build.cc` > `cl` on Windows, `cc` elsewhere
-//!   (`sim::build::DEFAULT_C_COMPILER`);
-//!   `--cflags` > `$LLG_CFLAGS` > `build.cflags`.
-//! - `--model-opt-level <O0|O1|O2|O3|Os>` selects model and runtime C
-//!   optimization. Extra flags follow it and can override it. Release adds
-//!   only NDEBUG. Source-only projects retain the selected level.
-//! - The runtime archive cache is `--runtime-cache` >
-//!   `$LLG_RUNTIME_CACHE_DIR` > `output.runtime_cache` >
-//!   `<out-dir>/llg-runtime-cache`.
-//! - `--build-jobs <N>` sets the `cmake --build --parallel` job count for the
-//!   runtime archive and the model: `--build-jobs` >
-//!   `$CMAKE_BUILD_PARALLEL_LEVEL` (positive integer) > `build.jobs` >
-//!   available parallelism.
-//! - `--generator <backend>` selects cmake's generator backend (`-G`,
-//!   e.g. `Ninja`, `"Unix Makefiles"`); it overrides `$CMAKE_GENERATOR`,
-//!   which overrides `build.generator`; without any, the library selects
-//!   `Ninja` on every host.
-//! - `--launcher <program>` selects `CMAKE_C_COMPILER_LAUNCHER` (for example,
-//!   `ccache` or `sccache`): `--launcher` > `$LLG_C_LAUNCHER` >
-//!   `build.launcher` > none.
-//!   Tool invocation options are ignored with a warning under `--gen-only`.
-//! - `--gen-only` stops after emitting the model + runtime +
-//!   `CMakeLists.txt` into `<out-dir>/sim/<design>` (prints the directory,
-//!   exits 0) without configuring/building/running.
-//!
-//! Flow: compile + elaborate with Slang (via `core::compile`), lower the
-//! owned semantic database to C11 (`sim::codegen::generate`), write the model plus the
-//! runtime into `<out-dir>/sim/<design>`, build through CMake
-//! (unless `--gen-only`), and run the resulting simulator (stdout inherits;
-//! the exit code is the simulator's).
+//! Flow: Slang compile and elaborate (`core::compile`), always-on lint (errors
+//! exit 1), lower to C11 (`sim::codegen::generate`), build through CMake unless
+//! `--gen-only`, then run the model, whose exit code is the driver's. Options
+//! resolve command line, then environment, then the `--config` file (never
+//! discovered), then default (see `settings.rs`). Waveform dumping is off by
+//! default (decision S47-D16): `$dump*` tasks do nothing, the first one run
+//! prints one `SIM-024` note, until `--wave-tasks` or `--wave` is given.
 
 use std::process::Command;
 

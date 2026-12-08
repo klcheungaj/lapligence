@@ -194,8 +194,8 @@ fn udp_instance_arrays_compose_into_a_ripple_adder() {
 
 #[test]
 fn neg_definition_and_instance_shape_boundaries_reject() {
-    // Adopted FND-002 witnesses: L-F08-09-02 (vector definition port) and
-    // L-F08-09-01 (row width).
+    // Witnesses: vector definition port and
+    // row width.
     sim_cli::reject_case(
         SUITE,
         "neg_vector_definition",

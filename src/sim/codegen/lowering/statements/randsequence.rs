@@ -1,23 +1,11 @@
-//! `randsequence` (IEEE 1800-2009 18.17).
-//!
-//! A randsequence statement lowers to ordinary IR in the calling procedure,
-//! so a code block may suspend, `disable` and kills need no special
-//! handling, and every random draw comes from the calling process's stream.
-//!
-//! A production that can neither reach a recursive production nor needs one
-//! shared body (see [`RANDSEQUENCE_INLINE_ELEMENT_LIMIT`]) is *inline*: each
-//! generation expands its rules in place, with structured `if`/`case`/loops
-//! and forward jumps for `return`. Every other production is *segmented*: it
-//! has one body whose production-list elements are states of a dispatch loop
-//! (`pc`), and generating it stores the continuation state in the
-//! production's return-state variable. A generation of a recursive production
-//! first pushes the production's live automatic values (formals, implicit
-//! variables, return state, repeat counters) onto a heap queue and pops them
-//! when it ends, so recursion never uses the C stack; the total depth is
-//! checked against [`RANDSEQUENCE_DEPTH_LIMIT`].
-//!
-//! Random stability and the order of draws are decisions S16-D1..D10 in
-//! `docs/lrm_decisions.md`.
+//! `randsequence` (IEEE 1800-2009 18.17) lowered to ordinary IR in the calling
+//! procedure, so suspension, `disable` and random draws from the process stream
+//! need no special handling. A production that cannot recurse and is small enough
+//! ([`RANDSEQUENCE_INLINE_ELEMENT_LIMIT`]) expands inline; others are segmented into a
+//! dispatch loop with the continuation kept in a return-state variable. Recursion
+//! keeps its live values on a heap queue, not the C stack, bounded by
+//! [`RANDSEQUENCE_DEPTH_LIMIT`]. Draw order is decisions S16-D1..D10
+//! (`docs/lrm_decisions.md`).
 
 use super::*;
 use crate::core::db::{CaseItem, ProductionDecl, ProductionItem, ProductionKind, ProductionRule};

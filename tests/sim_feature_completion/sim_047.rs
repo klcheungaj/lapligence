@@ -1401,7 +1401,7 @@ fn models_with_and_without_storage_pass(source: &Path) -> Result<(String, String
     ))
 }
 
-/// Step 6: the unused-storage pass never changes a dump. Every VCD fixture
+/// The unused-storage pass never changes a dump. Every VCD fixture
 /// of this task and of the waveform suite is generated with and without the
 /// pass; differing models are built and run, and their dumps must match.
 #[test]
@@ -1452,7 +1452,7 @@ fn the_storage_pass_never_changes_a_dump() {
 
 /// The nonblocking update sites of `target` in the generated `model.c` under
 /// `dir`, queued (`llg_nba_after`) or applied to the variable's static shadow
-/// (`llg_nba_shadow`, F2): fewer when lowering merged an overridden update
+/// (`llg_nba_shadow`): fewer when lowering merged an overridden update
 /// (FIN-001 O2).
 fn nba_updates_of(dir: &Path, target: &str) -> usize {
     fn find(dir: &Path) -> Option<std::path::PathBuf> {

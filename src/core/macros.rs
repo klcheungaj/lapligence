@@ -1,16 +1,10 @@
-//! macros — the text macros of one compilation, as Slang's preprocessor
-//! resolved them.
+//! macros — the text macros of one compilation, as Slang's preprocessor resolved them.
 //!
-//! [`MacroTable`] holds every `` `define `` that took effect and every written
-//! macro name with the definitions it stands for. Macro hover and
-//! go-to-definition on a macro name read this one table. The capture resolves
-//! each name in the state of the preprocessor at that position
-//! (`LlgSlangMacroReference` in `src/wrapper/slang_c_api.h`): headers count
-//! where they are included, inactive conditional text does not count,
-//! redefinition and `` `undef `` take effect from their position on, and a
-//! use written in a `` `define `` body is resolved where the macro is
-//! expanded. A `[compile] defines` entry takes precedence over a source
-//! `` `define `` of the same name until the source undefines it.
+//! [`MacroTable`] holds every `` `define `` that took effect and every written macro name
+//! with the definitions it stands for; macro hover and go-to-definition read this one table.
+//! The capture resolves each name in the preprocessor state at its position
+//! (`LlgSlangMacroReference` in `src/wrapper/slang_c_api.h`). A `[compile] defines` entry
+//! takes precedence over a source `` `define `` of the same name until the source undefines it.
 
 use std::collections::HashMap;
 

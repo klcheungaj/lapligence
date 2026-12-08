@@ -313,7 +313,7 @@ fn verilog_2001_repeated_event_controls() {
 
 #[test]
 fn repeat_real_witness() {
-    // FND-002 L-F06-05-03: an integral-valued real count.
+    // An integral-valued real count.
     sim_cli::run_case_backend_parity(
         SUITE,
         "repeat_real_witness.v",
@@ -325,7 +325,7 @@ fn repeat_real_witness() {
 
 #[test]
 fn persistent_repeat_nba_witness() {
-    // FND-002 L-F06-04-04: a repeated-event string NBA.
+    // A repeated-event string NBA.
     sim_cli::run_case_backend_parity(
         SUITE,
         "persistent_repeat_nba_witness",
@@ -352,7 +352,7 @@ fn detached_repeat_nba_commits_after_the_last_event() {
 
 #[test]
 fn repeat_nested_timing_witness() {
-    // FND-002 L-F06-04-01 / L-F06-05-02: a repeat loop around a repeated
+    // A repeat loop around a repeated
     // intra-assignment control.
     sim_cli::run_case_backend_parity(
         SUITE,
@@ -388,7 +388,7 @@ fn neg_class_property_nba() {
 #[test]
 fn neg_class_record_property_nba() {
     // Language rule (SV 6.21) for a record property with a string member,
-    // whole or one member, in both record storage forms (FIN-001 R2).
+    // whole or one member, in both record storage forms.
     for cells in ["N=3", "N=16"] {
         sim_cli::reject_case_with_args(
             SUITE,
@@ -411,7 +411,7 @@ fn neg_class_record_property_nba() {
     }
 }
 
-/// FIN-001 R2: a `ref int` formal a task waits on, bound to a member of a
+/// A `ref int` formal a task waits on, bound to a member of a
 /// record property or to an element of a container property, resumes on a
 /// direct store, in both record storage forms.
 #[test]
@@ -440,7 +440,7 @@ fn waited_ref_formals_bound_into_class_properties_resume() {
     }
 }
 
-/// FIN-001 R2: waited `ref` formals bound into a record property that no
+/// Waited `ref` formals bound into a record property that no
 /// store would resume reject at the call instead of waiting forever.
 #[test]
 fn neg_ref_wait_record_property() {
@@ -472,7 +472,7 @@ fn neg_automatic_event_nba() {
 
 #[test]
 fn neg_automatic_nba_witness() {
-    // FND-002 L-F06-04-02: a queued automatic real write.
+    // A queued automatic real write.
     sim_cli::reject_case(
         SUITE,
         "neg_automatic_nba_witness",
@@ -522,7 +522,7 @@ fn event_variable_comparisons_in_waits_reject() {
 fn storage_with_no_change_marker_rejects_in_waits() {
     let reason = "cannot be observed by a wait or event expression";
     sim_cli::reject_case(SUITE, "reject_wait_call_result", reason);
-    // An automatic record a fork shares has no marker (FIN-001 R0).
+    // An automatic record a fork shares has no marker.
     let reason = "automatic record `r` shared with a fork cannot be observed by a wait";
     sim_cli::reject_case(SUITE, "reject_wait_automatic_record", reason);
     sim_cli::reject_case(SUITE, "reject_event_automatic_record", reason);
@@ -533,7 +533,7 @@ fn storage_with_no_change_marker_rejects_in_waits() {
     sim_cli::run_case(SUITE, "wait_automatic_record_unchanged", expected, "", &[]);
 }
 
-/// FIN-001 R0: a member of an unpacked structure property with a string
+/// A member of an unpacked structure property with a string
 /// member is waited on through the record's contents marker.
 #[test]
 fn waits_on_record_property_members_resume() {

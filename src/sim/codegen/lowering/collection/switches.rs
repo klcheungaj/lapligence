@@ -1,18 +1,13 @@
 //! Bidirectional pass switches (IEEE 1364-2001 7.6, IEEE 1800-2009 28.8).
 //!
-//! Each `tran`, `tranif0`, `tranif1`, `rtran`, `rtranif0` or `rtranif1`
-//! instance becomes one [`IrSwitch`] between two nodes, each node one bit of
-//! a resolved net group. An undelayed controlled switch whose control is one
-//! bit of a packed signal reads that bit directly ([`IrSwitchControl`]; the
-//! runtime watches the signal), so a large array of switches costs no
-//! process per switch. Any other controlled switch gets a hidden process that
-//! sets its state from the control ([`IrStmt::SwitchControl`]); with a delay
-//! the state is first an inertial copy of the control on a hidden signal that
-//! starts X, so the switch is unknown until the first delay elapses
-//! (decision A5-D4). After every process is lowered,
-//! [`Codegen::finish_switch_network`] numbers the nodes per statically
-//! connected network. Switch terminals keep the structural driver slot the
-//! net groups gave them; it is never written, so it stays Z.
+//! Each `tran*` instance becomes one [`IrSwitch`] between two bits of resolved net
+//! groups. An undelayed switch whose control is one bit of a packed signal reads it
+//! directly ([`IrSwitchControl`]), so large switch arrays cost no process; any other
+//! controlled switch gets a hidden process ([`IrStmt::SwitchControl`]). With a delay
+//! the state starts X until the first delay elapses (decision A5-D4). Switch
+//! terminals keep the structural driver slot the net groups gave them and never
+//! write it, so it stays Z. [`Codegen::finish_switch_network`] numbers the nodes per
+//! statically connected network.
 
 use super::*;
 use crate::core::db::PrimitiveArrayPosition;

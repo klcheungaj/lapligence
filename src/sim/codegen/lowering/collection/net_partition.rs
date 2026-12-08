@@ -84,18 +84,10 @@ impl Codegen<'_> {
     }
 
     /// A run has the same member views, source sites and force targets at every
-    /// position. Every member and source offset advances by one; permutations,
-    /// repeated aliases and unrepresented projections stay at bit granularity.
-    ///
-    /// A run is also shared by columns whose members differ when at least one
-    /// member continues (its offset advances by one) and every other member
-    /// or source starts or ends there: each owner and source
-    /// terminal covers one contiguous, affine range of the run. A vector net
-    /// split bit by bit (a selected port or inout per bit, a true alias of
-    /// its bits) then stays one group: a wide driver of it writes one slot
-    /// instead of one per bit, and each per-bit member or driver owns a
-    /// narrow contribution of the shared group. Such a run stops growing at
-    /// [`MAX_SHARED_RUN_SLOT_BITS`].
+    /// position, with each offset advancing by one; permutations and repeated aliases
+    /// stay bit by bit. Columns whose members differ may share a run when each owner and
+    /// source terminal covers one contiguous, affine range of it, so a vector net split
+    /// bit by bit stays one group, capped at [`MAX_SHARED_RUN_SLOT_BITS`].
     pub(super) fn partition_electrical_bits(
         &self,
         columns: Vec<Vec<AliasBit>>,

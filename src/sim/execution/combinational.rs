@@ -1,27 +1,16 @@
 //! Combinational members and the order the runtime evaluates them in.
 //!
-//! A member is a process that only computes stores from the storage it is
-//! sensitive to: a zero-delay continuous assignment, port link or gate, or an
-//! `always_comb`, `always_latch` or `always @*` procedure without any other
-//! effect. The model renders a member as a plain function, not a process
-//! (`emit_c`, `MemberEvaluation`): one settle pass of the runtime evaluates
-//! the members whose inputs changed before any other pending Active process,
-//! the lowest rank first and the members of one rank in the order they were
-//! marked (decision T1-D15), so logic that feeds other logic settles in one
-//! sweep and logic with no path between it keeps the order of the writes
-//! that marked it.
+//! A member is a process that only computes stores from what it is sensitive to: a
+//! zero-delay continuous assignment, port link or gate, or an `always_comb`, `always_latch`
+//! or `always @*` procedure with no other effect. It renders as a plain function. One settle
+//! pass evaluates the members whose inputs changed before any other pending Active process,
+//! lowest rank first and in mark order within a rank (decision T1-D15), so logic feeding
+//! other logic settles in one sweep.
 //!
-//! The rank is the member's level in the member graph, where member A
-//! precedes member B when A writes storage B is sensitive to: 1 for a member
-//! that reads nothing a member writes, else one more than the highest rank
-//! among the members that write what it reads. The graph has no data of its
-//! own. Its uses are each member's sensitivity list, which is what the
-//! runtime subscribes to; its definitions are the typed write set of a
-//! procedure and the targets of a continuous driver's body. Storage is
-//! compared whole, so an edge may be false (two members touching different
-//! bits); the runtime marks members from their real subscriptions and always
-//! takes the lowest pending rank, so a false or missing edge only costs the
-//! re-evaluation an unordered scheduler would do anyway.
+//! Rank: 1 for a member reading no member's output, else one more than the highest rank of
+//! the writers it reads. Storage is compared whole, so an edge may be false or missing; the
+//! runtime marks members from their real subscriptions and takes the lowest pending rank,
+//! so that costs only the re-evaluation an unordered scheduler would do anyway.
 
 use std::collections::HashMap;
 

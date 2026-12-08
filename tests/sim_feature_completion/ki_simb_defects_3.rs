@@ -1,4 +1,4 @@
-//! simb-defects-3: reduced cases of defects left open by the previous
+//! Reduced cases of defects left open by the previous
 //! batches, one group per defect. The fixture readme derives each expected
 //! output and quotes the clauses; every `.out` is the output of an
 //! industry-standard simulator except `signed_column_bindings.out`, which is

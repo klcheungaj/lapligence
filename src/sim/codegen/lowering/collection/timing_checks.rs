@@ -1,24 +1,14 @@
-//! System timing checks of specify blocks (IEEE 1364-2001 15, IEEE
-//! 1800-2009 31).
+//! System timing checks of specify blocks (IEEE 1364-2001 15, IEEE 1800-2009 31).
 //!
-//! Every module instance with checks becomes one [`IrTimingCheckSet`]: the
-//! resolved terminals, each check's reference and data events (edge mask,
-//! conditions), limits in scheduler ticks and notifier signal. The runtime
-//! watches the terminals' storage; the model's one timing process wakes on a
-//! hidden doorbell variable once per batch of terminal changes, runs the
-//! changed sets and lets the runtime toggle the notifiers of violated checks
-//! with ordinary variable writes, so `@(notifier)`, continuous readers and
-//! UDP inputs wake as for any variable write.
-//!
-//! `$setuphold` and `$recrem` become a `$setup`/`$hold` (`$removal`/
-//! `$recovery`) pair of rows. With negative timing checks enabled, their
-//! negative limits delay the reference and data signals (31.9): the delays
-//! solve difference constraints per signal and edge class
-//! ([`solve_signal_delays`]), the runtime drives explicit and implicit
-//! delayed signals as transport delay lines, and the checks 31.9.1 names
-//! read the delayed signals with adjusted limits. Without the option,
-//! negative limits count as 0 and explicit delayed signals are copies
-//! (31.9.4).
+//! Each module instance with checks becomes one [`IrTimingCheckSet`]. The model's
+//! timing process wakes on a hidden doorbell once per batch of terminal changes,
+//! runs the changed sets and toggles the notifiers of violated checks with
+//! ordinary variable writes. `$setuphold` and `$recrem` lower to `$setup`/`$hold`
+//! (`$removal`/`$recovery`) rows. With negative timing checks enabled, negative
+//! limits delay the reference and data signals (31.9, [`solve_signal_delays`]): the
+//! runtime drives the delayed signals as transport delay lines, and the 31.9.1 checks
+//! read them with adjusted limits. Without the option negative limits count as 0 and
+//! explicit delayed signals are copies (31.9.4).
 
 use super::*;
 use crate::core::db::{
@@ -1269,18 +1259,13 @@ fn edge_classes(edges: u8) -> impl Iterator<Item = usize> {
         .filter_map(|(class, used)| used.then_some(class))
 }
 
-/// The smallest non-negative delays of the delayed signals (31.9.1). Each
-/// check with limits `before` (setup, removal) and `after` (hold, recovery)
-/// and `d = delay(reference) - delay(data)` for every pair of edge classes
-/// its events touch needs `before + d >= a` and `after - d >= b`, where `a`
-/// (`b`) is one precision unit when its limit is nonzero and the window
-/// `before + after` is at least two units, otherwise 0: the shifted window
-/// then keeps its exclusive end points on either side of the delayed
-/// reference event. The constraints are difference constraints, solved as
-/// longest paths (Bellman-Ford). A set without a solution has a positive
-/// cycle; the most negative limit of the checks on it becomes 0 (31.9.1)
-/// and the delays are solved again until a solution exists. A class no
-/// check constrains takes the other class's delay.
+/// The smallest non-negative delays of the delayed signals (31.9.1). Each check gives
+/// `before + d >= a` and `after - d >= b` on `d = delay(reference) - delay(data)` per pair
+/// of edge classes, where `a` (`b`) is one precision unit when its limit is nonzero and
+/// the window is at least two units, else 0, so the shifted window keeps its exclusive
+/// end points on either side of the delayed reference. These difference constraints are
+/// solved as longest paths; a positive cycle zeroes the most negative limit on it
+/// (31.9.1) and solves again. An unconstrained class takes the other's delay.
 pub(super) fn solve_signal_delays(checks: &mut [DelayConstraint]) -> SignalDelays {
     let mut zeroed = Vec::new();
     loop {

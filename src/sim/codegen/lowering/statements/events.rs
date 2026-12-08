@@ -562,18 +562,13 @@ impl EmitCtx<'_, '_> {
         Ok(vec![self.process_event_plan(h, specs)?.blocking()?])
     }
 
-    /// Plan an event control that the waiting process evaluates itself. Every
-    /// value source is evaluated once when the control is armed; the process
-    /// then suspends on the union of the sources' read sets and of the named
-    /// events in the list. After each wake it re-evaluates every value source
-    /// and resumes only when one detects its change (SV 9.4.2: a changed
-    /// operand with an unchanged result is no event; packed edges use the
-    /// least significant bit; real values compare IEEE bit patterns) or a named
-    /// event's trigger count moved. Qualifiers run only for a detected source.
-    /// The language leaves the number of helper evaluations unspecified; this
-    /// form performs one per value source at arm time and one per value source
-    /// per wake. The strength view of a net source (T1-D8) is a source of its
-    /// own; for a dynamic select (T1-D12) it evaluates the index again.
+    /// Plan an event control that the waiting process evaluates itself. Value sources
+    /// are evaluated when the control is armed and after each wake; the process
+    /// resumes only when one detects its change (SV 9.4.2: an unchanged result is no
+    /// event, packed edges use the LSB, reals compare bit patterns) or a named event
+    /// triggers. Qualifiers run only for a detected source. Helper evaluation counts are
+    /// unspecified; this form does one per source per wake. A net's strength view is a
+    /// source of its own (T1-D8), its dynamic select re-evaluating the index (T1-D12).
     pub(super) fn process_event_plan(
         &mut self,
         h: NodeId,

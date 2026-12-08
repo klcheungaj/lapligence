@@ -1,15 +1,12 @@
 //! End-to-end simulator tests for interface body processes: always/initial/
-//! always_comb blocks declared INSIDE an interface definition.
+//! always_comb blocks declared inside an interface definition.
 //!
-//! Slang elaborates the definition's processes onto the actual
-//! interface instance only (`top.u_bus`), never onto the per-port copies
-//! (`top.u_cons.s`), which are just views kept in sync by the interface link
-//! processes. The codegen emits the processes for the actual instance and
-//! skips the copies.
+//! Only the actual interface instance (`top.u_bus`) runs these processes; the
+//! per-port copies (`top.u_cons.s`) are views kept in sync by the interface link
+//! processes.
 //!
-//! These tests temporarily change the process working directory, so the tests
-//! run with the CWD pointed at a fresh temp dir (serialized through a mutex,
-//! to avoid process-wide CWD races).
+//! These tests change the process working directory, so each runs in a fresh temp
+//! dir while holding a mutex that serializes CWD changes.
 
 use std::sync::Mutex;
 
@@ -51,39 +48,10 @@ fn run_design(sv: &str, tag: &str) -> Result<String, String> {
     })
 }
 
-/// (a) Clock generator inside an interface: the interface's `initial` seeds
-/// the clock, its `always #5` toggles it, and a consumer connected through a
-/// `slave(input clk)` modport counts posedges.  The definition's processes
-/// run on the ACTUAL instance (`top.u_bus`); the input modport link pushes
-/// each toggle into the consumer's per-port copy (`top.u_cons.s`), so the
-/// consumer sees the clock.
-///
-/// Hand-simulated trace (default timescale 1ns/1ps; spawn order at t=0:
-/// comb, links, then procs — the top's `initial` spawns before the child
-/// instances' processes because `emit_pass_inst` emits a scope's own
-/// processes before recursing into child instances):
-///   t=0  interface `initial`: u_bus.clk = 0; consumer `initial`: cnt = 0.
-///        u_bus `always #5`: waits 5 ns; consumer: waits posedge clk;
-///        top initial: waits #10.
-///   t=5  u_bus always: clk 0→1 (posedge); consumer: cnt <= 1.
-///   t=10 top initial wakes (enqueued at t=0, before the always's t=5
-///        wakeup): displays default `%t` value "10000 cnt=1 clk=1", waits
-///        #15 → t=25.
-///        u_bus always: clk 1→0.
-///   t=15 clk 0→1 (posedge); cnt <= 2.
-///   t=20 clk 1→0.
-///   t=25 top initial wakes first (enqueued at t=10): displays
-///        "25000 cnt=2 clk=0", waits #15 → t=40.  u_bus always: clk 0→1;
-///        cnt <= 3.
-///   t=30 clk 1→0.
-///   t=35 clk 0→1 (posedge); cnt <= 4.
-///   t=40 top initial wakes first (enqueued at t=25): displays
-///        "40000 cnt=4 clk=1"; $finish.
-///
-/// Expected stdout (exactly):
-///   10000 cnt=1 clk=1
-///   25000 cnt=2 clk=0
-///   40000 cnt=4 clk=1
+/// (a) Clock generator inside an interface: the interface's `initial` and `always #5`
+/// drive the clock, and a consumer's `slave(input clk)` copy counts posedges. The
+/// displayed `cnt`/`clk` at t=10, 25 and 40 follow from the 10-unit period and the
+/// same-time wake order.
 #[test]
 fn sim_iface_body_clock_gen() {
     if !llg::sim::build::cmake_available() {
@@ -124,23 +92,10 @@ endmodule
     );
 }
 
-/// (b) Combinational logic inside an interface: the interface's `always_comb`
-/// drives `data`, and a consumer connected through a `slave(input data)`
-/// modport forwards it onto a plain output port.  The modport direction is
-/// from the connected module's perspective (LRM 25.5, matching
-/// `tests/sim_interface.rs`): `input data` means the interface outputs data
-/// into the consumer's per-port copy.
-///
-/// Hand-simulated trace (spawn order at t=0: comb, links, procs):
-///   t=0  u_bus always_comb (no reads): u_bus.data = 0x2A, runs once.
-///        u_cons always_comb: dout = s.data (copy still X) → X; waits on
-///        {s.data}.  Input link (u_bus.data → copy_s.data) copies 0x2A →
-///        u_cons comb re-runs → dout = 0x2A; output link (u_cons.dout →
-///        top.dout) copies 0x2A.  Top initial waits #1.
-///   t=1  initial: $display("dout=2a"); $finish.
-///
-/// Expected stdout (exactly):
-///   dout=2a
+/// (b) Combinational logic inside an interface: the interface's `always_comb` drives
+/// `data`, which a consumer's `slave(input data)` modport forwards to a plain output
+/// port. The modport direction is from the connected module's view (LRM 25.5, as in
+/// `tests/sim_interface.rs`).
 #[test]
 fn sim_iface_body_comb_data() {
     if !llg::sim::build::cmake_available() {
@@ -172,20 +127,8 @@ endmodule
     assert_eq!(stdout, "dout=2a\n");
 }
 
-/// (c) `initial` block inside an interface: it drives a member that a
-/// consumer reads through a `slave(input rst)` modport, so the value is 1
-/// from t=0 onward.
-///
-/// Hand-simulated trace (spawn order at t=0: comb, links, procs):
-///   t=0  u_cons always_comb: r = s.rst (copy X) → X; waits on {s.rst}.
-///        Input link (u_bus.rst → copy_s.rst) copies X.  Output link
-///        (u_cons.r → top.r) copies X.  Procs: interface `initial`
-///        rst = 1 → input link wakes → copy_s.rst = 1 → u_cons comb re-runs
-///        → r = 1 → output link wakes → top.r = 1.  Top initial waits #1.
-///   t=1  initial: $display("rst=1"); $finish.
-///
-/// Expected stdout (exactly):
-///   rst=1
+/// (c) `initial` block inside an interface: it drives `rst` to 1 at t=0, and a
+/// consumer reads it through a `slave(input rst)` modport, so the value is 1 from t=0.
 #[test]
 fn sim_iface_body_initial() {
     if !llg::sim::build::cmake_available() {

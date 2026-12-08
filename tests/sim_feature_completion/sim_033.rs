@@ -64,7 +64,7 @@ fn default_clocking_references_cycles_and_global_clocking() {
 
 #[test]
 fn const_skew_witness() {
-    // L-F12-04-04: a parameter or literal skew is the legal counterpart of a
+    // A parameter or literal skew is the legal counterpart of a
     // runtime skew.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_033/const_skew_witness.out");
@@ -73,7 +73,7 @@ fn const_skew_witness() {
 
 #[test]
 fn expression_witness() {
-    // L-F12-04-02: a computed clocking input expression.
+    // A computed clocking input expression.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_033/expression_witness.out");
     sim_cli::run_case_backend_parity(SUITE, "expression_witness", expected, &[], &[]);
@@ -81,14 +81,14 @@ fn expression_witness() {
 
 #[test]
 fn real_witness() {
-    // L-F12-04-01: a real clocking input.
+    // A real clocking input.
     let expected = include_str!("../fixtures/sim/feature_completion/sim_033/real_witness.out");
     sim_cli::run_case_backend_parity(SUITE, "real_witness", expected, &[], &[]);
 }
 
 #[test]
 fn cross_clock_cycle_witness() {
-    // L-F06-07-02, L-F12-04-05: a cycle delay on the default clock followed
+    // A cycle delay on the default clock followed
     // by a drive of another block's output.
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_033/cross_clock_cycle_witness.out");

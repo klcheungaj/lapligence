@@ -350,15 +350,10 @@ fn replace_c_identifier(code: &str, identifier: &str, replacement: &str) -> Stri
     out
 }
 
-/// Render one atomic multi-source wait.  The call shape follows the source
-/// mix: all signals keep the historical `llg_wait_any_events` text, a single
-/// event uses `llg_wait_event`, an event-only list uses `llg_wait_events`,
-/// and mixed signal/event lists use ONE atomic `llg_wait_mixed` call (never
-/// sequential waits, so no trigger can be lost between them).  Total over IR
-/// shapes: an empty spec list renders as `llg_wait_time(0)` like `WaitAny`
-/// with an empty read set — unreachable from today's lowering (which routes
-/// empty spec lists to `WaitAny`) but the emitter must not produce
-/// non-compilable C (`ev[] = {}`) if that ever changes.
+/// Render one atomic multi-source wait. The call shape follows the source mix
+/// (`llg_wait_any_events`, `llg_wait_event`, `llg_wait_events`, or one atomic
+/// `llg_wait_mixed`; never sequential waits, so no trigger is lost between them).
+/// An empty list renders as `llg_wait_time(0)`, since `ev[] = {}` is not valid C.
 pub(super) fn wait_events_text(
     ctx: &RCtx<'_>,
     specs: &[(crate::sim::ir::IrWaitSrc, crate::sim::ir::IrEdge)],
