@@ -362,18 +362,15 @@ endmodule
     assert_differential(sv, "tb", "jumpctrl");
 }
 
-/// Combinational (`SensLoop`) process whose body carries CONTROL FLOW:
-/// a `for` with `continue` + `break` and a self-disable of its own named
-/// block.  Such bodies render TWICE in emit_c (first evaluation + the
-/// re-evaluation copy inside `wait_any`), and every `_bk`/`_ct`/`_xb`
-/// label is defined once per copy — the `_r` relabel path must keep each
-/// copy's gotos internal or the generated model.c fails to compile with
-/// duplicate-label errors (covered implicitly by a successful build here)
-/// or jumps across copies (surfacing as a stdout divergence).
+/// Combinational (`SensLoop`) process whose body carries CONTROL FLOW: a `for` with `continue` +
+/// `break` and a self-disable of its own named block. Such bodies render TWICE in emit_c (first
+/// evaluation + the re-evaluation copy inside `wait_any`), and every `_bk`/`_ct`/`_xb` label is
+/// defined once per copy, so the `_r` relabel path must keep each copy's gotos internal: else
+/// model.c fails with duplicate labels (caught by a successful build) or jumps across copies
+/// (a stdout divergence).
 ///
-/// NOTE: this must be a BARE `always_comb`.  An explicit `@*` reaches
-/// lowering as an event control whose synthesized `WaitAny` statement makes
-/// the process `Loop`-shaped (single render, no labels duplicated).
+/// NOTE: this must be a BARE `always_comb`. An explicit `@*` lowers to an event control whose
+/// synthesized `WaitAny` makes the process `Loop`-shaped (single render, no duplicated labels).
 #[test]
 fn diff_comb_body_control_flow_sensloop_relabel() {
     if !llg::sim::build::cmake_available() {
@@ -410,13 +407,9 @@ fn diff_comb_body_control_flow_sensloop_relabel() {
 endmodule
 "#;
 
-    // Hand-computed trace (the comb process re-evaluates after every din
-    // change; k==2 continues, k==6 breaks, so k ∈ {0,1,3,4,5} accumulate):
-    //   t=0 settle din=1 -> acc = 5*1 = 5, done=1
-    //   t=1 print, then din=2 -> acc = 10, done=1
-    //   t=2 print, then din=f -> acc=0, done=0, then k=0 sees din==f and
-    //      `disable comb_blk` exits the WHOLE named block (done stays 0)
-    //   t=3 print
+    // The comb process re-evaluates after every din change; k==2 continues and k==6 breaks, so
+    // k in {0,1,3,4,5} accumulate. Once din==f, `disable comb_blk` exits the WHOLE named block
+    // (done stays 0).
     let expected = "acc=5 done=1\nacc=10 done=1\nacc=0 done=0\n";
     let both = {
         let _guard = CWD_LOCK.lock().unwrap();
@@ -443,15 +436,8 @@ fn diff_gate_network() {
         eprintln!("SKIP: cmake not available");
         return;
     }
-    // Hand-computed trace (spawn order: gate combs, then always, then
-    // initials; the delayed `not` registers its t=2 timer at t=0):
-    //   t=0 initial: display -> t=x y=x e=x pu=1 pdd=0
-    //   t=1 a=b=1            -> t=1 (and wakes); x = xnor(b,b) = 0
-    //   t=2 delayed not fires -> y=~1=0; bufif1(en=1) -> e=0
-    //   t=4 display          -> t=1 y=0 x=0 e=0
-    //   t=4 en=0             -> e=z (bufif1 disabled)
-    //   t=6 display          -> z
-    //   t=8 display          -> t=1 y=0 e=z; clk edges fill hist (never read)
+    // Spawn order: gate combs, then always, then initials; the delayed `not` registers its t=2
+    // timer at t=0. `y` flips at t=2 and `e` goes z when `en` drops at t=4.
     let sv = r#"`timescale 1ns/1ps
 module tb;
     reg a, b, en, clk;

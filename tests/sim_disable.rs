@@ -545,12 +545,8 @@ endmodule
 
     let (on, off) = result.expect("both variants should run");
 
-    // Reference trace (hand-computed):
-    //   for: multiples of 3 continue (no accumulate); at i==8 `disable
-    //   outer` exits the WHOLE wrapping block -> sum = 1+2+4+5+7 = 19,
-    //   i stays 8.
-    //   repeat: k=1,2 add (sum=22); k=3 continue; k=4,5 add (sum=31); k=6
-    //   breaks -> sum=31, k=6.
+    // `disable outer` at i==8 exits the WHOLE wrapping block (sum stays 19, i stays 8); `break`
+    // at k==6 ends the repeat with sum=31, k=6.
     assert_eq!(on, "sum=19 i=8\nsum=31 k=6\n");
     assert_eq!(off, on, "opt-on and opt-off runs diverged");
 }

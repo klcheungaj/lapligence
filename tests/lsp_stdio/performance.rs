@@ -156,17 +156,12 @@ fn lsp_stdio_bursty_edits_debounce_into_bounded_fresh_analyses() {
 
 // ── Idle-time self-triggering (shadow-write feedback loop) ────────────────────
 //
-// The compile/commit path stages open buffers and include deps into a private
-// shadow tree under the OS temp dir.  When that temp dir resolves into a
-// registered watcher glob (e.g. `TMPDIR` symlinked into the workspace, or a
-// source/include dir covering the temp dir), VS Code delivers watched-file
-// events for the staged `.sv` copies.  If the server reacted to its own
-// staging writes it would reschedule the root from every staged write,
-// re-stage on the next run, and loop forever at idle (the high-CPU regression).
-//
-// The server must IGNORE watched-file events that originate under its own
-// shadow base — including paths that only match after symlink resolution —
-// so an idle server stays idle regardless of where TMPDIR points.  The
+// Compile/commit stages open buffers and include deps into a private shadow tree under the OS
+// temp dir. When that dir falls under a registered watcher glob (e.g. `TMPDIR` symlinked into the
+// workspace), VS Code reports the staged `.sv` copies; reacting to them would reschedule the
+// root, re-stage and loop forever at idle. The server must IGNORE watched-file events under its
+// own shadow base, including paths that match only after symlink resolution. The scenario needs
+// a TMPDIR symlink and absolute Unix paths, so it is Unix-only.
 // scenario needs a TMPDIR symlink and absolute Unix paths, so it is Unix-only.
 
 /// Spawn the server with lifecycle logging redirected to `log_file` and the
