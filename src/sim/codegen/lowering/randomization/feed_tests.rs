@@ -165,7 +165,7 @@ fn a_plain_feed_runs_on_its_callers_temporaries() {
     ));
     let signature = "void llg_rand_feed_0(void * _this, sv4_t* _llg_status, uint32_t _llg_site, sv4_t* _llg_t, int depth";
     assert!(
-        source.contains(&format!("static {signature});")),
+        source.contains(&format!("static LLG_MAYBE_UNUSED {signature});")),
         "{source}"
     );
     let body = c_function(&source, signature);

@@ -272,8 +272,8 @@ fn caller_capture_type(capture: &crate::sim::ir::IrCapture) -> &'static str {
     }
 }
 
-/// Subroutines no call may reach are `LLG_MAYBE_UNUSED`: a `(void)` reference
-/// instead would export them from a split model's unit.
+/// Every subroutine is `LLG_MAYBE_UNUSED`, since a call may never reach one: a
+/// `(void)` reference instead would export it from a split model's unit.
 pub(super) fn func_prototype(f: &IrFunc) -> Result<String, String> {
     if f.dpi_import().is_some() {
         let mut out = dpi_external_prototype(f)?;
