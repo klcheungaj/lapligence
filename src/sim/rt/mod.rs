@@ -8,6 +8,9 @@
 //! builds them with the generated model through CMake (`sim::build`). The
 //! runtime is deliberately not linked into the Rust binaries. Its 4-state math
 //! mirrors `core::elab`.
+//!
+//! The accessors are `#[inline(never)]`: an optimized build would otherwise
+//! copy them, with their text, into each codegen unit that calls one.
 
 pub mod gmp;
 
@@ -18,6 +21,7 @@ pub mod gmp;
 /// whose private helpers they use. The DPI-C bridge and `svdpi.h` routines (`llg_dpi.c`) follow the VPI
 /// bridge in the same translation unit, which every model links, so user
 /// libraries always resolve them.
+#[inline(never)]
 pub fn vpi_sources() -> (&'static str, &'static str) {
     (
         include_str!("vpi_user.h"),
@@ -34,6 +38,7 @@ pub fn vpi_sources() -> (&'static str, &'static str) {
 /// The `sv_vpi_user.h` written beside every generated model: the assertion
 /// and coverage constants of IEEE 1800-2009 Annex M that the VPI bridge
 /// supports. It includes `vpi_user.h`.
+#[inline(never)]
 pub fn sv_vpi_header() -> &'static str {
     include_str!("sv_vpi_user.h")
 }
@@ -41,6 +46,7 @@ pub fn sv_vpi_header() -> &'static str {
 /// The `svdpi.h` (IEEE 1800-2009 Annex I) written beside every generated
 /// model, for the model and for DPI-C libraries compiled against it. It
 /// defines the fixed-width types through `<inttypes.h>` on every host (I.2).
+#[inline(never)]
 pub fn svdpi_header() -> &'static str {
     include_str!("svdpi.h")
 }
@@ -49,6 +55,7 @@ pub fn svdpi_header() -> &'static str {
 /// declarations (`llg_dpi.h`), then the VPI bridge, which includes them.  The public plugin
 /// header is emitted as `vpi_user.h`; keeping this header separate avoids
 /// exposing model metadata structures to applications.
+#[inline(never)]
 pub fn vpi_bridge_header() -> &'static str {
     concat!(include_str!("llg_dpi.h"), include_str!("llg_vpi.h"))
 }
@@ -58,12 +65,14 @@ pub fn vpi_bridge_header() -> &'static str {
 /// Its declarations are in the bridge header (`llg_dpi.h`). It is a
 /// translation unit of its own in the runtime archive, so only models whose
 /// suspendable import shims reference it link it and the thread library.
+#[inline(never)]
 pub fn foreign_context_source() -> &'static str {
     include_str!("foreign_contexts/llg_dpi_context.c")
 }
 
 /// Scheduler-independent deterministic random-stream service.  It owns the
 /// PCG stream, hierarchy derivation, unbiased ranges, and state serialization.
+#[inline(never)]
 pub fn rng_sources() -> (&'static str, &'static str) {
     (include_str!("llg_rng.h"), include_str!("llg_rng.c"))
 }
@@ -72,6 +81,7 @@ pub fn rng_sources() -> (&'static str, &'static str) {
 /// (IEEE 1800-2009 clause 18). The solver depends on no other runtime
 /// module: values cross its interface as 2-state words and random draws come
 /// through a callback, so it builds standalone for the runtime probes.
+#[inline(never)]
 pub fn constraint_sources() -> (&'static str, &'static str) {
     (
         include_str!("llg_constraint.h"),
@@ -89,12 +99,14 @@ pub fn constraint_sources() -> (&'static str, &'static str) {
 }
 
 /// Stackless coroutine frame, chain, anchor, and arena support.
+#[inline(never)]
 pub fn coroutine_sources() -> (&'static str, &'static str) {
     (include_str!("llg_co.h"), include_str!("llg_co.c"))
 }
 
 /// (header, implementation) of the event scheduler and runtime facade.
 /// Compile together with [`value_sources`] and [`coroutine_sources`].
+#[inline(never)]
 pub fn runtime_sources() -> (&'static str, &'static str) {
     (
         include_str!("llg_rt.h"),
@@ -167,6 +179,7 @@ pub fn runtime_sources() -> (&'static str, &'static str) {
 /// Write the legacy [`value_backend_sources`], the [`message_headers`] and the
 /// `llg_compiler.h` of [`platform_headers`] beside these files. This C11 module
 /// can be compiled independently, linking only the math library.
+#[inline(never)]
 pub fn value_sources() -> (&'static str, &'static str) {
     value_sources_for(super::value_backend::ValueBackend::Legacy)
 }
@@ -176,6 +189,7 @@ pub fn value_sources() -> (&'static str, &'static str) {
 /// Write [`value_backend_sources`], the [`message_headers`] and the
 /// `llg_compiler.h` of [`platform_headers`] beside these files and compile all
 /// units with the same backend and kernel selectors.
+#[inline(never)]
 pub fn value_sources_for(
     backend: super::value_backend::ValueBackend,
 ) -> (&'static str, &'static str) {
@@ -199,6 +213,7 @@ pub fn value_sources_for(
 }
 
 /// Selected header dependencies and compact implementation units in build order.
+#[inline(never)]
 pub fn value_backend_sources(
     backend: super::value_backend::ValueBackend,
 ) -> &'static [(&'static str, &'static str)] {
@@ -279,6 +294,7 @@ pub fn value_backend_sources(
 /// The platform layer: `llg_compiler.h` (compiler attributes, safe for
 /// generated models) and the runtime-private `llg_platform.h` /
 /// `llg_platform_native.h`, which own every operating-system conditional.
+#[inline(never)]
 pub fn platform_headers() -> &'static [(&'static str, &'static str)] {
     &[
         ("llg_compiler.h", include_str!("llg_compiler.h")),
@@ -295,6 +311,7 @@ pub fn platform_headers() -> &'static [(&'static str, &'static str)] {
 /// message ids. Written beside every model and every standalone runtime unit.
 /// `llg_alloc_fault.h` is the allocation fault injection that `llg_msg.h`
 /// includes in a test build with `LLG_ALLOC_FAULT` and in no other.
+#[inline(never)]
 pub fn message_headers() -> &'static [(&'static str, &'static str)] {
     &[
         ("llg_msg.h", include_str!("llg_msg.h")),
@@ -306,11 +323,13 @@ pub fn message_headers() -> &'static [(&'static str, &'static str)] {
 
 /// Scheduler-independent legacy `$random` and `$dist_*` implementations.
 /// Compile together with generated models or as a standalone C11 module.
+#[inline(never)]
 pub fn random_sources() -> (&'static str, &'static str) {
     (include_str!("llg_random.h"), include_str!("llg_random.c"))
 }
 
 /// Scheduler-independent dynamic-array, queue, and associative-array storage.
+#[inline(never)]
 pub fn container_sources() -> (&'static str, &'static str) {
     (
         include_str!("llg_container.h"),
@@ -341,6 +360,7 @@ pub fn container_sources() -> (&'static str, &'static str) {
 }
 
 /// Scheduler-independent owned SystemVerilog string values and operations.
+#[inline(never)]
 pub fn string_sources() -> (&'static str, &'static str) {
     (include_str!("llg_string.h"), include_str!("llg_string.c"))
 }
@@ -373,6 +393,7 @@ macro_rules! libfst_source {
 /// Optional waveform runtime, the official GTKWave libfst writer snapshot and
 /// the bundled zlib it uses. These are written and compiled only for models
 /// containing `#define LLG_WAVEFORM 1`.
+#[inline(never)]
 pub fn waveform_sources() -> &'static [(&'static str, &'static str)] {
     &[
         ("llg_wave.h", include_str!("llg_wave.h")),
@@ -444,16 +465,19 @@ fn write_source_files(
 
 /// Fenced pre-migration C fixture (not runnable until P05): sv4 value vectors (mirroring `core::elab` unit
 /// tests) plus scheduler checks (delay ordering, NBA visibility, ping-pong).
+#[inline(never)]
 pub fn selftest_source() -> &'static str {
     include_str!("llg_rt_selftest.c")
 }
 
 /// Explicit-frame helper included by [`selftest_source`].
+#[inline(never)]
 pub fn selftest_support_source() -> &'static str {
     include_str!("selftest_co.h")
 }
 
 /// Fenced pre-migration waveform fixture; active tests are in runtime_value_storage.
+#[inline(never)]
 pub fn waveform_selftest_source() -> &'static str {
     include_str!("llg_wave_selftest.c")
 }

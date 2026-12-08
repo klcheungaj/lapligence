@@ -26,6 +26,7 @@ macro_rules! mpn_file {
 
 /// Every bundled file as (path relative to the generated project, contents).
 /// The `mpn` names match `LLG_GMP_MPN_SOURCES` in `gmp/llg_gmp.cmake`.
+#[inline(never)]
 pub fn bundled_gmp_sources() -> &'static [(&'static str, &'static str)] {
     &[
         ("gmp/llg_gmp.cmake", include_str!("gmp/llg_gmp.cmake")),
