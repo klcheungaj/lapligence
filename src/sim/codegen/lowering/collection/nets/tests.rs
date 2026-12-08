@@ -175,9 +175,9 @@ fn per_bit_assignment_alias_work(width: usize) -> (usize, usize) {
 
 #[test]
 fn per_bit_assignment_alias_work_does_not_grow_with_net_width() {
-    // Resolving `d[i]` used to materialize every bit of `d`, making N
-    // one-bit assignments to an N-bit net quadratic. Each assignment now
-    // checks the net's two end bits and resolves the selected bit.
+    // Resolving `d[i]` must not materialize every bit of `d` (N one-bit assignments to an N-bit
+    // net would be quadratic): each assignment checks the net's two end bits and resolves the
+    // selected bit.
     const MAX_RESOLUTIONS_PER_ASSIGNMENT: usize = 3;
     let (narrow_count, narrow_work) = per_bit_assignment_alias_work(32);
     let (wide_count, wide_work) = per_bit_assignment_alias_work(512);
