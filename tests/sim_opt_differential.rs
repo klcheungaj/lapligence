@@ -437,7 +437,7 @@ fn diff_gate_network() {
         return;
     }
     // Spawn order: gate combs, then always, then initials; the delayed `not` registers its t=2
-    // timer at t=0. `y` flips at t=2 and `e` goes z when `en` drops at t=4.
+    // timer at t=0. `y` becomes 0 at t=2 and `e` goes z when `en` drops at t=4.
     let sv = r#"`timescale 1ns/1ps
 module tb;
     reg a, b, en, clk;

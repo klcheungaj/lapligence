@@ -162,7 +162,6 @@ fn lsp_stdio_bursty_edits_debounce_into_bounded_fresh_analyses() {
 // root, re-stage and loop forever at idle. The server must IGNORE watched-file events under its
 // own shadow base, including paths that match only after symlink resolution. The scenario needs
 // a TMPDIR symlink and absolute Unix paths, so it is Unix-only.
-// scenario needs a TMPDIR symlink and absolute Unix paths, so it is Unix-only.
 
 /// Spawn the server with lifecycle logging redirected to `log_file` and the
 /// process TMPDIR set to `tmpdir` (so the shadow base nests under the watched
