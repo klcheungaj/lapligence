@@ -2064,11 +2064,71 @@ processes or clock edges, at the cost of a few bytes per object.
   a host spread of up to 14%). The model C of `sfu` has 12 dispatches and
   0.6% fewer lines.
 
+### Large models as parallel translation units
+
+- **Trade-off:** the C compiler optimizes one translation unit on one CPU,
+  in time that grows faster than the unit, so a large `model.c` took minutes
+  on an idle machine. Several units build in parallel, but a call between
+  units is not inlined, every unit parses the shared header, and a symbol
+  used across units needs external (hidden) linkage.
+- **Decision:** after rendering, a model whose function text exceeds
+  `DEFAULT_UNIT_BYTES` (512 KiB, `LLG_MODEL_UNIT_BYTES`) is cut into
+  `model.h` and at most `MAX_UNITS` (32) units (`emit_c/units.rs`). A
+  function only one other function calls, up to `AFFINITY_BYTES` (16 KiB),
+  stays with its caller so the compiler can still inline it; an object
+  only one function names moves with it and stays `static`; constant data
+  and `static inline` helpers naming only such data are copied into the
+  header so every unit folds them; the rest is balanced largest first.
+  Cross-unit symbols are `LLG_INTERNAL`, so on ELF they stay out of the
+  dynamic symbol table and calls stay direct. Subroutines no call reaches
+  are `LLG_MAYBE_UNUSED` instead of being named in `llg_model_start`, which
+  would export each one and keep an out-of-line copy. Smaller models stay
+  one `model.c`, unchanged. The run-once startup functions that a split
+  cannot shorten became tables: consecutive packed unpacked arrays start
+  and tear down in one loop over `llg_array_storage_t` rows, and
+  consecutive plain X, Z or zero fills run over `llg_array_fill_t` rows
+  (`initialization.rs`). Both keep model order: grouping the arrays by
+  element representation reordered the runtime allocations of their
+  dependency bindings, which every later write walks, and made `vpu` 2.9%
+  and `tmac_slice` 1.9% slower with no change to any code they run.
+- **Evidence:** release `llg`, C build given 14 CPUs, ccache off, two
+  rounds against dev, every output unchanged. The C build of the user's
+  testbenches took 10.6 s instead of 164 s (`head_post`, 23 units), 4.5 s
+  instead of 56 s (`tmac_engine`, 14), 6.8 s instead of 40 to 46 s
+  (`seq_top`, 7), 4.3 to 4.6 s instead of 32 to 35 s (`vpu`, `vpu_real`,
+  8), 3.5 to 3.7 s instead of 15 to 21 s (`tmac_slice`, `attn_block`, 5)
+  and 3.0 to 3.4 s instead of 5.5 to 6.7 s (`sfu`, `tmac_tile`, 2); the
+  compiler's peak RSS fell from 2.0 GB to 228 MB (`head_post`). Generation
+  is unchanged apart from the cut itself (at most 0.6 s), so `head_post`
+  builds end to end in 23 s instead of 176 s and `tmac_engine` in 32 s
+  instead of 87 s. Total C CPU fell too (`head_post` 164 to 81 s,
+  `tmac_engine` 56 to 48 s, five others 5 to 16% less; `sfu` 2% more),
+  except on `many-registers-100k`: its `model.c` unit (6 s) bounds the
+  build at 7.2 s instead of 7.4 to 8.0 s, for 8.4 s of CPU instead of 7.4
+  to 8.0; `sites-4100`, `tasks-128` and `many-registers-10k` and `-20k`
+  stay one `model.c`.
+  The tables alone (one unit) take `head_post` to 90 s and `tmac_engine`
+  to 47 s; against one unit the cut costs 0 to 16% more CPU. Units of
+  256 KiB saved at most 0.8 s more at 4 to 43% more CPU and slowed
+  `tmac_engine`; 1 MiB units made four of five builds 59 to 85% longer.
+  Simulation, medians of three fixed-path pairs: `vpu` 0.7% faster,
+  `tmac_tile`, `tmac_slice` and `attn_block` 0.2 to 1.2% slower in runs
+  that overlap, `head_post` 7.4% faster within a 21.6 to 28.5 s spread
+  (its profile is unchanged); one pair: `tmac_engine` 3.5% and `vpu_real` 1.2%
+  faster. `seq_top` ran 3.0% slower by medians, though its fastest run is
+  the tip's; one unit against the cut was 1.6% faster (one tip run in
+  three faster), and its profile shows why a cut can cost: the constant
+  and partial-inlining clones GCC made of SystemVerilog functions called
+  from processes in other units are gone. Fourteen of the 18 perf rows
+  build byte-identical executables; of the other four, `v_scheduler` and
+  `v_assertions` run 1.9% and 0.6% faster, `d_gen16` and `d_gen64` 3.5%
+  and 0.9% slower, and at ten times their size 7.0% faster and 0.1%
+  slower; peak RSS stays within the 256 kB steps of its samples.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
 | --- | --- | --- |
-| Split the model into parallel translation units | Loses inlining across units. Compile: `pca-4100` (the ladder before `sites-4100`) 22% slower, `many-registers-10k` 8% faster, `tasks` 0.4 s saved; the serial cost was one storage function, later fixed by table-driven storage | Rejected |
 | Shared prologue/epilogue helpers for all coroutines | Compile +25% on the capacity model, flat elsewhere; `tasks` simulation +3.6% (within spread) | Rejected |
 | Shared resume dispatch through continuation functions | An indirect transfer per resume; compile +4% | Rejected |
 | Non-inlined await-result helper | A call after every arm; compile change within noise | Rejected |
