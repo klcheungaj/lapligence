@@ -21,16 +21,8 @@ fn run_sim(sv: &str, tag: &str) -> Result<String, String> {
 
 // ── Basic two-input truth tables incl. X/Z propagation ──────────────────────
 
-// Hand-computed per LRM tables and sv4 semantics (0 dominates AND, 1
-// dominates OR, x^y=x, Z behaves as X in ops):
-//
-//   a b | and or nand nor xor xnor not(buf of a)
-//   0 0 |  0   0   1    1   0    1     1
-//   0 1 |  0   1   1    0   1    0     1
-//   1 0 |  0   1   1    0   1    0     0
-//   1 1 |  1   1   0    0   0    1     0
-//   x 0 |  0   x   1    x   x    x     x
-//   z 1 |  x   1   x    0   x    x     x   (z acts as x)
+// Expected rows follow the LRM gate tables and sv4 semantics: 0 dominates AND, 1 dominates OR,
+// x^y=x, and Z acts as X in operations (the z row).
 #[test]
 fn sim_gates_two_input_truth_tables_with_xz() {
     if !llg::sim::build::cmake_available() {

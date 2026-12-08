@@ -638,8 +638,8 @@ mod tests {
     #[test]
     fn allows_directory_traverses_under_bare_double_star() {
         // `**` matches files at any depth, so every directory must remain
-        // traversable; the stripped-prefix heuristic previously reduced this
-        // to an empty pattern and rejected everything below the top level.
+        // traversable; the stripped-prefix heuristic must not reduce this to
+        // an empty pattern, which rejected everything below the top level.
         let filters = DiscoveryFilters {
             include: vec!["**".to_owned()],
             exclude: Vec::new(),

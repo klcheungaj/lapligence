@@ -154,15 +154,11 @@ fn duplicate_identifiers_bind_to_their_own_module() {
     fs::remove_dir_all(&root).ok();
 }
 
-/// Port-list navigation: the LABEL of a named port connection (`.clk`)
-/// navigates to the CHILD module's port declaration (`via=label`) while the
-/// connected ACTUAL signal navigates to its OWN declaration in the
-/// instantiating (parent) scope (`via=connection`) — never into the child
-/// module, even where parent and child declare identical names.
-///
-/// Semantic surface: the label rows carry the `connectionLabel` modifier
-/// (`sym=function/connectionLabel`) while the connected ACTUAL rows stay
-/// plain `variable` with no `connectionLabel`.
+/// Port-list navigation: the LABEL of a named port connection (`.clk`) navigates to the CHILD
+/// module's port declaration (`via=label`) while the connected ACTUAL signal navigates to its OWN
+/// declaration in the instantiating (parent) scope (`via=connection`), never into the child
+/// module, even where parent and child declare identical names. Only the label rows carry the
+/// `connectionLabel` modifier (`sym=function/connectionLabel`).
 #[test]
 fn port_connections_bind_labels_to_child_ports_and_actuals_to_parent_scope() {
     let root = materialize_fixture();
