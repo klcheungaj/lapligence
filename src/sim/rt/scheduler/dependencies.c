@@ -31,58 +31,57 @@ static int32_t change_settling;
 static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
                                           sv4_t* target);
 
-enum { LLG_DEPENDENCY_INITIAL_BUCKETS = 64u };
+enum { LLG_DEPENDENCY_INITIAL_BINDINGS = 64u };
 
-static size_t dependency_bucket(const void* target) {
-    uint64_t hash = (uint64_t)(uintptr_t)target;
-    hash ^= hash >> 30;
-    hash *= UINT64_C(0xbf58476d1ce4e5b9);
-    hash ^= hash >> 27;
-    hash *= UINT64_C(0x94d049bb133111eb);
-    hash ^= hash >> 31;
-    return (size_t)hash & (llg_dependency_bucket_count - 1);
+// Linear probing, at most half full: a lookup of storage without bindings
+// reads index entries only.
+static llg_dependency_slot_t* dependency_slot(const void* key) {
+    size_t mask = llg_dependency_index_capacity - 1;
+    size_t slot = address_hash(key) & mask;
+    while (llg_dependency_index[slot].key && llg_dependency_index[slot].key != key)
+        slot = (slot + 1) & mask;
+    return &llg_dependency_index[slot];
 }
 
-static const void* dependency_key(const llg_dependency_binding_t* binding) {
-    return binding->key;
+// The bindings of `key`, of every kind, or NULL.
+static llg_dependency_binding_t* dependency_key_head(const void* key) {
+    return llg_dependency_index_capacity ? dependency_slot(key)->first : NULL;
 }
 
-static llg_dependency_binding_t* dependency_bucket_head(const void* target) {
-    return llg_dependency_bucket_count
-        ? llg_dependency_buckets[dependency_bucket(target)] : NULL;
-}
-
-// Whether `key` has a binding of `kind`. A bucket also holds the bindings
-// of other keys whose addresses hash to it. Inlined: the common write's
-// bucket is empty, and it tests that with one load instead of a call.
+// Whether `key` has a binding of `kind`. Inlined: the common write's key has
+// no entry, and it tests that without a call.
 LLG_CO_INLINE int32_t dependency_bound(const void* key, uint8_t kind) {
-    for (const llg_dependency_binding_t* binding = dependency_bucket_head(key); binding;
-         binding = binding->bucket_next) {
-        if (binding->key == key && binding->kind == kind) return 1;
+    for (const llg_dependency_binding_t* binding = dependency_key_head(key); binding;
+         binding = binding->key_next) {
+        if (binding->kind == kind) return 1;
     }
     return 0;
 }
 
-/* Keep the load factor at most one; growth rehashes from the owning list. */
+// The index grows once the bindings reach half its capacity. Growth relinks
+// each storage's bindings oldest first from the owning list, and later ones
+// go in front. Marker toggles, and so wake order, follow this walk order:
+// changing the growth points or the rule changes what models print.
 static void dependency_index_reserve(void) {
-    if (llg_dependency_binding_count < llg_dependency_bucket_count) return;
-    size_t count = llg_dependency_bucket_count
-        ? llg_dependency_bucket_count : LLG_DEPENDENCY_INITIAL_BUCKETS;
+    size_t count = llg_dependency_index_capacity / 2;
+    if (llg_dependency_binding_count < count) return;
+    if (!count) count = LLG_DEPENDENCY_INITIAL_BINDINGS;
     while (count <= llg_dependency_binding_count) {
-        if (count > SIZE_MAX / 2)
-            llg_fatal_allocation("dependency binding index", count, 2);
+        if (count > SIZE_MAX / 4 / sizeof(llg_dependency_slot_t))
+            llg_fatal_allocation("dependency binding index", count,
+                                 2 * sizeof(llg_dependency_slot_t));
         count *= 2;
     }
-    llg_dependency_binding_t** buckets = (llg_dependency_binding_t**)llg_checked_calloc(
-        count, sizeof(*buckets), "dependency binding index");
-    free(llg_dependency_buckets);
-    llg_dependency_buckets = buckets;
-    llg_dependency_bucket_count = count;
+    free(llg_dependency_index);
+    llg_dependency_index = (llg_dependency_slot_t*)llg_checked_calloc(
+        count * 2, sizeof(*llg_dependency_index), "dependency binding index");
+    llg_dependency_index_capacity = count * 2;
     for (llg_dependency_binding_t* binding = llg_dependency_bindings;
          binding; binding = binding->next) {
-        size_t bucket = dependency_bucket(dependency_key(binding));
-        binding->bucket_next = buckets[bucket];
-        buckets[bucket] = binding;
+        llg_dependency_slot_t* slot = dependency_slot(binding->key);
+        slot->key = binding->key;
+        binding->key_next = slot->first;
+        slot->first = binding;
     }
 }
 
@@ -92,10 +91,9 @@ static uint64_t dependency_bind_epoch;
 
 static void dependency_bind(const void* key, uint8_t kind, sv4_t* dependency,
                             const char* what) {
-    for (llg_dependency_binding_t* binding = dependency_bucket_head(key);
-         binding; binding = binding->bucket_next) {
-        if (binding->key == key && binding->kind == kind &&
-            binding->dependency == dependency) return;
+    for (llg_dependency_binding_t* binding = dependency_key_head(key);
+         binding; binding = binding->key_next) {
+        if (binding->kind == kind && binding->dependency == dependency) return;
     }
     dependency_index_reserve();
     llg_dependency_binding_t* binding = (llg_dependency_binding_t*)llg_checked_malloc(
@@ -105,9 +103,10 @@ static void dependency_bind(const void* key, uint8_t kind, sv4_t* dependency,
     binding->dependency = dependency;
     binding->next = llg_dependency_bindings;
     llg_dependency_bindings = binding;
-    size_t bucket = dependency_bucket(key);
-    binding->bucket_next = llg_dependency_buckets[bucket];
-    llg_dependency_buckets[bucket] = binding;
+    llg_dependency_slot_t* slot = dependency_slot(key);
+    slot->key = key;
+    binding->key_next = slot->first;
+    slot->first = binding;
     ++llg_dependency_binding_count;
     ++dependency_bind_epoch;
     ++comb_observer_epoch;
@@ -900,10 +899,9 @@ static int32_t change_marker_is_reference(const sv4_t* marker) {
 // the write. Other bound markers count when something waits on them now: a
 // waiter that arms later in this turn has no change to see.
 static int32_t dependency_bindings_waited(const void* target, uint8_t kind) {
-    for (llg_dependency_binding_t* binding = dependency_bucket_head(target);
-         binding; binding = binding->bucket_next) {
-        if (binding->key != target || binding->kind != kind ||
-            change_marker_is_reference(binding->dependency))
+    for (llg_dependency_binding_t* binding = dependency_key_head(target);
+         binding; binding = binding->key_next) {
+        if (binding->kind != kind || change_marker_is_reference(binding->dependency))
             continue;
         if (wait_source_observed(wait_source_find(binding->dependency))) return 1;
     }
@@ -987,10 +985,9 @@ static llg_change_t* change_marker_owner(const llg_change_t* marker) {
 // contents marker). NULL when none is open.
 static llg_change_t* change_find_unrowed(const void* target) {
     if (LLG_CO_LIKELY(!g.change_unrowed)) return NULL;
-    for (llg_dependency_binding_t* binding = dependency_bucket_head(target);
-         binding; binding = binding->bucket_next) {
-        if (binding->key != target || binding->kind != LLG_DEPENDENCY_BINDING_PACKED)
-            continue;
+    for (llg_dependency_binding_t* binding = dependency_key_head(target);
+         binding; binding = binding->key_next) {
+        if (binding->kind != LLG_DEPENDENCY_BINDING_PACKED) continue;
         llg_wait_source_t* source = wait_source_find(binding->dependency);
         llg_change_t* owner = change_marker_owner(source ? source->change : NULL);
         if (owner && owner->key == target) return owner;
@@ -1106,9 +1103,9 @@ static void marker_toggle(sv4_t* marker, int32_t rowless) {
 // A deferred write of storage bound to markers: those with a record wait for
 // the storage's own check, the others toggle now.
 static void defer_bound_markers(const void* target, uint8_t kind) {
-    for (llg_dependency_binding_t* binding = dependency_bucket_head(target);
-         binding; binding = binding->bucket_next) {
-        if (binding->key != target || binding->kind != kind) continue;
+    for (llg_dependency_binding_t* binding = dependency_key_head(target);
+         binding; binding = binding->key_next) {
+        if (binding->kind != kind) continue;
         int32_t rowless;
         if (!change_marker_defer(binding->dependency, &rowless, NULL))
             marker_toggle(binding->dependency, rowless);
@@ -1159,9 +1156,9 @@ static void fire_marker(sv4_t* marker) {
 }
 
 static void fire_bound_markers(const void* target, uint8_t kind, int32_t toggle_rest) {
-    for (llg_dependency_binding_t* binding = dependency_bucket_head(target);
-         binding; binding = binding->bucket_next) {
-        if (binding->key != target || binding->kind != kind) continue;
+    for (llg_dependency_binding_t* binding = dependency_key_head(target);
+         binding; binding = binding->key_next) {
+        if (binding->kind != kind) continue;
         llg_wait_source_t* source = wait_source_find(binding->dependency);
         if (source && source->change && source->change->kind == LLG_CHANGE_MARKER)
             source->change->fire = 1;
@@ -1375,10 +1372,9 @@ static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
 }
 
 static void publish_bound_markers(const void* target, uint8_t kind) {
-    for (llg_dependency_binding_t* binding = dependency_bucket_head(target);
-         binding; binding = binding->bucket_next) {
-        if (binding->key == target && binding->kind == kind)
-            llg_dependency_changed(binding->dependency);
+    for (llg_dependency_binding_t* binding = dependency_key_head(target);
+         binding; binding = binding->key_next) {
+        if (binding->kind == kind) llg_dependency_changed(binding->dependency);
     }
 }
 
@@ -1536,10 +1532,9 @@ static LLG_NOINLINE int32_t change_route_markers(sv4_t* target, const sv4_t* bef
                                              sv4_t* contents, llg_wait_source_t* row) {
     llg_route_t route = {{NULL, NULL}, {NULL, NULL}, NULL, 0, 0};
     int32_t bound = 0;
-    for (llg_dependency_binding_t* binding = dependency_bucket_head(target);
-         binding; binding = binding->bucket_next) {
-        if (binding->key != target || binding->kind != LLG_DEPENDENCY_BINDING_PACKED)
-            continue;
+    for (llg_dependency_binding_t* binding = dependency_key_head(target);
+         binding; binding = binding->key_next) {
+        if (binding->kind != LLG_DEPENDENCY_BINDING_PACKED) continue;
         int32_t rowless, opened;
         llg_change_t* marker = change_marker_defer(binding->dependency, &rowless, &opened);
         if (marker) {
@@ -1602,11 +1597,7 @@ static LLG_NOINLINE int32_t change_route_markers(sv4_t* target, const sv4_t* bef
 
 // Whether a deferred write of `target` without a record has markers to
 // route (change_route_markers): its array's contents marker or a packed
-// binding of its own. The common write has neither and makes no call. Its
-// bucket of the dependency index can hold the bindings of other storage
-// (bucket positions follow the addresses), so only the key decides: a
-// test of the bucket alone would make the calls depend on where the
-// storage lies.
+// binding of its own. The common write has neither and makes no call.
 LLG_CO_INLINE int32_t publish_routes_markers(const void* target, const sv4_t* contents) {
     return contents != NULL || dependency_bound(target, LLG_DEPENDENCY_BINDING_PACKED);
 }

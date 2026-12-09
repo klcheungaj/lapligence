@@ -19,36 +19,38 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
     }
 }
 
-// Source rows are stable across rehash. Both hash-chain and subscriber-list
-// links have back-links, so unlink never searches either list. Empty rows are
-// reclaimed immediately; address churn cannot accumulate historical sources.
+// Rows are stable; the index holds each row's key beside it, with linear
+// probing at most half full, so a lookup of storage without a row reads index
+// entries only. Subscriber lists have back-links, so unlink never searches
+// them. Empty rows are reclaimed immediately; address churn cannot
+// accumulate historical sources.
 #define LLG_WAIT_SOURCES_INITIAL 16u
 
 static size_t wait_source_hash(const void* key) {
     return address_hash(key);
 }
 
+static void wait_sources_place(llg_wait_slot_t* table, size_t mask, const void* key,
+                               llg_wait_source_t* row) {
+    size_t slot = wait_source_hash(key) & mask;
+    while (table[slot].key) slot = (slot + 1) & mask;
+    table[slot].key = key;
+    table[slot].row = row;
+}
+
 static void wait_sources_reserve(void) {
     size_t capacity = g.wait_sources_capacity;
-    if (capacity && g.n_wait_sources < capacity - capacity / 4) return;
-    if (capacity > SIZE_MAX / 2) {
+    if (capacity && g.n_wait_sources < capacity / 2) return;
+    if (capacity > SIZE_MAX / 2 / sizeof(llg_wait_slot_t)) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "wait source index capacity overflow");
         abort();
     }
     capacity = capacity ? capacity * 2 : LLG_WAIT_SOURCES_INITIAL;
-    llg_wait_source_t** table = (llg_wait_source_t**)llg_checked_calloc(
+    llg_wait_slot_t* table = (llg_wait_slot_t*)llg_checked_calloc(
         capacity, sizeof(*table), "wait source index");
     for (size_t i = 0; i < g.wait_sources_capacity; i++) {
-        llg_wait_source_t* source = g.wait_sources[i];
-        while (source) {
-            llg_wait_source_t* next = source->next;
-            size_t slot = wait_source_hash(source->key) & (capacity - 1);
-            source->next = table[slot];
-            source->prev_link = &table[slot];
-            if (source->next) source->next->prev_link = &source->next;
-            table[slot] = source;
-            source = next;
-        }
+        if (g.wait_sources[i].key)
+            wait_sources_place(table, capacity - 1, g.wait_sources[i].key, g.wait_sources[i].row);
     }
     free(g.wait_sources);
     g.wait_sources = table;
@@ -57,11 +59,32 @@ static void wait_sources_reserve(void) {
 
 static llg_wait_source_t* wait_source_find(const void* key) {
     if (!key || !g.n_wait_sources) return NULL;
-    size_t slot = wait_source_hash(key) & (g.wait_sources_capacity - 1);
-    for (llg_wait_source_t* source = g.wait_sources[slot]; source;
-         source = source->next)
-        if (source->key == key) return source;
-    return NULL;
+    size_t mask = g.wait_sources_capacity - 1;
+    for (size_t slot = wait_source_hash(key) & mask;; slot = (slot + 1) & mask) {
+        const llg_wait_slot_t* entry = &g.wait_sources[slot];
+        if (entry->key == key) return entry->row;
+        if (!entry->key) return NULL;
+    }
+}
+
+// Backward-shift deletion keeps every probe sequence unbroken.
+static void wait_sources_remove(const void* key) {
+    size_t mask = g.wait_sources_capacity - 1;
+    size_t slot = wait_source_hash(key) & mask;
+    while (g.wait_sources[slot].key != key) slot = (slot + 1) & mask;
+    for (size_t next = slot;;) {
+        next = (next + 1) & mask;
+        const void* moved = g.wait_sources[next].key;
+        if (!moved) break;
+        size_t home = wait_source_hash(moved) & mask;
+        // An entry whose home lies cyclically in (slot, next] stays.
+        if (slot < next ? (home > slot && home <= next) : (home > slot || home <= next))
+            continue;
+        g.wait_sources[slot] = g.wait_sources[next];
+        slot = next;
+    }
+    g.wait_sources[slot].key = NULL;
+    g.wait_sources[slot].row = NULL;
 }
 
 // A new row for a key that has none. Freed rows are kept for reuse
@@ -71,7 +94,6 @@ static llg_wait_source_t* wait_source_find(const void* key) {
 static llg_wait_source_t* wait_source_insert(const void* key) {
     llg_wait_source_t* source = g.wait_source_free;
     wait_sources_reserve();
-    size_t slot = wait_source_hash(key) & (g.wait_sources_capacity - 1);
     if (source) {
         g.wait_source_free = source->next;
         *source = (llg_wait_source_t){0};
@@ -80,10 +102,7 @@ static llg_wait_source_t* wait_source_insert(const void* key) {
             1, sizeof(*source), "wait source");
     }
     source->key = key;
-    source->next = g.wait_sources[slot];
-    source->prev_link = &g.wait_sources[slot];
-    if (source->next) source->next->prev_link = &source->next;
-    g.wait_sources[slot] = source;
+    wait_sources_place(g.wait_sources, g.wait_sources_capacity - 1, key, source);
     g.n_wait_sources++;
     return source;
 }
@@ -133,8 +152,7 @@ static void wait_subscription_unlink(llg_wait_subscription_t* node) {
     node->prev_link = NULL;
     llg_wait_source_t* source = node->source;
     if (!source->head) {
-        *source->prev_link = source->next;
-        if (source->next) source->next->prev_link = source->prev_link;
+        wait_sources_remove(source->key);
         g.n_wait_sources--;
         source->next = g.wait_source_free;
         g.wait_source_free = source;
@@ -250,13 +268,12 @@ void llg_value_watch_remove(const void* key) { value_watch_erase(key, 0); }
 void llg_value_watch_remove_at_check(const void* key) { value_watch_erase(key, 1); }
 
 static void free_value_watches(void) {
-    for (size_t slot = 0; slot < g.wait_sources_capacity; slot++) {
-        llg_wait_source_t* source = g.wait_sources[slot];
-        while (source) {
-            llg_wait_source_t* next = source->next;
-            if (source->watch) value_watch_drop(source);
-            source = next;
-        }
+    // Dropping a watch can free its row, whose removal shifts later entries
+    // into this slot: it is looked at again.
+    for (size_t slot = 0; slot < g.wait_sources_capacity;) {
+        llg_wait_source_t* source = g.wait_sources[slot].row;
+        if (g.wait_sources[slot].key && source->watch) value_watch_drop(source);
+        else slot++;
     }
 }
 

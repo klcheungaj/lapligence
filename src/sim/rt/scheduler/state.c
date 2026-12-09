@@ -67,12 +67,16 @@ typedef struct {
     llg_comb_fn_t fn;
     void* context;
     const char* label;
-    uint32_t rank;     // from 1
-    uint32_t next;     // the next member in its rank's queue
     uint32_t outputs;  // its first entry of llg_comb_t.outputs
-    uint8_t state;
     uint8_t flags;     // LLG_COMB_WAITS_FIRST
 } llg_comb_slot_t;
+
+// What marking a member reads and writes, apart from the slot that only an
+// evaluation reads.
+typedef struct {
+    uint32_t rank;  // from 1
+    uint32_t next;  // the next member in its rank's queue
+} llg_comb_link_t;
 
 // A member that reads a storage: bits [lsb, lsb + width), or every change
 // when `width` is 0.
@@ -98,6 +102,8 @@ typedef struct {
 typedef struct {
     // By member, in the order of the model's table.
     llg_comb_slot_t* members;
+    llg_comb_link_t* links;
+    uint8_t* states;
     const llg_comb_member_t* table;
     uint32_t count;
     // By rank - 1: its queued members, in mark order (`tails` is valid while
@@ -960,6 +966,14 @@ typedef struct {
     // the last one's `next` is `&nba_shadow_end`.
     llg_nba_shadow_t* nba_shadow_head;
     llg_nba_shadow_t* nba_shadow_tail;
+    // Shadows held late (nba_shadow_hold), in hold order; out of sequence
+    // order once `nba_late_unsorted` is set.
+    llg_nba_shadow_t* nba_late_head;
+    llg_nba_shadow_t* nba_late_tail;
+    int32_t nba_late_unsorted;
+    // Positions kept by shadows that hold nothing are this batch's from this
+    // sequence number on (nba_shadow_placed).
+    uint64_t nba_shadow_base;
     llg_nba_bucket_t* delayed_nba_buckets;
     llg_nba_hold_t* nba_holds;     // every hold, for the GC and for cleanup
     llg_nba_hold_t* nba_hold_open; // takes new updates instead of the queues
@@ -976,7 +990,7 @@ typedef struct {
     llg_wait_queue_t zero_waits[LLG_REGION_COUNT];
     llg_wait_t* waiters;      // all active waits
     int32_t wait_count;           // armed waits of processes that can still finish
-    llg_wait_source_t** wait_sources;
+    llg_wait_slot_t* wait_sources;
     size_t wait_sources_capacity;
     size_t n_wait_sources;
     llg_wait_source_t* wait_source_free; // Rows kept for reuse (wait_queues.c).
@@ -1308,8 +1322,8 @@ static void llg_timeformat_defaults(uint64_t precision_fs) {
 
 typedef struct llg_dependency_binding {
     struct llg_dependency_binding* next;
-    /* Chain of bindings whose target hashes to the same bucket. */
-    struct llg_dependency_binding* bucket_next;
+    /* The next binding of the same storage (dependency_key_head). */
+    struct llg_dependency_binding* key_next;
     /* The bound storage: a packed value or a real cell (`kind`). */
     const void* key;
     sv4_t* dependency;
@@ -1321,13 +1335,20 @@ enum {
     LLG_DEPENDENCY_BINDING_REAL = 1,
 };
 
-/* The list owns every binding; the bucket index borrows them. Each write
- * consults only the written target's bucket, so dense arrays with one binding
- * per cell keep both startup binding and per-write publication independent
- * of the cell count. */
+/* An entry of the binding index: a bound storage and its bindings; a NULL
+ * key is a free entry. */
+typedef struct {
+    const void* key;
+    llg_dependency_binding_t* first;
+} llg_dependency_slot_t;
+
+/* The list owns every binding; the index borrows them. Each write consults
+ * only the written target's entry, so dense arrays with one binding per cell
+ * keep both startup binding and per-write publication independent of the
+ * cell count. */
 static llg_dependency_binding_t* llg_dependency_bindings;
-static llg_dependency_binding_t** llg_dependency_buckets;
-static size_t llg_dependency_bucket_count;
+static llg_dependency_slot_t* llg_dependency_index;
+static size_t llg_dependency_index_capacity;
 static size_t llg_dependency_binding_count;
 
 // Kept outside `g`: every completed run cleans the context, but callers need

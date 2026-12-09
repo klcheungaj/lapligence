@@ -436,6 +436,8 @@ mod ki_simb_hybrid;
 mod ki_simb_sampled;
 #[path = "sim_feature_completion/ki_simb_scopes.rs"]
 mod ki_simb_scopes;
+#[path = "sim_feature_completion/ki_simb_store.rs"]
+mod ki_simb_store;
 
 #[test]
 fn component_fixture_integrity() {

@@ -1135,8 +1135,9 @@ static void test_retained_dependency_waits(void) {
 // `v`, which member `vd` copies from `u`: a change of other bits of `v`
 // does not mark it.
 static sv4_t cm_a, cm_b, cm_x, cm_y, cm_fb, cm_all, cm_s, cm_s2, cm_t;
-static sv4_t cm_d, cm_e, cm_u, cm_v;
+static sv4_t cm_d, cm_e, cm_u, cm_v, cm_wu, cm_wv, cm_h;
 static int32_t cm_self_runs, cm_self2_runs, cm_s_seen, cm_y_seen, cm_r_runs;
+static int32_t cm_wr_runs, cm_hr_runs;
 static char cm_log[64];
 static int32_t cm_n;
 #define CM_MANY 200
@@ -1250,6 +1251,32 @@ static void cm_r_member(void* context, sv4_t* temps, llg_comb_describe_t* descri
     cm_r_runs++;
 }
 
+static void cm_wv_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_wu}}), 1,
+                ((sv4_t* const[]){&cm_wv}), 1);
+    llg_comb_store(&cm_wv, &cm_wu, 0);
+}
+
+static void cm_wr_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe,
+                ((llg_wait_dependency_t[]){{.sig = &cm_wv, .value = &cm_wv, .lsb = 70, .width = 2}}),
+                1, NULL, 0);
+    cm_wr_runs++;
+}
+
+static void cm_hr_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe,
+                ((llg_wait_dependency_t[]){{.sig = &cm_h, .value = &cm_h, .lsb = 62, .width = 2}}),
+                1, NULL, 0);
+    cm_hr_runs++;
+}
+
 LLG_SELFTEST_PROCESS(cm_waiter, 1) {
     LLG_SELFTEST_BEGIN(1);
     for (;;) {
@@ -1297,10 +1324,17 @@ LLG_SELFTEST_PROCESS(cm_writer, 8) {
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     llg_ba(&cm_t, test_temp(SV4_C(1, 1)));
     LLG_SELFTEST_AWAIT(5, llg_arm_time(self, 1));
-    // Bit 0 of v, then bit 2.
+    // Bit 0 of v, then bit 2; bit 3 of the wide wv, then bit 70; bit 0 of
+    // h, then bit 63.
     llg_ba(&cm_u, test_temp(SV4_C(1, 4)));
+    llg_ba(&cm_wu, test_temp(SV4_C(8, 100)));
+    llg_ba(&cm_h, test_temp(SV4_C(1, 64)));
     LLG_SELFTEST_AWAIT(6, llg_arm_time(self, 1));
+    // Only the starts ran: no bit either reads changed.
+    CHECK(cm_wr_runs == 1 && cm_hr_runs == 1);
     llg_ba(&cm_u, test_temp(SV4_C(5, 4)));
+    llg_ba(&cm_wu, test_temp(sv4_shl(test_temp(SV4_C(1, 100)), test_temp(SV4_C(70, 8)))));
+    llg_ba(&cm_h, test_temp(SV4_C(UINT64_C(0x8000000000000001), 64)));
     // One rank: the order of the writes, whichever stands first.
     cm_note('|');
     llg_ba(&cm_e, test_temp(SV4_C(1, 1)));
@@ -1321,14 +1355,19 @@ static void test_combinational_members(void) {
         sv4_replace(values[i], SV4_C(0, 1));
     sv4_replace(&cm_u, SV4_C(0, 4));
     sv4_replace(&cm_v, SV4_C(0, 4));
+    sv4_replace(&cm_wu, SV4_C(0, 100));
+    sv4_replace(&cm_wv, SV4_C(0, 100));
+    sv4_replace(&cm_h, SV4_C(0, 64));
+    cm_wr_runs = cm_hr_runs = 0;
     cm_n = 0;
     cm_fed = 0;
     cm_seen_n = 0;
     cm_self_runs = cm_self2_runs = cm_s_seen = cm_y_seen = cm_r_runs = 0;
     // The table: y, x, z, then CM_MANY members whose ranks descend in table
     // order, two to a rank, across several words of the set, the two members
-    // that toggle their input, v and r, and d and e, which share the rank of x.
-    enum { CM_MEMBERS = 11 + CM_MANY };
+    // that toggle their input, v and r, and d and e, which share the rank of x,
+    // then wv, wr and hr.
+    enum { CM_MEMBERS = 14 + CM_MANY };
     static llg_comb_member_t members[CM_MEMBERS];
     members[0] = (llg_comb_member_t){cm_y_member, NULL, "cm-y", 2};
     members[1] = (llg_comb_member_t){cm_x_member, NULL, "cm-x", 1};
@@ -1346,6 +1385,9 @@ static void test_combinational_members(void) {
     members[8 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-e", 1};
     members[9 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-unstarted-d", 1};
     members[10 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-unstarted-e", 1};
+    members[11 + CM_MANY] = (llg_comb_member_t){cm_wv_member, NULL, "cm-wv", 1};
+    members[12 + CM_MANY] = (llg_comb_member_t){cm_wr_member, NULL, "cm-wr", 2};
+    members[13 + CM_MANY] = (llg_comb_member_t){cm_hr_member, NULL, "cm-hr", 1};
     llg_comb_register(members, CM_MEMBERS, 4 + CM_MANY / 2);
     // Startup order: x, y, z start, the waiters and the writer spawn, then
     // the other members start; the last two never do, so marks skip them.
@@ -1356,6 +1398,7 @@ static void test_combinational_members(void) {
     llg_comb_start(3, CM_MANY);
     llg_spawn(&cm_s_waiter_desc, "cm-s-waiter");
     llg_comb_start(3 + CM_MANY, 6);
+    llg_comb_start(11 + CM_MANY, 3);
     llg_rt_run();
     cm_log[cm_n] = 0;
     // First step: x, then y once with both inputs new (1 ^ 1 leaves y at 0,
@@ -1380,9 +1423,15 @@ static void test_combinational_members(void) {
     CHECK(cm_s_seen == 2);
     // Its start and the change of bit 2 of v.
     CHECK(cm_r_runs == 2);
+    // Their starts and the changes of the bits they read.
+    CHECK(cm_wr_runs == 2);
+    CHECK(cm_hr_runs == 2);
     llg_rt_cleanup();
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) sv4_destroy(values[i]);
     sv4_destroy(&cm_u);
+    sv4_destroy(&cm_wu);
+    sv4_destroy(&cm_wv);
+    sv4_destroy(&cm_h);
     sv4_destroy(&cm_v);
 }
 
@@ -2630,6 +2679,157 @@ LLG_SELFTEST_PROCESS(sh_finisher, 0) {
     LLG_SELFTEST_FINISH();
 }
 
+// Many storage rows at once: the odd signals are written first and their
+// waiters leave, so their rows leave the index while the rows of the even
+// signals stay untouched; then the even signals are written twice.
+enum { WS_SIGNALS = 300 };
+static sv4_t ws_sig[WS_SIGNALS];
+static int32_t ws_wakes[WS_SIGNALS];
+static int32_t ws_next_id;
+
+LLG_SELFTEST_PROCESS(ws_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    F->index = ws_next_id++;
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&ws_sig[F->index]}, 1));
+        ws_wakes[F->index]++;
+        if (F->index & 1) LLG_SELFTEST_DONE();
+    }
+}
+
+LLG_SELFTEST_PROCESS(ws_writer, 4) {
+    LLG_SELFTEST_BEGIN(4);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    for (F->index = 1; F->index < WS_SIGNALS; F->index += 2)
+        llg_ba(&ws_sig[F->index], test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    for (F->index = 0; F->index < WS_SIGNALS; F->index += 2)
+        llg_ba(&ws_sig[F->index], test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    for (F->index = 0; F->index < WS_SIGNALS; F->index += 2)
+        llg_ba(&ws_sig[F->index], test_temp(SV4_C(2, 8)));
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_wait_source_rows(void) {
+    llg_rt_init();
+    ws_next_id = 0;
+    for (int32_t i = 0; i < WS_SIGNALS; i++) {
+        ws_sig[i] = (sv4_t)SV4_EMPTY;
+        sv4_replace(&ws_sig[i], SV4_C(0, 8));
+        ws_wakes[i] = 0;
+    }
+    for (int32_t i = 0; i < WS_SIGNALS; i++) llg_spawn(&ws_waiter_desc, "ws");
+    llg_spawn(&ws_writer_desc, "ws-writer");
+    llg_rt_run();
+    int32_t ok = 1;
+    for (int32_t i = 0; i < WS_SIGNALS; i++) ok &= ws_wakes[i] == ((i & 1) ? 1 : 2);
+    CHECK(ok);
+    for (int32_t i = 0; i < WS_SIGNALS; i++) sv4_destroy(&ws_sig[i]);
+}
+
+// Updates that leave their target as it is hold nothing; a later update of
+// the batch that changes it commits at the first update's position, also when
+// two such late holds come in reverse order. A position kept in a time step
+// whose NBA region had nothing to commit is not taken in the next one.
+static sv4_t un_sig[7] = {SV4_EMPTY, SV4_EMPTY, SV4_EMPTY, SV4_EMPTY,
+                          SV4_EMPTY, SV4_EMPTY, SV4_EMPTY};
+static llg_nba_shadow_t un_sh[7] = {{.target = &un_sig[0]}, {.target = &un_sig[1]},
+                                    {.target = &un_sig[2]}, {.target = &un_sig[3]},
+                                    {.target = &un_sig[4]}, {.target = &un_sig[5]},
+                                    {.target = &un_sig[6]}};
+static sv4_t un_rec_p = SV4_EMPTY, un_rec_q = SV4_EMPTY;
+static char un_log[24];
+static int32_t un_log_n;
+static int32_t un_issue_ok, un_skip_ok, un_commit_ok;
+
+#define UN_WAITER(name, signal, mark)                                          \
+    LLG_SELFTEST_PROCESS(name, 1) {                                            \
+        LLG_SELFTEST_BEGIN(1);                                                 \
+        for (;;) {                                                             \
+            LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&signal}, 1));  \
+            if (un_log_n < (int32_t)sizeof un_log) un_log[un_log_n++] = mark;  \
+        }                                                                      \
+    }
+UN_WAITER(un_wait_a, un_sig[0], 'a')
+UN_WAITER(un_wait_b, un_sig[1], 'b')
+UN_WAITER(un_wait_c, un_sig[2], 'c')
+UN_WAITER(un_wait_d, un_sig[3], 'd')
+UN_WAITER(un_wait_e, un_sig[4], 'e')
+UN_WAITER(un_wait_x, un_sig[5], 'x')
+UN_WAITER(un_wait_w, un_sig[6], 'w')
+UN_WAITER(un_wait_p, un_rec_p, 'p')
+UN_WAITER(un_wait_q, un_rec_q, 'q')
+#undef UN_WAITER
+
+LLG_SELFTEST_PROCESS(un_producer, 4) {
+    LLG_SELFTEST_BEGIN(4);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(0, 8)));
+    llg_nba_after(&un_rec_p, test_temp(SV4_C(1, 8)), 0);
+    llg_nba_shadow(&un_sh[1], test_temp(SV4_C(3, 8)));
+    llg_nba_shadow(&un_sh[3], test_temp(SV4_C(0, 8)));
+    llg_nba_shadow(&un_sh[4], test_temp(SV4_C(0, 8)));
+    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(0, 1)), sv4_select_plan_bit(8, 0), 0);
+    llg_nba_shadow(&un_sh[5], test_temp(sv4_x(8, 0)));
+    llg_nba_shadow(&un_sh[6], test_temp(SV4_C(0x5a5a5a5a5aULL, 100)));
+    // Only `b` holds an update; the others keep their positions.
+    un_skip_ok = un_sh[1].next != NULL && u(un_sig[0]) == 0;
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(4, 8)));
+    llg_nba_shadow(&un_sh[4], test_temp(SV4_C(5, 8)));
+    llg_nba_shadow(&un_sh[3], test_temp(SV4_C(6, 8)));
+    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
+    llg_nba_shadow(&un_sh[6], test_temp(SV4_C(1, 100)));
+    un_issue_ok = u(un_sig[0]) == 0 && u(un_sig[3]) == 0;
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    un_commit_ok = u(un_sig[0]) == 4 && u(un_sig[1]) == 3 && u(un_sig[2]) == 2 &&
+                   u(un_sig[3]) == 6 && u(un_sig[4]) == 5 && u(un_sig[6]) == 1 &&
+                   un_sh[0].next == NULL && un_sh[2].next == NULL;
+    // Time 2: unchanged updates only, so the NBA region has nothing to
+    // commit; at time 3 a record and then a change of `a`.
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(4, 8)));
+    llg_nba_shadow(&un_sh[5], test_temp(sv4_x(8, 0)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    llg_nba_after(&un_rec_q, test_temp(SV4_C(1, 8)), 0);
+    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(7, 8)));
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_nba_shadows_unchanged(void) {
+    llg_rt_init();
+    for (int32_t i = 0; i < 7; ++i)
+        sv4_replace(&un_sig[i], i == 5 ? sv4_x(8, 0) : i == 6 ? SV4_C(0x5a5a5a5a5aULL, 100)
+                                                             : SV4_C(0, 8));
+    sv4_replace(&un_rec_p, SV4_C(0, 8));
+    sv4_replace(&un_rec_q, SV4_C(0, 8));
+    un_log_n = 0;
+    un_issue_ok = un_skip_ok = un_commit_ok = 0;
+    llg_spawn(&un_wait_a_desc, "una");
+    llg_spawn(&un_wait_b_desc, "unb");
+    llg_spawn(&un_wait_c_desc, "unc");
+    llg_spawn(&un_wait_d_desc, "und");
+    llg_spawn(&un_wait_e_desc, "une");
+    llg_spawn(&un_wait_x_desc, "unx");
+    llg_spawn(&un_wait_w_desc, "unw");
+    llg_spawn(&un_wait_p_desc, "unp");
+    llg_spawn(&un_wait_q_desc, "unq");
+    llg_spawn(&un_producer_desc, "unprod");
+    llg_rt_run();
+    CHECK(un_skip_ok);
+    CHECK(un_issue_ok);
+    CHECK(un_commit_ok);
+    // Time 1 in first-update order: a, p, b, d, e, c, w; time 3: q, a.
+    CHECK(un_log_n == 9 && memcmp(un_log, "apbdecwqa", 9) == 0);
+    for (int32_t i = 0; i < 7; ++i) {
+        llg_nba_shadow_destroy(&un_sh[i]);
+        sv4_destroy(&un_sig[i]);
+    }
+    sv4_destroy(&un_rec_p);
+    sv4_destroy(&un_rec_q);
+}
+
 // The shadows of an array's cells are scalar shadows on the same list: each
 // cell is written once, at its first update's position among the queued
 // updates and the other shadows, with its last value; a selected update
@@ -3745,6 +3945,8 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_clear_temporaries();
     test_nba_shadows();
     test_nba_element_shadows();
+    test_nba_shadows_unchanged();
+    test_wait_source_rows();
     test_clear_temporaries();
     test_force_wakes_waiters();
     test_clear_temporaries();

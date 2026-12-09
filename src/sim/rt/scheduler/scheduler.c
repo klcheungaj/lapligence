@@ -218,6 +218,8 @@ static int32_t run_design_set(void) {
                 return 0;
             }
             commit_nbas(LLG_REGION_NBA);
+        } else {
+            nba_shadow_batch_end();
         }
         if (g.finish) return 0;
         if (design_pending_before(LLG_REGION_NBA)) continue;

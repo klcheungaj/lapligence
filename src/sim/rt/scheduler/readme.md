@@ -140,7 +140,13 @@ value once, where the batch's first record of the variable would have been
 written, so storages are first written, and their changes settled, in the
 same order. A selected update copies the variable into the shadow when it
 opens it: the single writer leaves nothing else to change it before the
-commit. Shadows hold updates of the issuing slot only, so they follow the
+commit. An update that leaves the variable as it is links nothing: the shadow
+keeps the sequence number (`nba_shadow_unchanged`), and a later update of the
+same batch that changes the variable links it at that number on the late
+list (`g.nba_late_head`), which the commit merges by sequence as well (sorted
+with `llg_sort` when late links came out of order). Each commit, and an NBA
+step with nothing to commit, moves `g.nba_shadow_base` past the numbers
+issued so far, so a kept number never outlives its batch. Shadows hold updates of the issuing slot only, so they follow the
 matured batch, and a run that ends with one held commits nothing
 (`free_all_nbas` unlinks it; the model releases the value). The cells of a
 small array whose every write is such an update of an element keep a table
@@ -205,7 +211,9 @@ whose bits changed; a member's own store (`llg_comb_store`) marks them at the
 store and is a plain store, with no change record or publication, while the
 row's only subscription is the sentinel and no per-write consumer (clocking
 edge, bound marker, sampled-value history, clock-signal record) names the
-target. Those consumers bump `comb_observer_epoch` when they register, which
+target. Every other subscriber of a row stands in front of the sentinel's
+subscription, so it is alone when its back-link is the row's head; the rule
+reads no row. Those consumers bump `comb_observer_epoch` when they register, which
 invalidates the cached test per fanout. Any other store publishes
 (`comb_store_published`) and sets `comb_marked` on its change record, which
 `sig_publish` clears for a write by anything else, so the check does not mark
@@ -288,7 +296,11 @@ first write of a storage something waits on opens one change record
 the head of the subscriber list, so waiters armed later are not in its range.
 A waited marker bound to the storage, or the contents marker of its array,
 gets a marker record, and the storage a record of its own that fires it
-(`change_route_markers`, one pass over the bindings). A storage with no row
+(`change_route_markers`, one pass over the bindings). Bindings are indexed by
+storage, with the key beside each index entry (`dependency_key_head`), so a
+write of storage without bindings is answered from the index; their walk
+order, which marker toggles and so wakes follow, is fixed by the index's
+growth rule (`dependency_index_reserve`). A storage with no row
 has no waiter to walk at its check, so its record is rowless
 (`LLG_CHANGE_ROWLESS`): no row is created for it. A rowless record is found
 again through the storage's clocking history entry (the record of a clock

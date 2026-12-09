@@ -569,9 +569,9 @@ void llg_rt_cleanup(void) {
         free(llg_dependency_bindings);
         llg_dependency_bindings = next;
     }
-    free(llg_dependency_buckets);
-    llg_dependency_buckets = NULL;
-    llg_dependency_bucket_count = 0;
+    free(llg_dependency_index);
+    llg_dependency_index = NULL;
+    llg_dependency_index_capacity = 0;
     llg_dependency_binding_count = 0;
     // Scopes released by anything above wait in the cache until here.
     value_scope_cache_release();

@@ -3847,11 +3847,13 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
 // such variable and instance, zero-initialized apart from `target`, and
 // releases it with llg_nba_shadow_destroy after llg_rt_cleanup. The first
 // update of an NBA batch takes the sequence number a queued update would
-// take and links the shadow; every update applies to `value` (a selected
-// one copies the target into it first when it opens the shadow), and the NBA
-// region writes `value` to `target` once, at the position of that first
-// update among the queued updates, so the target is first written where its
-// first update's record would have been. `next` is NULL while no update is
+// take; every update applies to `value` (a selected one copies the target
+// into it first when it opens the shadow), and the NBA region writes `value`
+// to `target` once, at the position of that first update among the queued
+// updates, so the target is first written where its first update's record
+// would have been. Updates that leave the target as it is hold nothing: the
+// shadow keeps the position and links only when a later update of the batch
+// changes the target. `next` is NULL or a runtime sentinel while nothing is
 // held. Values and plans are borrowed as by llg_nba_after.
 typedef struct llg_nba_shadow {
     struct llg_nba_shadow* next;
