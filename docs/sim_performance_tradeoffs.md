@@ -2109,7 +2109,15 @@ processes or clock edges, at the cost of a few bytes per object.
     walking other storage's bindings in its bucket. The growth points and
     the relink rule are the bucket index's, so bindings are walked, and
     markers toggled, in the same order. The index takes 32 to 64 bytes per
-    binding against the buckets' 8 to 16.
+    binding against the buckets' 8 to 16; the designs measured have two
+    bindings per storage, so it is at most a quarter full (4 MB for 74,146
+    bindings in `head_post`). A table sized by storages instead (relinked at
+    the same binding counts, grown between them by moving entries) was
+    measured and not kept: at most half or three quarters full it saved 2.3
+    or 3.3 MB on `head_post` and ran it 1.21 times as fast, but `tmac_engine`,
+    whose table then went from a fifth to two fifths full, ran slower in four
+    of five pairs (medians 0.88 to 0.98), and at three quarters
+    `scheduler.sv` at ten times its size ran 4% slower.
 - **Evidence:** CPU time of alternating base and tip runs of the same
   testbench executables, pinned to one CPU from one fixed path; medians of
   three pairs (one for `tmac_engine` and `vpu_real`); outputs identical.
