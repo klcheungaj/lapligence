@@ -30,7 +30,7 @@ use crate::core::compile::{
 };
 use crate::core::lint::LintConfig;
 use crate::ffi::slang::{Limits, NATIVE_MAX_RECORDS};
-use crate::sim::build::ModelOptLevel;
+use crate::sim::build::{ModelLto, ModelOptLevel};
 
 pub use load::{load_config_file, parse_config_detailed, ConfigLoad, ParsedConfig};
 pub use paths::is_compilation_unit;
@@ -352,6 +352,7 @@ pub struct BuildConfig {
     pub cc: Option<String>,
     pub cflags: Option<String>,
     pub model_opt_level: Option<ModelOptLevel>,
+    pub model_lto: Option<ModelLto>,
     pub cmake: Option<String>,
     pub jobs: Option<usize>,
     /// Explicit DPI-C libraries (normalized absolute).

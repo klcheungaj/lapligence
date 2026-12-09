@@ -92,6 +92,20 @@
 #define LLG_MODEL_EXPORT
 #endif
 
+// A file-scope object of a split model's unit: kept in source order under
+// link-time optimization. GCC's partitioner otherwise places the model's
+// objects partition by partition, and that layout alone made a design run
+// 5-12% slower (docs/sim_performance_tradeoffs.md). Compilers without the
+// attribute keep their own order.
+#if defined(__has_attribute)
+#if __has_attribute(no_reorder)
+#define LLG_ORDERED __attribute__((no_reorder))
+#endif
+#endif
+#ifndef LLG_ORDERED
+#define LLG_ORDERED
+#endif
+
 // A model definition that may be unreferenced, such as the descriptor of a
 // process that only hosts runtime-called callbacks.
 #if defined(__GNUC__) || defined(__clang__)

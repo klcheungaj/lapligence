@@ -192,6 +192,7 @@ server, accepted and ignored by `llg`.
 | `build.generator`, `build.launcher`, `build.cc`, `build.cmake` | strings | llg | `--generator`, `--launcher`, `--cc`, `--cmake` |
 | `build.cflags` | string | llg | `--cflags` (an empty value means no flags) |
 | `build.model_opt_level` | `O0` `O1` `O2` `O3` `Os` | llg | `--model-opt-level` |
+| `build.model_lto` | bool | llg | `--model-lto` / `--no-model-lto` |
 | `build.jobs` | positive integer | llg | `--build-jobs` |
 | `build.dpi_libs` | strings | llg | `--dpi-lib` |
 | `output.out_dir` | string | llg | `--out-dir` |
@@ -533,6 +534,11 @@ executes prints one `SIM-024` note naming the switch.
   clears `$LLG_CFLAGS`.
 - `model_opt_level` (`"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`) — model/runtime C
   optimization (`--model-opt-level`, default `O3`).
+- `model_lto` (bool) — link-time optimization of the model (`--model-lto`,
+  `--no-model-lto`, default on). While it is on, configuring any model checks
+  that the C toolchain can do it and stops with the missing tool otherwise;
+  only a model split into units links with it
+  ([toolchains](cross_platform.md#generated-models)).
 - `jobs` (positive integer) — parallel compile jobs (`--build-jobs`).
 - `dpi_libs` (array of strings) — explicit DPI-C libraries (`--dpi-lib`).
 

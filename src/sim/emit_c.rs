@@ -61,7 +61,9 @@ pub use model::render;
 pub(crate) use model::render_with_symbols;
 pub(crate) use model::render_with_value_config;
 pub use statements::{render_pre_fn, render_stmt};
-pub(crate) use units::{is_model_source, model_header, split as split_units, unit_bytes};
+pub(crate) use units::{
+    is_model_source, model_header, split as split_units, unit_bytes, HEADER_NAME as MODEL_HEADER,
+};
 
 pub(crate) use names::{
     display_ident, event_global_name, function_ident, global_name, ident, path_ident,

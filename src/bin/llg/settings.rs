@@ -67,6 +67,7 @@ pub(crate) struct DriverOptions {
     pub cc: Option<String>,
     pub cflags: Option<String>,
     pub model_opt_level: sim::build::ModelOptLevel,
+    pub model_lto: sim::build::ModelLto,
     pub cmake: Option<String>,
     pub build_jobs: Option<usize>,
     pub out_dir: PathBuf,
@@ -489,6 +490,7 @@ pub(crate) fn resolve(
             .model_opt_level
             .or(config.build.model_opt_level)
             .unwrap_or_default(),
+        model_lto: cli.model_lto.or(config.build.model_lto).unwrap_or_default(),
         cmake: layered(cli.cmake, env.cmake.clone(), config.build.cmake.clone()),
         build_jobs: layered(cli.build_jobs, env.build_jobs, config.build.jobs),
         out_dir: cli
@@ -1470,6 +1472,25 @@ files = ["a.sv"]
         assert!(options.index_checks);
         let options = resolve_no_env(cli(&["--no-index-checks", "x.sv"]), None).unwrap();
         assert!(!options.index_checks);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn model_lto_follows_the_precedence_rules() {
+        use sim::build::ModelLto;
+        let dir = temp("model-lto");
+        let defaults = resolve_no_env(cli(&["x.sv"]), None).unwrap();
+        assert_eq!(defaults.model_lto, sim::build::DEFAULT_MODEL_LTO);
+        assert_eq!(defaults.model_lto, ModelLto::On);
+        let cfg = config(&dir, "schema_version = 1\n[build]\nmodel_lto = false\n");
+        let options = resolve_no_env(cli(&["x.sv"]), Some(&cfg)).unwrap();
+        assert_eq!(options.model_lto, ModelLto::Off);
+        let options = resolve_no_env(cli(&["--model-lto", "x.sv"]), Some(&cfg)).unwrap();
+        assert_eq!(options.model_lto, ModelLto::On);
+        let options = resolve_no_env(cli(&["--no-model-lto", "x.sv"]), None).unwrap();
+        assert_eq!(options.model_lto, ModelLto::Off);
+        // The project keeps the setting, so --gen-only does not call it ignored.
+        assert!(!options.cli_build_options);
         let _ = std::fs::remove_dir_all(dir);
     }
 

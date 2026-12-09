@@ -82,6 +82,12 @@ lists the rules a change must keep. Platform pitfalls are in
 - The Windows `test` job sets `LLG_CMAKE_TREE_TEMPLATES=1` (configure is its
   largest model-build phase); the build job's `measure` still compares builds
   with and without templates, and other platforms keep the default.
+- Models link split units with LTO by default and every model configure checks
+  the toolchain for it, so each lane's model compiler needs its LTO tools: the
+  Linux Clang rows (`ubuntu-24.04-clang`, the Clang sanitizer job) install
+  `llvm` for `llvm-ar`. The Windows and macOS `test` jobs are the only MSVC
+  (`/GL`, `/LTCG`) and AppleClang runs of a split model
+  ([generated models](../docs/cross_platform.md#generated-models)).
 
 ## Windows on ARM
 

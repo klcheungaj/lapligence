@@ -21,6 +21,9 @@
 //!   only such data are copied into the header so every unit can fold them;
 //!   other `inline` functions stay with their users, since an exported copy
 //!   would not be an external definition.
+//! - Every object a unit defines is `LLG_ORDERED`, so link-time optimization
+//!   keeps the model's data in source order (the build links split models
+//!   with LTO by default).
 //! - Every unit repeats the leading markers ([`model_header`]) and the build
 //!   reads DPI-C markers from all model sources ([`is_model_source`]).
 
@@ -59,6 +62,7 @@ pub(crate) const ATTRIBUTE_MACROS: &[&str] = &[
     "LLG_MODEL_EXPORT",
     "LLG_MODEL_SHARED",
     "LLG_NOINLINE",
+    "LLG_ORDERED",
     "LLG_OUTLYING",
 ];
 
@@ -926,14 +930,21 @@ impl<'t> Plan<'t> {
                 }
                 Place::Unit(unit) => {
                     let out = &mut units[unit];
+                    let mut at = item.text.start;
+                    if matches!(item.kind, ItemKind::Object { .. }) {
+                        let first = self.tokens[item.tokens.start].start as usize;
+                        out.push_str(&text[at..first]);
+                        out.push_str("LLG_ORDERED ");
+                        at = first;
+                    }
                     match self.exported_storage(item) {
                         Some(keyword) => {
                             let keyword = self.tokens[keyword].range();
-                            out.push_str(&text[item.text.start..keyword.start]);
+                            out.push_str(&text[at..keyword.start]);
                             out.push_str("LLG_INTERNAL");
                             out.push_str(&text[keyword.end..item.text.end]);
                         }
-                        None => out.push_str(&text[item.text.clone()]),
+                        None => out.push_str(&text[at..item.text.end]),
                     }
                 }
             }

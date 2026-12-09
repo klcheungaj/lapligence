@@ -274,6 +274,11 @@ Common options:
 - `--model-opt-level <O0|O1|O2|O3|Os>`: model and runtime C optimization
   (default O3, retained with `--gen-only`). MSVC maps O0 to `/Od`, O1/Os to
   `/O1`, and O2/O3 to `/O2`.
+- `--model-lto`, `--no-model-lto`: link-time optimization of the model
+  (default on, retained with `--gen-only`). While it is on, every model build
+  checks that the C toolchain supports it and fails with what is missing
+  (for example `llvm-ar` beside Clang); a model large enough to be split
+  into units then links with it ([toolchains](docs/cross_platform.md#generated-models)).
 - `--cflags <flags>`: extra C compiler flags, appended after the selected
   optimization level so user optimization flags override it. The option
   replaces `LLG_CFLAGS`; an empty string suppresses the environment flags.

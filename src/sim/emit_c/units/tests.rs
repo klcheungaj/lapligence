@@ -142,6 +142,32 @@ fn every_function_is_defined_once_and_named_symbols_are_declared() {
     assert!(model_c.contains("static const struct { void (*fn)(void); } table[]"));
 }
 
+/// GCC's link-time partitioning would otherwise place the objects partition
+/// by partition: every object definition of a unit is `LLG_ORDERED`.
+#[test]
+fn unit_objects_are_ordered_and_declarations_are_not() {
+    let text = model(200);
+    let files = files_of(&text, 4096);
+    let model_c = file(&files, "model.c");
+    assert!(
+        model_c.contains("LLG_ORDERED LLG_INTERNAL int shared_counter, big_a_sink, big_b_sink;"),
+        "{model_c}"
+    );
+    assert!(model_c.contains("LLG_ORDERED static const struct { void (*fn)(void); } table[]"));
+    let big_a = defining(&files, "big_a")[0];
+    assert!(file(&files, big_a).contains("LLG_ORDERED static int private_state;"));
+    let big_b = defining(&files, "big_b")[0];
+    assert!(file(&files, big_b).contains("\nextern LLG_INTERNAL int shared_counter;"));
+    assert!(!file(&files, HEADER_NAME).contains("LLG_ORDERED"));
+    for (name, source) in &files {
+        assert!(
+            !source.contains("LLG_ORDERED static void")
+                && !source.contains("LLG_ORDERED int llg_model_start"),
+            "{name} marks a function"
+        );
+    }
+}
+
 #[test]
 fn header_holds_types_and_copied_constants_and_units_repeat_the_markers() {
     let text = model(200);

@@ -88,6 +88,50 @@ final link, so build.rs adds what that link needs:
 - The generated-model C runtime never links into Rust binaries and is
   unaffected.
 
+### Generated models
+
+`llg` links a model that is split into units with LTO by default
+(`--[no-]model-lto`, `build.model_lto`; the reasons and measurements are in
+[performance trade-offs](sim_performance_tradeoffs.md#link-time-optimization-of-split-models)).
+While it is on, the configure of every model, split or not, runs CMake's
+`check_ipo_supported` and stops with the missing tool and the ways to turn LTO
+off (`MODEL_LTO_CMAKE` in `src/sim/build.rs`); nothing falls back to a build
+without it. The runtime archive is never built for LTO.
+
+| C compiler | Model compile | Model link | The check also needs |
+| --- | --- | --- | --- |
+| GCC | `-flto=auto -fno-fat-lto-objects` | `-flto=<jobs>` with llg's job count; `collect2` passes GCC's LTO plugin to GNU ld, gold or mold (lld cannot link GCC LTO objects) | `gcc-ar` and `gcc-ranlib` |
+| Clang (Linux) | `-flto=thin` | lld, or GNU ld or gold with `LLVMgold.so` (Debian/Ubuntu `llvm-<N>-linker-tools`); the backends use one thread per physical core of the affinity mask | `llvm-ar` and `llvm-ranlib` (Debian/Ubuntu `llvm`) |
+| AppleClang (macOS) | `-flto=thin` | ld64 through the toolchain's libLTO | the Xcode command line tools |
+| MSVC (Windows) | `/GL` | `/LTCG /INCREMENTAL:NO`; code generation runs inside `link.exe` (`/CGTHREADS`, default 4 threads) | one Visual Studio toolset |
+
+- The check builds a static library, so it fails without the compiler's
+  archiver even though the model is an executable: Clang without `llvm-ar`
+  links a model through `LLVMgold.so` but fails the check. CMake looks for
+  the archiver beside the compiler and on `PATH` under the compiler's prefix:
+  a compiler or wrapper named `<prefix>-cc` or `<prefix>-gcc` needs
+  `<prefix>-gcc-ar`.
+- GCC's `-flto=auto` uses a make jobserver when one is passed and otherwise
+  every online CPU, ignoring the affinity mask (GCC 14 started 26-32 LTRANS
+  processes under a 14-CPU mask). llg passes its job count as `LLG_LTO_JOBS`;
+  a later `-flto=<jobs>` wins and leaves the executable byte-identical. A
+  source-only project configured without `-DLLG_LTO_JOBS` keeps `-flto=auto`.
+- GCC partitions a program by size, not by unit, and placed the model's
+  objects partition by partition; every object a unit defines is therefore
+  `LLG_ORDERED` (`no_reorder`, `src/sim/rt/llg_compiler.h`).
+  `-fno-toplevel-reorder` would also keep the order, but GCC then makes one
+  partition and the link loses its parallelism. Clang and MSVC have no such
+  attribute; ThinLTO keeps each unit's objects together.
+- The check's scratch project is deleted after it runs, so configured trees
+  stay byte-comparable for tree templates. A tree written from a template skips
+  configure and the check with it; the template came from a tree that passed.
+- What CI checks beyond Linux GCC: the Windows (MSVC, with tree templates) and
+  macOS (AppleClang) test jobs build and run a split model with LTO
+  (`sim_cmake::a_split_model_links_with_link_time_optimization`) and every
+  model of the suite with the check; the Linux Clang rows install `llvm` for
+  `llvm-ar`. A Windows LTO link of a model with DPI-C exports passes `/DEF`
+  through `/LTCG`, which only Windows CI exercises.
+
 ## Paths and text
 
 - Resolve and compare paths the way `ffi/secure_fs.rs` does, never by string.

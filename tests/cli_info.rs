@@ -96,6 +96,7 @@ fn simulator_information_exits_without_compiling_or_installing_memory_limits() {
         "--cmake <program>",
         "--build-jobs <N>",
         "--model-opt-level <O0|O1|O2|O3|Os>",
+        "--model-lto, --no-model-lto",
         "--top <module>",
         "--lint-only",
         "--lint-json [<path>]",

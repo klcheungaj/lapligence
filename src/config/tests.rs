@@ -734,6 +734,7 @@ launcher = "ccache"
 cc = "gcc"
 cflags = ""
 model_opt_level = "O2"
+model_lto = false
 cmake = "cmake"
 jobs = 3
 dpi_libs = ["dpi/libx.so"]
@@ -818,6 +819,10 @@ runtime_cache = "../cache"
         "empty flags are kept"
     );
     assert_eq!(config.build.model_opt_level, Some(ModelOptLevel::O2));
+    assert_eq!(
+        config.build.model_lto,
+        Some(crate::sim::build::ModelLto::Off)
+    );
     assert_eq!(config.build.jobs, Some(3));
     assert_eq!(config.build.dpi_libs, vec![native(&base, "dpi/libx.so")]);
     assert_eq!(config.output.out_dir, Some(base.join("out")));

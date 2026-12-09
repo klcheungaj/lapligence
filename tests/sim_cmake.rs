@@ -956,9 +956,12 @@ fn a_changed_compiler_does_not_reuse_another_toolchain_seed() {
             eprintln!("SKIP: cannot identify the family of {compiler}");
             return;
         };
+        // Seeds belong to the compiler whatever the LTO setting; LTO would
+        // also need each compiler's archiver, which this test does not ask for.
         let opts = sim::build::CmakeBuildOpts {
             runtime_cache_dir: Some(cache.clone()),
             cc: Some(compiler.clone()),
+            model_lto: sim::build::ModelLto::Off,
             ..Default::default()
         };
         let model_dir = dir.path().join(name);
@@ -1322,7 +1325,9 @@ fn compiler_probes_run_once_per_toolchain_and_process() {
     };
     let dir = fresh_dir("compiler-probe-memo");
     let log = dir.path().join("probes.log");
-    let wrapper = dir.path().join("counting-cc");
+    // Not `counting-cc`: CMake takes `<prefix>-cc` for a cross compiler whose
+    // archiver is `<prefix>-gcc-ar`, which the LTO check of every model needs.
+    let wrapper = dir.path().join("cc-counting");
     let write_wrapper = |revision: &str| {
         std::fs::write(
             &wrapper,
@@ -1683,4 +1688,252 @@ fn generated_sources_are_identical_across_runs_and_directories() {
             );
         }
     }
+}
+
+/// The build rules CMake wrote for `sim` in `build`: `build.ninja`, or the
+/// Makefile generators' flag and link files.
+fn sim_build_rules(build: &std::path::Path) -> String {
+    let mut rules = std::fs::read_to_string(build.join("build.ninja")).unwrap_or_default();
+    for file in ["flags.make", "link.txt"] {
+        rules.push_str(
+            &std::fs::read_to_string(build.join("CMakeFiles/sim.dir").join(file))
+                .unwrap_or_default(),
+        );
+    }
+    rules
+}
+
+/// The compiler ID `build` recorded, from its platform directory.
+fn recorded_compiler_id(build: &std::path::Path) -> String {
+    let compiler = std::fs::read_to_string(platform_dir(build).join("CMakeCCompiler.cmake"))
+        .expect("configured tree records its compiler");
+    compiler
+        .lines()
+        .find_map(|line| line.strip_prefix("set(CMAKE_C_COMPILER_ID \""))
+        .and_then(|rest| rest.strip_suffix("\")"))
+        .expect("compiler ID")
+        .to_owned()
+}
+
+/// Link-time optimization is on by default: a model split into units (here
+/// forced by a tiny `LLG_MODEL_UNIT_BYTES`) compiles and links with the
+/// toolchain's LTO option, GCC with the build's job count instead of
+/// `-flto=auto`, and every object of its units is `LLG_ORDERED`. A single unit
+/// runs the same toolchain check but links as before, and `--no-model-lto`
+/// leaves a split model without LTO. All three run correctly.
+#[test]
+fn a_split_model_links_with_link_time_optimization() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    let dir = fresh_dir("split-lto");
+    std::fs::write(dir.path().join("counter.sv"), COUNTER_SV).expect("write source");
+    let cache = sim::build::runtime_cache_dir_from_env()
+        .unwrap_or_else(|| dir.path().join("runtime-cache"));
+    let run = |out: &str, unit_bytes: Option<&str>, options: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
+        command
+            .args(["--top", "tb", "--out-dir", out, "--build-jobs", "2"])
+            .args(options)
+            .arg("--runtime-cache")
+            .arg(&cache)
+            .arg("counter.sv")
+            .env_remove("LLG_MODEL_UNIT_BYTES")
+            .current_dir(dir.path());
+        if let Some(bytes) = unit_bytes {
+            command.env("LLG_MODEL_UNIT_BYTES", bytes);
+        }
+        let output = sim_harness::run_command(&mut command, Duration::from_secs(180))
+            .expect("llg should start");
+        assert!(
+            output.status.success(),
+            "{out}: exit {:?}, stderr: {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            EXPECTED_STDOUT,
+            "{out}"
+        );
+        dir.path().join(out).join("sim/tb")
+    };
+    let lto_option = |build: &std::path::Path| match recorded_compiler_id(build).as_str() {
+        "GNU" => Some("-flto=auto"),
+        "Clang" | "AppleClang" => Some("-flto=thin"),
+        "MSVC" => Some("/GL"),
+        _ => None,
+    };
+
+    let split = run("split", Some("256"), &[]);
+    assert!(split.join("model.h").is_file() && split.join("model_1.c").is_file());
+    let units = sim_harness::generated_model_c(&split);
+    assert!(units.contains("LLG_ORDERED "), "{units}");
+    let build = split.join("build");
+    let rules = sim_build_rules(&build);
+    let Some(option) = lto_option(&build) else {
+        eprintln!(
+            "SKIP: no known LTO option for {}",
+            recorded_compiler_id(&build)
+        );
+        return;
+    };
+    assert!(
+        rules.contains(option),
+        "{option} missing from the split model's rules"
+    );
+    if recorded_compiler_id(&build) == "GNU" {
+        assert!(rules.contains("-flto=2"), "GCC links with the job count");
+    }
+
+    let single = run("single", None, &[]);
+    assert!(!single.join("model.h").exists());
+    let cmake = std::fs::read_to_string(single.join("CMakeLists.txt")).unwrap();
+    assert!(cmake.contains("check_ipo_supported("), "{cmake}");
+    assert!(!sim_build_rules(&single.join("build")).contains(option));
+
+    let off = run("off", Some("256"), &["--no-model-lto"]);
+    assert!(off.join("model.h").is_file());
+    assert!(!sim_build_rules(&off.join("build")).contains(option));
+}
+
+/// With link-time optimization on, a toolchain without its archiver fails at
+/// configure with an error that names the missing tool and the ways to turn
+/// LTO off; `-DLLG_MODEL_LTO=OFF` then configures. The source-only project of
+/// `--gen-only` is configured directly, with the archiver CMake would have
+/// found replaced by its not-found value.
+#[test]
+fn link_time_optimization_without_its_archiver_fails_configure() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    let archiver = match c_compiler::cmake_compiler_id(&c_compiler::host_c_compiler()) {
+        Some("GNU") => "gcc-ar",
+        Some("Clang") => "llvm-ar",
+        _ => {
+            eprintln!("SKIP: the archiver check covers GCC and Clang");
+            return;
+        }
+    };
+    let dir = fresh_dir("lto-archiver");
+    std::fs::write(dir.path().join("counter.sv"), COUNTER_SV).expect("write source");
+    let mut generate = Command::new(env!("CARGO_BIN_EXE_llg"));
+    generate
+        .args([
+            "--top",
+            "tb",
+            "--gen-only",
+            "--out-dir",
+            "gen",
+            "counter.sv",
+        ])
+        .current_dir(dir.path());
+    let output =
+        sim_harness::run_command(&mut generate, Duration::from_secs(60)).expect("llg should start");
+    assert!(output.status.success(), "{output:?}");
+    let configure = |build: &str, options: &[&str]| {
+        let mut command = Command::new("cmake");
+        command
+            .args([
+                "-S",
+                "gen/sim/tb",
+                "-B",
+                build,
+                "-DCMAKE_BUILD_TYPE=Release",
+            ])
+            .arg(format!(
+                "-DCMAKE_C_COMPILER={}",
+                c_compiler::host_c_compiler()
+            ))
+            .arg("-DCMAKE_C_COMPILER_AR=CMAKE_C_COMPILER_AR-NOTFOUND")
+            .args(options)
+            .current_dir(dir.path());
+        sim_harness::run_command(&mut command, Duration::from_secs(120)).expect("cmake starts")
+    };
+    let failed = configure("on", &[]);
+    assert!(!failed.status.success(), "{failed:?}");
+    // CMake wraps the message at word boundaries.
+    let error = String::from_utf8_lossy(&failed.stderr)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for expected in [
+        "llg: link-time optimization is on",
+        &format!("{archiver} not found"),
+        "llg --no-model-lto",
+        "model_lto = false",
+        "-DLLG_MODEL_LTO=OFF",
+    ] {
+        assert!(
+            error.contains(expected),
+            "{expected:?} missing from: {error}"
+        );
+    }
+    let off = configure("off", &["-DLLG_MODEL_LTO=OFF"]);
+    assert!(off.status.success(), "{off:?}");
+}
+
+/// A compiler that cannot do link-time optimization fails even the smallest
+/// model's build while LTO is on, so the outcome never depends on the
+/// design's size, and the same build succeeds with LTO off. The compiler is a
+/// wrapper around the host `cc` that rejects every `-flto` option.
+#[cfg(unix)]
+#[test]
+fn a_compiler_without_lto_fails_the_build_until_lto_is_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    let Some(host_cc) = find_on_path("cc") else {
+        eprintln!("SKIP: cc is required");
+        return;
+    };
+    let dir = fresh_dir("compiler-without-lto");
+    let wrapper = dir.path().join("cc-without-lto");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in -flto*) echo 'cc-without-lto: no link-time optimization' >&2; exit 1;; esac; done\nexec '{}' \"$@\"\n",
+            host_cc.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut opts = sim::build::CmakeBuildOpts {
+        runtime_cache_dir: Some(dir.path().join("runtime-cache")),
+        cc: Some(wrapper.to_string_lossy().into_owned()),
+        build_jobs: Some(4),
+        ..Default::default()
+    };
+    let model = dir.path().join("on");
+    let error = build_counter(dir.path(), &model, &opts)
+        .expect_err("LTO is on by default")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for expected in [
+        "llg: link-time optimization is on",
+        "CMake's LTO test build failed",
+        "llg --no-model-lto",
+    ] {
+        assert!(
+            error.contains(expected),
+            "{expected:?} missing from: {error}"
+        );
+    }
+    let log = std::fs::read_to_string(model.join("build/llg-lto-check.log")).expect("check log");
+    assert!(
+        log.contains("cc-without-lto: no link-time optimization"),
+        "{log}"
+    );
+
+    opts.model_lto = sim::build::ModelLto::Off;
+    let stdout = build_counter(dir.path(), &dir.path().join("off"), &opts).expect("LTO off");
+    assert_eq!(stdout, EXPECTED_STDOUT);
 }

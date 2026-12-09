@@ -19,7 +19,7 @@ use crate::core::compile::{
     CompilationUnitMode, DelaySelection, LanguageEdition, SemanticTimeScale,
 };
 use crate::core::lint::{LintConfig, LintSeverity, RuleConfig};
-use crate::sim::build::ModelOptLevel;
+use crate::sim::build::{ModelLto, ModelOptLevel};
 
 /// Resolve `raw` against `base_dir`. Returns the config and the non-fatal
 /// warnings (dropped entries).
@@ -418,6 +418,7 @@ fn resolve_build(base_dir: &Path, raw: &RawBuild) -> Result<BuildConfig, ConfigE
         // Empty flags are meaningful: they clear an inherited $LLG_CFLAGS.
         cflags: raw.cflags.clone(),
         model_opt_level,
+        model_lto: raw.model_lto.map(ModelLto::from_enabled),
         cmake: non_empty("build.cmake", raw.cmake.as_deref())?,
         jobs,
         dpi_libs: resolve_paths(base_dir, &raw.dpi_libs, "build.dpi_libs")?,

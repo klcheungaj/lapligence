@@ -31,7 +31,7 @@ pub(crate) const USAGE: &str = "usage: llg [generate options] [build options] <f
 generate: --config <file>  --top <module>  --edition <v2001|sv2009>  --compilation-units <separate|merged>  --delay-select <min|typ|max>  --timescale <unit>/<precision>  --include-dir <path>  --define <NAME[=VALUE]>  --param-override <NAME=VALUE>  --define-system-task <prototype>  --libmap <file>  --libfile [<library>=]<file>  --library-order <library>[,<library>...]  --default-library <library>  --gen-only  --no-gen-only  --no-opt  --opt  --vpi  --vpi-port-delays
 lint:     --lint-only  --no-lint-only  --lint-json [<path>]  -Werror  -Wno-error  # lint always runs
 wave:     --wave-tasks  --no-wave-tasks  --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas  # off by default
-build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --cmake <program>  --build-jobs <N>
+build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --[no-]model-lto  --cmake <program>  --build-jobs <N>
 output:   --out-dir <dir>  --runtime-cache <dir>
 append:   --append-<list> <value>  # adds to the list instead of replacing it; see --help
 stop:     --stop-policy <resume|exit>  # `$stop` handling (default: resume)
@@ -103,6 +103,7 @@ pub(crate) struct Cli {
     pub cc: Option<String>,
     pub cflags: Option<String>,
     pub model_opt_level: Option<sim::build::ModelOptLevel>,
+    pub model_lto: Option<sim::build::ModelLto>,
     pub cmake: Option<String>,
     pub build_jobs: Option<usize>,
     pub out_dir: Option<PathBuf>,
@@ -179,6 +180,7 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<Cli, i32> {
     let mut cc: Option<String> = None;
     let mut cflags: Option<String> = None;
     let mut model_opt_level: Option<sim::build::ModelOptLevel> = None;
+    let mut model_lto: Option<sim::build::ModelLto> = None;
     let mut cmake: Option<String> = None;
     let mut build_jobs: Option<usize> = None;
     let mut out_dir: Option<PathBuf> = None;
@@ -358,6 +360,10 @@ Options:
       --model-opt-level <O0|O1|O2|O3|Os>
                               Model/runtime C optimization (default: {model_opt_default})
                               MSVC: O0=/Od, O1/Os=/O1, O2/O3=/O2
+      --model-lto, --no-model-lto
+                              Link a split model with link-time optimization;
+                              when on, configure fails if the toolchain lacks it
+                              (default: {model_lto_default})
       --cmake <program>      CMake program (default: $LLG_CMAKE, cmake)
       --build-jobs <N>       Parallel compile jobs (default: $CMAKE_BUILD_PARALLEL_LEVEL,
                               available CPUs)
@@ -369,6 +375,10 @@ Options:
                     model_opt_default = sim::build::DEFAULT_MODEL_OPT_LEVEL
                         .gnu_flag()
                         .trim_start_matches('-'),
+                    model_lto_default = match sim::build::DEFAULT_MODEL_LTO {
+                        sim::build::ModelLto::On => "on",
+                        sim::build::ModelLto::Off => "off",
+                    },
                 );
                 return Err(0);
             }
@@ -633,6 +643,8 @@ Options:
                     return Err(2);
                 }
             },
+            "--model-lto" => model_lto = Some(sim::build::ModelLto::On),
+            "--no-model-lto" => model_lto = Some(sim::build::ModelLto::Off),
             "--out-dir" => match it.next() {
                 Some(value) if !value.is_empty() => out_dir = Some(PathBuf::from(value)),
                 _ => {
@@ -825,6 +837,7 @@ Options:
         cc,
         cflags,
         model_opt_level,
+        model_lto,
         cmake,
         build_jobs,
         out_dir,

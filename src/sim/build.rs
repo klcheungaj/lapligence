@@ -151,7 +151,7 @@ else()
   target_link_libraries(sim PRIVATE llg_runtime)
 endif()
 set_target_properties(sim PROPERTIES ENABLE_EXPORTS ON)
-{MODEL_SOURCE_OPTIONS}if(MSVC)
+{MODEL_LTO}{MODEL_SOURCE_OPTIONS}if(MSVC)
   # The estimate matches LLG_HOST_STACK_ESTIMATE_BYTES in llg_rt.h. /STACK only
   # reserves address space, and it is also the default size of threads created
   # with size 0 (the waveform writer) and the stack user DPI code expects, so
@@ -312,6 +312,122 @@ fn optimization_setup(level: ModelOptLevel) -> String {
         .replace("{FP_CONTRACT_FLAG}", FP_CONTRACT_FLAG)
 }
 
+/// Link-time optimization of the model executable (`--[no-]model-lto`,
+/// `build.model_lto`). The runtime archive never takes part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelLto {
+    /// Check the toolchain when configuring every model, and link a model
+    /// split into units ([`crate::sim::emit_c`] `units`) with LTO.
+    On,
+    /// No check and no LTO.
+    Off,
+}
+
+/// Default chosen by simulation and build time of split models
+/// ([performance trade-offs](../../docs/sim_performance_tradeoffs.md)).
+pub const DEFAULT_MODEL_LTO: ModelLto = ModelLto::On;
+
+impl Default for ModelLto {
+    fn default() -> Self {
+        DEFAULT_MODEL_LTO
+    }
+}
+
+impl ModelLto {
+    /// `On` for `true`: the command line and `llg.toml` spell it as a bool.
+    pub const fn from_enabled(enabled: bool) -> Self {
+        if enabled {
+            Self::On
+        } else {
+            Self::Off
+        }
+    }
+
+    const fn cmake_value(self) -> &'static str {
+        match self {
+            Self::On => "ON",
+            Self::Off => "OFF",
+        }
+    }
+}
+
+/// The project's link-time optimization switch, `LLG_MODEL_LTO` (llg passes
+/// [`ModelLto`]; a source-only project keeps the generated default). When on,
+/// every model runs CMake's `check_ipo_supported`, so a toolchain without LTO
+/// support fails the same way for a small design as for a large one: the
+/// error names what is missing and how to turn LTO off, and nothing falls back
+/// to a build without it. Only a split model then links with LTO, the only
+/// kind that gains: a single unit already shows the compiler all its code, and
+/// LTO added 0.1-0.5 s to such builds. GCC's `-flto=auto` would start a job
+/// per online CPU whatever the affinity mask allows, so llg's job count
+/// (`LLG_LTO_JOBS`) bounds the link instead. The check's scratch project is
+/// removed so configured trees stay comparable for templates.
+const MODEL_LTO_CMAKE: &str = r#"if(NOT DEFINED LLG_MODEL_LTO)
+  set(LLG_MODEL_LTO {LTO_DEFAULT})
+endif()
+if(LLG_MODEL_LTO)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT llg_lto_supported OUTPUT llg_lto_output LANGUAGES C)
+  file(REMOVE_RECURSE "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/_CMakeLTOTest-C")
+  if(NOT llg_lto_supported)
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+      set(llg_lto_tools gcc-ar gcc-ranlib)
+      set(llg_lto_needs "gcc-ar and gcc-ranlib of this GCC, and a linker that loads GCC's LTO plugin (GNU ld, gold or mold; lld cannot)")
+    elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+      set(llg_lto_tools llvm-ar llvm-ranlib)
+      set(llg_lto_needs "llvm-ar and llvm-ranlib of this Clang, and a linker with LLVM LTO (lld, or GNU ld or gold with LLVMgold.so)")
+    elseif(CMAKE_C_COMPILER_ID STREQUAL "AppleClang")
+      set(llg_lto_tools "")
+      set(llg_lto_needs "the Xcode command line tools (ar, ranlib and ld with libLTO)")
+    elseif(MSVC)
+      set(llg_lto_tools "")
+      set(llg_lto_needs "cl /GL and link /LTCG of one Visual Studio toolset")
+    else()
+      set(llg_lto_tools "")
+      set(llg_lto_needs "a compiler for which CMake knows link-time optimization flags")
+    endif()
+    set(llg_lto_missing "")
+    if(llg_lto_tools)
+      list(GET llg_lto_tools 0 llg_lto_ar)
+      list(GET llg_lto_tools 1 llg_lto_ranlib)
+      if(NOT CMAKE_C_COMPILER_AR)
+        list(APPEND llg_lto_missing ${llg_lto_ar})
+      endif()
+      if(NOT CMAKE_C_COMPILER_RANLIB)
+        list(APPEND llg_lto_missing ${llg_lto_ranlib})
+      endif()
+    endif()
+    set(llg_lto_log "${CMAKE_CURRENT_BINARY_DIR}/llg-lto-check.log")
+    file(WRITE "${llg_lto_log}" "${llg_lto_output}\n")
+    if(llg_lto_missing)
+      list(JOIN llg_lto_missing " and " llg_lto_missing)
+      set(llg_lto_reason "${llg_lto_missing} not found")
+    elseif(llg_lto_output MATCHES "\n")
+      set(llg_lto_reason "CMake's LTO test build failed (its output is in ${llg_lto_log})")
+    else()
+      set(llg_lto_reason "${llg_lto_output}")
+    endif()
+    message(FATAL_ERROR "llg: link-time optimization is on, but ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION} (${CMAKE_C_COMPILER}) cannot build with it: ${llg_lto_reason}. It needs ${llg_lto_needs}. Install them, or build without link-time optimization: llg --no-model-lto, model_lto = false under [build] in llg.toml, or -DLLG_MODEL_LTO=OFF when configuring this project.")
+  endif()
+{LTO_TARGET}endif()
+"#;
+
+/// [`MODEL_LTO_CMAKE`]'s link step for a split model.
+const MODEL_LTO_TARGET_CMAKE: &str = r#"  set_property(TARGET sim PROPERTY INTERPROCEDURAL_OPTIMIZATION ON)
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND LLG_LTO_JOBS)
+    target_link_options(sim PRIVATE -flto=${LLG_LTO_JOBS})
+  endif()
+"#;
+
+fn model_lto_setup(lto: ModelLto, split: bool) -> String {
+    MODEL_LTO_CMAKE
+        .replace("{LTO_DEFAULT}", lto.cmake_value())
+        .replace(
+            "{LTO_TARGET}",
+            if split { MODEL_LTO_TARGET_CMAKE } else { "" },
+        )
+}
+
 /// Compile `target` against the bundled zlib under `zlib/`. Its symbols are
 /// prefixed (`Z_PREFIX`), and `<unistd.h>` supplies the POSIX I/O used by the
 /// `gz*` API where zlib's own configure would have enabled it.
@@ -427,6 +543,9 @@ pub struct CmakeBuildOpts {
     /// `$LLG_CFLAGS`) follow this level and can override it. Source-only
     /// projects retain the selection. Defaults to [`DEFAULT_MODEL_OPT_LEVEL`].
     pub model_opt_level: ModelOptLevel,
+    /// Link-time optimization ([`ModelLto`]); source-only projects retain it.
+    /// Defaults to [`DEFAULT_MODEL_LTO`].
+    pub model_lto: ModelLto,
     /// CMake program. `None` uses `$LLG_CMAKE`, then `cmake`.
     pub cmake: Option<String>,
     /// Parallel job count passed as `cmake --build --parallel <N>` to the
@@ -785,15 +904,16 @@ fn build_model_cmake_timed(
     // kept — reconfigure + build are incremental.
     remove_incompatible_build_dir(&build_dir, &generator);
 
-    let runtime_library_arg = [format!(
-        "-DLLG_RUNTIME_LIBRARY={}",
-        runtime_library.display()
-    )];
+    let configure_args = [
+        format!("-DLLG_RUNTIME_LIBRARY={}", runtime_library.display()),
+        format!("-DLLG_MODEL_LTO={}", opts.model_lto.cmake_value()),
+        format!("-DLLG_LTO_JOBS={jobs}"),
+    ];
     let template = run_configure(
         out_dir,
         &build_dir,
         &toolchain,
-        &runtime_library_arg,
+        &configure_args,
         &cache_root,
         true,
         timings,
@@ -818,7 +938,7 @@ fn build_model_cmake_timed(
                 out_dir,
                 &build_dir,
                 &toolchain,
-                &runtime_library_arg,
+                &configure_args,
                 &cache_root,
                 false,
                 timings,
@@ -1303,6 +1423,15 @@ fn write_cmakelists(
         .replace(
             "{OPTIMIZATION_SETUP}",
             &optimization_setup(opts.model_opt_level),
+        )
+        .replace(
+            "{MODEL_LTO}",
+            &model_lto_setup(
+                opts.model_lto,
+                extra
+                    .iter()
+                    .any(|(name, _)| *name == super::emit_c::MODEL_HEADER),
+            ),
         )
         .replace("{MODEL_SOURCE_OPTIONS}", &model_source_options)
         .replace("{MODEL_SOURCES}", &model_sources.join(" "))
@@ -2738,6 +2867,38 @@ mod tests {
             .expect("compiler-ID guard");
         assert!(guard < flag, "{cmake}");
         assert_eq!(cmake.matches("-ffp-contract=off").count(), 1, "{cmake}");
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// With LTO on, every project checks the toolchain; only a split model
+    /// (one with `model.h`) links with it, after its target exists.
+    #[test]
+    fn model_lto_checks_every_project_and_links_only_split_models() {
+        let directory = std::env::temp_dir().join(format!("llg-model-lto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let project = |extra: &[(&str, &str)], lto: ModelLto| {
+            let opts = CmakeBuildOpts {
+                model_lto: lto,
+                ..Default::default()
+            };
+            generate_model_sources_with_opts(&directory, extra, &opts).unwrap();
+            std::fs::read_to_string(directory.join("CMakeLists.txt")).unwrap()
+        };
+        let unit = ("exports.c", "int llg_unit_probe(void);\n");
+        let header = (crate::sim::emit_c::MODEL_HEADER, "\n");
+        let single = project(&[unit], ModelLto::default());
+        assert!(single.contains("set(LLG_MODEL_LTO ON)"), "{single}");
+        assert!(single.contains("check_ipo_supported("), "{single}");
+        assert!(!single.contains("INTERPROCEDURAL_OPTIMIZATION"), "{single}");
+        let split = project(&[unit, header], ModelLto::On);
+        let ipo = split
+            .find("PROPERTY INTERPROCEDURAL_OPTIMIZATION ON")
+            .expect("a split model links with LTO");
+        assert!(split.find("add_executable(sim").unwrap() < ipo, "{split}");
+        assert!(split.contains("-flto=${LLG_LTO_JOBS}"), "{split}");
+        let off = project(&[unit, header], ModelLto::Off);
+        assert!(off.contains("set(LLG_MODEL_LTO OFF)"), "{off}");
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

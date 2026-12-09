@@ -12,6 +12,7 @@ where, plus the rules the code comments do not state.
 | Build flow, stale-output pruning, clean retry, generator and launcher order, environment fallbacks, cache key, cache root and auxiliary directories | `build.rs` module docs |
 | Optimization level, MSVC mapping, flag precedence, `--parallel` and job count | `CmakeBuildOpts` field docs, `ModelOptLevel`, `resolve_build_jobs` |
 | `-Wno-misleading-indentation`, GCC's `-fno-devirtualize` and Clang's `-fbracket-depth` on model sources only | comment above the per-source options in `build.rs` |
+| Link-time optimization (`ModelLto`): the toolchain check of every model, LTO for split models only, `LLG_MODEL_LTO`, `LLG_LTO_JOBS` | `MODEL_LTO_CMAKE` in `build.rs`; toolchains in the [cross-platform guide](../../../docs/cross_platform.md#generated-models) |
 | A large model as `model.h` plus parallel units `model.c`, `model_<k>.c` (`LLG_MODEL_UNIT_BYTES`); markers read from every model source | `emit_c/units.rs` module docs |
 | `-ffp-contract=off` on every GCC/Clang model and runtime compile | [cross-platform guide](../../../docs/cross_platform.md#memory-floating-point-and-pages), `FP_CONTRACT_FLAG` in `build.rs` |
 | Host-stack estimate, POSIX warning and MSVC `/STACK` reserve | `rt/llg_rt.h` stack-estimate comment and `build.rs` |
@@ -29,7 +30,7 @@ where, plus the rules the code comments do not state.
   `<build>/bin/`. The configure command is:
 
   ```sh
-  <cmake> -S <out_dir> -B <out_dir>/build -G <generator> [-DCMAKE_C_COMPILER_LAUNCHER=<launcher>] -DCMAKE_C_COMPILER=<cc> -DCMAKE_C_FLAGS:STRING="[cflags]" -DLLG_RUNTIME_LIBRARY=<cache>
+  <cmake> -S <out_dir> -B <out_dir>/build -G <generator> [-DCMAKE_C_COMPILER_LAUNCHER=<launcher>] -DCMAKE_C_COMPILER=<cc> -DCMAKE_C_FLAGS:STRING="[cflags]" -DLLG_RUNTIME_LIBRARY=<cache> -DLLG_MODEL_LTO=<ON|OFF> -DLLG_LTO_JOBS=<jobs>
   ```
 
 - Every llg configure passes `-DCMAKE_BUILD_TYPE=Release` (MSVC
