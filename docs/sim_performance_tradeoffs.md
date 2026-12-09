@@ -2152,32 +2152,36 @@ processes or clock edges, at the cost of a few bytes per object.
   against 0.7-0.9 GB). Toolchain details: [cross-platform](cross_platform.md#generated-models).
 - **Evidence:** release `llg`, GCC 14.2 `-O3`, C build given 14 CPUs, ccache
   off, two rounds against dev (one unit), every output identical. C build
-  wall: `head_post` 12.4 s (dev 138 to 164 s), `tmac_engine` 9.2 to 9.6 s
-  (45 to 47), `seq_top` 6.8 to 8.2 s (35 to 43), `vpu` and `vpu_real` 4.4
-  to 4.9 s (29 to 33), `tmac_slice` and `attn_block` 2.9 to 3.0 s (13 to
-  19), `sfu` and `tmac_tile` 1.4 to 2.2 s (5 to 6). Against the split
-  without LTO that is up to 5 s more on `tmac_engine` and 1.6 s on
+  wall: `head_post` 12.4 to 12.9 s (dev 158 to 162 s), `tmac_engine` 9.4 to
+  10.3 s (49), `seq_top` 7.5 to 7.7 s (38 to 39), `vpu` and `vpu_real` 4.7
+  to 5.3 s (33 to 35), `tmac_slice` and `attn_block` 3.0 to 3.5 s (14 to
+  19), `sfu` and `tmac_tile` 1.5 to 2.4 s (5.5 to 6.2). Against the split
+  without LTO that is up to 5 s more on `tmac_engine` and 2 s on
   `head_post`, and 0.5 to 1.5 s less on the four smallest models, which
-  get more LTRANS partitions than units; it costs 5 to 14 s more CPU on the
-  large models. The compiler's peak RSS is 95 to 263 MB (dev up to
-  2.0 GB); the link's processes peak at 0.4 to 1.7 GB together. Configure
-  takes 0.30 s instead of 0.18 s (the check; CMake keeps no result).
-  The cost: `many-registers-100k`, whose 31 MB `model.c` unit holds almost
-  everything (its three other units have 4 to 5 kB), builds in 27 to 33 s
-  instead of 7 to 9 s. Its LTO compile of that unit takes 12 s, the link
-  runs 7 to 12 s of serial WPA and one LTRANS partition of 5 s, and 5 s of
-  that WPA is `LLG_ORDERED` on its 200,000 objects; `--no-model-lto` keeps
-  the split's time.
-  Simulation, fixed-path pairs pooled over four batches at host loads of 8
-  to 15: `seq_top` +0.1% (tip faster in 12 of 24 pairs; the split alone was
-  3.0% slower), `vpu` -0.1% (13 of 24), `tmac_tile` +0.3% (10 of 22),
-  `attn_block` -5.9% (5 of 8); three pairs: `tmac_slice` -3.9% (3 of 3),
-  `sfu` -4.4% (3 of 3), `head_post` -4.6%, `tmac_engine` -2.7% and
-  `vpu_real` -2.2% (2 of 3, within spreads of 7 to 48%). LTO restores the
-  clones (`seq_top`: 358, dev 360, split 332). Of the 18 perf rows, 14
-  build byte-identical executables; the changed ones run -2.0 to -0.1%
-  (`v_assertions`, the one split row, -1.4%). One unit with LTO (the 17
-  other rows) built 0.06 to 0.51 s slower in one partition and ran -4.4 to +5.7%
+  get more LTRANS partitions than units; CPU is 7 to 32% above dev's (40%
+  below on `head_post`). The compiler's peak RSS is 94 to 263 MB (dev up
+  to 2.0 GB); the link's processes peak at 0.4 to 1.7 GB together.
+  Configure takes 0.3 s instead of 0.18 s (the check; CMake keeps no
+  result). The cost: `many-registers-100k`, whose 31 MB `model.c` unit
+  holds almost everything (its three other units have 4 to 5 kB), builds in
+  25 to 33 s instead of 7 to 9 s. Its LTO compile of that unit takes 10 to
+  12 s, the link runs 7 to 12 s of serial WPA and one LTRANS partition of
+  5 s, and 5 s of that WPA is `LLG_ORDERED` on its 200,000 objects;
+  `--no-model-lto` keeps the split's time.
+  Simulation, fixed-path pairs pooled over three or four batches at host
+  loads of 3 to 9 (per-pair median change, tip faster): `seq_top` -1.0%
+  (14 of 19 pairs; the split alone was 3.0% slower), `vpu` +0.3% (6 of 26,
+  8 more within 0.1%; median run -0.4%), `tmac_tile` -0.3% (9 of 17),
+  `head_post` -2.8% (5 of 8); three pairs: `attn_block` -2.3%,
+  `tmac_slice` -1.8% and `sfu` -1.2% (3 of 3), `vpu_real` -2.6% and
+  `tmac_engine` -8.6% (2 of 3, runs spread over 53 to 70 s). LTO restores
+  the clones (`seq_top`: 358, dev 360, split 332). Of the 18 perf rows, 14
+  build byte-identical executables; `v_assertions`, the one split row, runs
+  0.9% faster, and the three single-unit rows changed by the branch's
+  earlier commits run -0.4% (`v_scheduler`), +4.0% and +6.2% (`d_gen16`,
+  `d_gen64`, runs of 1.5 ms whose change is startup tables; -0.1% and
+  -2.0% in the previous pass). One unit with LTO (the 17 other rows)
+  built 0.06 to 0.51 s slower in one partition and ran -4.4 to +5.7%
   against the same model without, within the 3 to 18% spread of its
   samples: no gain to pay for, so a single unit links as before.
 
