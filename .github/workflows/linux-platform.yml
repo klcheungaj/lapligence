@@ -261,11 +261,12 @@ jobs:
           - distro: ubuntu-24.04-clang
             image: ubuntu:24.04
             model_cc: clang
+            # llvm provides llvm-ar, which the model build's LTO check needs.
             install: >-
               export DEBIAN_FRONTEND=noninteractive &&
               apt-get update &&
               apt-get install -y --no-install-recommends
-              build-essential clang cmake git ninja-build procps python3
+              build-essential clang llvm cmake git ninja-build procps python3
           - distro: ubuntu-24.04
             image: ubuntu:24.04
             # The package and the driver have the same name; `gcc` and `cc`

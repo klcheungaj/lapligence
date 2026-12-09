@@ -186,7 +186,7 @@ jobs:
           - name: generated runtime / Clang ASan + UBSan (ubuntu)
             image: ubuntu-24.04
             cc: clang
-            packages: g++ clang libclang-rt-18-dev
+            packages: g++ clang llvm libclang-rt-18-dev
             cache: sanitizers-clang
     env:
       # Also strip native archive debug sections from the Rust test runners.
