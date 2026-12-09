@@ -2119,11 +2119,67 @@ processes or clock edges, at the cost of a few bytes per object.
   the tip's; one unit against the cut was 1.6% faster (one tip run in
   three faster), and its profile shows why a cut can cost: the constant
   and partial-inlining clones GCC made of SystemVerilog functions called
-  from processes in other units are gone. Fourteen of the 18 perf rows
+  from processes in other units are gone; link-time optimization brings
+  them back (next section). Fourteen of the 18 perf rows
   build byte-identical executables; of the other four, `v_scheduler` and
   `v_assertions` run 1.9% and 0.6% faster, `d_gen16` and `d_gen64` 3.5%
   and 0.9% slower, and at ten times their size 7.0% faster and 0.1%
   slower; peak RSS stays within the 256 kB steps of its samples.
+
+### Link-time optimization of split models
+
+- **Trade-off:** units cost the cross-unit inlining and the constant and
+  partial-inlining clones GCC made of functions called from other units
+  (`seq_top`: 332 IPA clones against 360 in one unit, its `epat` and `kvpat`
+  clones gone). Link-time optimization brings them back but moves code
+  generation into the link: more CPU, a larger link, and a toolchain with its
+  LTO tools. GCC's partitioner also places the model's objects partition by
+  partition (`vpu`: 2,026 of 4,725 adjacent global pairs kept, against 4,556
+  for the split), and that layout alone made `vpu` 4.5 to 12.5% slower in
+  three batches: its runtime hot spots (`sig_write_as`, `llg_nba_shadow`,
+  `domain_turn`) took more samples with identical code.
+- **Decision:** on by default (`ModelLto`, `--[no-]model-lto`,
+  `build.model_lto`; `MODEL_LTO_CMAKE` in `src/sim/build.rs`). Only a split
+  model links with it; every model's configure still runs the toolchain check,
+  so whether a build fails never depends on the design's size, and a missing
+  tool stops the build with its name and the off switches instead of falling
+  back. Every object a unit defines is `LLG_ORDERED` (GCC's `no_reorder`):
+  the objects keep source order and the partitions stay parallel, where
+  `-fno-toplevel-reorder` makes one partition (the single-unit build time:
+  `vpu` 33 s, `head_post` 89 s) and `-flto-partition=1to1` still reorders.
+  GCC links with `-flto=<jobs>`: `-flto=auto` ignores the affinity mask and
+  ran 26-32 LTRANS processes under a 14-CPU mask (link tree peak 1.5-1.7 GB
+  against 0.7-0.9 GB). Toolchain details: [cross-platform](cross_platform.md#generated-models).
+- **Evidence:** release `llg`, GCC 14.2 `-O3`, C build given 14 CPUs, ccache
+  off, two rounds against dev (one unit), every output identical. C build
+  wall: `head_post` 12.4 s (dev 138 to 164 s), `tmac_engine` 9.2 to 9.6 s
+  (45 to 47), `seq_top` 6.8 to 8.2 s (35 to 43), `vpu` and `vpu_real` 4.4
+  to 4.9 s (29 to 33), `tmac_slice` and `attn_block` 2.9 to 3.0 s (13 to
+  19), `sfu` and `tmac_tile` 1.4 to 2.2 s (5 to 6). Against the split
+  without LTO that is up to 5 s more on `tmac_engine` and 1.6 s on
+  `head_post`, and 0.5 to 1.5 s less on the four smallest models, which
+  get more LTRANS partitions than units; it costs 5 to 14 s more CPU on the
+  large models. The compiler's peak RSS is 95 to 263 MB (dev up to
+  2.0 GB); the link's processes peak at 0.4 to 1.7 GB together. Configure
+  takes 0.30 s instead of 0.18 s (the check; CMake keeps no result).
+  The cost: `many-registers-100k`, whose 31 MB `model.c` unit holds almost
+  everything (its three other units have 4 to 5 kB), builds in 27 to 33 s
+  instead of 7 to 9 s. Its LTO compile of that unit takes 12 s, the link
+  runs 7 to 12 s of serial WPA and one LTRANS partition of 5 s, and 5 s of
+  that WPA is `LLG_ORDERED` on its 200,000 objects; `--no-model-lto` keeps
+  the split's time.
+  Simulation, fixed-path pairs pooled over four batches at host loads of 8
+  to 15: `seq_top` +0.1% (tip faster in 12 of 24 pairs; the split alone was
+  3.0% slower), `vpu` -0.1% (13 of 24), `tmac_tile` +0.3% (10 of 22),
+  `attn_block` -5.9% (5 of 8); three pairs: `tmac_slice` -3.9% (3 of 3),
+  `sfu` -4.4% (3 of 3), `head_post` -4.6%, `tmac_engine` -2.7% and
+  `vpu_real` -2.2% (2 of 3, within spreads of 7 to 48%). LTO restores the
+  clones (`seq_top`: 358, dev 360, split 332). Of the 18 perf rows, 14
+  build byte-identical executables; the changed ones run -2.0 to -0.1%
+  (`v_assertions`, the one split row, -1.4%). One unit with LTO (the 17
+  other rows) built 0.06 to 0.51 s slower in one partition and ran -4.4 to +5.7%
+  against the same model without, within the 3 to 18% spread of its
+  samples: no gain to pay for, so a single unit links as before.
 
 ## Rejected or deferred
 
