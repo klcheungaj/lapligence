@@ -37,14 +37,10 @@
 //!   `buf`/`not`, `bufif0/1`, `notif0/1`, `pullup`/`pulldown`) becomes ONE
 //!   comb process shaped exactly like a continuous assignment: evaluate at
 //!   spawn, then re-evaluate when any input-terminal signal changes and
-//!   write the output terminal with a whole-signal blocking write.
-//!   N-input gates reduce left-to-right; nand/nor/xnor negate after the
-//!   full reduce; enable gates normalize the passing arm with `data|data`
-//!   (per-bit z→x, LRM 1364-1995 §7.4 Table 7-5: an enabled gate acts like
-//!   buf/not) and lower to `sv4_mux(en, data|data, Z)` /
-//!   `sv4_mux(en, Z, ~(data|data))`; pullup/pulldown are constant RunOnce
-//!   drivers; gate delays `#D` capture transition-specific values in the
-//!   active-region inertial scheduler without suspending the comb evaluator.
+//!   write the output terminal with a whole-signal blocking write. `GateOp` gives the operation
+//!   of each kind; pullup/pulldown are constant RunOnce drivers; gate delays `#D` capture
+//!   transition-specific values in the active-region inertial scheduler without suspending the
+//!   comb evaluator.
 //!   Combinational UDPs evaluate their owned 0/1/x/?/b tables with runtime Z
 //!   matching x. Switch/transistor primitives, sequential or edge-sensitive
 //!   UDPs, and charge-strength forms are rejected at lowering time; illegal vector
