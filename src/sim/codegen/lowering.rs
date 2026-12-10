@@ -83,94 +83,31 @@
 //!
 //! # Supported / rejected constructs
 //!
-//! Supported statements: `begin`, `if`/`if-else`, blocking and non-blocking
-//! assignment (whole signal, bit-select, part-select and indexed-part-select
-//! LHS, plus array-element LHS with element bit/part-selects),
-//! procedural continuous assignment/deassignment (`assign x = e;` /
-//! `deassign x;`, one enable-guarded process per site — see below),
-//! `@(...)` event control with edge or plain sensitivity (or-lists),
-//! `@*`/`always_comb` (distinct implicit sensitivity rules with typed
-//! dependencies), `#delay`, `case`/
-//! `casez`/`casex` (casez/casex match per LRM 12.5.1 wildcards), `for`/
-//! `while`/`repeat`/`forever`, `wait (cond)` (level-sensitive blocking:
-//! re-evaluates the condition on changes of its read signals, then runs the
-//! body once), function/task calls (functions and delay-free
-//! tasks become C functions with a recursion depth guard; delay-bearing tasks
-//! are inlined at their call sites; defaults — including defaults referencing
-//! earlier formals — are supported), `fork … join`/`join_any`/`join_none` (named
-//! forks included), `wait fork;`, `disable fork;`, bounded process-handle
-//! control (`process::self()`, `status()`, `kill()`, `suspend()`, `resume()`,
-//! and `await()`), `$display`/`$write` and
-//! their b/o/h variants, `$monitor`/`$monitoron`/`$monitoroff`/`$strobe` and
-//! their b/o/h variants, `$finish`, and the typed severity tasks
-//! `$info`/`$warning`/`$error`/`$fatal`.  Supported
-//! processes include `final begin … end` blocks (SV 1800-2005 §10.7): lowered
-//! like `initial` but executed once AFTER the scheduler exits ($finish,
-//! deadlock or no future events); timing controls inside a final are
-//! rejected.  Supported
-//! expressions: constants, casts
-//! (`'(type)(expr)`), operations (arithmetic, bitwise, logical, reductions,
-//! shifts, comparisons, mux, concat/replicate), refs, bit/part/indexed-part
-//! selects, array-element selects (`mem[i]`, `a[i][j]`, `mem[i][3:0]`),
-//! `$clog2`, `$bits`, `$signed`/`$unsigned`, `$time`, `$test$plusargs`,
-//! `$value$plusargs`, and hierarchical
-//! references (`top.u0.sig` — N-part paths whose final element resolves to a
-//! signal) on both the READ and WRITE sides of an assignment; hierarchical
-//! write targets may carry a trailing select (`top.u0.sig[3:0]`,
-//! `top.u0.sig[2]`, `top.u0.sig[3 +: 4]`) with constant integer
-//! indices/bounds only (the trailing select is recovered from the node name or
-//! admitted source when the semantic snapshot omits its bounds). Process
-//! status/equality queries remain pointer-identity operations, not packed
-//! value conversions.
+//! `docs/sim_features.md` is the maintained inventory of supported and rejected forms. Lowering
+//! returns an `Err` for a rejected construct instead of emitting partial behavior. The rules the
+//! code relies on:
 //!
-//! The supported real subset covers procedural scalar variables, fixed unpacked
-//! real and shortreal arrays, scalar real and shortreal ports, real and
-//! shortreal parameters, mixed arithmetic and conditions, ordinary real
-//! `case`, packed/real casts and assignment, continuous and NBA assignment,
-//! real-returning value-formal subroutines, shortreal rounding, combinational
-//! sensitivity, any-change event controls, `wait` conditions, and
-//! `%f`/`%e`/`%g` display.
-//! Packed-to-real conversion uses all model-sized limbs and treats X/Z bit
-//! positions as zero; real-to-packed conversion rounds halves away from zero
-//! and follows the generated model's packed capacity.
-//!
-//! Rejected with an `Err`: fork/join inside a function/task body, task calls
-//! inside function bodies, recursive delay-bearing tasks, timing-bearing
-//! class tasks, unresolved cross-instance function/task calls, string signals
-//! and string parameters, class string/chandle/nested-class properties, unsupported
-//! aggregate/container/reference-real subprogram contexts, widths at or above
-//! the backend's exclusive generated-model capacity, and malformed
-//! IR/value widths that exceed the runtime model capacity,
-//! hierarchical WRITES whose final path element does not resolve to a
-//! per-instance signal, hierarchical write targets with variable or
-//! expression select indices/bounds, ordinary select LHS or
-//! nonblocking assignment on a collapsed inout-net member (the group scan
-//! rejects these before emission; clocking inout drives use their dedicated
-//! resolved-net NBA path), unsupported aggregate/non-static declaration
-//! initializer forms, unsupported resolved-net classes, aggregate pattern
-//! display values, and unknown `$display`/`$monitor`/`$strobe` format
-//! specifiers.  Structural primitives outside the supported builtin
-//! set are rejected with explicit messages: switch/transistor primitives,
-//! sequential UDP instances, charge-strength specifications, illegal
-//! vector continuous strengths, and unsupported dynamic resolved-net targets.
-//! Fixed-array elements and packed selected targets use the typed inertial
-//! lowering path, as do supported whole, selected, and multi-output
-//! `buf`/`not` gate forms. Expression, hierarchical, unequal-width, and
-//! large-terminal gate forms remain explicit boundaries. Array constructs
-//! rejected with a clear message include
-//! dimension bounds that are not plain constants (an implicit `[N]` size —
-//! declare `[0:N-1]` explicitly), array slices (partial indexing of a
-//! multi-dimensional array), indexed part-selects on an array element, and
-//! non-constant declaration-initializer elements. `$displayon`/
-//! `$displayoff` are skipped with a warning. Waveform controls (`$dumpfile`/
-//! `$dumpvars`/`$dumpon`/`$dumpoff`/`$dumpall`/`$dumpflush`/`$dumplimit`)
-//! lower explicitly into the IR.
-//! Interface instances are captured by the database walk, including inside
-//! generate scopes. Slang resolves interface and modport member references
-//! directly to storage on the connected concrete interface instance, so no
-//! per-port storage copy or runtime link process is needed. Interface body
-//! processes (always/initial/always_comb blocks inside an interface
-//! definition) emit under that actual instance.
+//! - `casez`/`casex` match per LRM 12.5.1 wildcards; `wait (cond)` re-evaluates the condition on
+//!   changes of its read signals, then runs the body once.
+//! - `final begin … end` blocks (SV 1800-2005 §10.7) lower like `initial` but run once AFTER the
+//!   scheduler exits ($finish, deadlock or no future events); timing controls inside are rejected.
+//! - Delay-free tasks and functions become C functions with a recursion depth guard; delay-bearing
+//!   tasks are inlined at their call sites.
+//! - Hierarchical references (`top.u0.sig`) work on both sides of an assignment when the final
+//!   path element resolves to a per-instance signal. A write target may carry a trailing select
+//!   with constant integer indices or bounds only (recovered from the node name or admitted
+//!   source when the semantic snapshot omits its bounds).
+//! - Packed-to-real conversion uses all model-sized limbs and treats X/Z bit positions as zero;
+//!   real-to-packed conversion rounds halves away from zero and follows the packed capacity.
+//! - A select write or nonblocking assignment on a collapsed inout-net member is rejected by the
+//!   group scan before emission; clocking inout drives use their dedicated resolved-net NBA path.
+//! - Array dimension bounds must be plain constants: an implicit `[N]` size is rejected, so
+//!   declare `[0:N-1]`.
+//! - Slang resolves interface and modport member references directly to storage on the connected
+//!   concrete interface instance, so no per-port storage copy or runtime link process is needed;
+//!   interface body processes emit under that actual instance.
+//! - Process status and equality queries stay pointer-identity operations, not packed value
+//!   conversions.
 //!
 //! # Database capture notes
 //!
@@ -196,9 +133,7 @@
 //!   `@(a && b)`) retain dependencies from the expression and legal called
 //!   function bodies, not from unrelated statements in the controlled body.
 //!   Automatic locals and formals are copied into evaluator-owned frames.
-//! - The signal declaration order in the emitted C is deterministic
-//!   (collection order); the old codegen iterated a hash map, so its order
-//!   varied between runs.
+//! - The signal declaration order in the emitted C is deterministic (collection order).
 //!
 //! # Backend limitations
 //!
@@ -221,10 +156,8 @@
 //!   module precision before conversion to design ticks.
 //! - Unsized fill literals propagate through packed expression and case
 //!   contexts; self-determined concatenation/replication operands stay one bit.
-//! - Generate-block processes are supported: processes inside gen scopes are
-//!   emitted exactly like instance processes, with genvar references inlined
-//!   to the gen-scope parameter values.  Gen-scope continuous assignments and
-//!   genvar parameter references are supported.
+//! - Processes inside gen scopes are emitted like instance processes, with genvar references
+//!   inlined to the gen-scope parameter values.
 //! - Ordinary `always` is a repeated procedure even when its body contains no
 //!   wait. `always_comb` and `always_latch` retain their separate time-zero and
 //!   implicit-sensitivity shaping; a zero-time ordinary loop is bounded by the
@@ -533,7 +466,7 @@ pub fn generate_with_opts(
 }
 
 /// Lower an owned database with explicit optimization and execution-analysis
-/// options. The stackless analysis is not consumed by C emission in Phase 2.
+/// options.
 pub fn generate_with_codegen_options(
     db: &Db,
     options: &CodegenOptions,
@@ -1328,8 +1261,8 @@ impl<'a> Codegen<'a> {
         }
     }
 
-    /// The lowest-index node whose lowered signal is `ir`, matching the
-    /// former first match of a scan over `sig_globals` in node order.
+    /// The lowest-index node whose lowered signal is `ir`: the first match of a scan over
+    /// `sig_globals` in node order.
     fn sig_global_for_ir(&self, ir: usize) -> Option<NodeId> {
         self.sig_global_by_ir
             .get(&ir)
@@ -1760,8 +1693,7 @@ struct Codegen<'a> {
     /// they have a location; `GeneratedModel` splits the frame out.
     warnings: Vec<String>,
     /// The typed IR being built (signals/arrays/functions/processes); the C
-    /// renderers in `emit_c` consume it.  During the seam transition the
-    /// string emitter below still produces the final text.
+    /// renderers in `emit_c` consume it.
     model: IrModel,
     /// Model index of the function whose body is currently being emitted
     /// (`None` outside function bodies); formal reads resolve through it.
@@ -2180,9 +2112,8 @@ struct Codegen<'a> {
     /// Statements before/after a statement-level call that needs native
     /// argument temporaries; `None` in plain expression contexts.
     native_call_prelude: Option<(Vec<IrStmt>, Vec<IrStmt>)>,
-    /// Procedural declaration node → automatic C local or hidden static signal.
-    /// Procedural declaration node -> automatic C local or hidden static
-    /// signal for the currently lowered process context.
+    /// Procedural declaration node → automatic C local or hidden static signal for the
+    /// currently lowered process context.
     proc_locals: IdMap<NodeId, ProcLocalInfo>,
     /// Automatic string locals used by foreach string-key iterators. Native
     /// strings have a distinct C representation and therefore do not fit the
@@ -2219,9 +2150,8 @@ struct Codegen<'a> {
     /// The typed storage descriptor remains the semantic identity; `local` is
     /// only the branch emitter's private C spelling.
     capture_locals: IdMap<NodeId, CaptureBinding>,
-    /// Legacy storage for scalar declaration-initializer fills that need a
-    /// collapsed-net driver slot. True-net declarations now lower as
-    /// continuous processes, so ordinary wire/tri entries do not use it.
+    /// Scalar declaration-initializer fills that need a collapsed-net driver slot. True-net
+    /// declarations lower as continuous processes, so ordinary wire/tri entries do not use it.
     net_inits: Vec<(String, usize, IrConst)>,
     /// Initial contributions of delayed drivers, applied after storage defaults.
     delayed_driver_inits: Vec<crate::sim::ir::IrInitStep>,
@@ -2401,7 +2331,7 @@ struct Codegen<'a> {
     /// Readable name of the instantiated scope declaring each subroutine
     /// (the `svScope` name of DPI declarations, SV Annex H.9.2).
     func_scope_labels: HashMap<NodeId, String>,
-    /// Raw source components, separate from historical display-path spelling.
+    /// Raw source components of each path, separate from its display spelling.
     c_paths: HashMap<String, Vec<String>>,
     /// Instance, runtime-environment or generate-scope node → its lowering
     /// path (e.g. `top.u0`, `top.g_0_`).
@@ -3459,11 +3389,8 @@ fn checked_select_bounds(
 
 // ── Constant reading ──────────────────────────────────────────────────────────
 
-/// A lowered constant value: see [`crate::sim::ir::IrConst`].  X and Z bits
-/// live in separate `x`/`z` limb arrays (x & z == 0), matching the runtime's
-/// 4-state split.
-///
-/// Convert a captured semantic constant and resolved width to an [`IrConst`].
+/// Convert a captured semantic constant and resolved width to an [`IrConst`]. X and Z bits live
+/// in separate `x`/`z` limb arrays (x & z == 0), matching the runtime's 4-state split.
 fn read_const_from(vd: &ValueData, size: i32) -> Result<IrConst, String> {
     if let ValueData::Bytes(bytes) = vd {
         return val_to_const(&bytes_to_value(bytes)?);
@@ -4604,7 +4531,7 @@ fn balanced_log_and(mut terms: Vec<IrExpr>) -> Option<IrExpr> {
     }
 }
 
-/// A unary reduction/logical node (result shape per the pre-IR emitter).
+/// A unary reduction/logical node.
 fn un_expr(op: IrUnOp, a: IrExpr) -> IrExpr {
     IrExpr::new(IrExprKind::Un { op, a: Box::new(a) }, 1, false, None)
 }
@@ -4738,9 +4665,8 @@ fn parse_depth(s: &str) -> IrDepth {
 }
 
 /// IR form of `expr_to_vector`: convert a lowered value to an explicit
-/// `(width, signed)` vector target — real payloads through `sv4_from_real`
-/// through `sv4_from_real`, unsized fills through `sv4_fill`, everything else
-/// through the source-signedness-aware resize chain.
+/// `(width, signed)` vector target — real payloads through `sv4_from_real`, unsized fills
+/// through `sv4_fill`, everything else through the source-signedness-aware resize chain.
 fn ir_to_vector(e: IrExpr, width: u32, signed: bool) -> Result<IrExpr, String> {
     if e.is_real() {
         Ok(IrExpr::new(
