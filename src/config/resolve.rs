@@ -107,12 +107,9 @@ pub fn no_sources_message(config: &LlgConfig) -> String {
 }
 
 fn resolve_sources(base_dir: &Path, raw: &RawSources) -> Result<SourcesConfig, ConfigError> {
-    // A present `[sources]` table WITHOUT `include` would otherwise yield an
-    // empty glob list and silently discover nothing; fall back to the same
-    // recursive `.v`/`.sv` defaults a missing config uses.  Exclude patterns
-    // always sit ON TOP of the built-in excludes (defense-in-depth:
-    // built-in exclusions must never be lost), so an explicit-empty
-    // exclude means exactly "no extra excludes beyond the built-ins".
+    // A `[sources]` table without `include` would yield an empty glob list and discover nothing,
+    // so the defaults of a missing config apply. Exclude patterns always add to the built-in
+    // excludes, which must never be lost: an empty list means no extra excludes.
     let include = if raw.include.is_empty() {
         DEFAULT_INCLUDE_GLOBS
             .iter()

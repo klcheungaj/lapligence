@@ -73,12 +73,8 @@ const EXPORT_BYTES_PER_SEMANTIC_NODE: u64 = 512;
 /// libraries get one unused or shadowed-declaration warning per 30 nodes.
 const SEMANTIC_NODES_PER_DIAGNOSTIC: u64 = 16;
 
-/// Fixed maximum size of a configuration file read.
-///
-/// Configuration is control-plane input, but it still arrives from a path
-/// selected by the client or command line. Keep its read bounded independently
-/// of the analysis input budgets so a malformed or unexpectedly large
-/// `llg.toml` cannot consume memory before TOML validation runs.
+/// Maximum size of a configuration file read. It is bounded independently of the analysis input
+/// budgets so a malformed or oversized `llg.toml` cannot consume memory before TOML validation.
 pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// How the generated model reacts to `$stop`.
@@ -387,11 +383,8 @@ impl std::fmt::Display for ConfigError {
     }
 }
 
-/// Build the safe-default config used when no valid config has ever loaded.
-///
-/// The default treats `root` as the sole source directory, discovers
-/// recursive `.v`/`.sv`, excludes `.git/**` and `target/**`, and leaves every
-/// other setting at its default.
+/// Build the safe-default config used when no valid config has ever loaded: `root` is the sole
+/// source directory, with the default include and exclude globs.
 pub fn default_config(root: &Path) -> LlgConfig {
     let root = paths::normalize_absolute_path(root).unwrap_or_else(|| root.to_path_buf());
     LlgConfig {
