@@ -37,10 +37,11 @@ use classes::{
 mod assertions;
 use assertions::{assertion_predicate_name, assertion_sequence_name};
 pub(super) mod storage;
-use storage::{event_array_tables, render_signal_decls, render_static_local_decls};
 pub(in crate::sim::emit_c) use storage::{
-    nba_element_shadow_tables, nba_shadow_name, nba_shadow_storage, path_source_storage,
+    contents_marker, contents_marker_name, nba_element_shadow_tables, nba_shadow_name,
+    nba_shadow_storage, path_source_storage,
 };
+use storage::{event_array_tables, render_signal_decls, render_static_local_decls};
 pub(in crate::sim::emit_c) mod vpi;
 use vpi::{render_vpi_builtin_calls, render_vpi_compile_calls, render_vpi_metadata};
 mod functions;
@@ -1808,23 +1809,24 @@ fn render_model(
         .collect::<std::collections::HashSet<_>>();
     for a in model.arrays.iter().filter(|array| array.is_model_storage()) {
         if a.sparse() {
+            out.push_str(&format!("llg_fixed_array_t {} = {{0}};\n", a.c_name));
+        } else {
             out.push_str(&format!(
-                "llg_fixed_array_t {} = {{0}};\nstatic sv4_t {}_llg_contents_dep = SV4_EMPTY;\n",
-                a.c_name, a.c_name
+                "{} {}[{}];\n",
+                if a.real { "double" } else { "sv4_t" },
+                a.c_name,
+                a.total
             ));
+        }
+        if a.contents_marker {
+            out.push_str(&format!(
+                "static sv4_t {} = SV4_EMPTY;\n",
+                contents_marker_name(&a.c_name)
+            ));
+        }
+        if a.sparse() {
             continue;
         }
-        out.push_str(&format!(
-            "{} {}[{}];\n",
-            if a.real { "double" } else { "sv4_t" },
-            a.c_name,
-            a.total
-        ));
-        out.push_str(&format!(
-            "static sv4_t {}_llg_contents_dep = SV4_EMPTY;\n\
-             static sv4_t {}_llg_element_deps[{}];\n",
-            a.c_name, a.c_name, a.total
-        ));
         if element_shadows.contains(&a.c_name.as_str()) {
             // All zero: an entry takes its target at its cell's first update.
             out.push_str(&format!(
@@ -2084,9 +2086,14 @@ fn render_model(
     );
     out.push_str(&constants.lifecycle());
     let start = super::owned::model::main(execution, &sharing.spawns, &members, redrives)?;
-    let unobserved = unobserved_contents(model, &out, &start);
-    out.push_str(&unobserved);
-    unobserved_real_columns(model, &mut out, &start);
+    if model
+        .arrays
+        .iter()
+        .any(|array| array.is_model_storage() && array.sparse())
+    {
+        let sampled = sampled_fixed_arrays(model, &out);
+        out.push_str(&sampled);
+    }
     out.push_str(&start);
     // Code rendered after the registrations must not read a sampled value
     // of its own: the run would stop at that read (SIM-010).
@@ -2138,113 +2145,22 @@ fn referenced_descriptor_tables<'a>(rendered: &str, tables: &'a [(String, String
         .collect()
 }
 
-/// The definition of `llg_model_unobserved_contents`, which every model with
-/// descriptor arrays calls at start. A write to a cell publishes its array's
-/// contents marker through the whole scheduler, so it clears the marker of
-/// each array no rendered text reads. The marker is a file-scope static, so
-/// the runtime can only learn its address from `model.c`: a name that appears
-/// only in its [`CONTENTS_MARKER_STORAGE_MENTIONS`] storage lines has no
-/// reader. Any other mention keeps the marker, however it was rendered.
-fn unobserved_contents(model: &IrModel, rendered: &str, start: &str) -> String {
-    let arrays = || {
-        model
-            .arrays
-            .iter()
-            .filter(|array| array.is_model_storage() && array.sparse())
-    };
-    if arrays().next().is_none() {
-        return String::new();
-    }
-    let mut mentions = HashMap::<&str, usize>::new();
-    for name in [rendered, start]
-        .into_iter()
-        .flat_map(|text| identifiers_anywhere(text, CONTENTS_MARKER.len()))
-    {
-        if let Some(array) = name.strip_suffix(CONTENTS_MARKER) {
-            *mentions.entry(array).or_default() += 1;
-        }
-    }
-    let clears = arrays()
-        .filter(|array| {
-            mentions.get(array.c_name.as_str()).copied() == Some(CONTENTS_MARKER_STORAGE_MENTIONS)
-        })
-        .map(|array| format!("    llg_fixed_array_unobserved(&{});\n", array.c_name))
-        .collect::<String>();
-    let sampled = arrays()
+/// The definition of `llg_model_sampled_arrays`, which every model with
+/// descriptor arrays calls at start: it flags each array a sampled
+/// expression selects into (`llg_fixed_array_sampled_peek`), which then saves
+/// a cell's old value at its first change of a time slot.
+fn sampled_fixed_arrays(model: &IrModel, rendered: &str) -> String {
+    let flags = model
+        .arrays
+        .iter()
+        .filter(|array| array.is_model_storage() && array.sparse())
         .filter(|array| {
             rendered.contains(&format!("llg_fixed_array_sampled_peek(&{},", array.c_name))
         })
         .map(|array| format!("    llg_fixed_array_sampled(&{});\n", array.c_name))
         .collect::<String>();
-    format!("static void llg_model_unobserved_contents(void) {{\n{clears}{sampled}}}\n\n")
+    format!("static void llg_model_sampled_arrays(void) {{\n{flags}}}\n\n")
 }
-
-/// The end of the name of an array's contents marker.
-const CONTENTS_MARKER: &str = "_llg_contents_dep";
-/// The end of the name of the change markers of a `real` array's elements.
-const ELEMENT_MARKERS: &str = "_llg_element_deps";
-
-/// Declaration, default, `llg_fixed_array_init` argument and destruction.
-const CONTENTS_MARKER_STORAGE_MENTIONS: usize = 4;
-
-/// Drop the change markers of `real` record columns that nothing reads. Every
-/// cell has one marker and two dependency bindings, which cost twenty times
-/// the double itself and which no write needs when no process or observer
-/// names them. As in [`unobserved_contents`], a name that appears only in its
-/// [`REAL_COLUMN_MARKER_MENTIONS`] storage lines has no reader.
-fn unobserved_real_columns(model: &IrModel, rendered: &mut String, start: &str) {
-    let columns = || {
-        model.arrays.iter().filter(|array| {
-            array.real
-                && array.is_model_storage()
-                && array.cell_names == crate::sim::ir::IrCellNames::RecordLeaf
-        })
-    };
-    if columns().next().is_none() {
-        return;
-    }
-    let mut mentions = HashMap::<String, usize>::new();
-    let shortest = CONTENTS_MARKER.len().min(ELEMENT_MARKERS.len());
-    for name in [&**rendered, start]
-        .into_iter()
-        .flat_map(|text| identifiers_anywhere(text, shortest))
-    {
-        if name.ends_with(CONTENTS_MARKER) || name.ends_with(ELEMENT_MARKERS) {
-            *mentions.entry(name.to_owned()).or_default() += 1;
-        }
-    }
-    let unread = |marker: String| {
-        mentions.get(&marker).copied().unwrap_or_default() == REAL_COLUMN_MARKER_MENTIONS
-    };
-    let mut lines = Vec::new();
-    for array in columns() {
-        let name = &array.c_name;
-        if unread(format!("{name}{ELEMENT_MARKERS}")) {
-            lines.push(format!(
-                "static sv4_t {name}_llg_element_deps[{}];\n",
-                array.total
-            ));
-            lines.push(format!(
-                "    sv4_from_u64_to(&{name}_llg_element_deps[_i], 0, 1, 0);\n"
-            ));
-            lines.push(format!(
-                "    llg_dependency_bind_real(&{name}[_i], &{name}_llg_element_deps[_i]);\n"
-            ));
-            lines.push(format!("    sv4_destroy(&{name}_llg_element_deps[_i]);\n"));
-        }
-        if unread(format!("{name}{CONTENTS_MARKER}")) {
-            lines.push(format!(
-                "    llg_dependency_bind_real(&{name}[_i], &{name}_llg_contents_dep);\n"
-            ));
-        }
-    }
-    for line in lines {
-        *rendered = rendered.replacen(&line, "", 1);
-    }
-}
-
-/// Declaration, default, dependency binding and destruction.
-const REAL_COLUMN_MARKER_MENTIONS: usize = 4;
 
 #[cfg(test)]
 mod tests;

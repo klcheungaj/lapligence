@@ -111,9 +111,10 @@ impl StorageBlock {
 /// Consecutive fixed unpacked packed-storage arrays whose startup and teardown
 /// run as one loop over a table of [`ARRAY_STORAGE_TYPE`] rows in model order:
 /// a loop per array made the run-once storage functions the longest compile of
-/// a large model. The order is kept although the arrays are independent: each
-/// cell's dependency bindings are runtime allocations, and their order is the
-/// order every later write to the cell walks. A run of one keeps its own loop.
+/// a large model. The order is kept although the arrays are independent: the
+/// cells of an array with a contents marker are bound to it at start, and the
+/// order of those runtime allocations lays out the binding index that writes
+/// look up. A run of one keeps its own loop.
 #[derive(Default)]
 struct ArrayBlock {
     rows: Vec<ArrayRow>,
@@ -125,6 +126,8 @@ struct ArrayRow {
     width: u32,
     signed: bool,
     two_state: bool,
+    /// The array keeps its contents marker (`IrArray::contents_marker`).
+    contents: bool,
 }
 
 impl ArrayRow {
@@ -138,16 +141,26 @@ impl ArrayRow {
     }
 }
 
-const ARRAY_STORAGE_TYPE: &str = "typedef struct { sv4_t* cells; sv4_t* deps; sv4_t* contents; uint64_t total; uint32_t cell_width; uint8_t fill; int8_t cell_signed; } llg_array_storage_t;\n";
+/// `contents` is NULL for an array without a contents marker.
+const ARRAY_STORAGE_TYPE: &str = "typedef struct { sv4_t* cells; sv4_t* contents; uint64_t total; uint32_t cell_width; uint8_t fill; int8_t cell_signed; } llg_array_storage_t;\n";
 
 impl ArrayBlock {
-    fn push(&mut self, name: &str, total: u64, width: u32, signed: bool, two_state: bool) {
+    fn push(
+        &mut self,
+        name: &str,
+        total: u64,
+        width: u32,
+        signed: bool,
+        two_state: bool,
+        contents: bool,
+    ) {
         self.rows.push(ArrayRow {
             name: name.to_owned(),
             total,
             width,
             signed,
             two_state,
+            contents,
         });
     }
 
@@ -163,13 +176,13 @@ impl ArrayBlock {
                     row.width,
                     row.signed,
                     row.two_state,
+                    row.contents,
                     "",
                 );
             }
             return;
         }
         let table = tables.array_table(&rows);
-        let marker = super::super::super::expressions::packed_default(1, false, true);
         let cell = |fill: u8| {
             assign(
                 "&_llg_a->cells[_i]",
@@ -185,29 +198,41 @@ impl ArrayBlock {
                 cell(2)
             )
         };
+        // The contents lines only for a table with a marker, their test only
+        // for one that mixes arrays with and without.
+        let guard = if rows.iter().all(|row| row.contents) {
+            ""
+        } else {
+            "if (_llg_a->contents) "
+        };
+        let (contents_init, bind, contents_destroy) = if rows.iter().any(|row| row.contents) {
+            let marker = super::super::super::expressions::packed_default(1, false, true);
+            (
+                format!(
+                    "\n        {guard}{}",
+                    assign("_llg_a->contents", &marker)
+                ),
+                format!("\n            {guard}llg_dependency_bind(&_llg_a->cells[_i], _llg_a->contents);"),
+                format!("\n        {guard}sv4_destroy(_llg_a->contents);"),
+            )
+        } else {
+            Default::default()
+        };
         init.push_str(&format!(
             "    {} {{
-        const llg_array_storage_t* _llg_a = &{table}[_llg_n];
-        {}
+        const llg_array_storage_t* _llg_a = &{table}[_llg_n];{contents_init}
         for (uint64_t _i = 0; _i < _llg_a->total; ++_i) {{
-            {default}
-            {}
-            llg_dependency_bind(&_llg_a->cells[_i], &_llg_a->deps[_i]);
-            llg_dependency_bind(&_llg_a->cells[_i], _llg_a->contents);
+            {default}{bind}
         }}
     }}
 ",
             table_loop(&table),
-            assign("_llg_a->contents", &marker),
-            assign("&_llg_a->deps[_i]", &marker),
         ));
         destroy.push_str(&format!(
             "    {} {{
-        const llg_array_storage_t* _llg_a = &{table}[_llg_n];
-        sv4_destroy(_llg_a->contents);
+        const llg_array_storage_t* _llg_a = &{table}[_llg_n];{contents_destroy}
         for (uint64_t _i = 0; _i < _llg_a->total; ++_i) {{
             sv4_destroy(&_llg_a->cells[_i]);
-            sv4_destroy(&_llg_a->deps[_i]);
         }}
     }}
 ",
@@ -216,8 +241,39 @@ impl ArrayBlock {
     }
 }
 
+/// Registers the dense arrays whose cells waits name one by one
+/// (`IrArray::cell_waits`), in one table: the waiters of those cells wake
+/// after the waiters of other storage, as through the per-cell markers they
+/// once waited on. Descriptor arrays never had such markers.
+fn late_cells(model: &IrModel, tables: &mut StorageTables, initialize: &mut String) {
+    let rows = model
+        .arrays
+        .iter()
+        .filter(|array| array.is_model_storage() && !array.sparse() && array.cell_waits)
+        .map(|array| {
+            format!(
+                "    {{ {name}, {}ULL, (uint32_t)sizeof({name}[0]) }},\n",
+                array.total,
+                name = array.c_name
+            )
+        })
+        .collect::<Vec<_>>();
+    if rows.is_empty() {
+        return;
+    }
+    tables.source.push_str(&format!(
+        "static const llg_late_cells_t llg_late_cells[{}] = {{\n{}}};\n",
+        rows.len(),
+        rows.concat()
+    ));
+    initialize.push_str(&format!(
+        "    llg_cells_settle_late(llg_late_cells, {});\n",
+        rows.len()
+    ));
+}
+
 /// `element_default` gives every cell (`{name}[_i]`) its fixed default after
-/// the plain one.
+/// the plain one; `contents` binds every cell to the array's contents marker.
 #[allow(clippy::too_many_arguments)]
 fn array_loop(
     init: &mut String,
@@ -227,16 +283,13 @@ fn array_loop(
     width: u32,
     signed: bool,
     two_state: bool,
+    contents: bool,
     element_default: &str,
 ) {
-    defaults(
-        init,
-        destroy,
-        &format!("{name}_llg_contents_dep"),
-        1,
-        false,
-        true,
-    );
+    let marker = super::super::super::model::contents_marker_name(name);
+    if contents {
+        defaults(init, destroy, &marker, 1, false, true);
+    }
     init.push_str(&format!(
         "    for (uint64_t _i = 0; _i < {total}ULL; ++_i) {{\n"
     ));
@@ -252,20 +305,15 @@ fn array_loop(
         two_state,
     );
     init.push_str(element_default);
-    defaults(
-        init,
-        destroy,
-        &format!("{name}_llg_element_deps[_i]"),
-        1,
-        false,
-        true,
-    );
-    let bind = if width == 0 {
-        "llg_dependency_bind_real"
-    } else {
-        "llg_dependency_bind"
-    };
-    init.push_str(&format!("    {bind}(&{name}[_i], &{name}_llg_element_deps[_i]);\n    {bind}(&{name}[_i], &{name}_llg_contents_dep);\n    }}\n"));
+    if contents {
+        let bind = if width == 0 {
+            "llg_dependency_bind_real"
+        } else {
+            "llg_dependency_bind"
+        };
+        init.push_str(&format!("    {bind}(&{name}[_i], &{marker});\n"));
+    }
+    init.push_str("    }\n");
     destroy.push_str("    }\n");
 }
 
@@ -335,8 +383,16 @@ impl StorageTables {
         ));
         for row in rows {
             let name = &row.name;
+            let contents = if row.contents {
+                format!(
+                    "&{}",
+                    super::super::super::model::contents_marker_name(name)
+                )
+            } else {
+                "NULL".to_owned()
+            };
             self.source.push_str(&format!(
-                "    {{ {name}, {name}_llg_element_deps, &{name}_llg_contents_dep, {}ULL, {}u, {}u, {} }},\n",
+                "    {{ {name}, {contents}, {}ULL, {}u, {}u, {} }},\n",
                 row.total,
                 row.width,
                 row.fill(),
@@ -849,9 +905,8 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     let mut arrays = ArrayBlock::default();
     for array in model.arrays.iter().filter(|array| array.is_model_storage()) {
         let width = if array.real { 0 } else { array.elem_width };
-        // `real` arrays keep their own loop, whose lines the pruning of
-        // unread `real` columns edits (`model.rs`); so do arrays with a fixed
-        // element default, which differs per array.
+        // `real` arrays keep their own loop over `double` cells; so do arrays
+        // with a fixed element default, which differs per array.
         if !array.sparse() {
             match &array.element_default {
                 None if !array.real => arrays.push(
@@ -860,6 +915,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
                     width,
                     array.signed,
                     array.two_state,
+                    array.contents_marker,
                 ),
                 default => {
                     arrays.flush(&mut tables, &mut initialize, &mut destroy);
@@ -874,6 +930,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
                         width,
                         array.signed,
                         array.two_state,
+                        array.contents_marker,
                         &element_default,
                     );
                 }
@@ -881,14 +938,13 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             continue;
         }
         arrays.flush(&mut tables, &mut initialize, &mut destroy);
-        defaults(
-            &mut initialize,
-            &mut destroy,
-            &format!("{}_llg_contents_dep", array.c_name),
-            1,
-            false,
-            true,
-        );
+        let contents = if array.contents_marker {
+            let marker = super::super::super::model::contents_marker_name(&array.c_name);
+            defaults(&mut initialize, &mut destroy, &marker, 1, false, true);
+            format!("&{marker}")
+        } else {
+            "NULL".to_owned()
+        };
         let value = array
             .element_default
             .as_ref()
@@ -901,8 +957,8 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
                 )
             });
         initialize.push_str(&format!(
-            "    llg_fixed_array_init(&{}, {}ULL, {value}, &{}_llg_contents_dep);\n",
-            array.c_name, array.total, array.c_name
+            "    llg_fixed_array_init(&{}, {}ULL, {value}, {contents});\n",
+            array.c_name, array.total
         ));
         if let Some(cells) = super::super::super::expressions::fixed_array_initial_cells(
             array,
@@ -916,6 +972,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
         ));
     }
     arrays.flush(&mut tables, &mut initialize, &mut destroy);
+    late_cells(model, &mut tables, &mut initialize);
     let array_aliases = model
         .arrays
         .iter()
@@ -1604,9 +1661,9 @@ mod storage_table_tests {
     #[test]
     fn arrays_keep_their_order_in_one_table_loop() {
         let mut block = ArrayBlock::default();
-        block.push("G_a", 4, 8, false, false);
-        block.push("G_two", 3, 70, true, true);
-        block.push("G_b", 2, 8, false, false);
+        block.push("G_a", 4, 8, false, false, true);
+        block.push("G_two", 3, 70, true, true, false);
+        block.push("G_b", 2, 8, false, false, true);
         let mut tables = StorageTables::default();
         let (mut init, mut destroy) = (String::new(), String::new());
         block.flush(&mut tables, &mut init, &mut destroy);
@@ -1616,24 +1673,27 @@ mod storage_table_tests {
             1,
             "{source}"
         );
-        // Grouping by representation would bind G_b before G_two.
+        // Grouping by representation would bind G_b before G_two. An array
+        // without a contents marker has none in its row.
         assert!(source.contains(
-            "static const llg_array_storage_t llg_storage_0[3] = {\n    { G_a, G_a_llg_element_deps, &G_a_llg_contents_dep, 4ULL, 8u, 2u, 0 },\n    { G_two, G_two_llg_element_deps, &G_two_llg_contents_dep, 3ULL, 70u, 0u, 1 },\n    { G_b, G_b_llg_element_deps, &G_b_llg_contents_dep, 2ULL, 8u, 2u, 0 },\n};"
+            "static const llg_array_storage_t llg_storage_0[3] = {\n    { G_a, &G_a_llg_contents_dep, 4ULL, 8u, 2u, 0 },\n    { G_two, NULL, 3ULL, 70u, 0u, 1 },\n    { G_b, &G_b_llg_contents_dep, 2ULL, 8u, 2u, 0 },\n};"
         ), "{source}");
         assert!(
             init.contains("if (_llg_a->fill == 0) {\n                sv4_from_u64_to(&_llg_a->cells[_i], 0, _llg_a->cell_width, _llg_a->cell_signed);\n            } else {\n                sv4_x_to(&_llg_a->cells[_i], _llg_a->cell_width, _llg_a->cell_signed);\n            }"),
             "{init}"
         );
-        assert!(init.contains("llg_dependency_bind(&_llg_a->cells[_i], _llg_a->contents);"));
+        assert!(init.contains(
+            "if (_llg_a->contents) llg_dependency_bind(&_llg_a->cells[_i], _llg_a->contents);"
+        ));
         assert!(
-            destroy.contains("sv4_destroy(&_llg_a->deps[_i]);"),
+            destroy.contains("if (_llg_a->contents) sv4_destroy(_llg_a->contents);"),
             "{destroy}"
         );
         let (mut again_init, mut again_destroy) = (String::new(), String::new());
         block.flush(&mut tables, &mut again_init, &mut again_destroy);
         assert!(again_init.is_empty() && again_destroy.is_empty());
         // A run of one keeps the array's own loop; one fill digit needs no test.
-        block.push("G_one", 3, 70, true, true);
+        block.push("G_one", 3, 70, true, true, true);
         let (mut one_init, mut one_destroy) = (String::new(), String::new());
         block.flush(&mut tables, &mut one_init, &mut one_destroy);
         assert!(
@@ -1642,15 +1702,38 @@ mod storage_table_tests {
         );
         assert!(one_init.contains("llg_dependency_bind(&G_one[_i], &G_one_llg_contents_dep);"));
         assert!(one_destroy.contains("sv4_destroy(&G_one[_i]);"));
-        block.push("G_c", 2, 8, false, false);
-        block.push("G_d", 5, 9, true, false);
+        // Without a contents marker a lone array binds nothing.
+        block.push("G_lone", 3, 70, true, true, false);
+        let (mut lone_init, mut lone_destroy) = (String::new(), String::new());
+        block.flush(&mut tables, &mut lone_init, &mut lone_destroy);
+        assert!(
+            !lone_init.contains("llg_dependency_bind") && !lone_init.contains("_llg_contents_dep"),
+            "{lone_init}"
+        );
+        assert!(lone_destroy.contains("sv4_destroy(&G_lone[_i]);"));
+        // A table whose arrays all keep their markers tests none of them;
+        // one whose arrays keep none names no marker at all.
+        block.push("G_c", 2, 8, false, false, true);
+        block.push("G_d", 5, 9, true, false, true);
         let (mut x_init, mut x_destroy) = (String::new(), String::new());
         block.flush(&mut tables, &mut x_init, &mut x_destroy);
         assert!(
             x_init
                 .contains("sv4_x_to(&_llg_a->cells[_i], _llg_a->cell_width, _llg_a->cell_signed);")
-                && !x_init.contains("_llg_a->fill"),
+                && !x_init.contains("_llg_a->fill")
+                && x_init.contains(
+                    "\n            llg_dependency_bind(&_llg_a->cells[_i], _llg_a->contents);"
+                )
+                && !x_init.contains("if (_llg_a->contents)"),
             "{x_init}"
+        );
+        block.push("G_e", 2, 8, false, false, false);
+        block.push("G_f", 5, 9, true, false, false);
+        let (mut quiet_init, mut quiet_destroy) = (String::new(), String::new());
+        block.flush(&mut tables, &mut quiet_init, &mut quiet_destroy);
+        assert!(
+            !quiet_init.contains("contents") && !quiet_destroy.contains("contents"),
+            "{quiet_init}{quiet_destroy}"
         );
     }
 

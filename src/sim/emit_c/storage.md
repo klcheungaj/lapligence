@@ -117,21 +117,27 @@ released cell (decision A19-D78); outlined runs hold no such locals.
 - Writable callback leaves must all be proven private. Never allow external refs,
   net/scheduler writes or NBAs through this path.
 
-A descriptor array's contents marker is a file-scope static, so only `model.c`
-can give the runtime its address. `render_model` scans the finished text and
-`llg_model_unobserved_contents` clears the marker of each array named only by
-its four storage lines: a cell write then publishes nothing array-wide, which
-is most of what such a write would cost. Any other mention keeps the marker,
-whichever context rendered it. A constant in-range selection of a descriptor
-emits its linear index directly (`Frame::array_cell`).
-
-A `real` record column has no contents array to clear: each cell has a marker
-and two dependency bindings at start, which cost more than the double. The same
-scan drops the marker and bindings of each column named only by their four
-storage lines, so such a column is its doubles alone.
+A reader of an array cell at a constant index waits on the cell itself:
+event waits, force expressions, `$monitor` reads, members and
+virtual-interface cell waits all name the cell, so an array has no per-cell
+change markers. A dense array whose cells some wait names this way
+(`IrArray::cell_waits`) is listed in `llg_late_cells` and registered with
+`llg_cells_settle_late`, so the waiters of its cells still wake after those
+of other storage in a check, where the per-cell markers woke them. An array
+keeps a contents marker only
+when something waits on it as a whole (`IrArray::contents_marker`, decided on
+the optimized model by `codegen/lowering/array_markers.rs`: an
+`IrDependency::ArrayContents` anywhere, or a virtual-interface storage slot).
+Such an array declares `<array>_llg_contents_dep`, binds every dense or real
+cell to it at start and hands it to `llg_fixed_array_init` for a descriptor;
+any other array declares none and passes `NULL`, so a cell write publishes
+nothing array-wide. Every rendering of the marker goes through
+`model::contents_marker`, which fails for an array without one. A constant
+in-range selection of a descriptor emits its linear index directly
+(`Frame::array_cell`).
 
 A sampled expression selects a descriptor cell through
-`llg_fixed_array_sampled_peek`, and `llg_model_unobserved_contents` flags each
+`llg_fixed_array_sampled_peek`, and `llg_model_sampled_arrays` flags each
 array the rendered model reads that way (`llg_fixed_array_sampled`). A flagged
 array saves a cell's old value on its first change of a time slot, keyed by
 index, and keeps one whole image if the slot replaces its default. A direct

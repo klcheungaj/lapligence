@@ -123,6 +123,8 @@ impl Codegen<'_> {
             dims: dimensions.to_vec(),
             total,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         Ok(info)
@@ -177,6 +179,8 @@ impl Codegen<'_> {
             dims: dimensions.clone(),
             total,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         Ok(info)

@@ -523,7 +523,7 @@ pub(in crate::sim::emit_c) fn main(
         .iter()
         .any(|array| array.is_model_storage() && array.sparse())
     {
-        out.push_str("    llg_model_unobserved_contents();\n");
+        out.push_str("    llg_model_sampled_arrays();\n");
     }
     // VPI applications start before static initialization (decision
     // S43-D12): the startup routines register their system tasks and

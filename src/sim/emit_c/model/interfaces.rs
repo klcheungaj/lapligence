@@ -292,7 +292,9 @@ pub(super) fn render_virtual_interface_storage_type(model: &IrModel, out: &mut S
 
 /// The storage of one unpacked member of an interface instance: the address
 /// of its storage object (dense or real cells, a fixed-array descriptor or a
-/// container) and, for an array, the change markers its waits name.
+/// container), the contents marker waits on the whole member name, the dense
+/// four-state cells a wait on one cell names (NULL for real and descriptor
+/// arrays) and a container's shape marker.
 const STORAGE_TYPE: &str = "typedef struct {\n\
     void *base;\n\
     sv4_t *contents;\n\
@@ -341,8 +343,8 @@ static sv4_t *llg_vif_marker_dependency(void *raw, uint32_t interface_id, uint32
     if (!storage) return NULL;\n\
     return shape ? storage->shape : storage->contents;\n\
 }\n\n\
-/* The marker of cell `cell` of the array in slot `slot`: its element marker\n\
- * for dense cells, the cell of a descriptor array. */\n\
+/* The storage a wait on cell `cell` of the array in slot `slot` names: the\n\
+ * cell itself, dense or of a descriptor array. */\n\
 static sv4_t *llg_vif_cell_dependency(void *raw, uint32_t interface_id, uint32_t slot,\n\
                                       uint64_t cell) {\n\
     llg_vif_storage_t *storage = llg_vif_storage_quiet(raw, interface_id, slot);\n\
@@ -385,12 +387,16 @@ fn storage_slot(model: &IrModel, storage: Option<IrInterfaceStorage>) -> String 
         Some(IrInterfaceStorage::Array(index)) => {
             let array = &model.arrays[index];
             let name = &array.c_name;
+            // Every array a slot binds keeps its contents marker
+            // (`codegen/lowering/array_markers.rs`).
+            let contents =
+                super::storage::contents_marker(array).unwrap_or_else(|_| "NULL".to_owned());
             if array.sparse() {
-                format!("{{ (void *)&{name}, &{name}_llg_contents_dep, NULL, NULL }}")
+                format!("{{ (void *)&{name}, {contents}, NULL, NULL }}")
+            } else if array.real {
+                format!("{{ (void *){name}, {contents}, NULL, NULL }}")
             } else {
-                format!(
-                    "{{ (void *){name}, &{name}_llg_contents_dep, {name}_llg_element_deps, NULL }}"
-                )
+                format!("{{ (void *){name}, {contents}, {name}, NULL }}")
             }
         }
         Some(IrInterfaceStorage::Container(index)) => {

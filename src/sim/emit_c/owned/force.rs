@@ -342,23 +342,22 @@ impl Frame<'_, '_> {
                 format!("{{ {pointer}, NULL, 0 }}")
             });
         }
-        // Array dependencies use the same change markers as event waits; the
-        // runtime publishes them through the ordinary signal-write path.
+        // Array dependencies are what event waits name: a cell at a constant
+        // index, else the contents marker. The runtime publishes both through
+        // the ordinary signal-write path.
         for dependency in dependencies {
             read_values.push(match dependency {
                 IrDependency::ArrayElement { array, index } => {
-                    let array = self.ctx.model.array(*array);
-                    if array.sparse() {
-                        format!("{{ {}, NULL, 0 }}", array.cell_address(&index.to_string()))
-                    } else if array.real {
-                        format!("{{ NULL, &{}[{index}], 1 }}", array.c_name)
+                    let cell = self.cell_address(*array, &index.to_string())?;
+                    if self.ctx.model.array(*array).real {
+                        format!("{{ NULL, {cell}, 1 }}")
                     } else {
-                        format!("{{ &{}_llg_element_deps[{index}], NULL, 0 }}", array.c_name)
+                        format!("{{ {cell}, NULL, 0 }}")
                     }
                 }
                 IrDependency::ArrayContents(array) => format!(
-                    "{{ &{}_llg_contents_dep, NULL, 0 }}",
-                    self.ctx.model.array(*array).c_name
+                    "{{ {}, NULL, 0 }}",
+                    super::super::model::contents_marker(self.ctx.model.array(*array))?
                 ),
                 _ => return Err("force dependency has no fixed-array change marker".to_owned()),
             });

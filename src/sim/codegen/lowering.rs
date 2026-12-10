@@ -218,6 +218,7 @@ fn sorted_node_set(nodes: &HashSet<NodeId>) -> Vec<NodeId> {
     nodes
 }
 
+mod array_markers;
 mod assertion_context;
 mod clocking_context;
 mod delays;
@@ -1171,6 +1172,9 @@ fn finish_generation(
     let optimization_stage = crate::profile::Stage::new("optimization");
     crate::sim::opt::run(&mut execution, &options.optimization)
         .map_err(|error| error.to_string())?;
+    // On the code the model runs: the arrays its dependencies read as a whole.
+    let (ir, processes) = execution.optimization_parts();
+    array_markers::mark_contents_markers(ir, Some(&*processes));
     execution.validate().map_err(|error| error.to_string())?;
     drop(optimization_stage);
     let render_stage = crate::profile::Stage::new("render");

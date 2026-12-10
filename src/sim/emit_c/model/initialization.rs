@@ -27,36 +27,17 @@ pub(super) fn render_main(execution: &ExecutionModel) -> Result<String, String> 
             ));
         }
     }
-    for array in &model.arrays {
-        let bind_element = if array.real {
-            format!(
-                "llg_dependency_bind_real(&{}[_i], &{}_llg_element_deps[_i]);",
-                array.c_name, array.c_name
-            )
+    for array in model.arrays.iter().filter(|array| array.contents_marker) {
+        let bind = if array.real {
+            "llg_dependency_bind_real"
         } else {
-            format!(
-                "llg_dependency_bind(&{}[_i], &{}_llg_element_deps[_i]);",
-                array.c_name, array.c_name
-            )
-        };
-        let bind_contents = if array.real {
-            format!(
-                "llg_dependency_bind_real(&{}[_i], &{}_llg_contents_dep);",
-                array.c_name, array.c_name
-            )
-        } else {
-            format!(
-                "llg_dependency_bind(&{}[_i], &{}_llg_contents_dep);",
-                array.c_name, array.c_name
-            )
+            "llg_dependency_bind"
         };
         out.push_str(&format!(
             "    for (uint64_t _i = 0; _i < {}; ++_i) {{\n\
-                     {}_llg_element_deps[_i] = SV4_C(0, 1);\n\
-                     {bind_element}\n\
-                     {bind_contents}\n\
+                     {bind}(&{}[_i], &{}_llg_contents_dep);\n\
                  }}\n",
-            array.total, array.c_name
+            array.total, array.c_name, array.c_name
         ));
     }
     for object in &model.objects {

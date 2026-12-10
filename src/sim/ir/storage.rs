@@ -368,6 +368,21 @@ pub struct IrArray {
     /// sampled reads index the image. Descriptor arrays keep their own
     /// saved cells instead, and every other array pays nothing.
     pub(in crate::sim) sampled_image: bool,
+    /// Something waits on the array as a whole (`IrDependency::ArrayContents`:
+    /// a run-time index, a whole-array read) or may through a virtual
+    /// interface, so the array keeps a contents marker that every cell write
+    /// toggles. Readers of a cell at a constant index wait on the cell itself;
+    /// without this flag a cell write publishes nothing array-wide. Set on
+    /// the optimized model, just before rendering
+    /// (`codegen/lowering/array_markers.rs`).
+    pub(in crate::sim) contents_marker: bool,
+    /// Something waits on one of its cells at a constant index
+    /// (`IrDependency::ArrayElement`), or may through a virtual interface.
+    /// The waiters of the cells of such a dense array wake after the waiters
+    /// of other storage changed in the same check, where the cells' change
+    /// markers used to wake them (`llg_cells_settle_late`). Set with
+    /// `contents_marker`.
+    pub(in crate::sim) cell_waits: bool,
     /// A view of the array of an unpacked interface member, bound for one
     /// statement to the instance a virtual-interface handle selects
     /// ([`super::IrStmt::InterfaceBind`]): it has the member's shape but no
@@ -435,6 +450,8 @@ impl IrArray {
             dims,
             total,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         })
     }
