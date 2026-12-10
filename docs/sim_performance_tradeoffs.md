@@ -2335,7 +2335,7 @@ processes or clock edges, at the cost of a few bytes per object.
   identical; three pairs for `head_post` and the `tmac` and `seq` designs,
   one for the others. `head_post` runs 2.07 times as fast (13.73 s to
   6.64 s), `dense_engine` 1.58, `dense_slice` 1.58, `attn_engine` 1.38,
-  `bitnet_top` 1.14, `bitnet_core` 1.07, `tmac_engine` 1.06, `tmac_slice`
+  two core designs 1.14 and 1.07, `tmac_engine` 1.06, `tmac_slice`
   1.05 and `seq_top` 1.01 (its runs overlap); peak RSS falls by 3 to 23%
   (`head_post` 46.7 to 37.0 MB). The probe of the binding index takes 1.2%
   of `head_post`'s samples and the marker routing none, against 15.5% and
