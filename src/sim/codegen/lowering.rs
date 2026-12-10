@@ -79,9 +79,9 @@
 //!
 //! # Supported / rejected constructs
 //!
-//! `docs/sim_features.md` is the maintained inventory of supported and rejected forms. Lowering
-//! returns an `Err` for a rejected construct instead of emitting partial behavior. The rules the
-//! code relies on:
+//! `docs/sim_features.md` (system tasks: `src/sim/codegen/services.md`) is the maintained
+//! inventory of supported and rejected forms. Lowering returns an `Err` for a rejected construct
+//! instead of emitting partial behavior. The rules the code relies on:
 //!
 //! - `casez`/`casex` match per LRM 12.5.1 wildcards; `wait (cond)` re-evaluates the condition on
 //!   changes of its read signals, then runs the body once.

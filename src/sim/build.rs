@@ -3,7 +3,7 @@
 //! [`build_model_cmake`] (or [`build_model_cmake_with_opts`]) writes the generated sources into
 //! `out_dir` (via [`super::write_sim_sources`]), emits a `CMakeLists.txt`, then configures and
 //! builds `<out_dir>/build` with CMake. [`generate_model_sources`] performs only the first half
-//! (`llg --gen-only`).
+//! (`llg --gen-only`). This module owns the generated `CMakeLists.txt` and the CMake invocation.
 //!
 //! Rebuilds are deterministic (no disk accumulation in the output tree):
 //!
