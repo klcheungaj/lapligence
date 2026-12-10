@@ -391,9 +391,8 @@ fn end_to_end_cmake() {
     assert_eq!(stdout, EXPECTED_STDOUT);
 }
 
-/// Ceiling for the from-scratch build in the test below. Serial builds took
-/// 77-125 s on a 4-CPU CI job; the build now runs `--parallel`, and this keeps
-/// several times the parallel duration as headroom for a loaded runner.
+/// Ceiling for the from-scratch build in the test below: several times its `--parallel` duration,
+/// as headroom for a loaded runner (a serial build took 77-125 s on a 4-CPU CI job).
 const SELF_CONTAINED_BUILD_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// A source-only export must compile without injecting the cached runtime
