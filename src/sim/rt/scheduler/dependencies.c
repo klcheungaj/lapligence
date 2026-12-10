@@ -1783,8 +1783,9 @@ static void sig_write_now(sv4_t* target, sv4_t value) {
     sig_write_as(target, value, 0);
 }
 
-// The two values of a one-bit marker: permanent and never changed, so a
-// callback that abandons the writer leaves nothing to release.
+// The two values of a one-bit marker: never changed while the runtime runs,
+// so a callback that abandons the writer leaves nothing to release; made on
+// first use and released by llg_rt_cleanup.
 static sv4_t marker_values[2];
 
 // A marker flips on every change of what it stands for, and sig_write's owned

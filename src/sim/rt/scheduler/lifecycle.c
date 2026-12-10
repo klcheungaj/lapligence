@@ -580,6 +580,8 @@ void llg_rt_cleanup(void) {
     late_ranges_sorted = 0;
     late_low = UINTPTR_MAX;
     late_high = 0;
+    sv4_destroy(&marker_values[0]);
+    sv4_destroy(&marker_values[1]);
     llg_dependency_index_capacity = 0;
     llg_dependency_binding_count = 0;
     // Scopes released by anything above wait in the cache until here.
