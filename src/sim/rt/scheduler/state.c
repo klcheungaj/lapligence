@@ -1348,6 +1348,10 @@ typedef struct {
  * cell count. */
 static llg_dependency_binding_t* llg_dependency_bindings;
 static llg_dependency_slot_t* llg_dependency_index;
+/* One bit per hash of each bound storage (dependency_key_head), sized with
+ * the index; a bit is the top 64 - `shift` bits of a product. */
+static uint64_t* llg_dependency_filter;
+static uint32_t llg_dependency_filter_shift;
 static size_t llg_dependency_index_capacity;
 static size_t llg_dependency_binding_count;
 

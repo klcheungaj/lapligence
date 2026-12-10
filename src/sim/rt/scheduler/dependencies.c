@@ -31,21 +31,51 @@ static int32_t change_settling;
 static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
                                           sv4_t* target);
 
-enum { LLG_DEPENDENCY_INITIAL_BINDINGS = 64u };
+enum {
+    LLG_DEPENDENCY_INITIAL_BINDINGS = 64u,
+    // Bits of the filter per index entry. The index has at least two entries
+    // per bound storage, so at least 8 bits each: a write of unbound storage
+    // passes the filter in at most 1 of 8 cases, and the filter takes a 32nd
+    // of the index's memory.
+    LLG_DEPENDENCY_FILTER_BITS = 4u,
+};
 
 // Linear probing, at most half full: a lookup of storage without bindings
-// reads index entries only.
-static llg_dependency_slot_t* dependency_slot(const void* key) {
+// reads index entries only. `hash` is address_hash(key).
+static llg_dependency_slot_t* dependency_slot(const void* key, size_t hash) {
     size_t mask = llg_dependency_index_capacity - 1;
-    size_t slot = address_hash(key) & mask;
+    size_t slot = hash & mask;
     while (llg_dependency_index[slot].key && llg_dependency_index[slot].key != key)
         slot = (slot + 1) & mask;
     return &llg_dependency_index[slot];
 }
 
-// The bindings of `key`, of every kind, or NULL.
-static llg_dependency_binding_t* dependency_key_head(const void* key) {
-    return llg_dependency_index_capacity ? dependency_slot(key)->first : NULL;
+// The filter bit of `key`: the top bits of one multiply (Fibonacci hashing),
+// cheaper on every write's path than address_hash, which the index keeps.
+static size_t dependency_filter_bit(const void* key) {
+    return (size_t)(((uint64_t)(uintptr_t)key * UINT64_C(0x9e3779b97f4a7c15)) >>
+                    llg_dependency_filter_shift);
+}
+
+static void dependency_filter_set(const void* key) {
+    size_t bit = dependency_filter_bit(key);
+    llg_dependency_filter[bit / 64] |= UINT64_C(1) << (bit % 64);
+}
+
+// The index entry of a storage the filter passed; out of line, since nearly
+// every write stops at the filter.
+static LLG_NOINLINE llg_dependency_binding_t* dependency_key_probe(const void* key) {
+    return dependency_slot(key, address_hash(key))->first;
+}
+
+// The bindings of `key`, of every kind, or NULL. Every write without a
+// record asks this, and nearly every such storage has no binding: the filter
+// answers that from one bit, and only a set bit probes the index.
+LLG_CO_INLINE llg_dependency_binding_t* dependency_key_head(const void* key) {
+    if (!llg_dependency_index_capacity) return NULL;
+    size_t bit = dependency_filter_bit(key);
+    if (!(llg_dependency_filter[bit / 64] >> (bit % 64) & 1)) return NULL;
+    return dependency_key_probe(key);
 }
 
 // Whether `key` has a binding of `kind`. Inlined: the common write's key has
@@ -61,7 +91,8 @@ LLG_CO_INLINE int32_t dependency_bound(const void* key, uint8_t kind) {
 // The index grows once the bindings reach half its capacity. Growth relinks
 // each storage's bindings oldest first from the owning list, and later ones
 // go in front. Marker toggles, and so wake order, follow this walk order:
-// changing the growth points or the rule changes what models print.
+// changing the growth points or the rule changes what models print. The
+// filter is rebuilt with the index, at LLG_DEPENDENCY_FILTER_BITS per entry.
 static void dependency_index_reserve(void) {
     size_t count = llg_dependency_index_capacity / 2;
     if (llg_dependency_binding_count < count) return;
@@ -73,15 +104,26 @@ static void dependency_index_reserve(void) {
         count *= 2;
     }
     free(llg_dependency_index);
+    free(llg_dependency_filter);
     llg_dependency_index = (llg_dependency_slot_t*)llg_checked_calloc(
         count * 2, sizeof(*llg_dependency_index), "dependency binding index");
+    // Fits: the index of `count * 2` entries of 16 bytes did.
+    llg_dependency_filter = (uint64_t*)llg_checked_calloc(
+        count * 2 * LLG_DEPENDENCY_FILTER_BITS / 64, sizeof(uint64_t),
+        "dependency binding filter");
     llg_dependency_index_capacity = count * 2;
+    // The filter has 2^k bits (count * 2 * LLG_DEPENDENCY_FILTER_BITS); a
+    // key's bit is the top k bits of its product.
+    llg_dependency_filter_shift = 64u;
+    for (size_t bits = count * 2 * LLG_DEPENDENCY_FILTER_BITS; bits > 1; bits /= 2)
+        --llg_dependency_filter_shift;
     for (llg_dependency_binding_t* binding = llg_dependency_bindings;
          binding; binding = binding->next) {
-        llg_dependency_slot_t* slot = dependency_slot(binding->key);
+        llg_dependency_slot_t* slot = dependency_slot(binding->key, address_hash(binding->key));
         slot->key = binding->key;
         binding->key_next = slot->first;
         slot->first = binding;
+        dependency_filter_set(binding->key);
     }
 }
 
@@ -103,10 +145,11 @@ static void dependency_bind(const void* key, uint8_t kind, sv4_t* dependency,
     binding->dependency = dependency;
     binding->next = llg_dependency_bindings;
     llg_dependency_bindings = binding;
-    llg_dependency_slot_t* slot = dependency_slot(key);
+    llg_dependency_slot_t* slot = dependency_slot(key, address_hash(key));
     slot->key = key;
     binding->key_next = slot->first;
     slot->first = binding;
+    dependency_filter_set(key);
     ++llg_dependency_binding_count;
     ++dependency_bind_epoch;
     ++comb_observer_epoch;
@@ -2013,30 +2056,68 @@ static void change_settle(llg_change_t* change) {
     sig_settle(target, cursor->source, cursor, change->before, *target, bound, contents);
 }
 
+// The first-pass part of a late cell's record (llg_cells_settle_late): it
+// fires the markers bound to the cell, as a storage record's check does, so
+// that every marker record has seen all of its storage before the second
+// pass settles it. The record's own check in the second pass fires them again,
+// which changes nothing: firing only flags a marker record that is still open.
+static void change_fire_late(llg_change_t* change) {
+    if (change->kind == LLG_CHANGE_REAL) {
+        double* target = (double*)change->key;
+        if (!real_same(change->before_real, *target))
+            fire_bound_markers(target, LLG_DEPENDENCY_BINDING_REAL, 0);
+        return;
+    }
+    sv4_t* target = (sv4_t*)change->key;
+    if (llg_sv4_width(change->before) == llg_sv4_width(*target) &&
+        sv4_same(change->before, *target))
+        return;
+    if (change->fires_exact) {
+        for (int32_t i = 0; i < 2; i++) {
+            llg_change_t* marker = change->fires[i];
+            if (marker && marker->serial == change->fires_serial[i]) marker->fire = 1;
+        }
+        return;
+    }
+    if (change_bound(change, target))
+        fire_bound_markers(target, LLG_DEPENDENCY_BINDING_PACKED, 0);
+    sv4_t* contents =
+        change->contents_known ? change->contents : fixed_array_contents_marker(target);
+    if (contents) fire_marker(contents);
+}
+
 // Publishes in first-write order, with deferral off: what a walk evaluates or
 // triggers publishes at once and so cannot add a record.
 // Storage records settle first and marker records after them, so that every
 // storage a marker stands for has fired it, whatever the opening order (an
 // array's contents marker is shared by its cells). A marker firing a further
 // marker whose record already settled toggles it at once (LLG_BOUND_SETTLE).
+// The records of late cells (llg_cells_settle_late) fire their markers in the
+// first pass and wake their own waiters in the second, in opening order among
+// the marker records: there the waiters of per-cell markers once woke.
 static void change_flush(void) {
     int32_t deferred = change_defer_active;
     int32_t settling = change_settling;
     change_defer_active = 0;
     change_settling = 1;
-    int32_t markers_left = 0;
+    int32_t late_left = 0;
     for (size_t i = 0; i < g.change_count; i++) {
         llg_change_t* change = g.changes[i];
         if (!change) continue;
         if (change->kind == LLG_CHANGE_MARKER) {
-            markers_left = 1;
+            late_left = 1;
+            continue;
+        }
+        if (change->kind != LLG_CHANGE_ROWLESS && change->cursor.source->late) {
+            change_fire_late(change);
+            late_left = 1;
             continue;
         }
         g.changes[i] = NULL;
         change_settle(change);
         change_close(change);
     }
-    for (size_t i = 0; markers_left && i < g.change_count; i++) {
+    for (size_t i = 0; late_left && i < g.change_count; i++) {
         llg_change_t* change = g.changes[i];
         if (!change) continue;
         g.changes[i] = NULL;

@@ -87,6 +87,62 @@ static void wait_sources_remove(const void* key) {
     g.wait_sources[slot].row = NULL;
 }
 
+// The address ranges of llg_cells_settle_late, sorted by start before the
+// first lookup after a registration, and their envelope.
+typedef struct {
+    uintptr_t start, end;
+} llg_late_range_t;
+static llg_late_range_t* late_ranges;
+static size_t late_range_count;
+static int32_t late_ranges_sorted;
+static uintptr_t late_low = UINTPTR_MAX, late_high;
+
+static int32_t late_range_compare(const void* left, const void* right) {
+    uintptr_t a = ((const llg_late_range_t*)left)->start;
+    uintptr_t b = ((const llg_late_range_t*)right)->start;
+    return (a > b) - (a < b);
+}
+
+void llg_cells_settle_late(const llg_late_cells_t* arrays, size_t n) {
+    if (!n) return;
+    if (n > SIZE_MAX / sizeof(*late_ranges) - late_range_count)
+        llg_fatal_allocation("late cell ranges", n, sizeof(*late_ranges));
+    llg_late_range_t* grown = (llg_late_range_t*)llg_checked_malloc(
+        late_range_count + n, sizeof(*grown), "late cell ranges");
+    if (late_range_count) memcpy(grown, late_ranges, late_range_count * sizeof(*grown));
+    free(late_ranges);
+    late_ranges = grown;
+    for (size_t i = 0; i < n; i++) {
+        if (!arrays[i].count || !arrays[i].bytes) continue;
+        if (arrays[i].count > UINTPTR_MAX / arrays[i].bytes)
+            llg_msg_abort(LLG_MSG_INTERNAL, "late cell range overflows the address space");
+        uintptr_t start = (uintptr_t)arrays[i].cells;
+        uintptr_t end = start + (uintptr_t)(arrays[i].count * arrays[i].bytes);
+        late_ranges[late_range_count++] = (llg_late_range_t){start, end};
+        if (start < late_low) late_low = start;
+        if (end > late_high) late_high = end;
+    }
+    late_ranges_sorted = 0;
+}
+
+// Whether `key` lies in a range of llg_cells_settle_late: a binary search,
+// once per new row, behind the envelope test.
+static int32_t late_cell(const void* key) {
+    uintptr_t address = (uintptr_t)key;
+    if (LLG_CO_LIKELY(address < late_low || address >= late_high)) return 0;
+    if (!late_ranges_sorted) {
+        llg_sort(late_ranges, late_range_count, sizeof(*late_ranges), late_range_compare);
+        late_ranges_sorted = 1;
+    }
+    size_t low = 0, high = late_range_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (late_ranges[middle].end <= address) low = middle + 1;
+        else high = middle;
+    }
+    return low < late_range_count && late_ranges[low].start <= address;
+}
+
 // A new row for a key that has none. Freed rows are kept for reuse
 // (g.wait_source_free, linked through `next`): a storage written in each
 // turn, or waited on again after each wake, would otherwise allocate and
@@ -102,6 +158,7 @@ static llg_wait_source_t* wait_source_insert(const void* key) {
             1, sizeof(*source), "wait source");
     }
     source->key = key;
+    source->late = (uint8_t)late_cell(key);
     wait_sources_place(g.wait_sources, g.wait_sources_capacity - 1, key, source);
     g.n_wait_sources++;
     return source;

@@ -297,8 +297,9 @@ the head of the subscriber list, so waiters armed later are not in its range.
 A waited marker bound to the storage, or the contents marker of its array,
 gets a marker record, and the storage a record of its own that fires it
 (`change_route_markers`, one pass over the bindings). Bindings are indexed by
-storage, with the key beside each index entry (`dependency_key_head`), so a
-write of storage without bindings is answered from the index; their walk
+storage, with the key beside each index entry (`dependency_key_head`), and a
+filter of one bit per hash beside the index answers nearly every write of
+storage without bindings from one word (`LLG_DEPENDENCY_FILTER_BITS`); their walk
 order, which marker toggles and so wakes follow, is fixed by the index's
 growth rule (`dependency_index_reserve`). A storage with no row
 has no waiter to walk at its check, so its record is rowless
@@ -308,7 +309,11 @@ descriptor registered for edge history that nothing else observes; see
 [control](control.md)) or through a marker
 record it opened (`owner`, `change_find_unrowed`). Later writes find the
 record and pay nothing more. `change_check` settles every record, storage records before
-marker records (a contents marker is shared by its array's cells), at the
+marker records (a contents marker is shared by its array's cells). The record
+of a cell registered with `llg_cells_settle_late` (a cell that waits name one
+by one) fires its markers with the storage records and wakes its own waiters
+with the marker records, in opening order, where per-cell markers once woke
+them. All of this happens at the
 end of the turn, after the NBA batch, before prints and random calls, and
 after `force`/`release`, whose target publishes at once: a record whose value
 equals its before value is dropped; otherwise clocking history, sampled
