@@ -1937,3 +1937,83 @@ fn a_compiler_without_lto_fails_the_build_until_lto_is_off() {
     let stdout = build_counter(dir.path(), &dir.path().join("off"), &opts).expect("LTO off");
     assert_eq!(stdout, EXPECTED_STDOUT);
 }
+
+/// Many instances, each with its own process storage: the model's bulk is
+/// data no single function names.
+const WORKERS_SV: &str = "module tb;
+    logic clk = 0;
+    logic [63:0] seen = '0;
+    genvar i;
+    for (i = 0; i < 64; i = i + 1) begin : workers
+        always @(posedge clk) begin
+            static logic q;
+            q <= i[0];
+            seen[i] <= q;
+        end
+    end
+    initial begin
+        #1 clk = 1;
+        #1 clk = 0;
+        #1 clk = 1;
+        #1 clk = 0;
+        #1;
+        $display(\"ones=%0d\", $countones(seen));
+        $finish(0);
+    end
+endmodule
+";
+
+/// A model whose bulk is per-instance data no single function names spreads
+/// that data over its units instead of leaving it in `model.c`, and runs as
+/// one unit does.
+#[test]
+fn a_data_heavy_model_spreads_its_objects_over_units() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    let dir = fresh_dir("data-units");
+    std::fs::write(dir.path().join("workers.sv"), WORKERS_SV).expect("write source");
+    let cache = sim::build::runtime_cache_dir_from_env()
+        .unwrap_or_else(|| dir.path().join("runtime-cache"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
+    command
+        .args(["--top", "tb", "--out-dir", "out", "--build-jobs", "2"])
+        .arg("--runtime-cache")
+        .arg(&cache)
+        .arg("workers.sv")
+        .env("LLG_MODEL_UNIT_BYTES", "2048")
+        .current_dir(dir.path());
+    let output =
+        sim_harness::run_command(&mut command, Duration::from_secs(180)).expect("llg should start");
+    assert!(
+        output.status.success(),
+        "exit {:?}, stderr: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ones=32\n");
+    let model = dir.path().join("out/sim/tb");
+    let mut units = std::fs::read_dir(&model)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("model") && name.ends_with(".c"))
+        .collect::<Vec<_>>();
+    units.sort();
+    let holding_data = units
+        .iter()
+        .filter(|name| {
+            std::fs::read_to_string(model.join(name))
+                .unwrap()
+                .lines()
+                .filter(|line| line.starts_with("LLG_ORDERED "))
+                .count()
+                >= 16
+        })
+        .count();
+    assert!(
+        holding_data >= 2,
+        "units holding data: {holding_data} of {units:?}"
+    );
+}

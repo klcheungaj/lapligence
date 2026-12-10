@@ -348,3 +348,139 @@ fn inline_functions_are_copied_or_stay_with_their_users() {
         .iter()
         .any(|(_, text)| text.contains("LLG_INTERNAL inline")));
 }
+
+/// A model whose bulk is data, as instance-heavy designs emit: many small
+/// objects no single function names, tables two functions name, a
+/// forward-declared descriptor and a few small functions.
+fn data_model(count: usize) -> String {
+    let mut text = String::from(
+        "// llg-generated C11 model for design `d`
+#define LLG_MODEL_VALUE_ABI 5
+#include \"llg_rt.h\"
+typedef struct { int* target; } shadow_t;
+typedef struct { int first; } desc_t;
+static const desc_t forward_desc;
+",
+    );
+    for k in 0..count {
+        text.push_str(&format!("int cell_{k} = 0;\n"));
+    }
+    for k in 0..count {
+        text.push_str(&format!("static shadow_t shadow_{k} = {{ &cell_{k} }};\n"));
+    }
+    let list = |prefix: &str| {
+        (0..count)
+            .map(|k| format!("&{prefix}_{k}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    text.push_str(&format!(
+        "static int* const cells[{count}] = {{ {} }};
+static shadow_t* const shadows[{count}] = {{ {} }};
+static const desc_t forward_desc = {{ 7 }};
+static void defaults(void) {{
+    for (int n = 0; n < {count}; ++n) {{ *cells[n] = forward_desc.first; shadows[n]->target = cells[n]; }}
+}}
+static void release(void) {{
+    for (int n = 0; n < {count}; ++n) {{ shadows[n]->target = 0; *cells[n] = 0; }}
+}}
+int llg_model_start(int argc, char** argv) {{
+    (void)argc; (void)argv;
+    defaults();
+    release();
+    return 0;
+}}
+#ifndef LLG_MODEL_NO_MAIN
+int main(int argc, char** argv) {{ return llg_model_start(argc, argv); }}
+#endif
+",
+        list("cell"),
+        list("shadow")
+    ));
+    text
+}
+
+/// The names of the objects `source` defines, in order.
+fn object_definitions(source: &str) -> Vec<&str> {
+    source
+        .lines()
+        .filter_map(|line| line.strip_prefix("LLG_ORDERED "))
+        .filter_map(|rest| rest.split(" = ").next())
+        .filter_map(|head| head.split_whitespace().last())
+        .map(|name| name.trim_end_matches(';'))
+        .map(|name| name.split('[').next().unwrap_or(name))
+        .collect()
+}
+
+#[test]
+fn data_no_function_owns_spreads_over_units_in_source_order() {
+    let count = 200;
+    let text = data_model(count);
+    let files = files_of(&text, 256);
+    assert_eq!(files, files_of(&text, 256), "deterministic");
+    let units = files
+        .iter()
+        .filter(|(name, _)| name != HEADER_NAME)
+        .collect::<Vec<_>>();
+    assert!(
+        units.len() >= 3,
+        "{:?}",
+        units.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
+    // Units come as model.c, model_1.c, ... and link in that order.
+    for (unit, (name, _)) in units.iter().enumerate() {
+        let expected = if unit == 0 {
+            "model.c".to_owned()
+        } else {
+            format!("model_{unit}.c")
+        };
+        assert_eq!(name, &expected);
+    }
+    let defined = units
+        .iter()
+        .map(|(_, source)| object_definitions(source))
+        .collect::<Vec<_>>();
+    assert!(
+        defined.iter().filter(|names| !names.is_empty()).count() >= 3,
+        "data spread over the units: {defined:?}"
+    );
+    let mut in_order = (0..count)
+        .map(|k| format!("cell_{k}"))
+        .chain((0..count).map(|k| format!("shadow_{k}")))
+        .chain(["cells".to_owned(), "shadows".to_owned()])
+        .collect::<Vec<_>>();
+    in_order.insert(0, "forward_desc".to_owned());
+    let linked = defined.concat();
+    let data = linked
+        .iter()
+        .filter(|name| **name != "forward_desc")
+        .copied()
+        .collect::<Vec<_>>();
+    assert_eq!(data, in_order[1..], "every object once, in source order");
+    // The forward-declared descriptor keeps both declarations in model.c,
+    // hidden external since the functions naming it live elsewhere.
+    let model_c = &units[0].1;
+    assert!(
+        model_c.contains("LLG_ORDERED LLG_INTERNAL const desc_t forward_desc;\n")
+            && model_c.contains("LLG_ORDERED LLG_INTERNAL const desc_t forward_desc = { 7 };"),
+        "{model_c}"
+    );
+    // A table in a later unit declares the objects it names from earlier
+    // units; a static named across units becomes hidden external.
+    let (table_unit, table_source) = units
+        .iter()
+        .find(|(_, source)| object_definitions(source).contains(&"shadows"))
+        .expect("the shadow table is defined");
+    assert_ne!(table_unit, "model.c");
+    assert!(
+        table_source.contains("\nextern LLG_INTERNAL shadow_t shadow_0;\n"),
+        "{table_source}"
+    );
+    let shadow_0 = units
+        .iter()
+        .find(|(_, source)| object_definitions(source).contains(&"shadow_0"))
+        .map(|(_, source)| source.as_str())
+        .unwrap();
+    assert!(shadow_0.contains("LLG_ORDERED LLG_INTERNAL shadow_t shadow_0 = { &cell_0 };"));
+    assert!(!file(&files, HEADER_NAME).contains("cell_0"));
+}

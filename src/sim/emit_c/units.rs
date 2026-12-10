@@ -11,10 +11,14 @@
 //!   Text outside that grammar, or header text naming a model symbol, keeps
 //!   one unit. A top-level `#if` group of directives and types is header
 //!   text; any other group stays in `model.c` with every function naming it.
-//! - Objects stay in `model.c` unless one function alone names them.
-//!   Single-caller functions up to [`AFFINITY_BYTES`] join their caller so
-//!   inlining survives; the rest is balanced largest first. The partition
-//!   depends only on the text, never on the build machine.
+//! - An object one function alone names moves with it. Single-caller
+//!   functions up to [`AFFINITY_BYTES`] join their caller so inlining
+//!   survives; the rest is balanced largest first. The other objects are the
+//!   model's data: after the functions, it fills the units in order up to an
+//!   even share, so each unit holds a consecutive run of it and the units
+//!   link in source order. Objects with several declarations or naming what
+//!   must stay in `model.c` stay there. The partition depends only on the
+//!   text, never on the build machine.
 //! - A symbol named across units becomes `LLG_INTERNAL` (hidden, so access
 //!   stays direct) and is declared in each naming unit. Constant data that
 //!   takes no address ([`VALUE_TYPES`]) and `static inline` helpers naming
@@ -677,7 +681,26 @@ impl<'t> Plan<'t> {
                 owner
             })
             .collect::<Vec<_>>();
+        // Objects no single function owns, free to live in any unit: the
+        // model's data is not bound to `model.c`.
+        let data = (0..self.items.len())
+            .map(|index| {
+                let item = &self.items[index];
+                let ItemKind::Object { declarators, .. } = &item.kind else {
+                    return false;
+                };
+                item.group.is_none()
+                    && !value[index]
+                    && owners[index].is_none()
+                    && !uses_pinned(index)
+                    && declarators
+                        .iter()
+                        .all(|declarator| self.objects_of[&declarator.name].len() == 1)
+            })
+            .collect::<Vec<_>>();
         let mut base = 0usize;
+        let mut spread = 0usize;
+        let mut data_items = 0usize;
         let mut clusters = HashMap::<usize, usize>::new();
         for (index, item) in self.items.iter().enumerate() {
             let bytes = item.text.len();
@@ -686,6 +709,10 @@ impl<'t> Plan<'t> {
                     *clusters.entry(root(&mut parent, index)).or_default() += bytes;
                 }
                 ItemKind::Function { .. } if !header_functions[index] => base += bytes,
+                ItemKind::Object { .. } if data[index] => {
+                    spread += bytes / OBJECT_BYTES_PER_BYTE;
+                    data_items += 1;
+                }
                 ItemKind::Object { .. } if owners[index].is_none() && !value[index] => {
                     base += bytes / OBJECT_BYTES_PER_BYTE
                 }
@@ -693,11 +720,11 @@ impl<'t> Plan<'t> {
             }
         }
         let work = clusters.values().sum::<usize>();
-        let units = (base + work)
+        let units = (base + work + spread)
             .div_ceil(unit_bytes)
             .clamp(1, MAX_UNITS)
-            .min(clusters.len() + 1);
-        if units < 2 || clusters.is_empty() {
+            .min(clusters.len() + data_items + 1);
+        if units < 2 || clusters.len() + data_items == 0 {
             return false;
         }
         let mut order = clusters.into_iter().collect::<Vec<_>>();
@@ -712,6 +739,21 @@ impl<'t> Plan<'t> {
             load[unit] += bytes;
             unit_of_cluster.insert(cluster, unit);
         }
+        // Data fills the units in order up to an even share, so the units
+        // hold consecutive runs of it and link in source order.
+        let share = (load.iter().sum::<usize>() + spread).div_ceil(units);
+        let mut unit_of_data = vec![0usize; self.items.len()];
+        let mut filling = 0;
+        for (index, item) in self.items.iter().enumerate() {
+            if !data[index] {
+                continue;
+            }
+            while filling + 1 < units && load[filling] >= share {
+                filling += 1;
+            }
+            load[filling] += item.text.len() / OBJECT_BYTES_PER_BYTE;
+            unit_of_data[index] = filling;
+        }
         let mut places = Vec::with_capacity(self.items.len());
         for (index, item) in self.items.iter().enumerate() {
             places.push(match &item.kind {
@@ -723,6 +765,7 @@ impl<'t> Plan<'t> {
                 ItemKind::Type | ItemKind::Foreign => Place::Header,
                 ItemKind::Prototype { .. } => Place::Header,
                 ItemKind::Object { .. } if value[index] => Place::Header,
+                ItemKind::Object { .. } if data[index] => Place::Unit(unit_of_data[index]),
                 ItemKind::Object { .. } => Place::Unit(0),
                 ItemKind::Function { .. } if movable[index] => {
                     Place::Unit(unit_of_cluster[&root(&mut parent, index)])
@@ -745,6 +788,28 @@ impl<'t> Plan<'t> {
                 }
             }
         }
+        // A large object can fill a share alone and leave later units empty.
+        let mut used = vec![false; units];
+        for place in &places {
+            if let Place::Unit(unit) = place {
+                used[*unit] = true;
+            }
+        }
+        let mut renumbered = vec![0usize; units];
+        let mut filled = 0;
+        for (number, used) in renumbered.iter_mut().zip(used) {
+            *number = filled;
+            filled += usize::from(used);
+        }
+        if filled < 2 {
+            return false;
+        }
+        for place in &mut places {
+            if let Place::Unit(unit) = place {
+                *unit = renumbered[*unit];
+            }
+        }
+        let units = filled;
         let home = |sym: Sym, places: &[Place]| -> Option<Place> {
             self.function_of
                 .get(&sym)
