@@ -1112,8 +1112,7 @@ struct SharedFrameType {
 /// Emit one typedef per distinct coroutine frame layout.
 ///
 /// Every instance of one process or task (generate loops, repeated module
-/// instances) has an identical frame layout, so a struct per coroutine
-/// repeated the same definition thousands of times. Frames are grouped by
+/// instances) has an identical frame layout. Frames are grouped by
 /// their rendered layout after replacing each embedded callee frame type with
 /// its own group, so grouping is exact and independent of function names.
 /// Artifacts are visited callee-first, so a callee's group always exists when

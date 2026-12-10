@@ -737,7 +737,7 @@ pub(in crate::sim::emit_c) fn main(
         ));
     }
     out.push_str("    llg_vpi_start_simulation();\n    if (llg_vpi_failed()) goto start_failed;\n");
-    // First executable process per C name, matching the former linear search.
+    // First executable process per C name: the first match of a linear search.
     let mut executable_by_name = HashMap::new();
     for item in execution.processes() {
         executable_by_name
