@@ -2056,34 +2056,72 @@ static void change_settle(llg_change_t* change) {
     sig_settle(target, cursor->source, cursor, change->before, *target, bound, contents);
 }
 
-// The first-pass part of a late cell's record (llg_cells_settle_late): it
-// fires the markers bound to the cell, as a storage record's check does, so
-// that every marker record has seen all of its storage before the second
-// pass settles it. The record's own check in the second pass fires them again,
-// which changes nothing: firing only flags a marker record that is still open.
-static void change_fire_late(llg_change_t* change) {
+// A late cell's record (llg_cells_settle_late) settles in two parts. The
+// first, in the first pass, runs what the cell's own record ran when per-cell
+// markers stood for its waiters: clocking history, clock consumers, deferred
+// triggers, the markers bound to the cell (so that every marker record has
+// seen all of its storage before the second pass settles it), switch
+// controls and VPI value-change callbacks. Returns whether the cell changed.
+static LLG_NOINLINE uint8_t change_settle_late_first(llg_change_t* change) {
+    llg_wait_source_t* source = change->cursor.source;
     if (change->kind == LLG_CHANGE_REAL) {
         double* target = (double*)change->key;
-        if (!real_same(change->before_real, *target))
-            fire_bound_markers(target, LLG_DEPENDENCY_BINDING_REAL, 0);
+        if (real_same(change->before_real, *target)) return 0;
+        if (LLG_CO_UNLIKELY(g.deferred_triggers)) deferred_trigger_source_change(NULL, target);
+        fire_bound_markers(target, LLG_DEPENDENCY_BINDING_REAL, 0);
+        if (source->switches) switch_controls_changed(source->switches);
+        value_watch_checked(source, target);
+        return 1;
+    }
+    sv4_t* target = (sv4_t*)change->key;
+    if (llg_sv4_width(change->before) == llg_sv4_width(*target) &&
+        sv4_same(change->before, *target))
+        return 0;
+    if (LLG_CO_UNLIKELY(g.clocking_count != 0))
+        clocking_record_edge(target, change->before, *target);
+    clock_consumers_changed(target, change->before, *target, 1);
+    if (LLG_CO_UNLIKELY(g.deferred_triggers)) deferred_trigger_source_change(target, NULL);
+    if (change->fires_exact) {
+        for (int32_t i = 0; i < 2; i++) {
+            llg_change_t* marker = change->fires[i];
+            if (marker && marker->serial == change->fires_serial[i]) marker->fire = 1;
+        }
+    } else {
+        if (change_bound(change, target))
+            fire_bound_markers(target, LLG_DEPENDENCY_BINDING_PACKED, 0);
+        sv4_t* contents =
+            change->contents_known ? change->contents : fixed_array_contents_marker(target);
+        if (contents) fire_marker(contents);
+    }
+    if (source->switches) switch_controls_changed(source->switches);
+    value_watch_checked(source, target);
+    return 1;
+}
+
+// The second part, in the second pass among the marker records: the cell's
+// waiters and the force expressions that read it, which per-cell markers
+// reached there. A record whose first part saw no change settles whole: a
+// consumer of the first pass may have written the cell since.
+static LLG_NOINLINE void change_settle_late_second(llg_change_t* change) {
+    if (!change->late_changed) {
+        change_settle(change);
+        return;
+    }
+    llg_wait_subscription_t* cursor = &change->cursor;
+    llg_wait_source_t* source = cursor->source;
+    if (change->kind == LLG_CHANGE_REAL) {
+        double* target = (double*)change->key;
+        if (real_same(change->before_real, *target)) return;
+        publish_waiters_real(cursor, target, change_cursor_serial(cursor));
+        if (source->force_reads) force_dependency_changed(NULL, target, 1);
         return;
     }
     sv4_t* target = (sv4_t*)change->key;
     if (llg_sv4_width(change->before) == llg_sv4_width(*target) &&
         sv4_same(change->before, *target))
         return;
-    if (change->fires_exact) {
-        for (int32_t i = 0; i < 2; i++) {
-            llg_change_t* marker = change->fires[i];
-            if (marker && marker->serial == change->fires_serial[i]) marker->fire = 1;
-        }
-        return;
-    }
-    if (change_bound(change, target))
-        fire_bound_markers(target, LLG_DEPENDENCY_BINDING_PACKED, 0);
-    sv4_t* contents =
-        change->contents_known ? change->contents : fixed_array_contents_marker(target);
-    if (contents) fire_marker(contents);
+    publish_waiters_packed(cursor, target, &change->before, change_cursor_serial(cursor));
+    if (source->force_reads) force_dependency_changed(target, NULL, 0);
 }
 
 // Publishes in first-write order, with deferral off: what a walk evaluates or
@@ -2092,9 +2130,9 @@ static void change_fire_late(llg_change_t* change) {
 // storage a marker stands for has fired it, whatever the opening order (an
 // array's contents marker is shared by its cells). A marker firing a further
 // marker whose record already settled toggles it at once (LLG_BOUND_SETTLE).
-// The records of late cells (llg_cells_settle_late) fire their markers in the
-// first pass and wake their own waiters in the second, in opening order among
-// the marker records: there the waiters of per-cell markers once woke.
+// The records of late cells (llg_cells_settle_late) settle in two parts, one
+// in each pass (change_settle_late_first): their waiters wake in opening order
+// among the marker records, where the waiters of per-cell markers once woke.
 static void change_flush(void) {
     int32_t deferred = change_defer_active;
     int32_t settling = change_settling;
@@ -2109,7 +2147,7 @@ static void change_flush(void) {
             continue;
         }
         if (change->kind != LLG_CHANGE_ROWLESS && change->cursor.source->late) {
-            change_fire_late(change);
+            change->late_changed = change_settle_late_first(change);
             late_left = 1;
             continue;
         }
@@ -2121,7 +2159,8 @@ static void change_flush(void) {
         llg_change_t* change = g.changes[i];
         if (!change) continue;
         g.changes[i] = NULL;
-        change_settle(change);
+        if (change->kind != LLG_CHANGE_MARKER) change_settle_late_second(change);
+        else change_settle(change);
         change_close(change);
     }
     g.change_count = 0;

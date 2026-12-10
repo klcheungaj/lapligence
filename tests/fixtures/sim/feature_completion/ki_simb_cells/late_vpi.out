@@ -1,0 +1,5 @@
+5 vpi xs[2]=1
+5 vpi v=1
+5 vpi w=1
+10 vpi xs[2]=2
+10 vpi w=2

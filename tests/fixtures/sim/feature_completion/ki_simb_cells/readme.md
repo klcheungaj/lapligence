@@ -7,9 +7,9 @@ marker ([suite](../../../../sim_feature_completion/ki_simb_cells.rs)). Line
 numbers refer to `docs/specification/SystemVerilog-1800-2009.txt`.
 
 Every `.out` is the output of a trusted commercial simulator on the same
-source, and llg prints the same lines before and after the change. Both
-sources count wakes from time 1 and print from time 1: declaration
-initializers wake no process in llg and do in that simulator.
+source, and llg prints the same lines before and after the change. The
+sources count wakes and print from time 1: declaration initializers wake no
+process in llg and do in that simulator.
 
 - 4.3 L3039-3040: "Every change in state of a net or variable in the system
   description being simulated is considered an update event."
@@ -59,3 +59,14 @@ turn writes `xs[0]` and restores it, then writes `xs[1]`: the reader of
 `xs[i]` wakes once, as the reader of `xs[1]` does. The waiter of `xs[0]`
 prints nothing, since llg folds a change undone in the same turn
 ([T1-D11](../../../../../docs/lrm_decisions.md#changes-that-return-to-the-old-value-fin-001-follow-up)).
+
+## `late_vpi.sv` and `late_vpi.c`: callbacks on a cell in write order
+
+Built with `--vpi` and the C file as a static archive. `cbValueChange`
+callbacks on `tb.xs[2]`, `tb.v` and `tb.w`; a process waits on `xs[1]` by
+name, so the waiters of `xs`'s cells wake after those of other storage. One
+turn writes `xs[2]`, `v` and `w`, a later one `xs[2]` and `w`: the callbacks
+run in the order of the writes.
+
+- 38.36.1 L64642: `cbValueChange` is called "After value change on some
+  variables".

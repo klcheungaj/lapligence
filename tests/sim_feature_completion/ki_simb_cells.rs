@@ -50,3 +50,21 @@ fn contents_reader_sees_a_cell_written_after_an_unchanged_cell() {
         &[],
     );
 }
+
+/// Value-change callbacks on a cell and on variables written in one turn run
+/// in the order of the writes when another cell of the array is waited on
+/// by name: only the cell's waiters wake after those of other storage.
+#[test]
+fn callbacks_on_a_late_cell_keep_the_write_order() {
+    let directory =
+        super::sim_harness::TempDir::new("simb-cells-late-vpi").expect("temporary directory");
+    let vpi = super::sim_041::static_archive(SUITE, &directory, "late_vpi", &[]);
+    sim_cli::run_case_with_args(
+        SUITE,
+        "late_vpi",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_cells/late_vpi.out"),
+        "INFO: late_vpi.sv:16:8: [SIM-001] (tb @ 15 ns) $finish called\n",
+        &[],
+        &["--vpi", "--dpi-lib", &vpi],
+    );
+}

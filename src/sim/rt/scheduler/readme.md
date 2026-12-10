@@ -311,9 +311,11 @@ record it opened (`owner`, `change_find_unrowed`). Later writes find the
 record and pay nothing more. `change_check` settles every record, storage records before
 marker records (a contents marker is shared by its array's cells). The record
 of a cell registered with `llg_cells_settle_late` (a cell that waits name one
-by one) fires its markers with the storage records and wakes its own waiters
-with the marker records, in opening order, where per-cell markers once woke
-them. All of this happens at the
+by one) settles in two parts: with the storage records, what the cell's own
+record ran when per-cell markers stood for its waiters (clocking history,
+clock consumers, its markers, switch controls, VPI value-change callbacks);
+with the marker records, in opening order, its waiters and force
+expressions, which those markers woke there. All of this happens at the
 end of the turn, after the NBA batch, before prints and random calls, and
 after `force`/`release`, whose target publishes at once: a record whose value
 equals its before value is dropped; otherwise clocking history, sampled

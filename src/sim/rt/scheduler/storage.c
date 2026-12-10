@@ -446,6 +446,9 @@ typedef struct llg_change {
     // Every write the record covers was a combinational member's store, which
     // marked the members that read the storage (combinational.c).
     uint8_t comb_marked;
+    // The first part of a late cell's record saw a change
+    // (change_settle_late_first).
+    uint8_t late_changed;
     // One more than the combinational member whose evaluation opened the
     // record, 0 for none (llg_comb_t.evaluating). Its check does not mark
     // that member: like a process that waits again after its writes, a
@@ -489,8 +492,8 @@ struct llg_wait_source {
     // watch. A deferred write of the storage opens a record (change_begin),
     // and its check runs them (check_consumers_changed).
     uint32_t checks;
-    // A cell of llg_cells_settle_late: its record settles in a check's second
-    // pass, with the marker records (change_flush).
+    // A cell of llg_cells_settle_late: its record settles in two parts, the
+    // second with the marker records (change_flush).
     uint8_t late;
 };
 
