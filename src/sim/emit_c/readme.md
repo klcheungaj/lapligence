@@ -33,8 +33,10 @@ A model whose function text exceeds one unit (`LLG_MODEL_UNIT_BYTES`, 512 KiB
 by default) is built from several translation units compiled in parallel: a
 shared `model.h` with the types, foreign prototypes, copied constant data and
 `static inline` helpers, and units balanced by size, with the symbols one unit
-defines and another names given hidden external linkage. The build links
-these units with link-time optimization, and every object they define is
+defines and another names given hidden external linkage. Data no single
+function owns, such as per-instance storage and the tables naming it, fills
+the units in consecutive runs after the functions. The build links these
+units with link-time optimization, and every object they define is
 `LLG_ORDERED` so that optimization keeps the model's data in source order.
 Consecutive packed
 unpacked arrays start and tear down from one table loop in model order (their

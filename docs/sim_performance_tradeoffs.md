@@ -2079,6 +2079,9 @@ processes or clock edges, at the cost of a few bytes per object.
   only one function names moves with it and stays `static`; constant data
   and `static inline` helpers naming only such data are copied into the
   header so every unit folds them; the rest is balanced largest first.
+  The other objects are the model's data: after the functions they fill
+  the units in order up to an even share, so each unit holds a consecutive
+  run and the units link in source order (see the data evidence below).
   Cross-unit symbols are `LLG_INTERNAL`, so on ELF they stay out of the
   dynamic symbol table and calls stay direct. Subroutines no call reaches
   are `LLG_MAYBE_UNUSED` instead of being named in `llg_model_start`, which
@@ -2103,10 +2106,22 @@ processes or clock edges, at the cost of a few bytes per object.
   builds end to end in 23 s instead of 176 s and `tmac_engine` in 32 s
   instead of 87 s. Total C CPU fell too (`head_post` 164 to 81 s,
   `tmac_engine` 56 to 48 s, five others 5 to 16% less; `sfu` 2% more),
-  except on `many-registers-100k`: its `model.c` unit (6 s) bounds the
-  build at 7.2 s instead of 7.4 to 8.0 s, for 8.4 s of CPU instead of 7.4
-  to 8.0; `sites-4100`, `tasks-128` and `many-registers-10k` and `-20k`
-  stay one `model.c`.
+  except on `many-registers-100k`, whose 31 MB are data: spread over three
+  units it builds in 5.4 to 6.1 s instead of 6.9 to 8.0 s, for 11 to 13 s
+  of CPU instead of 7 to 8 (each unit declares the objects its tables
+  name); `sites-4100`, `tasks-128` and `many-registers-10k` and `-20k`
+  stay one `model.c`. Against keeping that data in `model.c` (31.6 MB,
+  7.7 s), the spread changed the testbenches' LTO builds by -1.0 to
+  +0.6 s (means of three rounds; `seq_top`'s builds vary from 6.8 to
+  10 s with either cut) and took up to 10% more CPU (`seq_top`,
+  `tmac_engine`: 77,560 cross-unit declarations instead of 6,973); the cut
+  itself takes 0.7 to 0.9 s on `many-registers-100k` instead of 0.6 s.
+  Simulation against the old cut, pooled pairs of two batches: -0.1 to
+  +0.6% per testbench, with batches disagreeing in sign (`seq_top` +1.4%
+  then -1.4%); the data keeps its order but a few blocks move (shadows
+  after alias tables) and 30% of function neighbours change. Against dev,
+  `vpu` runs 0.7% slower (3 of 19 pairs faster), the others -8.2 to
+  +0.5%.
   The tables alone (one unit) take `head_post` to 90 s and `tmac_engine`
   to 47 s; against one unit the cut costs 0 to 16% more CPU. Units of
   256 KiB saved at most 0.8 s more at 4 to 43% more CPU and slowed
@@ -2162,12 +2177,14 @@ processes or clock edges, at the cost of a few bytes per object.
   below on `head_post`). The compiler's peak RSS is 94 to 263 MB (dev up
   to 2.0 GB); the link's processes peak at 0.4 to 1.7 GB together.
   Configure takes 0.3 s instead of 0.18 s (the check; CMake keeps no
-  result). The cost: `many-registers-100k`, whose 31 MB `model.c` unit
-  holds almost everything (its three other units have 4 to 5 kB), builds in
-  25 to 33 s instead of 7 to 9 s. Its LTO compile of that unit takes 10 to
-  12 s, the link runs 7 to 12 s of serial WPA and one LTRANS partition of
-  5 s, and 5 s of that WPA is `LLG_ORDERED` on its 200,000 objects;
-  `--no-model-lto` keeps the split's time.
+  result). The cost: `many-registers-100k`, 31 MB of data (200,000
+  process-local registers, their NBA shadows and the tables naming them)
+  beside 4 kB of functions, builds in 21.5 to 21.8 s instead of 6.9 to
+  7.5 s. Its data spreads over three units compiled in at most 6.3 s, but
+  the link runs 7 s of serial WPA and one LTRANS partition of 4.4 s (GCC
+  partitions by code); without `LLG_ORDERED` it takes as long (21.3 s).
+  LTO stays on for such a model all the same: no size threshold switches
+  it off, and `--no-model-lto` builds it in 5.4 s.
   Simulation, fixed-path pairs pooled over three or four batches at host
   loads of 3 to 9 (per-pair median change, tip faster): `seq_top` -1.0%
   (14 of 19 pairs; the split alone was 3.0% slower), `vpu` +0.3% (6 of 26,
