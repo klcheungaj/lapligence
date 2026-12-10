@@ -168,47 +168,33 @@ impl Frame<'_, '_> {
                     binding.address
                 )
             }
+            // A cell at a constant index is waited on like a variable.
             IrDependency::ArrayElement { array, index } => {
-                let array = self.ctx.model.array(*array);
-                if array.sparse() {
-                    format!("{{ .sig = {} }}", array.cell_address(&index.to_string()))
-                } else if array.real {
-                    format!("{{ .real = &{}[{index}] }}", array.c_name)
+                let cell = self.cell_address(*array, &index.to_string())?;
+                if self.ctx.model.array(*array).real {
+                    format!("{{ .real = {cell} }}")
                 } else {
-                    format!("{{ .sig = &{}_llg_element_deps[{index}] }}", array.c_name)
+                    format!("{{ .sig = {cell} }}")
                 }
             }
             IrDependency::ArrayContents(array) => format!(
-                "{{ .sig = &{}_llg_contents_dep }}",
-                self.ctx.model.array(*array).c_name
+                "{{ .sig = {} }}",
+                super::super::model::contents_marker(self.ctx.model.array(*array))?
             ),
             IrDependency::PackedRange {
                 storage,
                 lsb,
                 width,
             } => {
-                let (trigger, value) = match storage.as_ref() {
-                    IrDependency::Scalar(name) => {
-                        let binding = self.read_lookup(name)?;
-                        (binding.address.clone(), binding.address)
-                    }
+                let storage = match storage.as_ref() {
+                    IrDependency::Scalar(name) => self.read_lookup(name)?.address,
                     IrDependency::ArrayElement { array, index } => {
-                        let array = self.ctx.model.array(*array);
-                        let name = &array.c_name;
-                        if array.sparse() {
-                            let cell = array.cell_address(&index.to_string());
-                            (cell.clone(), cell)
-                        } else {
-                            (
-                                format!("&{name}_llg_element_deps[{index}]"),
-                                format!("&{name}[{index}]"),
-                            )
-                        }
+                        self.cell_address(*array, &index.to_string())?
                     }
                     _ => return Err(pending("this packed-range dependency")),
                 };
                 format!(
-                    "{{ .sig = {trigger}, .value = {value}, .lsb = {lsb}u, .width = {width}u }}"
+                    "{{ .sig = {storage}, .value = {storage}, .lsb = {lsb}u, .width = {width}u }}"
                 )
             }
             // An activation container's markers exist only when it is shared

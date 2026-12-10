@@ -2014,6 +2014,18 @@ int32_t llg_randomize_step(const llg_cr_problem_t* problem, llg_cr_session_t* s,
 // its backing storage. Bindings are cleared by llg_rt_cleanup.
 void llg_dependency_bind(sv4_t* target, sv4_t* dependency);
 void llg_dependency_bind_real(double* target, sv4_t* dependency);
+// The cells of a dense array that waits name one by one: `count` cells of
+// `bytes` each from `cells`.
+typedef struct {
+    const void* cells;
+    uint64_t count;
+    uint32_t bytes;
+} llg_late_cells_t;
+// Waiters on the cells of `arrays` wake after the waiters of the other
+// storage a check settles, as they did through per-cell change markers (the
+// order of a check's wakes: scheduler readme). The model registers its arrays
+// once at start; the runtime keeps their ranges until llg_rt_cleanup.
+void llg_cells_settle_late(const llg_late_cells_t* arrays, size_t n);
 // Destroy hook (llg_frame_capture_object) of a change marker that a frame
 // slot owns: a fork-shared string that a wait observes. It does not free the
 // marker's own storage.

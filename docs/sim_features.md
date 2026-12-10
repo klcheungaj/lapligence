@@ -1130,7 +1130,8 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   range, X or Z) forces or releases nothing, and a forced element keeps its
   value through element, whole-array, nonblocking and `$readmem` writes and
   the ordering methods (decisions S23-D6, S23-D8, S23-D9). Live RHS sources
-  include fixed-array elements and whole arrays (through their change markers).
+  include fixed-array elements (the cells themselves) and whole arrays (through
+  their contents markers).
   A helper with visible writes, persistent state or descriptor formals is
   evaluated by the force statement and then, while the force is in effect, by a
   per-site guard process into a hidden source the read-only evaluator reads;

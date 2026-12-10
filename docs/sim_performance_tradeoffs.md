@@ -402,9 +402,10 @@ code at `-O1` instead of 0.13×).
   - The contents marker that lets `@(r)` and `$changed` see a cell write used
     to be republished through the full signal path on every cell change. It
     was the main cost of a write (0.169 → 0.110 s per 1M at 64 cells) and of a
-    whole copy (3.38 → 1.03 s). `model.c` is scanned after rendering, the same
-    way as unreferenced descriptor tables: a marker nothing reads is cleared
-    at start, and a run with no marked array skips the lookup.
+    whole copy (3.38 → 1.03 s). Only an array that something reads as a
+    whole keeps the marker (`IrArray::contents_marker`, see "Array cells
+    without change markers"; a scan of the rendered `model.c` decided this
+    before), and a run with no marked array skips the lookup.
   - A write to an array something does read still flips the marker, but a
     flip no longer allocates: `sv4_t` owns heap storage, and `sig_write` built
     three owners to change one bit. An established marker flips in place and
@@ -2281,6 +2282,73 @@ processes or clock edges, at the cost of a few bytes per object.
   `rtl_datapath.sv` (wide) stays 0.4% to 0.9% slower, which fits the width
   test of the narrow mark path on wide stores, and the others do not
   repeat. Peak RSS of the rows moves by at most two 256 KiB steps, both ways.
+
+### Array cells without change markers
+
+- **Trade-off:** each cell of a scalarized unpacked array had a 1-bit
+  element marker, the array a contents marker, and startup bound every cell
+  to both. A reader of `xs[4]` at a constant index waited on the element
+  marker, so every cell write probed the binding index (`dependency_slot`)
+  and routed both markers through `change_route_markers` to a record or a
+  toggle each, which the check then published: `head_post` has 3,050 such
+  arrays (37,073 cells), and the two functions took 25% of its samples. A
+  wait on a cell must still wake on each change of the cell, a reader with
+  a run-time index on a change of any cell, and force, VPI callbacks and
+  puts, sampled cells, `$monitor` and waves must keep seeing every change,
+  with every wake in its old order.
+- **Decision:**
+  - A dependency on a cell at a constant index names the cell storage, as
+    the descriptor form already did: event controls, `wait`, members, force
+    sources, `$monitor` reads, packed ranges of a cell and virtual-interface
+    cell waits (the slot's `cells` field is now the dense cells). No array
+    has element markers.
+  - An array keeps its contents marker, and its cells their bindings to it,
+    only when something reads it as a whole: an `IrDependency::ArrayContents`
+    (a run-time index, a whole-array read) or a virtual-interface storage
+    slot (`IrArray::contents_marker`, decided on the optimized model by
+    `codegen/lowering/array_markers.rs`). Every rendering of a marker goes
+    through `emit_c::model::contents_marker`, which fails for an array
+    without one.
+  - The waiters of those cells keep their place in a check: after the
+    waiters of other storage, where the second settle pass woke the element
+    markers' waiters. The model lists every dense array whose cells a
+    dependency names (`IrArray::cell_waits`) in one table, the runtime keeps
+    their address ranges (`llg_cells_settle_late`), and a new row of such a
+    cell is marked `late` (an envelope test, and a binary search inside it,
+    once per row). The check settles a late record in two parts: in the
+    first pass what the cell's own record ran before (clocking history,
+    clock consumers, its markers, VPI value-change callbacks), in the second,
+    in opening order among the marker records, its waiters and force
+    expressions. Waking the waiters in write order instead measured 2% faster
+    on `head_post` (inside the spread of its runs) and is what a trusted
+    commercial simulator does for blocking writes, but that simulator wakes
+    cells written by nonblocking assignments after variables, as llg does,
+    and write order changes printed orders.
+  - The binding index, whose remaining bindings are the cells of marked
+    arrays, has a filter beside it: one bit per hash of each bound storage,
+    `LLG_DEPENDENCY_FILTER_BITS` = 4 bits per index entry (at least 8 per
+    bound storage, a 32nd of the index's memory), tested inline with one
+    multiply; only a set bit probes the index out of line. Bindings, their
+    walk order and every consumer of the index are unchanged.
+  - Not taken: a write site that passes the marker it knows. The emitter
+    knows the array at its own cell stores, but VPI puts, force and release,
+    `$readmem`, DPI and stores through a `ref` formal reach cells without
+    it, so the bindings would have had to stay for them, a second path
+    beside them.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  testbench executables on one CPU of an otherwise idle core set; outputs
+  identical; three pairs for `head_post` and the `tmac` and `seq` designs,
+  one for the others. `head_post` runs 2.07 times as fast (13.73 s to
+  6.64 s), `dense_engine` 1.58, `dense_slice` 1.58, `attn_engine` 1.38,
+  two core designs 1.14 and 1.07, `tmac_engine` 1.06, `tmac_slice`
+  1.05 and `seq_top` 1.01 (its runs overlap); peak RSS falls by 3 to 23%
+  (`head_post` 46.7 to 37.0 MB). The probe of the binding index takes 1.2%
+  of `head_post`'s samples and the marker routing none, against 15.5% and
+  9.5% before. Of the 18 perf rows (5 batched pairs) two ran slower, by 0.7%
+  and 1.5%, within their spreads of 3.5 to 7.2%; with 15 pairs they run
+  0.4% slower (`c_many_registers`) and 0.4% faster (`c_zero_delay`). The
+  others run up to 21% faster (`v_scheduler`). Peak RSS of the rows is
+  unchanged.
 
 ## Rejected or deferred
 

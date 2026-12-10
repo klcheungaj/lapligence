@@ -1245,6 +1245,8 @@ impl<'a> Codegen<'a> {
             dims: dims.clone(),
             total,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         Ok(ArrayInfo {

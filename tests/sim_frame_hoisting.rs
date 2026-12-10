@@ -836,14 +836,17 @@ fn uncalled_subroutines_are_marked_unused_not_referenced() {
 }
 
 /// Fixed arrays start in declaration order, in a shared table loop or in their
-/// own: their cells' dependency bindings are runtime allocations whose order
-/// every later write walks, so a reorder changes simulation speed.
+/// own: the bindings of the cells of an array with a contents marker are
+/// runtime allocations whose order lays out the index every write looks up,
+/// so a reorder changes simulation speed. The waiter on a run-time index
+/// gives each array its marker.
 #[test]
 fn array_storage_starts_in_declaration_order() {
     let source = render_source_with_execution_options(
         "array_order.sv",
         "module tb; logic [7:0] a [4]; real r [3]; bit [15:0] b [2]; logic [7:0] c [5]; \
-         logic signed [8:0] d [2]; \
+         logic signed [8:0] d [2]; int i = 1; int n = 0; \
+         always @(a[i] or r[i] or b[i] or c[i] or d[i]) n = n + 1; \
          initial begin a[1] = 8'd3; b[0] = 16'd7; c[2] = a[1]; d[1] = -9'sd2; r[2] = 1.5; \
          #1 $display(\"%0d %0d %0d %0d %0.1f\", a[1], b[0], c[2], d[1], r[2]); $finish; end \
          endmodule",
@@ -868,12 +871,14 @@ fn array_storage_starts_in_declaration_order() {
         .find("static void llg_model_storage_defaults(void) {")
         .unwrap()..];
     let mut order = Vec::new();
+    let mut tables = Vec::new();
     for line in start[..start.find("\n}\n").unwrap()].lines() {
         let line = line.trim();
         if let Some(table) = line
             .strip_prefix("const llg_array_storage_t* _llg_a = &")
             .and_then(|rest| rest.strip_suffix("[_llg_n];"))
         {
+            tables.push(table.to_owned());
             order.extend(rows(table));
         } else if line.ends_with("_llg_contents_dep);") {
             let name = line.split('&').nth(1).unwrap().split('[').next().unwrap();
@@ -885,7 +890,8 @@ fn array_storage_starts_in_declaration_order() {
         ["G_tb_a", "G_tb_r", "G_tb_b", "G_tb_c", "G_tb_d"],
         "{start}"
     );
-    assert_eq!(rows("llg_storage_0"), ["G_tb_b", "G_tb_c", "G_tb_d"]);
+    assert_eq!(tables.len(), 1, "{start}");
+    assert_eq!(rows(&tables[0]), ["G_tb_b", "G_tb_c", "G_tb_d"]);
     assert_strict_c11(&source);
 }
 

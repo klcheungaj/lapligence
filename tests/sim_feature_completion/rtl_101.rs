@@ -243,14 +243,27 @@ fn ref_formals_alias_records_of_the_column_form() {
 }
 
 #[test]
-fn only_an_unread_contents_marker_is_cleared() {
+fn only_an_unread_contents_marker_is_left_out() {
     let model = generated_model(
         include_str!("../fixtures/sim/feature_completion/rtl_101/chosen_observers.sv"),
         &[],
     );
-    let cleared = |name: &str| model.contains(&format!("llg_fixed_array_unobserved(&{name});"));
+    // The marker an array is started with: long C names are shortened, so
+    // the argument names it rather than the array's own name.
+    let marker = |name: &str| {
+        let line = model
+            .lines()
+            .find(|line| line.contains(&format!("llg_fixed_array_init(&{name},")))
+            .unwrap_or_else(|| panic!("{name} is not started:\n{model}"));
+        let argument = line.rsplit(", ").next().unwrap().trim_end_matches(");");
+        argument.strip_prefix('&').map(str::to_owned)
+    };
     for quiet in ["G_cI_tbZpu1ZpquietZpa", "G_cI_tbZpu2ZpquietZpa"] {
-        assert!(cleared(quiet), "{model}");
+        assert!(
+            marker(quiet).is_none()
+                && !model.contains(&format!("static sv4_t {quiet}_llg_content")),
+            "{model}"
+        );
     }
     for read in [
         "G_cI_tbZptZpa",
@@ -258,7 +271,11 @@ fn only_an_unread_contents_marker_is_cleared() {
         "G_cI_tbZpu1ZprZpa",
         "G_cI_tbZpu2ZprZpa",
     ] {
-        assert!(model.contains(read) && !cleared(read), "{model}");
+        let name = marker(read).unwrap_or_else(|| panic!("{read} keeps no marker:\n{model}"));
+        assert!(
+            model.contains(&format!("static sv4_t {name} = SV4_EMPTY;")),
+            "{model}"
+        );
     }
 }
 

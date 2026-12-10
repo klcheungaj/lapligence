@@ -1018,6 +1018,136 @@ static void test_real_dependencies(void) {
     CHECK(real_expression_wakes == 3);
 }
 
+// Bindings of many cells to one contents marker: after the binding index and
+// its filter grew several times, a write of every bound cell still toggles
+// the marker and wakes its waiter, and a write of storage bound to nothing
+// wakes nobody.
+enum { BOUND_CELLS = 3000 };
+static sv4_t bound_cells[BOUND_CELLS], bound_contents, bound_other;
+static int32_t bound_wakes;
+
+LLG_SELFTEST_PROCESS(bound_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any_dependencies(
+            self, (llg_wait_dependency_t[]){{.sig = &bound_contents}}, 1));
+        bound_wakes++;
+    }
+}
+
+LLG_SELFTEST_PROCESS(bound_writer, 2) {
+    LLG_SELFTEST_BEGIN(2);
+    for (F->index = 0; F->index < BOUND_CELLS; F->index++) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+        llg_ba(&bound_cells[F->index], test_temp(SV4_C(1, 8)));
+    }
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    llg_ba(&bound_other, test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_DONE();
+}
+
+static void test_bound_cells(void) {
+    llg_rt_init();
+    sv4_replace(&bound_contents, SV4_C(0, 1));
+    sv4_replace(&bound_other, SV4_C(0, 8));
+    for (int32_t i = 0; i < BOUND_CELLS; i++) {
+        sv4_replace(&bound_cells[i], SV4_C(0, 8));
+        llg_dependency_bind(&bound_cells[i], &bound_contents);
+    }
+    bound_wakes = 0;
+    llg_spawn(&bound_waiter_desc, "bound-waiter");
+    llg_spawn(&bound_writer_desc, "bound-writer");
+    llg_rt_run();
+    CHECK(bound_wakes == BOUND_CELLS);
+    if (bound_wakes != BOUND_CELLS)
+        selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__, "bound cell wakes: %" PRId32, bound_wakes);
+    llg_rt_cleanup();
+    for (int32_t i = 0; i < BOUND_CELLS; i++) sv4_destroy(&bound_cells[i]);
+    sv4_destroy(&bound_contents);
+    sv4_destroy(&bound_other);
+}
+
+// Cells registered with llg_cells_settle_late: one turn writes cell 0 and
+// restores it, writes cell 1 and then a variable. The variable's waiter wakes
+// first; the waiter of the cells' contents marker, whose record the write of
+// cell 0 opened, wakes before the waiter of cell 1, and does wake although
+// cell 0 ended unchanged: cell 1 fired the marker in the first pass.
+static sv4_t late_cells[4], late_contents, late_var;
+static char late_log[8];
+static int32_t late_n;
+
+static void late_note(char id) {
+    if (late_n < (int32_t)sizeof(late_log) - 1) late_log[late_n++] = id;
+}
+
+LLG_SELFTEST_PROCESS(late_cell0_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
+        self, (llg_wait_dependency_t[]){{.sig = &late_cells[0]}}, 1));
+    late_note('z');
+    LLG_SELFTEST_DONE();
+}
+
+LLG_SELFTEST_PROCESS(late_cell1_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
+        self, (llg_wait_dependency_t[]){{.sig = &late_cells[1]}}, 1));
+    late_note('c');
+    LLG_SELFTEST_DONE();
+}
+
+LLG_SELFTEST_PROCESS(late_contents_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    LLG_SELFTEST_AWAIT(1, llg_arm_any_dependencies(
+        self, (llg_wait_dependency_t[]){{.sig = &late_contents}}, 1));
+    late_note('m');
+    LLG_SELFTEST_DONE();
+}
+
+LLG_SELFTEST_PROCESS(late_var_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    LLG_SELFTEST_AWAIT(1, llg_arm_event_dependencies(
+        self, (llg_wait_dependency_t[]){{.sig = &late_var}}, 1));
+    late_note('v');
+    LLG_SELFTEST_DONE();
+}
+
+LLG_SELFTEST_PROCESS(late_writer, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    llg_ba(&late_cells[0], test_temp(SV4_C(1, 8)));
+    llg_ba(&late_cells[0], test_temp(SV4_C(0, 8)));
+    llg_ba(&late_cells[1], test_temp(SV4_C(5, 8)));
+    llg_ba(&late_var, test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_DONE();
+}
+
+static void test_late_cells(void) {
+    llg_rt_init();
+    sv4_replace(&late_contents, SV4_C(0, 1));
+    sv4_replace(&late_var, SV4_C(0, 8));
+    for (int32_t i = 0; i < 4; i++) {
+        sv4_replace(&late_cells[i], SV4_C(0, 8));
+        llg_dependency_bind(&late_cells[i], &late_contents);
+    }
+    llg_cells_settle_late(&(llg_late_cells_t){late_cells, 4, sizeof(late_cells[0])}, 1);
+    late_n = 0;
+    memset(late_log, 0, sizeof(late_log));
+    llg_spawn(&late_cell0_waiter_desc, "late-cell0-waiter");
+    llg_spawn(&late_cell1_waiter_desc, "late-cell1-waiter");
+    llg_spawn(&late_contents_waiter_desc, "late-contents-waiter");
+    llg_spawn(&late_var_waiter_desc, "late-var-waiter");
+    llg_spawn(&late_writer_desc, "late-writer");
+    llg_rt_run();
+    CHECK(strcmp(late_log, "vmc") == 0);
+    if (strcmp(late_log, "vmc") != 0)
+        selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__, "late cell wakes: %s", late_log);
+    llg_rt_cleanup();
+    for (int32_t i = 0; i < 4; i++) sv4_destroy(&late_cells[i]);
+    sv4_destroy(&late_contents);
+    sv4_destroy(&late_var);
+}
+
 // Re-armed dependency waits keep their memberships between wakes. The wake
 // order must match fresh registration: each re-arm moves the waiter to the
 // head of its source lists, so waiters on one signal alternate their order.
@@ -3921,6 +4051,8 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_real_dependencies();
     test_clear_temporaries();
     test_retained_dependency_waits();
+    test_bound_cells();
+    test_late_cells();
     test_combinational_members();
     test_plain_groups();
     test_clock_domains();

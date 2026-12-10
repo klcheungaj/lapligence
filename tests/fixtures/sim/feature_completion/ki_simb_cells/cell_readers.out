@@ -1,0 +1,23 @@
+0 monitor xs[3]=0 zs[2]=0 fs[2]=0
+10 xs=1,0,0,0 xa=0 xc=128 ws=2,0,0 wr=2 ys=0,0,0 yr=0 yc=0 zs=0,7,0 zr=0 z2=0 fs=0,8,0 fr=0 f2=0 n=0,0,0,0,1,0,1,0,1 rose=0
+20 xs=2,1,0,0 xa=0 xc=128 ws=4,2,0 wr=4 ys=0,0,0 yr=0 yc=0 zs=0,12,0 zr=0 z2=0 fs=0,8,0 fr=0 f2=0 n=0,0,0,0,2,0,1,0,2 rose=0
+30 xs=3,2,1,0 xa=0 xc=129 ws=6,4,2 wr=4 ys=1,0,0 yr=0 yc=0 zs=0,12,0 zr=12 z2=0 fs=0,8,0 fr=8 f2=0 n=1,0,0,0,2,1,1,1,4 rose=0
+35 monitor xs[3]=1 zs[2]=0 fs[2]=0
+40 xs=4,3,2,1 xa=1 xc=130 ws=8,6,4 wr=6 ys=2,1,0 yr=1 yc=2 zs=0,17,0 zr=17 z2=0 fs=0,8,0 fr=8 f2=0 n=2,1,0,1,3,2,1,1,5 rose=1
+42 monitor xs[3]=1 zs[2]=0 fs[2]=99
+45 a_two failed xs[2]=2
+45 monitor xs[3]=2 zs[2]=0 fs[2]=99
+50 xs=5,4,3,2 xa=2 xc=131 ws=10,8,6 wr=8 ys=3,2,1 yr=2 yc=4 zs=0,17,0 zr=17 z2=0 fs=0,8,99 fr=8 f2=99 n=3,1,1,2,3,2,1,1,6 rose=1
+55 monitor xs[3]=3 zs[2]=0 fs[2]=99
+60 xs=6,5,4,3 xa=3 xc=132 ws=12,10,8 wr=10 ys=4,3,2 yr=3 yc=6 zs=0,17,0 zr=17 z2=0 fs=0,6,99 fr=6 f2=99 n=4,1,2,3,3,2,3,3,7 rose=2
+65 monitor xs[3]=4 zs[2]=0 fs[2]=99
+70 xs=7,6,5,4 xa=4 xc=133 ws=14,12,10 wr=12 ys=5,4,3 yr=4 yc=8 zs=0,17,0 zr=17 z2=0 fs=0,7,99 fr=7 f2=99 n=5,1,3,4,3,2,4,4,8 rose=2
+75 monitor xs[3]=5 zs[2]=0 fs[2]=99
+80 xs=8,7,6,5 xa=5 xc=134 ws=16,14,12 wr=14 ys=6,5,4 yr=5 yc=10 zs=0,17,0 zr=17 z2=0 fs=0,7,99 fr=7 f2=99 n=6,1,4,5,3,2,4,4,9 rose=3
+82 monitor xs[3]=5 zs[2]=4 fs[2]=5
+85 monitor xs[3]=6 zs[2]=4 fs[2]=5
+90 xs=9,8,7,6 xa=6 xc=135 ws=18,16,14 wr=14 ys=7,6,5 yr=5 yc=11 zs=0,17,4 zr=4 z2=4 fs=0,7,5 fr=5 f2=5 n=7,1,5,7,3,3,4,5,11 rose=3
+95 monitor xs[3]=7 zs[2]=4 fs[2]=5
+100 xs=10,9,8,7 xa=7 xc=136 ws=20,18,16 wr=16 ys=8,7,6 yr=6 yc=13 zs=0,17,4 zr=4 z2=4 fs=0,7,5 fr=5 f2=5 n=8,1,6,8,3,3,4,5,12 rose=4
+105 monitor xs[3]=8 zs[2]=4 fs[2]=5
+110 xs=11,10,9,8 xa=8 xc=137 ws=22,20,18 wr=18 ys=9,8,7 yr=7 yc=15 zs=0,17,4 zr=4 z2=4 fs=0,7,5 fr=5 f2=5 n=9,1,7,9,3,3,4,5,13 rose=4

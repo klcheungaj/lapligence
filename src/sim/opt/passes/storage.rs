@@ -67,6 +67,9 @@ pub(in crate::sim) trait StorageRefs {
             self.array_write(array);
         }
     }
+    /// Every dependency the walk finds (a wait, sensitivity, force,
+    /// monitor or trigger source), before its signal, if any, is read.
+    fn dependency(&mut self, _dependency: &IrDependency) {}
 }
 
 /// Signals referenced so far, plus a name index: lowering spells some
@@ -159,6 +162,7 @@ impl SignalNames {
 }
 
 fn mark_dependency_read<R: StorageRefs>(dependency: &IrDependency, model: &IrModel, rw: &mut R) {
+    rw.dependency(dependency);
     if let Some(i) = rw.names().dependency(dependency, &model.signals) {
         rw.read(i);
     }

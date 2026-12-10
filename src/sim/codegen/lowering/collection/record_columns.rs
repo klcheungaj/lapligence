@@ -505,6 +505,8 @@ impl Codegen<'_> {
             dims: dimensions.clone(),
             total,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         self.record_columns = true;
@@ -591,6 +593,8 @@ impl Codegen<'_> {
             dims: vec![(0, 0)],
             total: 1,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         self.record_columns = true;
@@ -671,6 +675,8 @@ impl Codegen<'_> {
             dims: vec![(0, 0)],
             total: 1,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         let mut tag = member.clone();
@@ -806,6 +812,8 @@ impl Codegen<'_> {
             dims: dimensions.clone(),
             total,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         Ok(ir)
@@ -880,6 +888,8 @@ impl Codegen<'_> {
             dims: vec![(0, 0)],
             total: 1,
             sampled_image: false,
+            contents_marker: false,
+            cell_waits: false,
             bound: false,
         });
         ir

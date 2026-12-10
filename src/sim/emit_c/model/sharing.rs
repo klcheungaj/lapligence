@@ -230,11 +230,13 @@ fn registry(
                 "(*I->@)",
             ),
         );
-        let name = format!("{}_llg_contents_dep", array.c_name);
-        registry.insert(
-            name.clone(),
-            Operand::pointer("sv4_t", "dependency".to_owned(), &name),
-        );
+        if array.contents_marker {
+            let name = super::storage::contents_marker_name(&array.c_name);
+            registry.insert(
+                name.clone(),
+                Operand::pointer("sv4_t", "dependency".to_owned(), &name),
+            );
+        }
     }
     // A table of cell shadows is an operand like its array.
     for (name, cells) in nba_element_shadow_tables(model) {

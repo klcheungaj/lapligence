@@ -571,6 +571,17 @@ void llg_rt_cleanup(void) {
     }
     free(llg_dependency_index);
     llg_dependency_index = NULL;
+    free(llg_dependency_filter);
+    llg_dependency_filter = NULL;
+    llg_dependency_filter_shift = 0;
+    free(late_ranges);
+    late_ranges = NULL;
+    late_range_count = 0;
+    late_ranges_sorted = 0;
+    late_low = UINTPTR_MAX;
+    late_high = 0;
+    sv4_destroy(&marker_values[0]);
+    sv4_destroy(&marker_values[1]);
     llg_dependency_index_capacity = 0;
     llg_dependency_binding_count = 0;
     // Scopes released by anything above wait in the cache until here.

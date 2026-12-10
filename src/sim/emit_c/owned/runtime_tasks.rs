@@ -646,21 +646,16 @@ impl Frame<'_, '_> {
                     }
                     IrDependency::ArrayContents(index) => (
                         "LLG_FMT_PACKED",
-                        format!("&{}_llg_contents_dep", self.ctx.model.array(*index).c_name),
+                        super::super::model::contents_marker(self.ctx.model.array(*index))?,
                     ),
-                    IrDependency::ArrayElement { array, index } => {
-                        let array = self.ctx.model.array(*array);
-                        if array.sparse() {
-                            ("LLG_FMT_PACKED", array.cell_address(&index.to_string()))
-                        } else if array.real {
-                            ("LLG_FMT_REAL", format!("&{}[{index}]", array.c_name))
+                    IrDependency::ArrayElement { array, index } => (
+                        if self.ctx.model.array(*array).real {
+                            "LLG_FMT_REAL"
                         } else {
-                            (
-                                "LLG_FMT_PACKED",
-                                format!("&{}_llg_element_deps[{index}]", array.c_name),
-                            )
-                        }
-                    }
+                            "LLG_FMT_PACKED"
+                        },
+                        self.cell_address(*array, &index.to_string())?,
+                    ),
                     IrDependency::ContainerContents(index)
                     | IrDependency::ContainerShape(index)
                         if !self.ctx.model.containers[*index].is_global_storage() =>

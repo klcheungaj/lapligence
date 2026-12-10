@@ -59,6 +59,28 @@ pub(in crate::sim::emit_c) fn nba_shadow_name(c_name: &str) -> String {
     format!("llg_shadow_{c_name}")
 }
 
+/// The C name of the contents marker of an array that keeps one
+/// ([`crate::sim::ir::IrArray::contents_marker`]).
+pub(in crate::sim::emit_c) fn contents_marker_name(c_name: &str) -> String {
+    format!("{c_name}_llg_contents_dep")
+}
+
+/// The address of the contents marker of `array` for a reader of the array
+/// as a whole. An array without one declares none: a reader the marker
+/// analysis missed fails here instead of waiting on nothing.
+pub(in crate::sim::emit_c) fn contents_marker(
+    array: &crate::sim::ir::IrArray,
+) -> Result<String, String> {
+    if array.contents_marker {
+        Ok(format!("&{}", contents_marker_name(&array.c_name)))
+    } else {
+        Err(format!(
+            "array {} is read as a whole but keeps no contents marker",
+            array.hdl_name
+        ))
+    }
+}
+
 /// The C names of the declared variables that keep a nonblocking shadow,
 /// each once, in signal order.
 pub(in crate::sim::emit_c) fn nba_shadow_storage(model: &IrModel) -> Vec<&str> {

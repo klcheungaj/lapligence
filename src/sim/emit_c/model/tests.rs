@@ -427,6 +427,8 @@ fn waveform_model_emits_controls_hierarchy_and_final_time_close() {
         dims: vec![(3, 2)],
         total: 2,
         sampled_image: false,
+        contents_marker: false,
+        cell_waits: false,
         bound: false,
     }];
     model.processes = vec![IrProcess {

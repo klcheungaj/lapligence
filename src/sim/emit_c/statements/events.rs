@@ -65,14 +65,13 @@ fn dependency_pointer(ctx: &RCtx<'_>, dependency: &IrDependency) -> String {
         IrDependency::Real(_) => {
             unreachable!("real dependency requires typed wait entries")
         }
-        IrDependency::ArrayElement { array, index } => format!(
-            "&{}_llg_element_deps[{}]",
-            ctx.model.array(*array).c_name(),
-            index
-        ),
-        IrDependency::ArrayContents(array) => {
-            format!("&{}_llg_contents_dep", ctx.model.array(*array).c_name())
+        IrDependency::ArrayElement { array, index } => {
+            ctx.model.array(*array).cell_address(&index.to_string())
         }
+        IrDependency::ArrayContents(array) => format!(
+            "&{}",
+            crate::sim::emit_c::model::contents_marker_name(ctx.model.array(*array).c_name())
+        ),
         IrDependency::ContainerContents(container) => format!(
             "&{}_llg_contents_dep",
             ctx.model.containers[*container].c_name
@@ -115,33 +114,23 @@ fn dependency_entry(ctx: &RCtx<'_>, dependency: &IrDependency) -> String {
             lsb,
             width,
         } => {
-            let trigger = dependency_pointer(ctx, storage);
-            let value = match storage.as_ref() {
-                IrDependency::Scalar(name) => format!("&{name}"),
-                IrDependency::ArrayElement { array, index } => {
-                    format!("&{}[{index}]", ctx.model.array(*array).c_name())
-                }
-                _ => unreachable!("validated packed-prefix storage"),
-            };
-            format!("{{ .sig = {trigger}, .value = {value}, .lsb = {lsb}u, .width = {width}u }}")
+            let storage = dependency_pointer(ctx, storage);
+            format!("{{ .sig = {storage}, .value = {storage}, .lsb = {lsb}u, .width = {width}u }}")
         }
         IrDependency::Scalar(name) => format!("{{ .sig = &{name} }}"),
         IrDependency::Real(name) => format!("{{ .real = &{name} }}"),
         IrDependency::ArrayElement { array, index } => {
             let array = ctx.model.array(*array);
+            let cell = array.cell_address(&index.to_string());
             if array.real {
-                format!("{{ .real = &{}[{}] }}", array.c_name(), index)
+                format!("{{ .real = {cell} }}")
             } else {
-                format!(
-                    "{{ .sig = &{}_llg_element_deps[{}] }}",
-                    array.c_name(),
-                    index
-                )
+                format!("{{ .sig = {cell} }}")
             }
         }
         IrDependency::ArrayContents(array) => format!(
-            "{{ .sig = &{}_llg_contents_dep }}",
-            ctx.model.array(*array).c_name()
+            "{{ .sig = &{} }}",
+            crate::sim::emit_c::model::contents_marker_name(ctx.model.array(*array).c_name())
         ),
         IrDependency::ContainerContents(container) => format!(
             "{{ .sig = &{}_llg_contents_dep }}",
