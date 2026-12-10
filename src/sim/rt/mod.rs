@@ -463,8 +463,8 @@ fn write_source_files(
     Ok(())
 }
 
-/// Fenced pre-migration C fixture (not runnable until P05): sv4 value vectors (mirroring `core::elab` unit
-/// tests) plus scheduler checks (delay ordering, NBA visibility, ping-pong).
+/// C fixture: sv4 value vectors (mirroring `core::elab` unit tests) plus scheduler checks (delay
+/// ordering, NBA visibility, ping-pong).
 #[inline(never)]
 pub fn selftest_source() -> &'static str {
     include_str!("llg_rt_selftest.c")

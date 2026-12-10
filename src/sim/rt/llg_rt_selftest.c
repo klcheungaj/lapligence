@@ -2627,9 +2627,9 @@ LLG_SELFTEST_PROCESS(f_nba_writer, 1) {
 
 // A shadow commits once, at the position of its target's first update among
 // the queued updates, with the value of the last: the waiters of four targets
-// updated in one batch wake in the order of those first updates, as they did
-// when each update was a queued record. A selected update copies the target
-// first; an out-of-range one writes nothing.
+// updated in one batch wake in the order of those first updates, the order
+// that queueing each update as a record gives. A selected update copies the
+// target first; an out-of-range one writes nothing.
 static sv4_t sh_sig_a = SV4_EMPTY, sh_sig_b = SV4_EMPTY, sh_sig_c = SV4_EMPTY;
 static sv4_t sh_sig_m = SV4_EMPTY, sh_sig_p = SV4_EMPTY;
 static llg_nba_shadow_t sh_a = {.target = &sh_sig_a};

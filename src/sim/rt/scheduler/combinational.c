@@ -214,8 +214,8 @@ static LLG_COLD LLG_OUTLYING void comb_build_fanouts(void) {
         }
         fanout->count = n_readers - fanout->first;
         // Behind every other subscriber: a publication walks the row from its
-        // head, so the processes it wakes come first, as they did when the
-        // members' own subscriptions stood at the end.
+        // head, so the processes it wakes come first and the members' own
+        // subscriptions last.
         llg_wait_source_t* row = wait_source_get(key);
         llg_wait_subscription_t** tail = &row->head;
         while (*tail) tail = &(*tail)->next;

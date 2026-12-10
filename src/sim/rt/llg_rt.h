@@ -245,7 +245,6 @@ enum {
 // budget exhaustion use ABANDON. Services return normally after bookkeeping.
 
 // Total retained coroutine-arena chunk bytes for the simulation thread.
-// MT-1 will give each worker an independent cache with this cap.
 #ifndef LLG_CO_CHUNK_CACHE_MAX_BYTES
 #define LLG_CO_CHUNK_CACHE_MAX_BYTES (1024u * 1024u)
 #endif

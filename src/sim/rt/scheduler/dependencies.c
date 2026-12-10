@@ -1779,7 +1779,7 @@ static void sig_range_copy(sv4_t* target, uint32_t offset,
 
 // Publish a changed slice without cloning the full packed signal. Waiters
 // still subscribe to the canonical full-net address: full-value and selected
-// dependency checks below read the already-updated target exactly as before.
+// dependency checks below read the already-updated target.
 static int32_t sig_write_ranges(sv4_t* target,
                             uint32_t first_offset, sv4_t first,
                             uint32_t second_offset, sv4_t second,
