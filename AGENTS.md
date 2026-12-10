@@ -31,6 +31,8 @@ You are the owner and long-term maintainer of this codebase, and its design is u
   Python comments or docstrings only when asked.
 - Speed and memory come first, but optimize only with evidence and explained
   trade-offs; no unsolicited micro-optimizations.
+- Write code for scale: an algorithm that works for 10 items must still work
+  for 100K. Never assume the software runs on small data only.
 - A new implementation or approach replaces the old one: never keep or add a
   silent rollback or fallback to the old one without asking the user first.
 - New nontrivial code needs tests ([test guide](tests/AGENTS.md)). Prefer focused
