@@ -122,9 +122,11 @@ without it. The runtime archive is never built for LTO.
   `-fno-toplevel-reorder` would also keep the order, but GCC then makes one
   partition and the link loses its parallelism. Clang and MSVC have no such
   attribute; ThinLTO keeps each unit's objects together.
-- The check's scratch project is deleted after it runs, so configured trees
-  stay byte-comparable for tree templates. A tree written from a template skips
-  configure and the check with it; the template came from a tree that passed.
+- The check's scratch project is deleted after it runs, and tree templates
+  leave out CMake's configure logs, which record its two compiles in the order
+  they finished, so configured trees stay byte-comparable. A tree written
+  from a template skips configure and the check with it; the template came
+  from a tree that passed.
 - What CI checks beyond Linux GCC: the Windows (MSVC, with tree templates) and
   macOS (AppleClang) test jobs build and run a split model with LTO
   (`sim_cmake::a_split_model_links_with_link_time_optimization`) and every

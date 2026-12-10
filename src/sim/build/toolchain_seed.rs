@@ -626,12 +626,7 @@ fn generated_tree(
             || DETECTION_SCRATCH
                 .iter()
                 .any(|scratch| relative.starts_with(scratch))
-            || matches!(
-                relative.as_str(),
-                "CMakeFiles/CMakeConfigureLog.yaml"
-                    | "CMakeFiles/CMakeOutput.log"
-                    | "CMakeFiles/CMakeError.log"
-            )
+            || super::CONFIGURE_LOGS.contains(&relative.as_str())
         {
             continue;
         }

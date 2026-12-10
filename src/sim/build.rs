@@ -2368,6 +2368,15 @@ fn collect_named_files(dir: &Path, name: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// CMake's configure logs, relative to the build directory. They record
+/// try-compile output, whose parallel steps finish in any order (the model
+/// LTO check builds two sources), so they are not configuration.
+const CONFIGURE_LOGS: [&str; 3] = [
+    "CMakeFiles/CMakeConfigureLog.yaml",
+    "CMakeFiles/CMakeOutput.log",
+    "CMakeFiles/CMakeError.log",
+];
+
 /// Recursively collect every path under `dir`, sorted within each directory.
 fn collect_paths(dir: &Path, out: &mut Vec<PathBuf>) {
     for path in sorted_entries(dir).unwrap_or_default() {

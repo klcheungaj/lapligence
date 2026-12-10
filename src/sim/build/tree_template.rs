@@ -5,7 +5,8 @@
 //! same key is written from it and skips its configure. Under
 //! `<cache root>/`[`TEMPLATE_DIR`]`/<hash>` the first tree is `staged`; a later tree
 //! publishes `ready` only on an exact byte-for-byte match, else a `rejected` marker names
-//! the first differences. A failed build of a templated tree is rebuilt with a real
+//! the first differences. Logs (Ninja's state, CMake's configure logs) are neither
+//! compared nor written. A failed build of a templated tree is rebuilt with a real
 //! configure, and the template is rejected if that build succeeds. Only paths in a
 //! conservative character set (no spaces, `$`, `@` or non-ASCII) are templated, because
 //! CMake quoting and Ninja escaping are not plain substitutions. A template exists only
@@ -26,7 +27,7 @@ pub const TEMPLATE_ENV: &str = "LLG_CMAKE_TREE_TEMPLATES";
 pub const TEMPLATE_DIR: &str = "cmake-tree";
 
 /// Bumped whenever the layout or the check changes.
-const FORMAT: &str = "llg-cmake-tree-template-v2";
+const FORMAT: &str = "llg-cmake-tree-template-v3";
 
 /// Placeholder for spelling `index`; `@` never occurs in an accepted path.
 fn placeholder(index: usize) -> String {
@@ -386,7 +387,9 @@ fn read_tree(build: &Path) -> Option<Tree> {
             .to_string_lossy()
             .replace('\\', "/");
         // Ninja's own state records modification times, not configuration.
-        if matches!(relative.as_str(), ".ninja_log" | ".ninja_deps") {
+        if matches!(relative.as_str(), ".ninja_log" | ".ninja_deps")
+            || super::CONFIGURE_LOGS.contains(&relative.as_str())
+        {
             continue;
         }
         if path.is_dir() {
@@ -899,6 +902,34 @@ mod tests {
                 "c unexpected".to_owned(),
             ]
         );
+    }
+
+    /// The model LTO check's try-compile builds two sources in parallel, so
+    /// two configures log its steps in either order.
+    #[test]
+    fn configure_logs_are_not_part_of_a_tree() {
+        let dir =
+            std::env::temp_dir().join(format!("llg-tree-template-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let trees = [["foo.c", "main.c"], ["main.c", "foo.c"]].map(|order| {
+            let build = dir.join(order[0]);
+            std::fs::create_dir_all(build.join("CMakeFiles")).unwrap();
+            std::fs::write(build.join("build.ninja"), "rule cc\n").unwrap();
+            std::fs::write(
+                build.join("CMakeFiles/CMakeConfigureLog.yaml"),
+                format!("[1/4] cc -c {}\n[2/4] cc -c {}\n", order[0], order[1]),
+            )
+            .unwrap();
+            std::fs::write(build.join(".ninja_log"), order[1]).unwrap();
+            read_tree(&build).unwrap()
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            trees[0].files.keys().collect::<Vec<_>>(),
+            ["build.ninja"],
+            "{trees:?}"
+        );
+        assert_eq!(tree_differences(&trees[0], &trees[1]), Vec::<String>::new());
     }
 
     #[test]
