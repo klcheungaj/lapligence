@@ -2,10 +2,11 @@
  * descriptor identity. Unvisited cells share only a read-only default.
  *
  * Cells live in blocks, so a cell has no allocation or links of its own. An
- * array of at most LLG_FIXED_DIRECT_CELLS cells is paged: a block is one page of
- * positions, a table finds it, and an empty value (width 0, which no cell of
- * an array has) marks a position nobody touched. A larger array is sparse:
- * hashed cells fill blocks in order. */
+ * array of at most LLG_FIXED_PAGED_CELLS cells is paged: a block is one page of
+ * positions, a page table finds it (one level up to LLG_FIXED_DIRECTORY_CELLS
+ * cells, else a top table of lazily allocated directories), and an empty value
+ * (width 0, which no cell of an array has) marks a position nobody touched. A
+ * larger array is sparse: hashed cells fill blocks in order. */
 struct llg_fixed_cell {
     uint64_t index;
     sv4_t value;
@@ -26,11 +27,23 @@ static _Noreturn void fixed_bad_state(const char* reason) {
 }
 
 #define LLG_FIXED_INDEX_INITIAL_CAPACITY 16u
-/* Arrays of at most this many cells reach a cell by position: two loads and no
- * hash, and a page's table entry costs far less than a link in every cell. */
-#define LLG_FIXED_DIRECT_CELLS 4096u
+/* A paged array reaches a cell by position, with no hash, and a page's table
+ * entry costs far less than a link in every cell. */
 #define LLG_FIXED_PAGE_SHIFT 6u
 #define LLG_FIXED_PAGE_CELLS (1u << LLG_FIXED_PAGE_SHIFT)
+/* A directory holds the page pointers of LLG_FIXED_DIRECTORY_CELLS cells
+ * (4 KiB). An array no larger has a single table of that size at most: its
+ * cells are two loads away. A larger one finds a directory first. */
+#define LLG_FIXED_DIRECTORY_SHIFT 9u
+#define LLG_FIXED_DIRECTORY_PAGES (1u << LLG_FIXED_DIRECTORY_SHIFT)
+#define LLG_FIXED_DIRECTORY_CELLS ((uint64_t)LLG_FIXED_DIRECTORY_PAGES << LLG_FIXED_PAGE_SHIFT)
+/* The top table is allocated whole at an array's first cell, so it is what an
+ * array that writes one cell pays besides that cell's page and directory.
+ * Bounded at 32 KiB, it pages arrays up to 2^27 cells (2 GiB of cells if all
+ * were written); past that an array is used sparsely in practice, and the hash
+ * costs only per written cell. */
+#define LLG_FIXED_TOP_DIRECTORIES 4096u
+#define LLG_FIXED_PAGED_CELLS ((uint64_t)LLG_FIXED_TOP_DIRECTORIES * LLG_FIXED_DIRECTORY_CELLS)
 #define LLG_FIXED_SPARSE_BLOCK_CELLS 32u
 /* The address table files a block under the 4 KiB granule of its start. No
  * block is larger, so a cell's block starts in its granule or the one before. */
@@ -80,8 +93,15 @@ static size_t fixed_grow(size_t capacity) {
     return capacity ? capacity * 2 : LLG_FIXED_INDEX_INITIAL_CAPACITY;
 }
 
-static int32_t fixed_direct(const llg_fixed_array_t* array) {
-    return array->total <= LLG_FIXED_DIRECT_CELLS;
+static int32_t fixed_paged(const llg_fixed_array_t* array) {
+    return array->total <= LLG_FIXED_PAGED_CELLS;
+}
+
+/* Page `page` of a paged array with a table, or NULL before its first cell. */
+static inline sv4_t* fixed_page_of(const llg_fixed_array_t* array, uint64_t page) {
+    if (array->total <= LLG_FIXED_DIRECTORY_CELLS) return array->pages[page];
+    sv4_t** directory = array->directories[page >> LLG_FIXED_DIRECTORY_SHIFT];
+    return directory ? directory[page & (LLG_FIXED_DIRECTORY_PAGES - 1)] : NULL;
 }
 
 static sv4_t* fixed_block_page(struct llg_fixed_block* block) {
@@ -125,7 +145,7 @@ static inline int32_t fixed_next(struct fixed_cursor* cursor) {
 }
 
 #define FIXED_EACH(cursor, array) \
-    for (struct fixed_cursor cursor = {.block = (array)->blocks, .paged = fixed_direct(array)}; fixed_next(&cursor);)
+    for (struct fixed_cursor cursor = {.block = (array)->blocks, .paged = fixed_paged(array)}; fixed_next(&cursor);)
 
 static void fixed_address_reserve(void) {
     if (fixed_address_count < fixed_address_capacity / 2) return;
@@ -147,7 +167,7 @@ static void fixed_address_reserve(void) {
 }
 
 static size_t fixed_block_bytes(const struct llg_fixed_block* block) {
-    return sizeof(*block) + block->cells * (fixed_direct(block->array) ? sizeof(sv4_t) : sizeof(llg_fixed_cell_t));
+    return sizeof(*block) + block->cells * (fixed_paged(block->array) ? sizeof(sv4_t) : sizeof(llg_fixed_cell_t));
 }
 
 static void fixed_marked_dense_add(uintptr_t low, uintptr_t high) {
@@ -285,7 +305,7 @@ static void fixed_block_sampled_changed(struct llg_fixed_block* block,
     llg_fixed_array_t* array = block->array;
     if (LLG_CO_UNLIKELY(array->sampled != NULL)) {
         uint64_t index;
-        if (fixed_direct(array)) index = block->first + (uint64_t)(target - fixed_block_page(block));
+        if (fixed_paged(array)) index = block->first + (uint64_t)(target - fixed_block_page(block));
         else {
             size_t offset = (size_t)((const char*)target - (const char*)fixed_block_sparse(block));
             index = fixed_block_sparse(block)[offset / sizeof(llg_fixed_cell_t)].index;
@@ -366,9 +386,9 @@ static void fixed_array_apply(llg_fixed_array_t*, const llg_fixed_array_t*);
 
 static sv4_t* fixed_find(const llg_fixed_array_t* array, uint64_t index) {
     if (!array->capacity) return NULL;
-    if (fixed_direct(array)) {
+    if (fixed_paged(array)) {
         if (index >= array->total) return NULL;
-        sv4_t* page = array->pages[index >> LLG_FIXED_PAGE_SHIFT];
+        sv4_t* page = fixed_page_of(array, index >> LLG_FIXED_PAGE_SHIFT);
         sv4_t* cell = page ? &page[index & (LLG_FIXED_PAGE_CELLS - 1)] : NULL;
         return cell && llg_sv4_width(*cell) ? cell : NULL;
     }
@@ -384,7 +404,7 @@ static inline const sv4_t* fixed_peer(const llg_fixed_array_t* array, struct fix
     if (!cursor->paged) return fixed_find(array, cursor->index);
     if (cursor->peer_block != cursor->block) {
         cursor->peer_block = cursor->block;
-        cursor->peer = array->capacity ? array->pages[cursor->block->first >> LLG_FIXED_PAGE_SHIFT] : NULL;
+        cursor->peer = array->capacity ? fixed_page_of(array, cursor->block->first >> LLG_FIXED_PAGE_SHIFT) : NULL;
     }
     if (!cursor->peer) return NULL;
     const sv4_t* cell = &cursor->peer[cursor->slot - 1];
@@ -563,19 +583,35 @@ const sv4_t* llg_fixed_array_peek(const llg_fixed_array_t* array, uint64_t index
 }
 
 static sv4_t* fixed_page_position(llg_fixed_array_t* array, uint64_t index) {
+    uint64_t pages = ((array->total - 1) >> LLG_FIXED_PAGE_SHIFT) + 1;
+    int32_t one_level = array->total <= LLG_FIXED_DIRECTORY_CELLS;
     if (!array->capacity) {
-        array->capacity = (size_t)((array->total - 1) >> LLG_FIXED_PAGE_SHIFT) + 1;
-        array->pages = llg_checked_calloc(array->capacity, sizeof(*array->pages), "fixed array pages");
+        array->capacity = (size_t)(one_level ? pages : ((pages - 1) >> LLG_FIXED_DIRECTORY_SHIFT) + 1);
+        array->pages = llg_checked_calloc(array->capacity,
+                                          one_level ? sizeof(*array->pages) : sizeof(*array->directories),
+                                          "fixed array pages");
     }
     size_t page = (size_t)(index >> LLG_FIXED_PAGE_SHIFT);
-    if (!array->pages[page]) {
+    sv4_t** slot;
+    if (one_level) slot = &array->pages[page];
+    else {
+        sv4_t*** directory = &array->directories[page >> LLG_FIXED_DIRECTORY_SHIFT];
+        if (!*directory) {
+            /* The last directory holds only the pages left. */
+            uint64_t left = pages - ((uint64_t)(page >> LLG_FIXED_DIRECTORY_SHIFT) << LLG_FIXED_DIRECTORY_SHIFT);
+            *directory = llg_checked_calloc(left < LLG_FIXED_DIRECTORY_PAGES ? (size_t)left : LLG_FIXED_DIRECTORY_PAGES,
+                                            sizeof(**directory), "fixed array page directory");
+        }
+        slot = &(*directory)[page & (LLG_FIXED_DIRECTORY_PAGES - 1)];
+    }
+    if (!*slot) {
         uint64_t first = (uint64_t)page << LLG_FIXED_PAGE_SHIFT, left = array->total - first;
         uint32_t cells = left < LLG_FIXED_PAGE_CELLS ? (uint32_t)left : LLG_FIXED_PAGE_CELLS;
         struct llg_fixed_block* block = fixed_block_new(array, first, cells, sizeof(sv4_t));
         block->used = block->cells;
-        array->pages[page] = fixed_block_page(block);
+        *slot = fixed_block_page(block);
     }
-    return &array->pages[page][index & (LLG_FIXED_PAGE_CELLS - 1)];
+    return &(*slot)[index & (LLG_FIXED_PAGE_CELLS - 1)];
 }
 
 static sv4_t* fixed_sparse_add(llg_fixed_array_t* array, uint64_t index) {
@@ -614,7 +650,7 @@ sv4_t* llg_fixed_array_cell(llg_fixed_array_t* array, uint64_t index) {
     sv4_t* cell = fixed_find(array, index);
     if (cell) return cell;
     sv4_t value = fixed_read(array, index);
-    cell = fixed_direct(array) ? fixed_page_position(array, index) : fixed_sparse_add(array, index);
+    cell = fixed_paged(array) ? fixed_page_position(array, index) : fixed_sparse_add(array, index);
     *cell = value; /* Consumes the fresh owner. */
     ++array->count;
     return cell;
@@ -640,6 +676,8 @@ void llg_fixed_array_destroy(void* object) {
         fixed_block_unfile(block);
         free(block);
     }
+    if (fixed_paged(array) && array->total > LLG_FIXED_DIRECTORY_CELLS)
+        for (size_t i = 0; i < array->capacity; ++i) free(array->directories[i]);
     free(array->buckets);
     sv4_destroy(&array->initial);
     fixed_marked_arrays -= array->contents != NULL;

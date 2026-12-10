@@ -26,9 +26,13 @@ Fixed integral variable arrays above the dense threshold use
 contents dependency. Reads borrow defaults without allocating cells. Whole copies
 capture only exceptions plus the default; an NBA owns one descriptor snapshot.
 Selected observers materialize stable cells. Cells live in blocks, with no
-allocation or links of their own: up to 4,096 cells an array is paged, so a
-cell is two loads away and a page holds 64 positions, and a larger array fills
-blocks of hashed cells in order. Only blocks of arrays with a contents marker or
+allocation or links of their own. An array is paged: a page holds 64 positions
+and is allocated at its first written cell. Up to 32,768 cells one table of
+pages finds it, so a cell is two loads away; a larger array has a top table
+of 4 KiB directories, allocated as their first pages are, and a cell is three
+loads away. Only an array above `LLG_FIXED_PAGED_CELLS` (2^27 cells, past the
+generated-model ceiling), whose top table would pass 32 KiB, fills blocks of
+hashed cells in order. Only blocks of arrays with a contents marker or
 sampled cells are filed by address, and a side table holds inertial sites.
 Model arrays are destroyed after
 scheduler cleanup; lexical descriptors are registered objects drained on scope

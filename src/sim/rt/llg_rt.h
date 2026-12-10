@@ -65,7 +65,8 @@ typedef struct llg_fixed_array {
     size_t count, capacity;
     union {
         llg_fixed_cell_t** buckets; /* Sparse arrays: hash table. */
-        sv4_t** pages;              /* Up to 4,096 cells: `capacity` pages. */
+        sv4_t** pages;              /* Paged, one level: `capacity` pages. */
+        sv4_t*** directories;       /* Paged, two levels: `capacity` directories. */
     };
     struct llg_fixed_block* blocks;
     sv4_t initial;
