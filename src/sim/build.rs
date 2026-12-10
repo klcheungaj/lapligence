@@ -1,12 +1,9 @@
 //! build — the CMake model builder (the only supported model-build path).
 //!
-//! [`build_model_cmake`] (or [`build_model_cmake_with_opts`]) writes the
-//! generated sources into `out_dir` (shared helper [`super::write_sim_sources`]),
-//! emits a `CMakeLists.txt`, then runs
-//! `cmake -S <out_dir> -B <out_dir>/build ... && cmake --build
-//! <out_dir>/build --config Release --parallel <N>`.  [`generate_model_sources`] performs
-//! only the first half (`llg --gen-only`).  This module owns the
-//! generated `CMakeLists.txt` and the cmake invocation.
+//! [`build_model_cmake`] (or [`build_model_cmake_with_opts`]) writes the generated sources into
+//! `out_dir` (via [`super::write_sim_sources`]), emits a `CMakeLists.txt`, then configures and
+//! builds `<out_dir>/build` with CMake. [`generate_model_sources`] performs only the first half
+//! (`llg --gen-only`).
 //!
 //! Rebuilds are deterministic (no disk accumulation in the output tree):
 //!
@@ -696,8 +693,7 @@ impl BuildError {
         }
     }
 
-    /// Compatibility helper for callers that previously searched a string
-    /// error. Prefer matching variants for recovery decisions.
+    /// Substring search of the rendered message. Prefer matching variants for recovery decisions.
     pub fn contains(&self, pattern: &str) -> bool {
         self.to_string().contains(pattern)
     }
@@ -1002,11 +998,7 @@ fn build_model_cmake_timed(
 /// Write the runtime sources plus `extra` (the generated `model.c`)
 /// and the generated `CMakeLists.txt` into `out_dir` — everything
 /// [`build_model_cmake_with_opts`] needs except actually invoking cmake.
-/// Used by `llg --gen-only`.
-///
-/// The directory is left deterministic: after writing, entries that are not
-/// part of the current source set (and not the CMake `build/` directory) are
-/// deleted, so artifacts of earlier runs never accumulate.
+/// Used by `llg --gen-only`. Stale entries are pruned as the module docs describe.
 pub fn generate_model_sources(out_dir: &Path, extra: &[(&str, &str)]) -> Result<(), BuildError> {
     generate_model_sources_with_opts(out_dir, extra, &CmakeBuildOpts::default())
 }
@@ -2136,9 +2128,6 @@ fn wave_support(extra: &[(&str, &str)]) -> WaveSupport {
     }
 }
 
-/// Whether a usable cmake exists (`$LLG_CMAKE` or `cmake --version`).
-/// Probed once per process; lets test suites skip gracefully on hosts
-/// without cmake.
 /// Captured model output with the host's native newline rewritten to LF
 /// ([`crate::ffi::platform::native_text_to_lf`]), for unit tests that run
 /// generated models with their own process code and compare LF oracles.
@@ -2153,6 +2142,9 @@ pub(crate) fn model_output_to_lf(output: std::process::Output) -> std::process::
     }
 }
 
+/// Whether a usable cmake exists (`$LLG_CMAKE` or `cmake --version`).
+/// Probed once per process; lets test suites skip gracefully on hosts
+/// without cmake.
 pub fn cmake_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {

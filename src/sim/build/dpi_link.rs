@@ -597,7 +597,7 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
-    /// The macOS form of an export the design does not declare (CI round 6,
+    /// The macOS form of an export the design does not declare (
     /// `sim_041::library_call_to_an_undeclared_export_is_named_at_link`):
     /// named unless the model or another library defines it. libSystem
     /// calls, weak imports and runtime names are never counted.
