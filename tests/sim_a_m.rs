@@ -51,6 +51,7 @@ mod sim_feature_completion_g1;
 mod sim_file_io;
 mod sim_fill_literals;
 mod sim_final;
+mod sim_fixed_array_pages;
 mod sim_fixed_array_reductions;
 mod sim_fixed_ordering_review;
 mod sim_force;

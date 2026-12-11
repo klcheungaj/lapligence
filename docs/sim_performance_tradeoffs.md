@@ -459,10 +459,15 @@ code at `-O1` instead of 0.13×).
   A column of packed cells is 24 bytes per written cell (`sv4_t`) plus a page's
   share of 48 bytes of header and an 8-byte table entry. Pages are 64 cells, so
   a sparse write costs at most 1,584 bytes and 0.125 per declared cell, and the
-  worst spread (one write per page) reaches the cost of writing every cell. A
-  column of `real` is the doubles alone unless something observes it. Above
-  4,096 cells a hashed cell costs 58 bytes. Container cells are 40 bytes
-  (`llg_value_t`), which holds a whole `string` and its change links per cell.
+  worst spread (one write per page) reaches the cost of writing every cell.
+  Above 32,768 cells the table entries sit in 4 KiB directories, allocated as
+  their first pages are, beside a top table of one byte per 4,096 declared
+  cells: a write to an untouched span of 32,768 cells costs a directory more,
+  and a 2^24-cell array with ten scattered writes about 60 KB in all. A column
+  of `real` is the doubles alone unless something observes it. Above 2^27
+  cells (past the generated-model ceiling of 2^24) a hashed cell costs 58
+  bytes. Container cells are 40 bytes (`llg_value_t`), which holds a whole
+  `string` and its change links per cell.
 
   Container members hold their cells in the dynamic-array runtime. A constant
   index is one bound check in the model, and a record element written from a
