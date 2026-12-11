@@ -33,11 +33,6 @@ static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* pay
 
 enum {
     LLG_DEPENDENCY_INITIAL_BINDINGS = 64u,
-    // Bits of the filter per index entry. The index has at least two entries
-    // per bound storage, so at least 8 bits each: a write of unbound storage
-    // passes the filter in at most 1 of 8 cases, and the filter takes a 32nd
-    // of the index's memory.
-    LLG_DEPENDENCY_FILTER_BITS = 4u,
 };
 
 // Linear probing, at most half full: a lookup of storage without bindings
@@ -50,18 +45,6 @@ static llg_dependency_slot_t* dependency_slot(const void* key, size_t hash) {
     return &llg_dependency_index[slot];
 }
 
-// The filter bit of `key`: the top bits of one multiply (Fibonacci hashing),
-// cheaper on every write's path than address_hash, which the index keeps.
-static size_t dependency_filter_bit(const void* key) {
-    return (size_t)(((uint64_t)(uintptr_t)key * UINT64_C(0x9e3779b97f4a7c15)) >>
-                    llg_dependency_filter_shift);
-}
-
-static void dependency_filter_set(const void* key) {
-    size_t bit = dependency_filter_bit(key);
-    llg_dependency_filter[bit / 64] |= UINT64_C(1) << (bit % 64);
-}
-
 // The index entry of a storage the filter passed; out of line, since nearly
 // every write stops at the filter.
 static LLG_NOINLINE llg_dependency_binding_t* dependency_key_probe(const void* key) {
@@ -72,9 +55,8 @@ static LLG_NOINLINE llg_dependency_binding_t* dependency_key_probe(const void* k
 // record asks this, and nearly every such storage has no binding: the filter
 // answers that from one bit, and only a set bit probes the index.
 LLG_CO_INLINE llg_dependency_binding_t* dependency_key_head(const void* key) {
-    if (!llg_dependency_index_capacity) return NULL;
-    size_t bit = dependency_filter_bit(key);
-    if (!(llg_dependency_filter[bit / 64] >> (bit % 64) & 1)) return NULL;
+    if (!llg_dependency_index_capacity || !address_filter_maybe(&llg_dependency_filter, key))
+        return NULL;
     return dependency_key_probe(key);
 }
 
@@ -92,7 +74,7 @@ LLG_CO_INLINE int32_t dependency_bound(const void* key, uint8_t kind) {
 // each storage's bindings oldest first from the owning list, and later ones
 // go in front. Marker toggles, and so wake order, follow this walk order:
 // changing the growth points or the rule changes what models print. The
-// filter is rebuilt with the index, at LLG_DEPENDENCY_FILTER_BITS per entry.
+// filter is rebuilt with the index.
 static void dependency_index_reserve(void) {
     size_t count = llg_dependency_index_capacity / 2;
     if (llg_dependency_binding_count < count) return;
@@ -104,26 +86,17 @@ static void dependency_index_reserve(void) {
         count *= 2;
     }
     free(llg_dependency_index);
-    free(llg_dependency_filter);
     llg_dependency_index = (llg_dependency_slot_t*)llg_checked_calloc(
         count * 2, sizeof(*llg_dependency_index), "dependency binding index");
-    // Fits: the index of `count * 2` entries of 16 bytes did.
-    llg_dependency_filter = (uint64_t*)llg_checked_calloc(
-        count * 2 * LLG_DEPENDENCY_FILTER_BITS / 64, sizeof(uint64_t),
-        "dependency binding filter");
     llg_dependency_index_capacity = count * 2;
-    // The filter has 2^k bits (count * 2 * LLG_DEPENDENCY_FILTER_BITS); a
-    // key's bit is the top k bits of its product.
-    llg_dependency_filter_shift = 64u;
-    for (size_t bits = count * 2 * LLG_DEPENDENCY_FILTER_BITS; bits > 1; bits /= 2)
-        --llg_dependency_filter_shift;
+    address_filter_reset(&llg_dependency_filter, count * 2, "dependency binding filter");
     for (llg_dependency_binding_t* binding = llg_dependency_bindings;
          binding; binding = binding->next) {
         llg_dependency_slot_t* slot = dependency_slot(binding->key, address_hash(binding->key));
         slot->key = binding->key;
         binding->key_next = slot->first;
         slot->first = binding;
-        dependency_filter_set(binding->key);
+        address_filter_set(&llg_dependency_filter, binding->key);
     }
 }
 
@@ -149,7 +122,7 @@ static void dependency_bind(const void* key, uint8_t kind, sv4_t* dependency,
     slot->key = key;
     binding->key_next = slot->first;
     slot->first = binding;
-    dependency_filter_set(key);
+    address_filter_set(&llg_dependency_filter, key);
     ++llg_dependency_binding_count;
     ++dependency_bind_epoch;
     ++comb_observer_epoch;
@@ -293,10 +266,12 @@ static void clocking_bounds_admit(const sv4_t* signal) {
 static void clocking_index_rebuild(size_t capacity) {
     llg_clocking_edge_t** index = (llg_clocking_edge_t**)llg_checked_calloc(
         capacity, sizeof(*index), "clocking history index");
+    address_filter_reset(&g.clocking_filter, capacity, "clocking history filter");
     for (llg_clocking_edge_t* edge = g.clocking_edges; edge; edge = edge->next) {
         size_t slot = clocking_edge_hash(edge->signal) & (capacity - 1);
         while (index[slot]) slot = (slot + 1) & (capacity - 1);
         index[slot] = edge;
+        address_filter_set(&g.clocking_filter, edge->signal);
     }
     free(g.clocking_index);
     g.clocking_index = index;
@@ -315,7 +290,8 @@ static size_t clocking_edge_slot(sv4_t* signal) {
 }
 
 static llg_clocking_edge_t* find_clocking_edge(sv4_t* signal) {
-    if (!g.clocking_count || !signal) return NULL;
+    if (!g.clocking_count || !signal || !address_filter_maybe(&g.clocking_filter, signal))
+        return NULL;
     return g.clocking_index[clocking_edge_slot(signal)];
 }
 
@@ -345,6 +321,7 @@ static llg_clocking_edge_t* clocking_edge_get(sv4_t* signal) {
     if (edge->next) edge->next->prev = edge;
     g.clocking_edges = edge;
     g.clocking_index[slot] = edge;
+    address_filter_set(&g.clocking_filter, signal);
     ++g.clocking_count;
     ++comb_observer_epoch;
     clocking_bounds_admit(signal);
@@ -380,6 +357,7 @@ static void clocking_advance_time(void) {
     if (!g.clocking_count) {
         free(g.clocking_index);
         g.clocking_index = NULL;
+        address_filter_release(&g.clocking_filter);
         g.clocking_capacity = 0;
         g.clocking_used = 0;
     } else {

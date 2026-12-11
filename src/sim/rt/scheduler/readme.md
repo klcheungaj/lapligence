@@ -299,7 +299,8 @@ gets a marker record, and the storage a record of its own that fires it
 (`change_route_markers`, one pass over the bindings). Bindings are indexed by
 storage, with the key beside each index entry (`dependency_key_head`), and a
 filter of one bit per hash beside the index answers nearly every write of
-storage without bindings from one word (`LLG_DEPENDENCY_FILTER_BITS`); their walk
+storage without bindings from one word (`llg_address_filter_t`, also in front
+of the wait-source, clocking history and address indexes); their walk
 order, which marker toggles and so wakes follow, is fixed by the index's
 growth rule (`dependency_index_reserve`). A storage with no row
 has no waiter to walk at its check, so its record is rowless

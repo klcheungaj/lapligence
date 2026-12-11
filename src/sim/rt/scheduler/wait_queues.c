@@ -20,11 +20,15 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
 }
 
 // Rows are stable; the index holds each row's key beside it, with linear
-// probing at most half full, so a lookup of storage without a row reads index
-// entries only. Subscriber lists have back-links, so unlink never searches
-// them. Empty rows are reclaimed immediately; address churn cannot
-// accumulate historical sources.
+// probing at most half full, and a filter in front of it answers most
+// lookups of storage without a row, the common write, without a probe.
+// Subscriber lists have back-links, so unlink never searches them. Empty rows
+// are reclaimed immediately; address churn cannot accumulate historical
+// sources.
 #define LLG_WAIT_SOURCES_INITIAL 16u
+// The filter is rebuilt once the freed rows whose bits it keeps reach this
+// share of the index entries: at most 1 of 8 entries' worth of stale bits.
+#define LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR 8u
 
 static size_t wait_source_hash(const void* key) {
     return address_hash(key);
@@ -36,6 +40,14 @@ static void wait_sources_place(llg_wait_slot_t* table, size_t mask, const void* 
     while (table[slot].key) slot = (slot + 1) & mask;
     table[slot].key = key;
     table[slot].row = row;
+}
+
+// The filter of the live rows' keys.
+static void wait_sources_refilter(void) {
+    address_filter_reset(&g.wait_source_filter, g.wait_sources_capacity, "wait source filter");
+    for (size_t i = 0; i < g.wait_sources_capacity; i++)
+        if (g.wait_sources[i].key) address_filter_set(&g.wait_source_filter, g.wait_sources[i].key);
+    g.wait_source_stale = 0;
 }
 
 static void wait_sources_reserve(void) {
@@ -55,10 +67,12 @@ static void wait_sources_reserve(void) {
     free(g.wait_sources);
     g.wait_sources = table;
     g.wait_sources_capacity = capacity;
+    wait_sources_refilter();
 }
 
 static llg_wait_source_t* wait_source_find(const void* key) {
-    if (!key || !g.n_wait_sources) return NULL;
+    if (!key || !g.n_wait_sources || !address_filter_maybe(&g.wait_source_filter, key))
+        return NULL;
     size_t mask = g.wait_sources_capacity - 1;
     for (size_t slot = wait_source_hash(key) & mask;; slot = (slot + 1) & mask) {
         const llg_wait_slot_t* entry = &g.wait_sources[slot];
@@ -160,6 +174,7 @@ static llg_wait_source_t* wait_source_insert(const void* key) {
     source->key = key;
     source->late = (uint8_t)late_cell(key);
     wait_sources_place(g.wait_sources, g.wait_sources_capacity - 1, key, source);
+    address_filter_set(&g.wait_source_filter, key);
     g.n_wait_sources++;
     return source;
 }
@@ -213,6 +228,8 @@ static void wait_subscription_unlink(llg_wait_subscription_t* node) {
         g.n_wait_sources--;
         source->next = g.wait_source_free;
         g.wait_source_free = source;
+        if (++g.wait_source_stale > g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR)
+            wait_sources_refilter();
     }
 }
 

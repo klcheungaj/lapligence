@@ -347,6 +347,7 @@ static void free_clocking_edges(void) {
     }
     free(g.clocking_index);
     g.clocking_index = NULL;
+    address_filter_release(&g.clocking_filter);
     g.clocking_capacity = 0;
     g.clocking_count = 0;
     g.clocking_used = 0;
@@ -499,6 +500,7 @@ void llg_rt_cleanup(void) {
     // Its subscriptions leave their rows while the row index still exists.
     comb_release();
     free(g.wait_sources);
+    address_filter_release(&g.wait_source_filter);
     free(g.all_procs);
     g.all_procs = NULL;
     g.all_procs_capacity = 0;
@@ -571,9 +573,7 @@ void llg_rt_cleanup(void) {
     }
     free(llg_dependency_index);
     llg_dependency_index = NULL;
-    free(llg_dependency_filter);
-    llg_dependency_filter = NULL;
-    llg_dependency_filter_shift = 0;
+    address_filter_release(&llg_dependency_filter);
     free(late_ranges);
     late_ranges = NULL;
     late_range_count = 0;

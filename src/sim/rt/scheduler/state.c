@@ -222,16 +222,83 @@ enum {
     LLG_ASSERTION_RULE_FAIL = 3,
 };
 
+/* A filter in front of an address index: one bit for each key the index
+ * holds, at LLG_ADDRESS_FILTER_BITS bits per index entry. A clear bit proves
+ * the key absent, so a lookup that would miss, the common case on a write's
+ * path, costs one multiply and one load instead of a probe. Bits are only set:
+ * a key the index drops keeps its bit, a false positive, until the owner
+ * rebuilds the filter from its live keys (address_filter_reset). */
+typedef struct {
+    uint64_t* words;
+    uint32_t shift; /* a key's bit is the top 32 - shift bits of its fold */
+} llg_address_filter_t;
+/* A key's bit comes from a 32-bit fold, and a filter of 2^31 bits is 256 MiB;
+ * a larger index has a sparser filter. */
+#define LLG_ADDRESS_FILTER_MAX_BITS ((size_t)1 << 31)
+
+enum {
+    /* Indexes are at most half or three quarters full, so the filter has at
+     * least 5 bits per key: about 1 in 6 missing keys passes, and the filter
+     * takes a 32nd of the memory of 16-byte index entries. */
+    LLG_ADDRESS_FILTER_BITS = 4u,
+};
+
+/* The key's bit: one multiply, the product's halves folded together, and
+ * the top bits of the fold; cheaper on a write's path than address_hash. The
+ * product's top bits alone put addresses of a power-of-two stride, such as
+ * the cells of an array, on few bits, which then pass far more absent keys
+ * than the filter's density would. */
+LLG_CO_INLINE size_t address_filter_bit(const llg_address_filter_t* filter, const void* key) {
+    uint64_t product = (uint64_t)(uintptr_t)key * UINT64_C(0x9e3779b97f4a7c15);
+    return (size_t)((uint32_t)(product ^ product >> 32) >> filter->shift);
+}
+
+/* Whether the index may hold `key`. The filter must have been reset. */
+LLG_CO_INLINE int32_t address_filter_maybe(const llg_address_filter_t* filter, const void* key) {
+    size_t bit = address_filter_bit(filter, key);
+    return (int32_t)(filter->words[bit / 64] >> (bit % 64) & 1u);
+}
+
+static void address_filter_set(llg_address_filter_t* filter, const void* key) {
+    size_t bit = address_filter_bit(filter, key);
+    filter->words[bit / 64] |= UINT64_C(1) << (bit % 64);
+}
+
+/* An empty filter for an index of `entries` entries, a power of two; the
+ * caller sets the bits of the keys it keeps. */
+static void address_filter_reset(llg_address_filter_t* filter, size_t entries, const char* what) {
+    size_t bits = entries > LLG_ADDRESS_FILTER_MAX_BITS / LLG_ADDRESS_FILTER_BITS
+                      ? LLG_ADDRESS_FILTER_MAX_BITS
+                      : entries * LLG_ADDRESS_FILTER_BITS;
+    if (bits < 64) bits = 64;
+    uint32_t shift = 32u;
+    for (size_t size = bits; size > 1; size /= 2) --shift;
+    if (filter->words && shift == filter->shift) {
+        memset(filter->words, 0, bits / 8);
+        return;
+    }
+    free(filter->words);
+    filter->words = (uint64_t*)llg_checked_calloc(bits / 64, sizeof(uint64_t), what);
+    filter->shift = shift;
+}
+
+static void address_filter_release(llg_address_filter_t* filter) {
+    free(filter->words);
+    *filter = (llg_address_filter_t){0};
+}
+
 /* Insert-only index from an address to the runtime record registered for it
  * (sampled values, clock signals). A slot holds the record alone: each record
  * type keeps its key, a pointer compared for identity, at a fixed offset that
  * the callers of one index pass. The records stay owned by their lists and
  * the index is dropped at cleanup. A lookup is one hash and a short probe,
- * where a list walk grows with the number of registered records. */
+ * where a list walk grows with the number of registered records, and the
+ * filter turns most addresses without a record away before the hash. */
 typedef struct {
     void** items;    // open addressing, linear probe; NULL is an empty slot
     size_t capacity; // zero or a power of two
     size_t count;
+    llg_address_filter_t filter; // every key, rebuilt as the index grows
 } llg_address_index_t;
 #define LLG_ADDRESS_INDEX_INITIAL 16u
 
@@ -253,7 +320,7 @@ static const void* address_index_key(const void* item, size_t key_offset) {
 
 static void* address_index_find(const llg_address_index_t* index, const void* key,
                                 size_t key_offset) {
-    if (!index->count || !key) return NULL;
+    if (!index->count || !key || !address_filter_maybe(&index->filter, key)) return NULL;
     size_t mask = index->capacity - 1;
     for (size_t slot = address_hash(key) & mask; index->items[slot]; slot = (slot + 1) & mask)
         if (address_index_key(index->items[slot], key_offset) == key) return index->items[slot];
@@ -278,16 +345,21 @@ static void address_index_insert(llg_address_index_t* index, void* item, size_t 
         free(index->items);
         index->items = items;
         index->capacity = capacity;
+        address_filter_reset(&index->filter, capacity, "address index filter");
+        for (size_t at = 0; at < capacity; at++)
+            if (items[at]) address_filter_set(&index->filter, address_index_key(items[at], key_offset));
     }
     size_t mask = index->capacity - 1;
     size_t slot = address_hash(address_index_key(item, key_offset)) & mask;
     while (index->items[slot]) slot = (slot + 1) & mask;
     index->items[slot] = item;
     index->count++;
+    address_filter_set(&index->filter, address_index_key(item, key_offset));
 }
 
 static void address_index_release(llg_address_index_t* index) {
     free(index->items);
+    address_filter_release(&index->filter);
     *index = (llg_address_index_t){0};
 }
 
@@ -994,6 +1066,9 @@ typedef struct {
     size_t wait_sources_capacity;
     size_t n_wait_sources;
     llg_wait_source_t* wait_source_free; // Rows kept for reuse (wait_queues.c).
+    // The keys of the rows, and how many freed rows left their bit set.
+    llg_address_filter_t wait_source_filter;
+    size_t wait_source_stale;
     uint64_t now;
     uint64_t design_precision_fs;
     llg_timeformat_state_t time_format;
@@ -1020,6 +1095,9 @@ typedef struct {
     size_t clocking_capacity;
     size_t clocking_count;
     size_t clocking_used;
+    // The signals of the entries; a forgotten entry keeps its bit until the
+    // index is rebuilt.
+    llg_address_filter_t clocking_filter;
     llg_clocking_drive_t* clocking_drives;
     llg_clocking_drive_t* clocking_drives_tail;
     // Distinct clock signals named by pending drives, with reference counts,
@@ -1348,10 +1426,8 @@ typedef struct {
  * cell count. */
 static llg_dependency_binding_t* llg_dependency_bindings;
 static llg_dependency_slot_t* llg_dependency_index;
-/* One bit per hash of each bound storage (dependency_key_head), sized with
- * the index; a bit is the top 64 - `shift` bits of a product. */
-static uint64_t* llg_dependency_filter;
-static uint32_t llg_dependency_filter_shift;
+/* The bound storages (dependency_key_head), sized with the index. */
+static llg_address_filter_t llg_dependency_filter;
 static size_t llg_dependency_index_capacity;
 static size_t llg_dependency_binding_count;
 
