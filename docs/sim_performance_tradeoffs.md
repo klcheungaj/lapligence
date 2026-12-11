@@ -1007,8 +1007,9 @@ processes or clock edges, at the cost of a few bytes per object.
   a body only some designs reach is out of line (`LLG_OUTLYING`). The waiter
   walk is one out-of-line function, with the waiter lists and the rare kinds
   in helpers of their own; the check settles a packed storage record inline
-  and every other kind out of line; the step loop's region-pending tests are
-  shared out-of-line functions. Outlining alone was measured first and did not
+  and every other kind out of line; the step loop's region-pending tests were
+  shared out-of-line functions (since replaced by one mask test,
+  [time steps](#time-steps-that-visit-only-regions-with-work)). Outlining alone was measured first and did not
   help: the hot parts only moved, and each new function boundary added
   partly used lines; the predictions are what compacted the paths. No logic
   changed and generated C is identical.
@@ -2349,6 +2350,53 @@ processes or clock edges, at the cost of a few bytes per object.
   0.4% slower (`c_many_registers`) and 0.4% faster (`c_zero_delay`). The
   others run up to 21% faster (`v_scheduler`). Peak RSS of the rows is
   unchanged.
+
+### Time steps that visit only regions with work
+
+- **Trade-off:** a time step ran every one of the 26 region queues and asked
+  each run of regions whether it had work, region by region: per clock cycle
+  of a design with one clock (two steps) 50 region queue runs, each with a
+  callback take, a dequeue and two net and switch flushes, and about 190
+  pending tests that each scanned the region callbacks. On sixteen
+  registers clocked every 2 ns that was a quarter of the run. The region
+  order, the PLI control points, the zero-delay pass count and the region
+  that is current when anything runs must not change.
+- **Decision:**
+  - One word, `g.queued_regions`, has a bit per region whose process queue
+    is not empty, set where a process is queued and cleared where a queue
+    empties (`region_queue_note`). A pending test over a run of regions is
+    one mask test, plus pending combinational members for Active and the
+    region callbacks only when the earliest one is due now.
+  - A region with no process, callback, member or held switch work is not
+    drained: it only becomes current. Outside a drain the net and switch
+    flush that ends one has work only while switch networks hold it for the
+    first region that may update nets, which the test includes. A drain that
+    empties returns without a second flush.
+  - The Observed, reactive, Pre-Postponed and Postponed sets test first
+    whether their regions or their own steps (checker variables, assertions,
+    deferred reports, zombie fork groups, monitors, strobes) have work; an
+    idle set only makes its last region current. The idleness tests of
+    deferred and Postponed reports sit beside the code they skip.
+  - A timed wake searched the zero-delay queues of all 26 regions for the
+    wait; a `#0` wait sits in its resume region's queue, so the wake
+    searches that one.
+  - `LLG_CO_DEBUG` checks every skipped region against its queue,
+    callbacks, members and deferred work, and the summary against every
+    queue.
+- **Evidence:** CPU time of alternating base and tip runs (three pairs, five
+  for the reduced case) of the same executables from one fixed path on an
+  idle core; outputs identical. Sixteen registers clocked ten million times
+  (`mode 1` of the reduced workloads) run 1.35 times as fast (11.31 s to
+  8.39 s); `sfu` 1.073 (105.0 s to 97.9 s), `fp_add` 1.13, `sfu_exp2`
+  1.06, `axi_rd_dma` 1.015 and `seq_top` 1.006. Region queue runs per cycle
+  of `sfu` fall from 49.8 to 2.95 (`-pg` counts). Peak RSS is unchanged
+  (`seq_top` moves by one 256 KiB step either way between runs of the same
+  executable). Of the 18 perf rows (5 batched pairs) `prio_mux` runs 36%
+  faster and `zero_delay_churn` 6%; the six slower by over 0.5% were re-run
+  with 100 pairs: `mul65` +1.1%, `assertions` +0.8% and `many_processes`
+  +1.4% (spreads 7 to 19%), and with both sides built with
+  `-falign-functions=64` +0.2%, -0.4% and -0.2%; `mul65` never leaves one
+  process turn, so its change is the runtime archive's code layout.
 
 ## Rejected or deferred
 
