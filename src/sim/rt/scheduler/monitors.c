@@ -378,6 +378,12 @@ static void check_monitors(void) {
     monitors_sweep();
 }
 
+// Whether the Postponed reports (check_monitors, flush_strobes) have nothing
+// to do.
+static inline int32_t postponed_reports_idle(void) {
+    return !g.monitors && !g.strobes;
+}
+
 // Print queued $strobe lines after the current time step has settled, the
 // last issued first.
 static void flush_strobes(void) {

@@ -116,10 +116,15 @@ net and switch flush that ends a drain has nothing to do outside one
 (`nets.c`, deferred net updates). The pending tests over a run of regions
 (`design_pending`, `reactive_pending`, `observed_pending`, `*_before`) test
 one mask, and scan the region callbacks only when the earliest is due now.
-Region order, PLI control points and the zero-delay pass count are those of
-visiting every region. Under `LLG_CO_DEBUG` each skipped region is checked
-against its queue, callbacks, members and deferred work, and the summary
-against every queue.
+The Observed, reactive, Pre-Postponed and Postponed sets first test whether
+any of their regions or their own steps (checker variables, assertions,
+deferred reports, zombie fork groups, monitors, strobes) have work; an idle
+set only makes its last region current. Region order, PLI control points and
+the zero-delay pass count are those of visiting every region. Under
+`LLG_CO_DEBUG` each skipped region is checked against its queue, callbacks,
+members and deferred work, and the summary against every queue. A `#0` wait
+sits in the zero-delay queue of its resume region, so the timed wake of every
+step searches that queue alone.
 
 Active coroutines are FIFO, behind the pending combinational members
 ("Combinational members" below). A blocking fork starts the pending `join_none`

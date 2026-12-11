@@ -613,23 +613,35 @@ static void insert_zero_wait(llg_wait_t* w, llg_region_t region) {
     queue->tail = w;
 }
 
+// A zero-delay wait sits in the queue of its resume region (insert_zero_wait),
+// so a timed wake, which runs every time step, searches one queue.
 static void remove_zero_wait_entry(llg_wait_t* w) {
+#ifdef LLG_CO_DEBUG
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
-        llg_wait_queue_t* queue = &g.zero_waits[i];
-        llg_wait_t** pp = &queue->head;
-        while (*pp) {
-            if (*pp == w) {
-                *pp = w->payload.timer.region_next;
-                if (queue->tail == w) {
-                    queue->tail = NULL;
-                    for (llg_wait_t* q = queue->head; q; q = q->payload.timer.region_next)
-                        queue->tail = q;
-                }
-                w->payload.timer.region_next = NULL;
-                return;
+        if (i == (int32_t)w->resume_region) continue;
+        for (llg_wait_t* q = g.zero_waits[i].head; q; q = q->payload.timer.region_next) {
+            if (q == w) {
+                llg_msg(LLG_MSG_INTERNAL, NULL, "zero-delay wait queued outside its resume region");
+                abort();
             }
-            pp = &(*pp)->payload.timer.region_next;
         }
+    }
+#endif
+    if (!region_valid(w->resume_region)) return;
+    llg_wait_queue_t* queue = &g.zero_waits[w->resume_region];
+    llg_wait_t** pp = &queue->head;
+    while (*pp) {
+        if (*pp == w) {
+            *pp = w->payload.timer.region_next;
+            if (queue->tail == w) {
+                queue->tail = NULL;
+                for (llg_wait_t* q = queue->head; q; q = q->payload.timer.region_next)
+                    queue->tail = q;
+            }
+            w->payload.timer.region_next = NULL;
+            return;
+        }
+        pp = &(*pp)->payload.timer.region_next;
     }
 }
 
