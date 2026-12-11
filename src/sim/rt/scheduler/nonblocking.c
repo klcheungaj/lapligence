@@ -637,7 +637,16 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
 // until the filter gains a bit (wait_source_new_bits). `row_epoch` is the
 // count the state was found at, shifted left, with the low bit set for the
 // filter's count.
-static llg_wait_source_t* nba_shadow_row(llg_nba_shadow_t* shadow) {
+static LLG_NOINLINE llg_wait_source_t* nba_shadow_find_row(llg_nba_shadow_t* shadow) {
+    llg_wait_source_t* row = wait_source_find(shadow->target);
+    uint64_t clear =
+        !row && g.n_wait_sources && !address_filter_maybe(&g.wait_source_filter, shadow->target);
+    shadow->row = row;
+    shadow->row_epoch = (clear ? wait_source_new_bits : wait_source_inserts) << 1 | clear;
+    return row;
+}
+
+LLG_CO_INLINE llg_wait_source_t* nba_shadow_row(llg_nba_shadow_t* shadow) {
     llg_wait_source_t* row = shadow->row;
     uint64_t seen = shadow->row_epoch;
     if (row) {
@@ -646,12 +655,7 @@ static llg_wait_source_t* nba_shadow_row(llg_nba_shadow_t* shadow) {
     } else if (seen >> 1 == (seen & 1u ? wait_source_new_bits : wait_source_inserts)) {
         return NULL;
     }
-    row = wait_source_find(shadow->target);
-    uint64_t clear =
-        !row && g.n_wait_sources && !address_filter_maybe(&g.wait_source_filter, shadow->target);
-    shadow->row = row;
-    shadow->row_epoch = (clear ? wait_source_new_bits : wait_source_inserts) << 1 | clear;
-    return row;
+    return nba_shadow_find_row(shadow);
 }
 
 // A cell's shadow is one of a table the model leaves zeroed: the update names

@@ -248,23 +248,26 @@ static LLG_OUTLYING void wait_source_unkeep(llg_wait_source_t* source) {
     free(node);
 }
 
+// Frees a row its last subscriber left. A pooled row has no key: a row kept
+// elsewhere is its key's row while it still names the key
+// (llg_nba_shadow_t.row).
+static LLG_NOINLINE void wait_source_release(llg_wait_source_t* source) {
+    wait_sources_remove(source->key);
+    g.n_wait_sources--;
+    source->key = NULL;
+    source->next = g.wait_source_free;
+    g.wait_source_free = source;
+    if (g.wait_source_filter.ones >
+        g.n_wait_sources + g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR)
+        wait_sources_refilter();
+}
+
 static void wait_subscription_unlink(llg_wait_subscription_t* node) {
     *node->prev_link = node->next;
     if (node->next) node->next->prev_link = node->prev_link;
     node->prev_link = NULL;
     llg_wait_source_t* source = node->source;
-    if (!source->head) {
-        wait_sources_remove(source->key);
-        g.n_wait_sources--;
-        // A pooled row has no key: a row kept elsewhere is its key's row
-        // while it still names the key (llg_nba_shadow_t.row).
-        source->key = NULL;
-        source->next = g.wait_source_free;
-        g.wait_source_free = source;
-        if (g.wait_source_filter.ones >
-            g.n_wait_sources + g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR)
-            wait_sources_refilter();
-    }
+    if (!source->head) wait_source_release(source);
 }
 
 // A stack-owned cursor is a subscriber with no waiter. Moving it past the
