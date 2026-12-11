@@ -20,8 +20,9 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
 }
 
 // Rows are stable; the index holds each row's key beside it, with linear
-// probing at most half full, and a filter in front of it answers most
-// lookups of storage without a row, the common write, without a probe.
+// probing at most three quarters full, and a filter in front of it answers
+// most lookups of storage without a row, the common write, without a probe,
+// so the longer probe sequences of the fuller index are paid by hits alone.
 // Subscriber lists have back-links, so unlink never searches them. Empty rows
 // are reclaimed immediately; address churn cannot accumulate historical
 // sources.
@@ -52,7 +53,7 @@ static void wait_sources_refilter(void) {
 
 static void wait_sources_reserve(void) {
     size_t capacity = g.wait_sources_capacity;
-    if (capacity && g.n_wait_sources < capacity / 2) return;
+    if (capacity && g.n_wait_sources < capacity - capacity / 4) return;
     if (capacity > SIZE_MAX / 2 / sizeof(llg_wait_slot_t)) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "wait source index capacity overflow");
         abort();

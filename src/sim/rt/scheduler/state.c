@@ -230,11 +230,8 @@ enum {
  * rebuilds the filter from its live keys (address_filter_reset). */
 typedef struct {
     uint64_t* words;
-    uint32_t shift; /* a key's bit is the top 32 - shift bits of its fold */
+    uint32_t shift; /* a key's bit is the top 64 - shift bits of its product */
 } llg_address_filter_t;
-/* A key's bit comes from a 32-bit fold, and a filter of 2^31 bits is 256 MiB;
- * a larger index has a sparser filter. */
-#define LLG_ADDRESS_FILTER_MAX_BITS ((size_t)1 << 31)
 
 enum {
     /* Indexes are at most half or three quarters full, so the filter has at
@@ -243,14 +240,15 @@ enum {
     LLG_ADDRESS_FILTER_BITS = 4u,
 };
 
-/* The key's bit: one multiply, the product's halves folded together, and
- * the top bits of the fold; cheaper on a write's path than address_hash. The
- * product's top bits alone put addresses of a power-of-two stride, such as
- * the cells of an array, on few bits, which then pass far more absent keys
- * than the filter's density would. */
+/* The key's bit: the top bits of one multiply (Fibonacci hashing), cheaper
+ * on a write's path than address_hash. Every other address of some
+ * power-of-two strides lands on few bits and passes more often than the
+ * density says; such a key costs the probe the filter would have saved.
+ * Folding the product's halves avoids that at a cost on every lookup that
+ * measured higher (docs/sim_performance_tradeoffs.md, writes without row
+ * lookups). */
 LLG_CO_INLINE size_t address_filter_bit(const llg_address_filter_t* filter, const void* key) {
-    uint64_t product = (uint64_t)(uintptr_t)key * UINT64_C(0x9e3779b97f4a7c15);
-    return (size_t)((uint32_t)(product ^ product >> 32) >> filter->shift);
+    return (size_t)(((uint64_t)(uintptr_t)key * UINT64_C(0x9e3779b97f4a7c15)) >> filter->shift);
 }
 
 /* Whether the index may hold `key`. The filter must have been reset. */
@@ -267,11 +265,10 @@ static void address_filter_set(llg_address_filter_t* filter, const void* key) {
 /* An empty filter for an index of `entries` entries, a power of two; the
  * caller sets the bits of the keys it keeps. */
 static void address_filter_reset(llg_address_filter_t* filter, size_t entries, const char* what) {
-    size_t bits = entries > LLG_ADDRESS_FILTER_MAX_BITS / LLG_ADDRESS_FILTER_BITS
-                      ? LLG_ADDRESS_FILTER_MAX_BITS
-                      : entries * LLG_ADDRESS_FILTER_BITS;
+    if (entries > SIZE_MAX / LLG_ADDRESS_FILTER_BITS) llg_fatal_allocation(what, entries, 1);
+    size_t bits = entries * LLG_ADDRESS_FILTER_BITS;
     if (bits < 64) bits = 64;
-    uint32_t shift = 32u;
+    uint32_t shift = 64u;
     for (size_t size = bits; size > 1; size /= 2) --shift;
     if (filter->words && shift == filter->shift) {
         memset(filter->words, 0, bits / 8);
