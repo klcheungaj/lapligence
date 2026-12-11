@@ -107,6 +107,20 @@ registration order, then strobes, the last issued first (S25-D6); a slot with
 neither pays nothing. Preponed/Observed/Postponed views are immutable;
 illegal writes or read-only scheduling fail controllably.
 
+The step loop visits a region only when it has work: a queued process (bit
+`r` of `g.queued_regions`, set by `enqueue_region` and cleared through
+`region_queue_note` wherever a queue empties), a region callback due now, the
+pending combinational members (Active), or switch work held for the first
+region that may update nets. A region without work only becomes current: the
+net and switch flush that ends a drain has nothing to do outside one
+(`nets.c`, deferred net updates). The pending tests over a run of regions
+(`design_pending`, `reactive_pending`, `observed_pending`, `*_before`) test
+one mask, and scan the region callbacks only when the earliest is due now.
+Region order, PLI control points and the zero-delay pass count are those of
+visiting every region. Under `LLG_CO_DEBUG` each skipped region is checked
+against its queue, callbacks, members and deferred work, and the summary
+against every queue.
+
 Active coroutines are FIFO, behind the pending combinational members
 ("Combinational members" below). A blocking fork starts the pending `join_none`
 children of its parent before its own (decision S09-D10). Each initial/always process, and each
@@ -384,8 +398,8 @@ bodies behind the hot path; a body only some designs reach is out of line
 out-of-line function shared by every settle and publication, with the waiter
 lists and the rare waiter kinds in helpers of their own; the check settles a
 packed storage record inline and every other kind out of line
-(`change_settle_other`); and the step loop's region-pending tests are shared
-out-of-line functions. A new consumer on these paths follows the same rule:
+(`change_settle_other`); and the step loop answers which regions hold work
+from one word (below). A new consumer on these paths follows the same rule:
 its test inline and predicted absent, its body out of line
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#hot-paths-on-few-cache-lines)).
 

@@ -961,6 +961,9 @@ typedef struct {
     int32_t index_checks;
     llg_proc_t* current;
     llg_proc_queue_t process_queues[LLG_REGION_COUNT];
+    // Bit r is set exactly when process_queues[r] holds a process
+    // (region_queue_note); the step loop reads it instead of the queues.
+    uint32_t queued_regions;
     llg_nba_queue_t nba_queues[LLG_REGION_COUNT];
     // Shadows holding updates for this slot's NBA region, in sequence order;
     // the last one's `next` is `&nba_shadow_end`.

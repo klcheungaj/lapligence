@@ -415,10 +415,17 @@ static void switches_abandon(void) {
         g_sw.publish[g_sw.publish_head++]->switch_net->queued = 0;
 }
 
+// Whether a component is dirty or a net waits to be republished. Outside a
+// region queue drain or an inertial batch that is only the work held for the
+// first region that may update nets (switches_flush).
+static inline int32_t switches_pending(void) {
+    return g_sw.n_dirty || g_sw.publish_head != g_sw.n_publish;
+}
+
 // Solve every dirty component and republish the queued nets until nothing is
 // left; a callback reached from a publication only queues more work.
 static int32_t switches_flush(void) {
-    if (g_sw.solving || (!g_sw.n_dirty && g_sw.publish_head == g_sw.n_publish)) return 0;
+    if (g_sw.solving || !switches_pending()) return 0;
     // The first solve waits for the first region that may update nets (the
     // time-0 Preponed region drains before any process ran).
     if (g_sw.held && region_is_read_only_now(g.current_region)) return 0;
