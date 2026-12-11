@@ -368,7 +368,12 @@ that observes a record runs them, and they take no place among the functions
 of the others. NBAs that mature from an earlier slot
 commit and check before the NBAs issued in this slot (`g.nba_slot_sequence`).
 Writes outside a turn publish at once. Records and freed wait-source rows are
-pooled, so a storage written in every turn allocates nothing. A marker that
+pooled, so a storage written in every turn allocates nothing. A static NBA
+shadow keeps its target's row, or none, with the row epoch it was found at
+(`nba_shadow_row`): every created or freed row and every runtime lifetime
+advances `wait_source_epoch`, so a commit reuses the row while the epoch
+holds and looks it up otherwise; a member's store passes the row its fanout
+subscription keeps (`sig_write_at`). A marker that
 toggles at once reuses the row lookup that found it unwaited
 (`marker_toggle`), and on the compact backend a write of at most 64 bits
 keeps plain copies of its values instead of a registered snapshot scope

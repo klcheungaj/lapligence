@@ -434,6 +434,8 @@ mod ki_simb_defects_3;
 mod ki_simb_defects_4;
 #[path = "sim_feature_completion/ki_simb_hybrid.rs"]
 mod ki_simb_hybrid;
+#[path = "sim_feature_completion/ki_simb_rows.rs"]
+mod ki_simb_rows;
 #[path = "sim_feature_completion/ki_simb_sampled.rs"]
 mod ki_simb_sampled;
 #[path = "sim_feature_completion/ki_simb_scopes.rs"]

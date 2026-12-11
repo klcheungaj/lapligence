@@ -11,6 +11,8 @@ static int32_t marker_flip(sv4_t* marker, int32_t rowless);
 // Passed as the row of a publication whose caller has just found that its
 // storage has no row: the publication skips its own lookup. Never read.
 static llg_wait_source_t wait_source_absent;
+// Passed as the row of a write whose caller has not looked it up. Never read.
+static llg_wait_source_t wait_source_unknown;
 struct llg_fixed_block;
 static struct llg_fixed_block* fixed_array_block(const sv4_t* target);
 // Marked fixed arrays and dense sampled images (fixed_arrays.c); the packed
@@ -1075,8 +1077,9 @@ static llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
 // the bindings instead of two). A storage that only clocking history observes
 // gets a history record, kept on its history entry: no row is created and
 // freed per write.
-static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32_t eager) {
-    llg_wait_source_t* source = wait_source_find(target);
+// `source` is the storage's row, or NULL when it has none.
+static llg_wait_source_t* change_begin_at(sv4_t* target, const sv4_t* before, int32_t eager,
+                                          llg_wait_source_t* source) {
     if (source && source->change) return source;
     if (wait_source_observed(source) || g.deferred_triggers ||
         (eager && (dependency_bindings_waited(target, LLG_DEPENDENCY_BINDING_PACKED) ||
@@ -1091,6 +1094,10 @@ static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32
         change_save_before(change, before);
     }
     return source;
+}
+
+static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32_t eager) {
+    return change_begin_at(target, before, eager, wait_source_find(target));
 }
 
 // A marker with a waiter toggles at the check, so its record's cursor leaves out
@@ -1713,7 +1720,9 @@ static void sig_publish_changed(sv4_t* target, sv4_t old, sv4_t value) {
 // otherwise read-only, and `@(cb.x)` waiters must still see the change.
 static int32_t clocking_sample_publication;
 
-static void sig_write_as(sv4_t* target, sv4_t value, int32_t deferred) {
+// `row` is the target's row (or NULL for none) when the caller knows it,
+// else wait_source_unknown.
+static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_source_t* row) {
     if (region_is_read_only_now(g.current_region) && !clocking_sample_publication) {
         if (region_private_store("signal write")) {
             sv4_copy(target, &value);
@@ -1731,7 +1740,10 @@ static void sig_write_as(sv4_t* target, sv4_t value, int32_t deferred) {
         sv4_t old = SV4_EMPTY;
         sv4_copy(&old, target);
         sv4_copy(target, &value);
-        llg_wait_source_t* source = deferred ? change_begin(target, &old, 0) : NULL;
+        llg_wait_source_t* source =
+            deferred ? change_begin_at(target, &old, 0,
+                                       row == &wait_source_unknown ? wait_source_find(target) : row)
+                     : NULL;
         sig_publish(target, old, value, source, deferred, &old, NULL);
         if (target_pin) llg_value_scope_end(target_pin);
         return;
@@ -1747,10 +1759,17 @@ static void sig_write_as(sv4_t* target, sv4_t value, int32_t deferred) {
     value = owned[0]; /* Borrows the registered snapshot until scope end. */
     sv4_t old = owned[1];
     sv4_copy(target, &value);
-    llg_wait_source_t* source = deferred ? change_begin(target, &old, 0) : NULL;
+    llg_wait_source_t* source =
+        deferred ? change_begin_at(target, &old, 0,
+                                   row == &wait_source_unknown ? wait_source_find(target) : row)
+                 : NULL;
     sig_publish(target, old, value, source, deferred, &old, NULL);
     llg_value_scope_end(snapshots);
     if (target_pin) llg_value_scope_end(target_pin);
+}
+
+static void sig_write_as(sv4_t* target, sv4_t value, int32_t deferred) {
+    sig_write_at(target, value, deferred, &wait_source_unknown);
 }
 
 static void sig_write(sv4_t* target, sv4_t value) {

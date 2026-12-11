@@ -56,12 +56,15 @@ static void exercise_rows(sv4_t* keys) {
     llg_rt_init();
     llg_wait_subscription_t* nodes = calloc(KEYS, sizeof(*nodes));
     CHECK(nodes != NULL);
+    uint64_t epoch = wait_source_epoch;
     for (size_t i = 0; i < KEYS; ++i) {
         nodes[i].source = wait_source_get(&keys[i]);
         wait_subscription_insert(&nodes[i], &nodes[i].source->head);
     }
+    CHECK(wait_source_epoch == epoch + KEYS);
     CHECK(g.n_wait_sources == KEYS && g.wait_source_stale == 0);
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(&keys[i]) == nodes[i].source);
+    epoch = wait_source_epoch;
     size_t refilters = 0;
     for (size_t i = 0; i < KEYS; i += 2) {
         size_t stale = g.wait_source_stale;
@@ -69,6 +72,7 @@ static void exercise_rows(sv4_t* keys) {
         if (g.wait_source_stale < stale) ++refilters;
         CHECK(g.wait_source_stale <= g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR);
     }
+    CHECK(wait_source_epoch == epoch + KEYS / 2);
     CHECK(refilters > 0);
     for (size_t i = 0; i < KEYS; ++i)
         CHECK(wait_source_find(&keys[i]) == (i % 2 ? nodes[i].source : NULL));
@@ -78,12 +82,18 @@ static void exercise_rows(sv4_t* keys) {
         wait_subscription_insert(&nodes[i], &nodes[i].source->head);
     }
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(&keys[i]) == nodes[i].source);
+    /* A lookup changes no epoch. */
+    epoch = wait_source_epoch;
+    CHECK(wait_source_find(&keys[1]) != NULL && wait_source_epoch == epoch);
     for (size_t i = 0; i < KEYS; ++i) wait_subscription_unlink(&nodes[i]);
     CHECK(g.n_wait_sources == 0);
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(&keys[i]) == NULL);
     free(nodes);
+    /* Each lifetime ends its epoch: a row found in it is stale in the next. */
+    epoch = wait_source_epoch;
     llg_rt_cleanup();
     CHECK(g.wait_source_filter.words == NULL);
+    CHECK(wait_source_epoch != epoch);
 }
 
 /* The address index (clock signals, sampled values) finds every record

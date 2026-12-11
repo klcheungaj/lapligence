@@ -454,6 +454,12 @@ static inline void comb_plain_store(llg_comb_fanout_t* fanout, sv4_t* target,
 static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* target,
                                               sv4_t value) {
     llg_wait_source_t* row = fanout->node.source;
+#ifdef LLG_CO_DEBUG
+    if (row->key != target) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "combinational output stored outside its fanout's row");
+        abort();
+    }
+#endif
     if ((g.force_count && llg_is_forced(target)) ||
         llg_sv4_width(*target) != llg_sv4_width(value)) {
         llg_ba(target, value);
@@ -462,7 +468,8 @@ static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* 
     llg_change_t* open = row->change;
     uint8_t marked = (uint8_t)(!open || open->comb_marked);
     comb_mark_readers(fanout, target, &value, 0u);
-    sig_write(target, value);
+    // The fanout's subscription keeps the row, so the write needs no lookup.
+    sig_write_at(target, value, change_defer_active, row);
     if (row->change) row->change->comb_marked = marked;
 }
 

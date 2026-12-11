@@ -1,0 +1,8 @@
+25 first waiter r=3
+35 first waiter r=4
+45 cell waiter cells[2]=4
+55 cell waiter cells[2]=5
+65 cell waiter cells[2]=6
+71 other waiter other=9
+75 other waiter then r=8
+91 r=9 cells=3 2 8 2 wakes=2 3 1

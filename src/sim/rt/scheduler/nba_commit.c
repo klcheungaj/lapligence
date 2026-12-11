@@ -198,7 +198,8 @@ static void commit_nbas(llg_region_t region) {
             }
             nba_shadow_take(shadow);
             if (shadow->sequence >= g.nba_shadow_base) g.nba_shadow_base = shadow->sequence + 1u;
-            sig_write(shadow->target, shadow->value);
+            sig_write_at(shadow->target, shadow->value, change_defer_active,
+                         nba_shadow_row(shadow));
             continue;
         }
         if (!next) break;

@@ -501,6 +501,7 @@ void llg_rt_cleanup(void) {
     comb_release();
     free(g.wait_sources);
     address_filter_release(&g.wait_source_filter);
+    ++wait_source_epoch;
     free(g.all_procs);
     g.all_procs = NULL;
     g.all_procs_capacity = 0;

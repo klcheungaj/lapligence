@@ -2960,6 +2960,68 @@ static void test_nba_shadows_unchanged(void) {
     sv4_destroy(&un_rec_q);
 }
 
+// A shadow's commit takes its target's row from the shadow while no row has
+// been created or freed since it looked: a waiter that arms after a commit
+// that found no row wakes on the next commit, and after that waiter's row is
+// freed and reused for another signal (the pool hands it out again), a
+// commit wakes only its own target's waiters.
+static sv4_t rc_sig = SV4_EMPTY, rc_other = SV4_EMPTY;
+static llg_nba_shadow_t rc_shadow = {.target = &rc_sig};
+static char rc_log[8];
+static int32_t rc_log_n;
+static uint64_t rc_other_woke;
+
+LLG_SELFTEST_PROCESS(rc_waiter_sig, 2) {
+    LLG_SELFTEST_BEGIN(2);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 2));
+    LLG_SELFTEST_AWAIT(2, llg_arm_any(self, (sv4_t*[]){&rc_sig}, 1));
+    if (rc_log_n < (int32_t)sizeof rc_log) rc_log[rc_log_n++] = (char)('0' + u(rc_sig));
+    LLG_SELFTEST_DONE();
+}
+
+LLG_SELFTEST_PROCESS(rc_waiter_other, 2) {
+    LLG_SELFTEST_BEGIN(2);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 3));
+    LLG_SELFTEST_AWAIT(2, llg_arm_any(self, (sv4_t*[]){&rc_other}, 1));
+    rc_other_woke = llg_time();
+    if (rc_log_n < (int32_t)sizeof rc_log) rc_log[rc_log_n++] = 'o';
+    LLG_SELFTEST_DONE();
+}
+
+LLG_SELFTEST_PROCESS(rc_producer, 5) {
+    LLG_SELFTEST_BEGIN(5);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    llg_nba_shadow(&rc_shadow, test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    llg_nba_shadow(&rc_shadow, test_temp(SV4_C(2, 8)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    llg_nba_shadow(&rc_shadow, test_temp(SV4_C(3, 8)));
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    llg_ba(&rc_other, test_temp(SV4_C(1, 8)));
+    LLG_SELFTEST_AWAIT(5, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_nba_shadow_rows(void) {
+    for (int32_t lifetime = 0; lifetime < 2; ++lifetime) {
+        llg_rt_init();
+        sv4_replace(&rc_sig, SV4_C(0, 8));
+        sv4_replace(&rc_other, SV4_C(0, 8));
+        rc_log_n = 0;
+        rc_other_woke = 0;
+        llg_spawn(&rc_waiter_sig_desc, "rc-sig");
+        llg_spawn(&rc_waiter_other_desc, "rc-other");
+        llg_spawn(&rc_producer_desc, "rc-producer");
+        llg_rt_run();
+        // A second lifetime starts with the shadow's row from the first.
+        CHECK(rc_log_n == 2 && memcmp(rc_log, "2o", 2) == 0);
+        CHECK(rc_other_woke == 4 && u(rc_sig) == 3);
+    }
+    llg_nba_shadow_destroy(&rc_shadow);
+    sv4_destroy(&rc_sig);
+    sv4_destroy(&rc_other);
+}
+
 // The shadows of an array's cells are scalar shadows on the same list: each
 // cell is written once, at its first update's position among the queued
 // updates and the other shadows, with its last value; a selected update
@@ -4078,6 +4140,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_nba_shadows();
     test_nba_element_shadows();
     test_nba_shadows_unchanged();
+    test_nba_shadow_rows();
     test_wait_source_rows();
     test_clear_temporaries();
     test_force_wakes_waiters();

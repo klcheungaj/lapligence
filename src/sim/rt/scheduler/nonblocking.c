@@ -629,6 +629,16 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
     sv4_destroy(&shadow->value);
 }
 
+// The row of the shadow's target, looked up once per row epoch: a commit of
+// a register that keeps its row, or has none, needs no lookup.
+static llg_wait_source_t* nba_shadow_row(llg_nba_shadow_t* shadow) {
+    if (shadow->row_epoch != wait_source_epoch) {
+        shadow->row = wait_source_find(shadow->target);
+        shadow->row_epoch = wait_source_epoch;
+    }
+    return shadow->row;
+}
+
 // A cell's shadow is one of a table the model leaves zeroed: the update names
 // its cell, which never changes for one entry.
 void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value) {

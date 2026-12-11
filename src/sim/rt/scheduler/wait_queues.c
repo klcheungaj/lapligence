@@ -70,6 +70,11 @@ static void wait_sources_reserve(void) {
     wait_sources_refilter();
 }
 
+// Advances whenever a row is created or freed, and with each runtime
+// lifetime: a row found in one epoch is the key's row (or none) for the rest
+// of it (llg_nba_shadow_t.row). Never 0, which a zeroed cache holds.
+static uint64_t wait_source_epoch = 1;
+
 static llg_wait_source_t* wait_source_find(const void* key) {
     if (!key || !g.n_wait_sources || !address_filter_maybe(&g.wait_source_filter, key))
         return NULL;
@@ -176,6 +181,7 @@ static llg_wait_source_t* wait_source_insert(const void* key) {
     wait_sources_place(g.wait_sources, g.wait_sources_capacity - 1, key, source);
     address_filter_set(&g.wait_source_filter, key);
     g.n_wait_sources++;
+    ++wait_source_epoch;
     return source;
 }
 
@@ -228,6 +234,7 @@ static void wait_subscription_unlink(llg_wait_subscription_t* node) {
         g.n_wait_sources--;
         source->next = g.wait_source_free;
         g.wait_source_free = source;
+        ++wait_source_epoch;
         if (++g.wait_source_stale > g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR)
             wait_sources_refilter();
     }
