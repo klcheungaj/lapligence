@@ -54,7 +54,11 @@ static void exercise_rows(void) {
     for (size_t i = 0; i < KEYS; ++i) {
         nodes[i].source = wait_source_get(key(i));
         wait_subscription_insert(&nodes[i], &nodes[i].source->head);
+        /* A small index stays at most half full: short probe sequences. */
+        if (g.wait_sources_capacity < LLG_WAIT_SOURCES_DENSE)
+            CHECK(g.n_wait_sources <= g.wait_sources_capacity / 2);
     }
+    CHECK(g.wait_sources_capacity > LLG_WAIT_SOURCES_DENSE);
     CHECK(wait_source_inserts == inserts + KEYS);
     CHECK(g.n_wait_sources == KEYS && g.wait_source_filter.ones <= KEYS);
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(key(i)) == nodes[i].source);

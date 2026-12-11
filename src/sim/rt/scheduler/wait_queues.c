@@ -32,13 +32,15 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
 }
 
 // Rows are stable; the index holds each row's key beside it, with linear
-// probing at most three quarters full, and a filter in front of it answers
-// most lookups of storage without a row, the common write, without a probe,
-// so the longer probe sequences of the fuller index are paid by hits alone.
-// Subscriber lists have back-links, so unlink never searches them. Empty rows
-// are reclaimed immediately; address churn cannot accumulate historical
-// sources.
+// probing, and a filter in front of it answers most lookups of storage
+// without a row, the common write, without a probe. A small index is at most
+// half full, for short probe sequences on hits; from LLG_WAIT_SOURCES_DENSE
+// entries on, where its memory counts, it may be three quarters full, and the
+// filter keeps the longer sequences to hits alone. Subscriber lists have
+// back-links, so unlink never searches them. Empty rows are reclaimed
+// immediately; address churn cannot accumulate historical sources.
 #define LLG_WAIT_SOURCES_INITIAL 16u
+#define LLG_WAIT_SOURCES_DENSE 4096u
 // The filter is rebuilt once its set bits outnumber the rows by this share of
 // the index entries: at least 1 of 8 entries' worth of bits is then stale. A
 // row freed and created again for the same storage, as a waiter that re-arms
@@ -79,7 +81,8 @@ static void wait_sources_refilter(void) {
 
 static void wait_sources_reserve(void) {
     size_t capacity = g.wait_sources_capacity;
-    if (capacity && g.n_wait_sources < capacity - capacity / 4) return;
+    size_t limit = capacity < LLG_WAIT_SOURCES_DENSE ? capacity / 2 : capacity - capacity / 4;
+    if (capacity && g.n_wait_sources < limit) return;
     if (capacity > SIZE_MAX / 2 / sizeof(llg_wait_slot_t)) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "wait source index capacity overflow");
         abort();
