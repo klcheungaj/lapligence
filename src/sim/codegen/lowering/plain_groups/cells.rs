@@ -12,7 +12,9 @@
 //! `llg_net_t`, view or array alias ([`crate::sim::ir::IrNetGroup::stored_cell`]):
 //! a driver stores into the cell like into a variable, and readers of the
 //! cell, of the array and of the formal wait on the cell. Storage names the
-//! IR holds as text are renamed to the cell.
+//! IR holds as text are renamed to the cell. The cells of an array with a
+//! sampled image keep their groups: the image lists the cells that
+//! publications write.
 
 use std::collections::{HashMap, HashSet};
 
@@ -179,8 +181,11 @@ fn stored_cells(model: &IrModel) -> Vec<StoredCell> {
             let Some(group) = group else {
                 continue;
             };
+            // A sampled image lists the cells a publication writes, and a
+            // member's plain store into a cell publishes nothing.
             let fits = !array.real
                 && !array.two_state
+                && !array.sampled_image
                 && array.is_model_storage()
                 && groups
                     .get(group)

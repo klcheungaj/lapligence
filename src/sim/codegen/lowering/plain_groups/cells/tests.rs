@@ -153,6 +153,27 @@ endmodule
 }
 
 #[test]
+fn cells_of_an_array_with_a_sampled_image_keep_their_groups() {
+    let source = r#"
+module tb;
+  logic clk = 1'b0;
+  logic [7:0] s = 0;
+  wire [7:0] w[2];
+  wire [7:0] u[2];
+  assign w[0] = s;
+  assign w[1] = ~s;
+  assign u[0] = s;
+  assign u[1] = ~s;
+  always #5 clk = ~clk;
+  always @(posedge clk) $display("%h %h %h", $sampled(w[1]), u[0], u[1]);
+endmodule
+"#;
+    let model = lowered(source);
+    assert!(stored(&model, "tb.w").is_empty());
+    assert_eq!(stored(&model, "tb.u"), vec![0, 1]);
+}
+
+#[test]
 fn a_model_with_the_vpi_catalog_stores_no_cell() {
     let compiled = crate::core::compile::compile_sources_checked(
         &[crate::core::compile::OwnedSource::compilation_unit(
