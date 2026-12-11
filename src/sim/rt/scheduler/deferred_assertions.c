@@ -407,9 +407,17 @@ static void procedural_cancel_pending(const llg_concurrent_assertion_t* assertio
     }
 }
 
+// Whether flush_deferred_assertions has nothing to do: no pending report to
+// mature and no matured one left to schedule.
+static inline int32_t deferred_flush_idle(void) {
+    return !g.deferred_pending.count &&
+           (g.deferred_matured_scheduled || g.deferred_matured_next >= g.deferred_matured.count);
+}
+
 // Observed region: pending reports mature and their actions are scheduled
 // in the Reactive region.
 static void flush_deferred_assertions(void) {
+    if (LLG_CO_LIKELY(deferred_flush_idle())) return;
     deferred_mature_pending();
     if (!deferred_schedule_matured()) {
         deferred_queue_release(&g.deferred_matured, g.deferred_matured_next);

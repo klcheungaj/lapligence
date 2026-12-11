@@ -91,7 +91,7 @@ final link, so build.rs adds what that link needs:
 ### Generated models
 
 `llg` links a model that is split into units with LTO by default
-(`--[no-]model-lto`, `build.model_lto`; the reasons and measurements are in
+(`--[no-]model-lto`, `$LLG_MODEL_LTO`, `build.model_lto`; the reasons and measurements are in
 [performance trade-offs](sim_performance_tradeoffs.md#link-time-optimization-of-split-models)).
 While it is on, the configure of every model, split or not, runs CMake's
 `check_ipo_supported` and stops with the missing tool and the ways to turn LTO

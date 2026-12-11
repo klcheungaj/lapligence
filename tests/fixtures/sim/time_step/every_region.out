@@ -1,0 +1,19 @@
+1 tran b=1 wired w=x
+5 A cyc=0 r0=0 r15=15
+5 I cyc=0 r15=15
+5 N r15=31
+5 R cyc=1 r0=1
+5 Q q=101
+5 S cyc=1 r0=1 q=101
+15 A cyc=1 r0=1 r15=31
+15 I cyc=1 r15=31
+15 N r15=47
+15 R cyc=2 r0=2
+15 Q q=102
+15 S cyc=2 r0=2 q=102
+25 A cyc=2 r0=2 r15=47
+25 I cyc=2 r15=47
+25 N r15=63
+25 Q q=103
+25 S cyc=3 r0=3 q=103
+20001 end cyc=2000 sum=0280 r15=32015 passes=2000

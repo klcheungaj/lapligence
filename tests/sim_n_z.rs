@@ -77,6 +77,7 @@ mod sim_stress;
 mod sim_tagged_union_access;
 mod sim_task_lowering;
 mod sim_time_literals;
+mod sim_time_step;
 mod sim_time_values;
 mod sim_timescale;
 mod sim_type_conformance;

@@ -6,17 +6,29 @@ static void report_zero_delay_loop(void) {
     g.finish = 1;
 }
 
-// The step loop asks every region whether it has work; the region-callback,
-// inertial-update and delayed-NBA lists are predicted empty there (their
-// scans sit behind the loop's hot path), and the pending tests below are
-// shared out-of-line copies instead of one inlined copy per call site.
-static int32_t callback_pending(llg_region_t region) {
-    if (LLG_CO_LIKELY(!g.callbacks)) return 0;
+// The step loop asks regions, one at a time or a run of them, whether they
+// have work. Queued processes answer from one word (g.queued_regions, kept
+// where queues change: wait_queues.c), pending combinational members belong
+// to Active, and region callbacks are scanned only when the earliest one is
+// due now (the list is sorted by time). The inertial-update and delayed-NBA
+// lists are predicted empty.
+#define REGION_BIT(region) ((uint32_t)1u << (region))
+// Regions `low` through `high`, both included.
+#define REGION_SPAN(low, high) ((((uint32_t)2u << (high)) - 1u) & ~(REGION_BIT(low) - 1u))
+
+static LLG_NOINLINE int32_t callbacks_due_between(llg_region_t low, llg_region_t high) {
     for (llg_region_callback_t* entry = g.callbacks; entry; entry = entry->next) {
         if (entry->time > g.now) break;
-        if (entry->time == g.now && entry->region == region) return 1;
+        if (entry->time == g.now && entry->region >= low && entry->region <= high) return 1;
     }
     return 0;
+}
+
+static inline int32_t regions_pending(llg_region_t low, llg_region_t high) {
+    return (g.queued_regions & REGION_SPAN(low, high)) != 0 ||
+           (low <= LLG_REGION_ACTIVE && LLG_REGION_ACTIVE <= high && g.comb.ready) ||
+           (LLG_CO_UNLIKELY(g.callbacks != NULL && g.callbacks->time <= g.now) &&
+            callbacks_due_between(low, high));
 }
 
 static llg_region_callback_t* take_region_callback(llg_region_t region) {
@@ -34,12 +46,11 @@ static llg_region_callback_t* take_region_callback(llg_region_t region) {
     return NULL;
 }
 
-static int32_t region_pending(llg_region_t region) {
-    return g.process_queues[region].head != NULL || callback_pending(region) ||
-           (region == LLG_REGION_ACTIVE && g.comb.ready);
+static inline int32_t region_pending(llg_region_t region) {
+    return regions_pending(region, region);
 }
 
-static int32_t run_region_queue(llg_region_t region) {
+static LLG_NOINLINE int32_t drain_region_queue(llg_region_t region) {
     g.current_region = region;
     while (!g.finish) {
         llg_region_callback_t* callback = take_region_callback(region);
@@ -49,9 +60,10 @@ static int32_t run_region_queue(llg_region_t region) {
             : region == LLG_REGION_ACTIVE && g.comb.ready ? g.comb.carrier
             : dequeue_region(region);
         if (!callback && !process) {
-            // Deferred net updates may wake more work in this region.
+            // Deferred net updates may wake more work in this region; a flush
+            // that found none leaves none for the exit below.
             if (llg_net_flush_deferred()) continue;
-            break;
+            return !g.finish && !g.suspended;
         }
         if (!consume_limit(&g.region_passes, g.zero_loop_limit)) {
             free(callback);
@@ -116,6 +128,43 @@ static int32_t run_region_queue(llg_region_t region) {
     return !g.finish && !g.suspended;
 }
 
+#ifdef LLG_CO_DEBUG
+// What a skipped region's drain would have found: no process, callback or
+// member to run, and no deferred net or switch work to flush on the way out.
+static void region_skip_check(llg_region_t region) {
+    int32_t callback = 0;
+    for (llg_region_callback_t* entry = g.callbacks; entry && entry->time <= g.now;
+         entry = entry->next)
+        callback |= entry->time == g.now && entry->region == region;
+    if (g.process_queues[region].head || callback ||
+        (region == LLG_REGION_ACTIVE && g.comb.ready) || net_deferred_count ||
+        switches_pending()) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "region %s skipped with work queued", llg_region_name(region));
+        abort();
+    }
+    for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
+        if (((g.queued_regions >> i) & 1u) != (g.process_queues[i].head != NULL)) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "queued-region summary differs from the %s queue", llg_region_name((llg_region_t)i));
+            abort();
+        }
+    }
+}
+#endif
+
+// Run `region`'s queue, or, when it has nothing to run, only make it current
+// as the drain would: the drain's net and switch flush has work outside a
+// drain only while switch networks hold it for the first mutable region.
+static inline int32_t run_region_queue(llg_region_t region) {
+    if (LLG_CO_LIKELY(!region_pending(region) && !switches_pending())) {
+#ifdef LLG_CO_DEBUG
+        region_skip_check(region);
+#endif
+        g.current_region = region;
+        return !g.finish && !g.suspended;
+    }
+    return drain_region_queue(region);
+}
+
 // Commit every inertial update due now in `region` as one batch, each still
 // one pass of the zero-delay limit. Nets defer (scheduler/nets.c, "Deferred
 // net updates") and publish once when the batch ends, before any process the
@@ -150,22 +199,15 @@ static void wake_zero_waits(llg_region_t region) {
     }
 }
 
-static LLG_NOINLINE int32_t design_pending(void) {
-    for (llg_region_t region = LLG_REGION_ACTIVE;
-         region <= LLG_REGION_POST_NBA_PLI; region++) {
-        if (region_pending(region)) return 1;
-    }
-    int32_t pending = g.zero_waits[LLG_REGION_INACTIVE].head != NULL ||
-                  inertial_ready(LLG_REGION_ACTIVE) || nba_due(LLG_REGION_NBA);
-    return pending;
+static inline int32_t design_pending(void) {
+    return regions_pending(LLG_REGION_ACTIVE, LLG_REGION_POST_NBA_PLI) ||
+           g.zero_waits[LLG_REGION_INACTIVE].head != NULL ||
+           inertial_ready(LLG_REGION_ACTIVE) || nba_due(LLG_REGION_NBA);
 }
 
-static LLG_NOINLINE int32_t reactive_pending(void) {
-    for (llg_region_t region = LLG_REGION_REACTIVE;
-         region <= LLG_REGION_POST_RE_NBA_PLI; region++) {
-        if (region_pending(region)) return 1;
-    }
-    return g.zero_waits[LLG_REGION_RE_INACTIVE].head != NULL ||
+static inline int32_t reactive_pending(void) {
+    return regions_pending(LLG_REGION_REACTIVE, LLG_REGION_POST_RE_NBA_PLI) ||
+           g.zero_waits[LLG_REGION_RE_INACTIVE].head != NULL ||
            inertial_ready(LLG_REGION_REACTIVE) || nba_due(LLG_REGION_RE_NBA);
 }
 
@@ -195,10 +237,9 @@ static int32_t drain_design_set(void) {
 
 // Earlier-phase work enabled by a callback precedes the next phase. NBA
 // batches themselves retain issue order before another Active iteration.
-static LLG_NOINLINE int32_t design_pending_before(llg_region_t stop) {
-    for (llg_region_t region = LLG_REGION_ACTIVE; region < stop; region++)
-        if (region_pending(region)) return 1;
-    return g.zero_waits[LLG_REGION_INACTIVE].head != NULL ||
+static inline int32_t design_pending_before(llg_region_t stop) {
+    return regions_pending(LLG_REGION_ACTIVE, (llg_region_t)(stop - 1)) ||
+           g.zero_waits[LLG_REGION_INACTIVE].head != NULL ||
            inertial_ready(LLG_REGION_ACTIVE) ||
            (stop > LLG_REGION_NBA && nba_due(LLG_REGION_NBA));
 }
@@ -234,21 +275,42 @@ static int32_t run_design_set(void) {
 // Observed work enabled after the design set reached its fixed point: an
 // assertion clock edge produced by the reactive set, or a queued Observed
 // process/callback.
-static LLG_NOINLINE int32_t observed_pending(void) {
+static inline int32_t observed_pending(void) {
     // A pending procedural concurrent assertion instance matures only in
     // Observed (SV 16.15.6), also when a reactive process queued it.
     // A write after the last Observed pass can raise an asynchronous abort
     // condition, which is checked there.
-    if (g.assertion_edges_pending || g.procedural_pending_live || g.property_async_pending)
-        return 1;
-    for (llg_region_t region = LLG_REGION_PRE_OBSERVED_PLI;
-         region <= LLG_REGION_POST_OBSERVED_PLI; region++) {
-        if (region_pending(region)) return 1;
-    }
-    return 0;
+    return g.assertion_edges_pending || g.procedural_pending_live || g.property_async_pending ||
+           regions_pending(LLG_REGION_PRE_OBSERVED_PLI, LLG_REGION_POST_OBSERVED_PLI);
+}
+
+// The sets after the design set are usually empty. A set whose regions hold
+// no work and whose own steps (checker variables, assertions, deferred
+// reports, zombie fork groups, monitors and strobes) have none would only
+// make each of its regions current, so it does that at once; the tests read
+// what those steps test first.
+static inline int32_t sets_may_run(void) {
+    return !g.finish && !g.suspended && !switches_pending();
+}
+
+// Make `high` current after skipping `low` through `high`.
+static inline void skip_regions(llg_region_t low, llg_region_t high) {
+#ifdef LLG_CO_DEBUG
+    for (llg_region_t region = low; region <= high; region++) region_skip_check(region);
+#else
+    (void)low;
+#endif
+    g.current_region = high;
 }
 
 static int32_t run_observed_set(void) {
+    if (LLG_CO_LIKELY(sets_may_run() && !g.free_sets && !g.assertions &&
+                      !g.assertion_events.count && deferred_flush_idle() &&
+                      !regions_pending(LLG_REGION_PRE_OBSERVED_PLI,
+                                       LLG_REGION_POST_OBSERVED_PLI))) {
+        skip_regions(LLG_REGION_PRE_OBSERVED_PLI, LLG_REGION_POST_OBSERVED_PLI);
+        return 1;
+    }
     // Active free checker variables are solved "when an implementation is
     // about to begin the Observed region" (IEEE 1800-2009 17.7.2).
     if (g.free_sets) {
@@ -272,6 +334,11 @@ static int32_t run_observed_set(void) {
     return run_region_queue(LLG_REGION_POST_OBSERVED_PLI);
 }
 
+static inline int32_t deferred_reactive_flush_due(void) {
+    return g.deferred_pending_live > g.procedural_pending_live ||
+           (g.deferred_pending.count && !g.procedural_pending_live);
+}
+
 static int32_t drain_reactive_set(void) {
     for (;;) {
         while (!g.finish &&
@@ -287,8 +354,7 @@ static int32_t drain_reactive_set(void) {
         // A deferred assertion can itself be evaluated by a Reactive
         // callback. Keep that newly coalesced report in the same Reactive
         // fixed-point pass, after the current queue has drained.
-        if (g.deferred_pending_live > g.procedural_pending_live ||
-            (g.deferred_pending.count && !g.procedural_pending_live)) {
+        if (deferred_reactive_flush_due()) {
             flush_deferred_assertions();
             if (g.finish) return 0;
             continue;
@@ -305,15 +371,19 @@ static int32_t drain_reactive_set(void) {
     return 1;
 }
 
-static LLG_NOINLINE int32_t reactive_pending_before(llg_region_t stop) {
-    for (llg_region_t region = LLG_REGION_REACTIVE; region < stop; region++)
-        if (region_pending(region)) return 1;
-    return g.zero_waits[LLG_REGION_RE_INACTIVE].head != NULL ||
+static inline int32_t reactive_pending_before(llg_region_t stop) {
+    return regions_pending(LLG_REGION_REACTIVE, (llg_region_t)(stop - 1)) ||
+           g.zero_waits[LLG_REGION_RE_INACTIVE].head != NULL ||
            inertial_ready(LLG_REGION_REACTIVE) ||
            (stop > LLG_REGION_RE_NBA && nba_due(LLG_REGION_RE_NBA));
 }
 
 static int32_t run_reactive_set(void) {
+    if (LLG_CO_LIKELY(sets_may_run() && !reactive_pending() &&
+                      !deferred_reactive_flush_due() && !g.zombie_groups)) {
+        skip_regions(LLG_REGION_REACTIVE, LLG_REGION_POST_RE_NBA_PLI);
+        return 1;
+    }
     // Exhaust the reactive set before returning to newly enabled design work
     // (IEEE 1800-2009 4.5).
     for (;;) {
@@ -342,11 +412,21 @@ static int32_t run_reactive_set(void) {
 }
 
 static int32_t run_pre_postponed_set(void) {
+    if (LLG_CO_LIKELY(sets_may_run() &&
+                      !regions_pending(LLG_REGION_PRE_POSTPONED_PLI, LLG_REGION_PRE_POSTPONED))) {
+        skip_regions(LLG_REGION_PRE_POSTPONED_PLI, LLG_REGION_PRE_POSTPONED);
+        return 1;
+    }
     if (!run_region_queue(LLG_REGION_PRE_POSTPONED_PLI)) return 0;
     return run_region_queue(LLG_REGION_PRE_POSTPONED);
 }
 
 static int32_t run_postponed_set(void) {
+    if (LLG_CO_LIKELY(sets_may_run() && postponed_reports_idle() &&
+                      !regions_pending(LLG_REGION_POSTPONED, LLG_REGION_POSTPONED_PLI))) {
+        skip_regions(LLG_REGION_POSTPONED, LLG_REGION_POSTPONED_PLI);
+        return 1;
+    }
     if (!run_region_queue(LLG_REGION_POSTPONED)) return 0;
     g.current_region = LLG_REGION_POSTPONED;
     g.private_evaluation = 1;
@@ -458,6 +538,7 @@ static void run_end_of_simulation_assertions(void) {
     llg_proc_queue_t abandoned = g.process_queues[LLG_REGION_REACTIVE];
     g.process_queues[LLG_REGION_REACTIVE].head = NULL;
     g.process_queues[LLG_REGION_REACTIVE].tail = NULL;
+    region_queue_note(LLG_REGION_REACTIVE);
     g.finish = 0;
     assertion_events_enter();
     int32_t reported = settle_property_attempts_at_end();
@@ -468,6 +549,7 @@ static void run_end_of_simulation_assertions(void) {
         if (queue->tail) queue->tail->next_region = abandoned.head;
         else queue->head = abandoned.head;
         queue->tail = abandoned.tail;
+        region_queue_note(LLG_REGION_REACTIVE);
     }
     g.finish = saved_finish || g.finish;
 }

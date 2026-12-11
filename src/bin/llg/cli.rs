@@ -363,7 +363,7 @@ Options:
       --model-lto, --no-model-lto
                               Link a split model with link-time optimization;
                               when on, configure fails if the toolchain lacks it
-                              (default: {model_lto_default})
+                              (default: $LLG_MODEL_LTO, build.model_lto, {model_lto_default})
       --cmake <program>      CMake program (default: $LLG_CMAKE, cmake)
       --build-jobs <N>       Parallel compile jobs (default: $CMAKE_BUILD_PARALLEL_LEVEL,
                               available CPUs)

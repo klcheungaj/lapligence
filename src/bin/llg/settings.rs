@@ -114,6 +114,10 @@ pub(crate) struct Env {
     pub build_jobs: Option<usize>,
     /// `$LLG_RUNTIME_CACHE_DIR`; empty counts as unset.
     pub runtime_cache: Option<PathBuf>,
+    /// `$LLG_MODEL_LTO` as written (blanks trimmed); empty counts as unset.
+    /// [`resolve`] reads it with `sim::build::ModelLto::from_switch` and
+    /// rejects any other value.
+    pub model_lto: Option<String>,
 }
 
 impl Env {
@@ -133,6 +137,9 @@ impl Env {
                 .and_then(|value| value.trim().parse::<usize>().ok())
                 .filter(|jobs| *jobs > 0),
             runtime_cache: non_empty(sim::build::RUNTIME_CACHE_DIR_ENV).map(PathBuf::from),
+            model_lto: get(sim::build::MODEL_LTO_ENV)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
         }
     }
 }
@@ -424,6 +431,16 @@ pub(crate) fn resolve(
         None => None,
     };
 
+    let env_model_lto = env
+        .model_lto
+        .as_deref()
+        .map(|value| {
+            sim::build::ModelLto::from_switch(value).ok_or_else(|| {
+                SettingsError(sim::build::BuildError::InvalidModelLto(value.to_owned()).to_string())
+            })
+        })
+        .transpose()?;
+
     let cli_build_options = cli.generator.is_some()
         || cli.launcher.is_some()
         || cli.cc.is_some()
@@ -490,7 +507,8 @@ pub(crate) fn resolve(
             .model_opt_level
             .or(config.build.model_opt_level)
             .unwrap_or_default(),
-        model_lto: cli.model_lto.or(config.build.model_lto).unwrap_or_default(),
+        model_lto: layered(cli.model_lto, env_model_lto, config.build.model_lto)
+            .unwrap_or_default(),
         cmake: layered(cli.cmake, env.cmake.clone(), config.build.cmake.clone()),
         build_jobs: layered(cli.build_jobs, env.build_jobs, config.build.jobs),
         out_dir: cli
@@ -1491,6 +1509,29 @@ files = ["a.sv"]
         assert_eq!(options.model_lto, ModelLto::Off);
         // The project keeps the setting, so --gen-only does not call it ignored.
         assert!(!options.cli_build_options);
+
+        // `$LLG_MODEL_LTO` ranks between the command line and the config.
+        let env = |value: &str| Env {
+            model_lto: Some(value.to_owned()),
+            ..Env::default()
+        };
+        let on_cfg = config(&dir, "schema_version = 1\n[build]\nmodel_lto = true\n");
+        let options = resolve(cli(&["x.sv"]), &env("0"), Some(&on_cfg)).unwrap();
+        assert_eq!(options.model_lto, ModelLto::Off);
+        let options = resolve(cli(&["x.sv"]), &env("off"), None).unwrap();
+        assert_eq!(options.model_lto, ModelLto::Off);
+        let options = resolve(cli(&["x.sv"]), &env("1"), Some(&cfg)).unwrap();
+        assert_eq!(options.model_lto, ModelLto::On);
+        let options = resolve(cli(&["--model-lto", "x.sv"]), &env("0"), None).unwrap();
+        assert_eq!(options.model_lto, ModelLto::On);
+        let options = resolve(cli(&["--no-model-lto", "x.sv"]), &env("yes"), None).unwrap();
+        assert_eq!(options.model_lto, ModelLto::Off);
+        let error = resolve(cli(&["x.sv"]), &env("of"), None).unwrap_err();
+        assert!(error.0.contains("LLG_MODEL_LTO=\"of\""), "{}", error.0);
+        let parsed = Env::from_lookup(|name| (name == "LLG_MODEL_LTO").then(|| " 0 ".to_owned()));
+        assert_eq!(parsed.model_lto.as_deref(), Some("0"));
+        let parsed = Env::from_lookup(|name| (name == "LLG_MODEL_LTO").then(String::new));
+        assert_eq!(parsed.model_lto, None, "an empty value is unset");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1721,6 +1762,7 @@ runtime_cache = "cfgcache"
             launcher: Some("envlauncher".to_owned()),
             build_jobs: Some(3),
             runtime_cache: Some(PathBuf::from("envcache")),
+            model_lto: None,
         }
     }
 

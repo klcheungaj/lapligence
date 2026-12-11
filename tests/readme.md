@@ -63,6 +63,10 @@ process-global changes go through the shared harness lock or a standalone binary
   typed-IR-to-C execution, full HDL execution and handwritten C components.
 - Generated-C sanitizers instrument the model/runtime, not vendored Slang. A test
   source or configured CI job is not evidence of execution or platform support.
+- Model LTO is on by default and its configure check needs the compiler's
+  archivers (Clang: `llvm-ar`, `llvm-ranlib`). A local lane on a host without
+  them sets `LLG_MODEL_LTO=0` next to `LLG_CC`/`LLG_CFLAGS`; tests that check
+  LTO itself pin the setting.
 
 ### Suite contracts
 

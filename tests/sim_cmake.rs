@@ -960,7 +960,7 @@ fn a_changed_compiler_does_not_reuse_another_toolchain_seed() {
         let opts = sim::build::CmakeBuildOpts {
             runtime_cache_dir: Some(cache.clone()),
             cc: Some(compiler.clone()),
-            model_lto: sim::build::ModelLto::Off,
+            model_lto: Some(sim::build::ModelLto::Off),
             ..Default::default()
         };
         let model_dir = dir.path().join(name);
@@ -1719,7 +1719,9 @@ fn recorded_compiler_id(build: &std::path::Path) -> String {
 /// toolchain's LTO option, GCC with the build's job count instead of
 /// `-flto=auto`, and every object of its units is `LLG_ORDERED`. A single unit
 /// runs the same toolchain check but links as before, and `--no-model-lto`
-/// leaves a split model without LTO. All three run correctly.
+/// or `LLG_MODEL_LTO=0` leaves a split model without LTO, while the option
+/// beats the variable. All run correctly. The run's own `LLG_MODEL_LTO` is
+/// removed so the default is what is checked.
 #[test]
 fn a_split_model_links_with_link_time_optimization() {
     let _guard = TEST_LOCK.lock().unwrap();
@@ -1731,7 +1733,7 @@ fn a_split_model_links_with_link_time_optimization() {
     std::fs::write(dir.path().join("counter.sv"), COUNTER_SV).expect("write source");
     let cache = sim::build::runtime_cache_dir_from_env()
         .unwrap_or_else(|| dir.path().join("runtime-cache"));
-    let run = |out: &str, unit_bytes: Option<&str>, options: &[&str]| {
+    let run_with = |out: &str, unit_bytes: Option<&str>, options: &[&str], lto: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
         command
             .args(["--top", "tb", "--out-dir", out, "--build-jobs", "2"])
@@ -1740,9 +1742,13 @@ fn a_split_model_links_with_link_time_optimization() {
             .arg(&cache)
             .arg("counter.sv")
             .env_remove("LLG_MODEL_UNIT_BYTES")
+            .env_remove(sim::build::MODEL_LTO_ENV)
             .current_dir(dir.path());
         if let Some(bytes) = unit_bytes {
             command.env("LLG_MODEL_UNIT_BYTES", bytes);
+        }
+        if let Some(value) = lto {
+            command.env(sim::build::MODEL_LTO_ENV, value);
         }
         let output = sim_harness::run_command(&mut command, Duration::from_secs(180))
             .expect("llg should start");
@@ -1758,6 +1764,9 @@ fn a_split_model_links_with_link_time_optimization() {
             "{out}"
         );
         dir.path().join(out).join("sim/tb")
+    };
+    let run = |out: &str, unit_bytes: Option<&str>, options: &[&str]| {
+        run_with(out, unit_bytes, options, None)
     };
     let lto_option = |build: &std::path::Path| match recorded_compiler_id(build).as_str() {
         "GNU" => Some("-flto=auto"),
@@ -1796,6 +1805,14 @@ fn a_split_model_links_with_link_time_optimization() {
     let off = run("off", Some("256"), &["--no-model-lto"]);
     assert!(off.join("model.h").is_file());
     assert!(!sim_build_rules(&off.join("build")).contains(option));
+
+    let env_off = run_with("env-off", Some("256"), &[], Some("0"));
+    assert!(env_off.join("model.h").is_file());
+    let cmake = std::fs::read_to_string(env_off.join("CMakeLists.txt")).unwrap();
+    assert!(cmake.contains("set(LLG_MODEL_LTO OFF)"), "{cmake}");
+    assert!(!sim_build_rules(&env_off.join("build")).contains(option));
+    let cli_on = run_with("cli-on", Some("256"), &["--model-lto"], Some("0"));
+    assert!(sim_build_rules(&cli_on.join("build")).contains(option));
 }
 
 /// With link-time optimization on, a toolchain without its archiver fails at
@@ -1830,6 +1847,7 @@ fn link_time_optimization_without_its_archiver_fails_configure() {
             "gen",
             "counter.sv",
         ])
+        .env_remove(sim::build::MODEL_LTO_ENV)
         .current_dir(dir.path());
     let output =
         sim_harness::run_command(&mut generate, Duration::from_secs(60)).expect("llg should start");
@@ -1864,6 +1882,7 @@ fn link_time_optimization_without_its_archiver_fails_configure() {
         "llg: link-time optimization is on",
         &format!("{archiver} not found"),
         "llg --no-model-lto",
+        "LLG_MODEL_LTO=0 in the environment",
         "model_lto = false",
         "-DLLG_MODEL_LTO=OFF",
     ] {
@@ -1904,15 +1923,17 @@ fn a_compiler_without_lto_fails_the_build_until_lto_is_off() {
     )
     .unwrap();
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Explicit, so the run's `LLG_MODEL_LTO` does not change what is checked.
     let mut opts = sim::build::CmakeBuildOpts {
         runtime_cache_dir: Some(dir.path().join("runtime-cache")),
         cc: Some(wrapper.to_string_lossy().into_owned()),
         build_jobs: Some(4),
+        model_lto: Some(sim::build::ModelLto::On),
         ..Default::default()
     };
     let model = dir.path().join("on");
     let error = build_counter(dir.path(), &model, &opts)
-        .expect_err("LTO is on by default")
+        .expect_err("LTO is on")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -1932,7 +1953,7 @@ fn a_compiler_without_lto_fails_the_build_until_lto_is_off() {
         "{log}"
     );
 
-    opts.model_lto = sim::build::ModelLto::Off;
+    opts.model_lto = Some(sim::build::ModelLto::Off);
     let stdout = build_counter(dir.path(), &dir.path().join("off"), &opts).expect("LTO off");
     assert_eq!(stdout, EXPECTED_STDOUT);
 }

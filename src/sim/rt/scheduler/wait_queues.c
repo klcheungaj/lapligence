@@ -1,4 +1,15 @@
 
+_Static_assert(LLG_REGION_COUNT <= 32, "g.queued_regions has a bit per region");
+
+// Keep bit `region` of g.queued_regions equal to whether its queue holds a
+// process; every change of a queue's head goes through here or
+// enqueue_region.
+static inline void region_queue_note(llg_region_t region) {
+    uint32_t bit = (uint32_t)1u << region;
+    if (g.process_queues[region].head) g.queued_regions |= bit;
+    else g.queued_regions &= ~bit;
+}
+
 static void enqueue_region(llg_proc_t* p, llg_region_t region) {
     if (!region_valid(region)) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid execution region %" PRId32 " for process", (int32_t)region);
@@ -16,6 +27,7 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
         queue->tail = p;
     } else {
         queue->head = queue->tail = p;
+        g.queued_regions |= (uint32_t)1u << region;
     }
 }
 
@@ -630,23 +642,35 @@ static void insert_zero_wait(llg_wait_t* w, llg_region_t region) {
     queue->tail = w;
 }
 
+// A zero-delay wait sits in the queue of its resume region (insert_zero_wait),
+// so a timed wake, which runs every time step, searches one queue.
 static void remove_zero_wait_entry(llg_wait_t* w) {
+#ifdef LLG_CO_DEBUG
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
-        llg_wait_queue_t* queue = &g.zero_waits[i];
-        llg_wait_t** pp = &queue->head;
-        while (*pp) {
-            if (*pp == w) {
-                *pp = w->payload.timer.region_next;
-                if (queue->tail == w) {
-                    queue->tail = NULL;
-                    for (llg_wait_t* q = queue->head; q; q = q->payload.timer.region_next)
-                        queue->tail = q;
-                }
-                w->payload.timer.region_next = NULL;
-                return;
+        if (i == (int32_t)w->resume_region) continue;
+        for (llg_wait_t* q = g.zero_waits[i].head; q; q = q->payload.timer.region_next) {
+            if (q == w) {
+                llg_msg(LLG_MSG_INTERNAL, NULL, "zero-delay wait queued outside its resume region");
+                abort();
             }
-            pp = &(*pp)->payload.timer.region_next;
         }
+    }
+#endif
+    if (!region_valid(w->resume_region)) return;
+    llg_wait_queue_t* queue = &g.zero_waits[w->resume_region];
+    llg_wait_t** pp = &queue->head;
+    while (*pp) {
+        if (*pp == w) {
+            *pp = w->payload.timer.region_next;
+            if (queue->tail == w) {
+                queue->tail = NULL;
+                for (llg_wait_t* q = queue->head; q; q = q->payload.timer.region_next)
+                    queue->tail = q;
+            }
+            w->payload.timer.region_next = NULL;
+            return;
+        }
+        pp = &(*pp)->payload.timer.region_next;
     }
 }
 
@@ -655,7 +679,10 @@ static llg_proc_t* dequeue_region(llg_region_t region) {
     llg_proc_t* p = queue->head;
     if (!p) return NULL;
     queue->head = p->next_region;
-    if (!queue->head) queue->tail = NULL;
+    if (!queue->head) {
+        queue->tail = NULL;
+        region_queue_note(region);
+    }
     p->next_region = NULL;
     p->queued = 0;
     return p;
@@ -675,6 +702,7 @@ static void remove_region_entry(llg_proc_t* p) {
                 }
                 p->next_region = NULL;
                 p->queued = 0;
+                region_queue_note((llg_region_t)i);
                 return;
             }
             pp = &(*pp)->next_region;
