@@ -39,8 +39,10 @@ static void enqueue_region(llg_proc_t* p, llg_region_t region) {
 // are reclaimed immediately; address churn cannot accumulate historical
 // sources.
 #define LLG_WAIT_SOURCES_INITIAL 16u
-// The filter is rebuilt once the freed rows whose bits it keeps reach this
-// share of the index entries: at most 1 of 8 entries' worth of stale bits.
+// The filter is rebuilt once its set bits outnumber the rows by this share of
+// the index entries: at least 1 of 8 entries' worth of bits is then stale. A
+// row freed and created again for the same storage, as a waiter that re-arms
+// after each wake does, sets no new bit and never rebuilds it.
 #define LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR 8u
 
 static size_t wait_source_hash(const void* key) {
@@ -60,7 +62,6 @@ static void wait_sources_refilter(void) {
     address_filter_reset(&g.wait_source_filter, g.wait_sources_capacity, "wait source filter");
     for (size_t i = 0; i < g.wait_sources_capacity; i++)
         if (g.wait_sources[i].key) address_filter_set(&g.wait_source_filter, g.wait_sources[i].key);
-    g.wait_source_stale = 0;
 }
 
 static void wait_sources_reserve(void) {
@@ -252,7 +253,8 @@ static void wait_subscription_unlink(llg_wait_subscription_t* node) {
         source->key = NULL;
         source->next = g.wait_source_free;
         g.wait_source_free = source;
-        if (++g.wait_source_stale > g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR)
+        if (g.wait_source_filter.ones >
+            g.n_wait_sources + g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR)
             wait_sources_refilter();
     }
 }

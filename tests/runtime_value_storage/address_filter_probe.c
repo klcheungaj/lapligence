@@ -44,7 +44,8 @@ static void exercise_filter(void) {
 }
 
 /* Rows: every live row is found, a freed row is not, and the bits freed rows
- * leave are dropped once they reach an eighth of the index. */
+ * leave are dropped once the set bits outnumber the rows by an eighth of the
+ * index. */
 static void exercise_rows(void) {
     llg_rt_init();
     llg_wait_subscription_t* nodes = calloc(KEYS, sizeof(*nodes));
@@ -55,15 +56,16 @@ static void exercise_rows(void) {
         wait_subscription_insert(&nodes[i], &nodes[i].source->head);
     }
     CHECK(wait_source_inserts == inserts + KEYS);
-    CHECK(g.n_wait_sources == KEYS && g.wait_source_stale == 0);
+    CHECK(g.n_wait_sources == KEYS && g.wait_source_filter.ones <= KEYS);
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(key(i)) == nodes[i].source);
     inserts = wait_source_inserts;
     size_t refilters = 0;
     for (size_t i = 0; i < KEYS; i += 2) {
-        size_t stale = g.wait_source_stale;
+        size_t ones = g.wait_source_filter.ones;
         wait_subscription_unlink(&nodes[i]);
-        if (g.wait_source_stale < stale) ++refilters;
-        CHECK(g.wait_source_stale <= g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR);
+        if (g.wait_source_filter.ones < ones) ++refilters;
+        CHECK(g.wait_source_filter.ones <=
+              g.n_wait_sources + g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR);
     }
     /* Freeing creates nothing, and a pooled row names no key. */
     CHECK(wait_source_inserts == inserts);
@@ -89,6 +91,32 @@ static void exercise_rows(void) {
     llg_rt_cleanup();
     CHECK(g.wait_source_filter.words == NULL);
     CHECK(wait_source_lifetime > inserts && wait_source_inserts == wait_source_lifetime);
+}
+
+/* A waiter that re-arms after each wake frees its row and creates it again:
+ * the key comes back to its own bit, so the filter is never rebuilt. A bit
+ * set for a key without a row stands for the stale bits a rebuild drops. */
+static void exercise_row_churn(void) {
+    enum { LIVE = 8, WAKES = 1000 };
+    llg_rt_init();
+    llg_wait_subscription_t nodes[LIVE] = {{0}};
+    for (size_t i = 0; i < LIVE; ++i) {
+        nodes[i].source = wait_source_get(key(i));
+        wait_subscription_insert(&nodes[i], &nodes[i].source->head);
+    }
+    address_filter_set(&g.wait_source_filter, key(KEYS - 1));
+    CHECK(address_filter_maybe(&g.wait_source_filter, key(KEYS - 1)));
+    size_t ones = g.wait_source_filter.ones;
+    for (size_t wake = 0; wake < WAKES; ++wake) {
+        wait_subscription_unlink(&nodes[0]);
+        nodes[0].source = wait_source_get(key(0));
+        wait_subscription_insert(&nodes[0], &nodes[0].source->head);
+    }
+    CHECK(g.wait_source_filter.ones == ones);
+    CHECK(address_filter_maybe(&g.wait_source_filter, key(KEYS - 1)));
+    for (size_t i = 0; i < LIVE; ++i) CHECK(wait_source_find(key(i)) == nodes[i].source);
+    for (size_t i = 0; i < LIVE; ++i) wait_subscription_unlink(&nodes[i]);
+    llg_rt_cleanup();
 }
 
 /* A shadow's kept row: the target's row through its row being freed and
@@ -186,6 +214,7 @@ int main(void) {
     CHECK(key_bytes != NULL);
     exercise_filter();
     exercise_rows();
+    exercise_row_churn();
     exercise_shadow_rows();
     exercise_address_index();
     exercise_bindings();

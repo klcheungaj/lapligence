@@ -227,9 +227,12 @@ enum {
  * the key absent, so a lookup that would miss, the common case on a write's
  * path, costs one multiply and one load instead of a probe. Bits are only set:
  * a key the index drops keeps its bit, a false positive, until the owner
- * rebuilds the filter from its live keys (address_filter_reset). */
+ * rebuilds the filter from its live keys (address_filter_reset). `ones`
+ * counts the set bits, so an owner whose keys come and go can tell stale
+ * bits from a key that only came back to its own bit. */
 typedef struct {
     uint64_t* words;
+    size_t ones;
     uint32_t shift; /* a key's bit is the top 64 - shift bits of its product */
 } llg_address_filter_t;
 
@@ -259,7 +262,9 @@ LLG_CO_INLINE int32_t address_filter_maybe(const llg_address_filter_t* filter, c
 
 static void address_filter_set(llg_address_filter_t* filter, const void* key) {
     size_t bit = address_filter_bit(filter, key);
-    filter->words[bit / 64] |= UINT64_C(1) << (bit % 64);
+    uint64_t mask = UINT64_C(1) << (bit % 64);
+    filter->ones += (filter->words[bit / 64] & mask) == 0;
+    filter->words[bit / 64] |= mask;
 }
 
 /* An empty filter for an index of `entries` entries, a power of two; the
@@ -270,6 +275,7 @@ static void address_filter_reset(llg_address_filter_t* filter, size_t entries, c
     if (bits < 64) bits = 64;
     uint32_t shift = 64u;
     for (size_t size = bits; size > 1; size /= 2) --shift;
+    filter->ones = 0;
     if (filter->words && shift == filter->shift) {
         memset(filter->words, 0, bits / 8);
         return;
@@ -1066,9 +1072,7 @@ typedef struct {
     size_t wait_sources_capacity;
     size_t n_wait_sources;
     llg_wait_source_t* wait_source_free; // Rows kept for reuse (wait_queues.c).
-    // The keys of the rows, and how many freed rows left their bit set.
-    llg_address_filter_t wait_source_filter;
-    size_t wait_source_stale;
+    llg_address_filter_t wait_source_filter; // The keys of the rows.
     uint64_t now;
     uint64_t design_precision_fs;
     llg_timeformat_state_t time_format;
