@@ -49,15 +49,15 @@ static void exercise_rows(void) {
     llg_rt_init();
     llg_wait_subscription_t* nodes = calloc(KEYS, sizeof(*nodes));
     CHECK(nodes != NULL);
-    uint64_t epoch = wait_source_epoch;
+    uint64_t inserts = wait_source_inserts;
     for (size_t i = 0; i < KEYS; ++i) {
         nodes[i].source = wait_source_get(key(i));
         wait_subscription_insert(&nodes[i], &nodes[i].source->head);
     }
-    CHECK(wait_source_epoch == epoch + KEYS);
+    CHECK(wait_source_inserts == inserts + KEYS);
     CHECK(g.n_wait_sources == KEYS && g.wait_source_stale == 0);
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(key(i)) == nodes[i].source);
-    epoch = wait_source_epoch;
+    inserts = wait_source_inserts;
     size_t refilters = 0;
     for (size_t i = 0; i < KEYS; i += 2) {
         size_t stale = g.wait_source_stale;
@@ -65,7 +65,9 @@ static void exercise_rows(void) {
         if (g.wait_source_stale < stale) ++refilters;
         CHECK(g.wait_source_stale <= g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR);
     }
-    CHECK(wait_source_epoch == epoch + KEYS / 2);
+    /* Freeing creates nothing, and a pooled row names no key. */
+    CHECK(wait_source_inserts == inserts);
+    for (size_t i = 0; i < KEYS; i += 2) CHECK(nodes[i].source->key == NULL);
     CHECK(refilters > 0);
     for (size_t i = 0; i < KEYS; ++i)
         CHECK(wait_source_find(key(i)) == (i % 2 ? nodes[i].source : NULL));
@@ -75,18 +77,65 @@ static void exercise_rows(void) {
         wait_subscription_insert(&nodes[i], &nodes[i].source->head);
     }
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(key(i)) == nodes[i].source);
-    /* A lookup changes no epoch. */
-    epoch = wait_source_epoch;
-    CHECK(wait_source_find(key(1)) != NULL && wait_source_epoch == epoch);
+    /* A lookup creates nothing. */
+    inserts = wait_source_inserts;
+    CHECK(wait_source_find(key(1)) != NULL && wait_source_inserts == inserts);
     for (size_t i = 0; i < KEYS; ++i) wait_subscription_unlink(&nodes[i]);
     CHECK(g.n_wait_sources == 0);
     for (size_t i = 0; i < KEYS; ++i) CHECK(wait_source_find(key(i)) == NULL);
     free(nodes);
-    /* Each lifetime ends its epoch: a row found in it is stale in the next. */
-    epoch = wait_source_epoch;
+    /* A new lifetime starts past every count of the last one. */
+    inserts = wait_source_inserts;
     llg_rt_cleanup();
     CHECK(g.wait_source_filter.words == NULL);
-    CHECK(wait_source_epoch != epoch);
+    CHECK(wait_source_lifetime > inserts && wait_source_inserts == wait_source_lifetime);
+}
+
+/* A shadow's kept row: the target's row through its row being freed and
+ * created again, its pooled row going to another key, and a new lifetime. */
+static void exercise_shadow_rows(void) {
+    llg_rt_init();
+    llg_wait_subscription_t a = {0}, b = {0};
+    llg_nba_shadow_t shadow = {0};
+    shadow.target = key(1);
+    CHECK(nba_shadow_row(&shadow) == NULL);
+    /* A row created for the target is found; one for another key is not. */
+    b.source = wait_source_get(key(2));
+    wait_subscription_insert(&b, &b.source->head);
+    CHECK(nba_shadow_row(&shadow) == NULL);
+    a.source = wait_source_get(key(1));
+    wait_subscription_insert(&a, &a.source->head);
+    llg_wait_source_t* row = a.source;
+    CHECK(nba_shadow_row(&shadow) == row);
+    /* Freed and created again on the next wait: the pool returns the row. */
+    wait_subscription_unlink(&a);
+    CHECK(nba_shadow_row(&shadow) == NULL);
+    a.source = wait_source_get(key(1));
+    wait_subscription_insert(&a, &a.source->head);
+    CHECK(a.source == row && nba_shadow_row(&shadow) == row);
+    /* Freed while kept and handed to another key: the kept row is not taken
+     * for the target's. */
+    wait_subscription_unlink(&b);
+    wait_subscription_unlink(&a);
+    b.source = wait_source_get(key(3));
+    wait_subscription_insert(&b, &b.source->head);
+    CHECK(b.source == row && row->key == key(3));
+    CHECK(nba_shadow_row(&shadow) == NULL);
+    a.source = wait_source_get(key(1));
+    wait_subscription_insert(&a, &a.source->head);
+    row = a.source;
+    CHECK(nba_shadow_row(&shadow) == row);
+    /* The next lifetime never reads the row kept from this one. */
+    wait_subscription_unlink(&a);
+    wait_subscription_unlink(&b);
+    llg_rt_cleanup();
+    llg_rt_init();
+    CHECK(nba_shadow_row(&shadow) == NULL);
+    a.source = wait_source_get(key(1));
+    wait_subscription_insert(&a, &a.source->head);
+    CHECK(nba_shadow_row(&shadow) == a.source);
+    wait_subscription_unlink(&a);
+    llg_rt_cleanup();
 }
 
 /* The address index (clock signals, sampled values) finds every record
@@ -137,6 +186,7 @@ int main(void) {
     CHECK(key_bytes != NULL);
     exercise_filter();
     exercise_rows();
+    exercise_shadow_rows();
     exercise_address_index();
     exercise_bindings();
     free(key_bytes);

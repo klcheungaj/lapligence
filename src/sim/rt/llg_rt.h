@@ -3868,7 +3868,8 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
 // changes the target. `next` is NULL or a runtime sentinel while nothing is
 // held. Values and plans are borrowed as by llg_nba_after. `row` and
 // `row_epoch` are the runtime's: the wait-source row of `target` (or none)
-// as of a row epoch, so that a commit finds it without a lookup.
+// and the count of created rows it was found at, so that a commit finds it
+// without a lookup.
 struct llg_wait_source;
 typedef struct llg_nba_shadow {
     struct llg_nba_shadow* next;
