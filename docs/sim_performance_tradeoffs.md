@@ -2326,9 +2326,10 @@ processes or clock edges, at the cost of a few bytes per object.
     and write order changes printed orders.
   - The binding index, whose remaining bindings are the cells of marked
     arrays, has a filter beside it: one bit per hash of each bound storage,
-    `LLG_DEPENDENCY_FILTER_BITS` = 4 bits per index entry (at least 8 per
-    bound storage, a 32nd of the index's memory), tested inline with one
-    multiply; only a set bit probes the index out of line. Bindings, their
+    4 bits per index entry (at least 8 per bound storage, a 32nd of the
+    index's memory; now `LLG_ADDRESS_FILTER_BITS`, see
+    [writes without row lookups](#writes-without-row-lookups)), tested inline
+    with one multiply; only a set bit probes the index out of line. Bindings, their
     walk order and every consumer of the index are unchanged.
   - Not taken: a write site that passes the marker it knows. The emitter
     knows the array at its own cell stores, but VPI puts, force and release,
@@ -2350,6 +2351,73 @@ processes or clock edges, at the cost of a few bytes per object.
   others run up to 21% faster (`v_scheduler`). Peak RSS of the rows is
   unchanged.
 
+### Writes without row lookups
+
+- **Trade-off:** after the cell work `change_begin` led `head_post`'s
+  profile (15.8% of the samples): each deferred write looked its storage up
+  in the wait-source row index and, without a row, in the clocking history
+  index; with sampled-value clocks each write also looked up the clock
+  signal record, and each check the history entry and the clock record
+  again. In `head_post` 39 M row lookups found a row 11 M times, and 44 M
+  history and 50 M clock lookups almost never; 28 M of the writes were
+  commits of static NBA shadows, 21 M of them of storage without a row.
+- **Decision:** two runtime changes, no generated-code change:
+  - A filter of one bit per key sits in front of the wait-source row index,
+    the clocking history index, the dependency binding index and the
+    address indexes of sampled records and clock signals
+    (`llg_address_filter_t` in `state.c`, `LLG_ADDRESS_FILTER_BITS` = 4 bits
+    per index entry, a 32nd of the memory of 16-byte entries). A clear bit
+    answers the lookup of a key the index lacks from one word; a set bit
+    probes as before. Freed rows keep their bits until they reach an eighth
+    of the index (`LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR`), when the filter is
+    rebuilt from the live rows; every growth rebuilds it too. In the three
+    testbenches counted 1 to 15% of the absent keys pass. With the filter
+    answering its misses, the row index may be three quarters full instead
+    of half: its longer probe sequences fall on hits alone.
+  - A static NBA shadow keeps its target's row, or none (`nba_shadow_row`).
+    Rows stay allocated for the runtime's lifetime (freed ones are pooled
+    without their key), so a kept row is the target's while it still names
+    the target; a kept absence holds until a row is created
+    (`wait_source_inserts`); a new lifetime voids both. A register whose
+    waiter leaves and comes back on every wake gets its pooled row back and
+    still needs no lookup. A member's store passes the row its fanout
+    subscription keeps. The shadow grows by 16 bytes, which the fuller row
+    index pays for.
+  - Not taken: an epoch that every created or freed row advances. It voids
+    every kept row whenever any waiter wakes and re-arms: `dense_engine`
+    spent 5.2% of its samples on the lookups it sent back.
+  - Not taken: the plan's record per static storage that every store site
+    names (its row, bindings and consumers, kept current wherever rows and
+    bindings come and go). It costs memory for every storage, an index from
+    address to record for the code that adds and removes rows, and a second
+    store form beside the one every other writer (VPI, force, `ref`
+    formals, DPI) uses; the kept row needs no code where rows change beyond
+    clearing a freed row's key.
+  - Not taken: a filter bit from the folded halves of the product. The top
+    bits of one multiply put every other address of some power-of-two
+    strides on few bits (in a study of strided keys up to 94% of the absent
+    ones passed, against at most 1.6 times the density's rate folded), but
+    such a key only costs the probe the filter would have saved, while the
+    fold made `head_post` 2.5% slower (0 of 3 pairs faster).
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  testbench executables on one CPU of an otherwise idle core set; outputs
+  identical on all 38 testbenches. `head_post` runs 1.11 times as fast
+  (6.65 s to 6.01 s), `dense_engine` 1.05, `tmac_slice` 1.04,
+  `tmac_engine` 1.03 and `bitnet_core` 1.02; `seq_top` runs 1.1% slower
+  (2 of 5 pairs faster), most of it the fuller row index: with the index
+  half full it runs 0.8% faster, as `tmac_slice` does by 0.7%, while
+  `head_post`'s peak RSS grows by 0.7 MB. Peak RSS is lower or equal on
+  every testbench (`head_post` 36.4 to 36.0 MB). Row, binding and address
+  lookups take 6.8% of `head_post`'s samples, 9.8% of `dense_engine`'s and
+  3.5% of `tmac_engine`'s, against 13.4%, 13.1% and 5.0% before. What is
+  left: blocking writes from the model (1.5 to 1.8%), which pass no row;
+  in `dense_engine` the kept absences that waiters re-arming void (3.5%:
+  of 296 M commits 207 M re-check, 158 M of them at the filter alone); and
+  the clock-signal and sampled-record lookups of sampled-value clocks
+  (1.9% of `head_post`). Of the 19 perf rows (5 batched pairs) 11 ran
+  slower, within their spreads of 1 to 11%; with 15 pairs `v_mul65` stays
+  1.8% slower, also built with functions aligned to 64 bytes, and
+  `d_prio_mux` 1.1%; peak RSS of the rows is unchanged.
 ## Rejected or deferred
 
 | Option | Effect | Decision |
