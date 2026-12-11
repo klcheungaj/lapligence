@@ -1,0 +1,15 @@
+t=0 y3=5e
+t=1 y=03 30 04 5e 8e 71 01 zz sh=1c7
+t=1 y3=5f
+t=2 y=04 4c 05 5f ab 54 04 zz sh=1d5
+strength St0 St0
+t=3 y=04 4c 05 5f ab 11 01 zz sh=1d5
+t=4 y=04 4c 05 5f ab 54 04 zz sh=1d5
+y[0]=04
+y[1]=4c
+y[2]=05
+y[3]=5f
+y[4]=ab
+y[5]=54
+y[6]=04
+y[7]=zz

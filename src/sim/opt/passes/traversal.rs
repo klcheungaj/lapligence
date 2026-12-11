@@ -1121,3 +1121,259 @@ pub(super) fn walk_execution_exprs_mut(
         }
     }
 }
+
+// ── Storage names (the text by which the IR names packed and real storage) ──
+
+/// Apply `f` to every storage name the model holds as text: the name of each
+/// scalar, real and packed-range dependency, named wait source and clocking
+/// history source. Every other reference to a signal is its index, so a
+/// signal whose storage changes is renamed here and nowhere else.
+pub(in crate::sim) fn walk_storage_names_mut(model: &mut IrModel, f: &mut impl FnMut(&mut String)) {
+    model.clocking_history = std::mem::take(&mut model.clocking_history)
+        .into_iter()
+        .map(|mut name| {
+            f(&mut name);
+            name
+        })
+        .collect();
+    for process in &mut model.processes {
+        if let crate::sim::ir::IrShape::SensLoop { reads } = &mut process.shape {
+            dependency_names_mut(reads, f);
+        }
+        dependency_names_mut(&mut process.writes, f);
+        for pre in &mut process.pre_fns {
+            pre_fn_names_mut(pre, f);
+        }
+        stmts_names_mut(&mut process.body, f);
+    }
+    for func in &mut model.funcs {
+        for pre in &mut func.pre_fns {
+            pre_fn_names_mut(pre, f);
+        }
+        stmts_names_mut(&mut func.body, f);
+    }
+    for allocation in &mut model.class_allocations {
+        stmts_names_mut(&mut allocation.body, f);
+    }
+    for redrive in &mut model.redrives {
+        if let crate::sim::ir::IrRedriveAction::Evaluate(body) = &mut redrive.action {
+            stmts_names_mut(body, f);
+        }
+    }
+    for step in &mut model.init_steps {
+        if let crate::sim::ir::IrInitStep::Execute { body, .. } = step {
+            stmt_names_mut(body, f);
+        }
+    }
+    // Statements inside expressions (`IrExprKind::Sequence`), at any depth.
+    walk_model_exprs_mut(model, &mut |expression| {
+        if let IrExprKind::Sequence(sequence) = &mut expression.kind {
+            stmts_names_mut(&mut sequence.statements, f);
+        }
+    });
+}
+
+fn dependency_name_mut(dependency: &mut IrDependency, f: &mut impl FnMut(&mut String)) {
+    match dependency {
+        IrDependency::PackedRange { storage, .. } => dependency_name_mut(storage, f),
+        IrDependency::Scalar(name) | IrDependency::Real(name) => f(name),
+        IrDependency::ArrayElement { .. }
+        | IrDependency::ArrayContents(_)
+        | IrDependency::ContainerContents(_)
+        | IrDependency::ContainerShape(_)
+        | IrDependency::Object(_)
+        | IrDependency::SharedCell { .. }
+        | IrDependency::SharedNative { .. }
+        | IrDependency::RefFormal { .. }
+        | IrDependency::NativeRefFormal { .. }
+        | IrDependency::NativeAccess(_)
+        | IrDependency::NativeValue(_) => {}
+    }
+}
+
+fn dependency_names_mut(dependencies: &mut [IrDependency], f: &mut impl FnMut(&mut String)) {
+    for dependency in dependencies {
+        dependency_name_mut(dependency, f);
+    }
+}
+
+fn wait_names_mut(
+    specs: &mut [(IrWaitSrc, crate::sim::ir::IrEdge)],
+    f: &mut impl FnMut(&mut String),
+) {
+    for (source, _) in specs.iter_mut() {
+        match source {
+            IrWaitSrc::Sig(name) | IrWaitSrc::Real(name) => f(name),
+            IrWaitSrc::Evaluated { reads, .. } | IrWaitSrc::EvaluatedReal { reads, .. } => {
+                dependency_names_mut(reads, f)
+            }
+            IrWaitSrc::FilteredEvent { .. }
+            | IrWaitSrc::Event(_)
+            | IrWaitSrc::RefFormal { .. }
+            | IrWaitSrc::NativeRefFormal { .. }
+            | IrWaitSrc::SharedNative { .. } => {}
+        }
+    }
+}
+
+fn pre_fn_names_mut(pre: &mut IrPreFn, f: &mut impl FnMut(&mut String)) {
+    match pre {
+        IrPreFn::Branch { body, .. }
+        | IrPreFn::CapturedBranch { body, .. }
+        | IrPreFn::DeferredAssertion { body, .. } => stmts_names_mut(body, f),
+        IrPreFn::DisplayEval { prelude, .. } => stmts_names_mut(prelude, f),
+        IrPreFn::MonitorReads { reads, .. } => dependency_names_mut(reads, f),
+        IrPreFn::MonEval { .. }
+        | IrPreFn::EventAssign { .. }
+        | IrPreFn::RealEval { .. }
+        | IrPreFn::ForceEval { .. } => {}
+    }
+}
+
+fn stmts_names_mut(stmts: &mut [IrStmt], f: &mut impl FnMut(&mut String)) {
+    for statement in stmts {
+        stmt_names_mut(statement, f);
+    }
+}
+
+fn stmt_names_mut(s: &mut IrStmt, f: &mut impl FnMut(&mut String)) {
+    match s {
+        IrStmt::Located { statement, .. } => stmt_names_mut(statement, f),
+        IrStmt::Block(body)
+        | IrStmt::Forever { body }
+        | IrStmt::ActivationScope { body, .. }
+        | IrStmt::Repeat { body, .. }
+        | IrStmt::While { body, .. }
+        | IrStmt::WaitEventTriggered { body, .. } => stmts_names_mut(body, f),
+        IrStmt::If { then_, els, .. } => {
+            stmts_names_mut(then_, f);
+            if let Some(els) = els {
+                stmts_names_mut(els, f);
+            }
+        }
+        IrStmt::ImmediateAssertion {
+            if_true, if_false, ..
+        } => {
+            for arm in [if_true, if_false].into_iter().flatten() {
+                stmts_names_mut(arm, f);
+            }
+        }
+        IrStmt::For {
+            init, incr, body, ..
+        } => {
+            stmts_names_mut(init, f);
+            stmts_names_mut(incr, f);
+            stmts_names_mut(body, f);
+        }
+        IrStmt::Case { items, .. } => {
+            for item in items {
+                stmts_names_mut(&mut item.body, f);
+            }
+        }
+        IrStmt::WaitOrder {
+            success, failure, ..
+        } => {
+            stmts_names_mut(success, f);
+            stmts_names_mut(failure, f);
+        }
+        IrStmt::WaitCond { sens, body, .. } => {
+            dependency_names_mut(sens, f);
+            stmts_names_mut(body, f);
+        }
+        IrStmt::WaitAny { sens, .. } => dependency_names_mut(sens, f),
+        IrStmt::Force { dependencies, .. } => dependency_names_mut(dependencies, f),
+        IrStmt::MonitorSet { reads, .. } => dependency_names_mut(reads, f),
+        IrStmt::WaitEvents { specs, .. }
+        | IrStmt::ClockingCycleWait { specs, .. }
+        | IrStmt::ClockingDrive { specs, .. }
+        | IrStmt::NonblockingEventTriggerWhen { specs, .. }
+        | IrStmt::NonblockingEventAssignWhen { specs, .. } => wait_names_mut(specs, f),
+        IrStmt::FixedValueAssign { .. }
+        | IrStmt::System(_)
+        | IrStmt::VpiCall { .. }
+        | IrStmt::UdpStep { .. }
+        | IrStmt::SwitchControl { .. }
+        | IrStmt::MemoryAccess(_)
+        | IrStmt::Memory { .. }
+        | IrStmt::Container(_)
+        | IrStmt::StreamAssign { .. }
+        | IrStmt::Object(_)
+        | IrStmt::InterfaceBind(_)
+        | IrStmt::PlusArg(_)
+        | IrStmt::RandomSeed { .. }
+        | IrStmt::Randomize(_)
+        | IrStmt::Coverage(_)
+        | IrStmt::RandomStateSet { .. }
+        | IrStmt::DeclLocal { .. }
+        | IrStmt::SharedLocal { .. }
+        | IrStmt::FixedArrayFill { .. }
+        | IrStmt::FixedArrayOrder(_)
+        | IrStmt::RealArrayOrder(_)
+        | IrStmt::Assign { .. }
+        | IrStmt::DelayedAssign { .. }
+        | IrStmt::InertialAssign { .. }
+        | IrStmt::InertialEnable(_)
+        | IrStmt::Stochastic(_)
+        | IrStmt::DelayedStringAssign { .. }
+        | IrStmt::DelayedChandleAssign { .. }
+        | IrStmt::DeferredImmediateAssertion { .. }
+        | IrStmt::CapturedFork { .. }
+        | IrStmt::Display { .. }
+        | IrStmt::DisplayTyped { .. }
+        | IrStmt::Severity { .. }
+        | IrStmt::AssertionControl { .. }
+        | IrStmt::FileControl { .. }
+        | IrStmt::TimeFormat { .. }
+        | IrStmt::WaveLimit(_)
+        | IrStmt::WaveFileValue(_)
+        | IrStmt::Call(_)
+        | IrStmt::Return { .. }
+        | IrStmt::Release { .. }
+        | IrStmt::DeclString { .. }
+        | IrStmt::SharedString { .. }
+        | IrStmt::EventAssign { .. }
+        | IrStmt::EventCapture { .. }
+        | IrStmt::EventTrigger { .. }
+        | IrStmt::ClockingEventTrigger { .. }
+        | IrStmt::NonblockingEventTrigger { .. }
+        | IrStmt::QueueProceduralAssertion { .. }
+        | IrStmt::Expect { .. }
+        | IrStmt::FixedArrayCopy { .. }
+        | IrStmt::FixedArrayDeclare(_)
+        | IrStmt::FixedArraySharedDeclare(_)
+        | IrStmt::NativeValueDeclare(_)
+        | IrStmt::NativeValueSharedDeclare(_)
+        | IrStmt::NativeValueCopy { .. }
+        | IrStmt::EventDeclare { .. }
+        | IrStmt::Delay { .. }
+        | IrStmt::ClockingSample { .. }
+        | IrStmt::SampledClockTick { .. }
+        | IrStmt::AssertionClockPulse { .. }
+        | IrStmt::Fork { .. }
+        | IrStmt::DisableTarget { .. }
+        | IrStmt::DeferredAssertionDisable { .. }
+        | IrStmt::WaitFork
+        | IrStmt::DisableFork
+        | IrStmt::MonitorEnable(_)
+        | IrStmt::WaveFile(_)
+        | IrStmt::WaveDumpVars(_)
+        | IrStmt::WaveOn
+        | IrStmt::WaveOff
+        | IrStmt::WaveDumpAll
+        | IrStmt::WaveFlush
+        | IrStmt::WaveIgnored { .. }
+        | IrStmt::Finish
+        | IrStmt::FinishControl { .. }
+        | IrStmt::ProgramExit
+        | IrStmt::StopControl { .. }
+        | IrStmt::PrintTimescale { .. }
+        | IrStmt::SdfAnnotate { .. }
+        | IrStmt::Label(_)
+        | IrStmt::Goto(_)
+        | IrStmt::JumpState(_)
+        | IrStmt::Nop
+        | IrStmt::ModulePathStamp { .. }
+        | IrStmt::SetNetDelay { .. }
+        | IrStmt::TimingCheckStep => {}
+    }
+}

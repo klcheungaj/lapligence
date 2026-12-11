@@ -142,6 +142,7 @@ fn selected_terminal_remapping_keeps_each_output_contribution_distinct() {
         strength_view: None,
         silent_slots: 0,
         plain: false,
+        stored_cell: None,
     });
     let first = cg
         .add_structural_driver_for_terminal(0, source, (6, 6), 0)

@@ -407,6 +407,7 @@ fn waveform_model_emits_controls_hierarchy_and_final_time_close() {
         strength_view: None,
         silent_slots: 0,
         plain: false,
+        stored_cell: None,
     }];
     model.arrays = vec![IrArray {
         cell_names: crate::sim::ir::IrCellNames::Indexed,
@@ -570,6 +571,7 @@ fn component_strength_view_descriptor_is_validated_and_emitted() {
             strength_view: Some(1),
             silent_slots: 0,
             plain: false,
+            stored_cell: None,
         }];
         model
     };

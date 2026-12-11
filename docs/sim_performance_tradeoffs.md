@@ -1655,6 +1655,46 @@ processes or clock edges, at the cost of a few bytes per object.
   ranged publication of resolved nets (20.0%) are gone; the stores take
   7.7% and the view refreshes 4.7%.
 
+### Net-array cells that store their plain group
+
+- **Trade-off:** a chain of instances connected through an array of nets
+  (`wire [15:0] x[N+1]`, `stage u(.a(x[i]), .b(x[i+1]))`) left each cell a
+  plain group of its own: an `llg_net_t`, the array alias that publishes the
+  cell, the next stage's merged formal as a view, and a dead view of the
+  cell's own signal. Each stage's output went through a link member,
+  `llg_net_store` and a refresh of three aliases (five signal writes), so the
+  reduced workload ran ten times as slow per cycle as the same depth of
+  logic through variables, and `llg_net_alias_refresh_all` took 4% to 6% of
+  the samples of the dense testbenches. A view reading the resolved value
+  directly measured 1.9 times as fast; only dropping the net measured
+  five times.
+- **Decision:** a plain group that is exactly one cell of a net array, whose
+  every signal (driver slots, one-run views such as a merged formal) has the
+  cell's type, keeps its value in the cell
+  ([`plain_groups/cells.rs`](../src/sim/codegen/lowering/plain_groups/cells.rs),
+  `IrNetGroup::stored_cell`, `IrNetArray::stored`). Its signals become the
+  cell's variable and storage aliases of it, the dependency names the IR
+  holds as text are renamed to the cell (`opt::walk_storage_names_mut`), and
+  the group has no `llg_net_t`, view or array alias: its driver is a
+  member's store into the cell. The cell starts X (T0-D3). A cell driven in
+  parts (one group per part), read by a signed formal, forced, read for its
+  strength, a cell of an array a sampled expression selects (its image lists
+  the cells publications write), or any group that is not plain keeps its
+  net.
+- **Evidence:** CPU seconds of alternating base and tip runs, three pairs on
+  one core: the reduced workload with 1,024 stages, 20,000 cycles, ran 6.15
+  times as fast (5.43 to 0.88 s; 44 us per cycle, 1.35 times the same chain
+  through variables); the same chain through variables and through scalar nets
+  generate identical C. `head_post` 1.16 times as fast (6.52 to 5.60 s; peak
+  RSS 36.7 to 34.6 MB), `dense_engine` 1.19 (57.9 to 48.8 s), `tmac_slice`
+  1.04 (7.27 to 6.96 s), with identical output; `llg_net_alias_refresh_all`
+  falls to 0.5% (`head_post`, `dense_engine`) and 0.1% (`tmac_slice`) of their
+  samples. A runtime change that skipped the aliases of a ranged publication
+  that read none of the changed bits made them 0.3% to 0.6% faster, inside
+  their spreads, and is not kept. The perf rows are unchanged: only
+  `gen16_proto.sv` generates different C (0.6% faster, inside its spread), the
+  other executables are identical.
+
 ### Selected readers outside the changed bits (not kept)
 
 - **Trade-off:** a publication compares every selected dependency of the

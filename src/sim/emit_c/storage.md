@@ -87,6 +87,11 @@ released cell (decision A19-D78); outlined runs hold no such locals.
   wide group shared by many per-bit views rewrites only the parts that read the
   changed bits (`llg_net_alias_span`). Alias/stochastic publication temporaries must be
   registered; alias reads are pure. Sequence-local writes remain private.
+- A net-array cell that stores a plain group's value (`IrNetArray::stored`,
+  `IrNetGroup::stored_cell`) is array storage like any cell: its signal and
+  the signals aliasing it have no declaration or storage-table entry
+  (`IrModel::cell_stored_signals`), the group has no `llg_net_t` row, and the
+  cell starts X after its array's z fill (`stored_cell_runs`).
 - Packed formals resolve through current activation bindings, including callbacks,
   never synthetic model globals. Input mutation is private; ref writes clone/update
   the selected parent and publish immediately. Capture output indices once for

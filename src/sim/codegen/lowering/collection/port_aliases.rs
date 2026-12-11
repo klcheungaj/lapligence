@@ -273,15 +273,19 @@ impl Codegen<'_> {
         &self,
         model: &crate::sim::ir::IrModel,
     ) -> Vec<NodeId> {
+        // A root stored in its net-array cell starts X with the cell.
+        let cell_stored = model.cell_stored_signals();
         self.port_start_checks
             .iter()
             .filter(|(_, root)| {
-                model.signals[*root]
-                    .net_driver
-                    .and_then(|(group, _)| model.net_groups.get(group))
-                    .is_none_or(|group| {
-                        !group.starts_unknown() && group.driven_runs() != [(0, group.width)]
-                    })
+                let root = model.signals[*root].alias.unwrap_or(*root);
+                !cell_stored[root]
+                    && model.signals[root]
+                        .net_driver
+                        .and_then(|(group, _)| model.net_groups.get(group))
+                        .is_none_or(|group| {
+                            !group.starts_unknown() && group.driven_runs() != [(0, group.width)]
+                        })
             })
             .map(|(port, _)| *port)
             .collect()

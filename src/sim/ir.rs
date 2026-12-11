@@ -1161,6 +1161,24 @@ impl IrModel {
         &self.net_groups[idx]
     }
 
+    /// By signal: whether its storage is a net-array cell
+    /// ([`IrNetArray::stored`]), which the array declares, starts and
+    /// releases.
+    pub(in crate::sim) fn cell_stored_signals(&self) -> Vec<bool> {
+        let mut stored = vec![false; self.signals.len()];
+        for (_, signal) in self
+            .arrays
+            .iter()
+            .filter_map(|array| array.net.as_ref())
+            .flat_map(|net| &net.stored)
+        {
+            if let Some(entry) = stored.get_mut(*signal) {
+                *entry = true;
+            }
+        }
+        stored
+    }
+
     pub fn event(&self, idx: usize) -> &IrEvent {
         &self.events[idx]
     }
