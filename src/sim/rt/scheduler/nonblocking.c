@@ -629,20 +629,28 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
     sv4_destroy(&shadow->value);
 }
 
-// The row of the shadow's target, looked up only when it may have changed:
-// rows stay allocated (pooled) for the lifetime, so a kept row is the target's
-// while it still names the target, and a target found without a row has none
-// until a row is created. A register whose row is freed and re-created on each
-// wake gets the same pooled row back and needs no lookup either.
+// The row of the shadow's target, looked up only when it may have changed.
+// Rows stay allocated (pooled) for the lifetime, so a kept row is the target's
+// while it still names the target; a register whose row is freed and created
+// again on each wake gets the same pooled row back. A target found without a
+// row has none until a row is created, or, when its filter bit was clear,
+// until the filter gains a bit (wait_source_new_bits). `row_epoch` is the
+// count the state was found at, shifted left, with the low bit set for the
+// filter's count.
 static llg_wait_source_t* nba_shadow_row(llg_nba_shadow_t* shadow) {
     llg_wait_source_t* row = shadow->row;
     uint64_t seen = shadow->row_epoch;
-    if (LLG_CO_LIKELY(seen >= wait_source_lifetime) &&
-        (row ? row->key == shadow->target : seen == wait_source_inserts))
-        return row;
+    if (row) {
+        if (LLG_CO_LIKELY(seen >> 1 >= wait_source_lifetime && row->key == shadow->target))
+            return row;
+    } else if (seen >> 1 == (seen & 1u ? wait_source_new_bits : wait_source_inserts)) {
+        return NULL;
+    }
     row = wait_source_find(shadow->target);
+    uint64_t clear =
+        !row && g.n_wait_sources && !address_filter_maybe(&g.wait_source_filter, shadow->target);
     shadow->row = row;
-    shadow->row_epoch = wait_source_inserts;
+    shadow->row_epoch = (clear ? wait_source_new_bits : wait_source_inserts) << 1 | clear;
     return row;
 }
 

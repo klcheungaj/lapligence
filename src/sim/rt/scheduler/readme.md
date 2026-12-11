@@ -388,12 +388,15 @@ of the others. NBAs that mature from an earlier slot
 commit and check before the NBAs issued in this slot (`g.nba_slot_sequence`).
 Writes outside a turn publish at once. Records and freed wait-source rows are
 pooled, so a storage written in every turn allocates nothing. A static NBA
-shadow keeps its target's row, or none, with the count of created rows it was
-found at (`nba_shadow_row`). A freed row goes to the pool without its key, so a
-kept row is the target's while it still names the target; no row stays right
-while `wait_source_inserts` holds; a new runtime lifetime voids both
-(`wait_source_lifetime`). A member's store passes the row its fanout
-subscription keeps (`sig_write_at`). A marker that
+shadow keeps its target's row, or none, with the count it was found at
+(`nba_shadow_row`). A freed row goes to the pool without its key, so a kept row
+is the target's while it still names the target. No row stays right while no
+row is created (`wait_source_inserts`), or, if the target's filter bit was
+clear, while the filter gains no bit (`wait_source_new_bits`): a waiter that
+re-arms after each wake frees and creates its row on its own bit. The filter is
+rebuilt once its set bits outnumber the rows by an eighth of the index; a new
+runtime lifetime voids every kept state (`wait_source_lifetime`). A member's
+store passes the row its fanout subscription keeps (`sig_write_at`). A marker that
 toggles at once reuses the row lookup that found it unwaited
 (`marker_toggle`), and on the compact backend a write of at most 64 bits
 keeps plain copies of its values instead of a registered snapshot scope

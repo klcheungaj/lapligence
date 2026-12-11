@@ -57,8 +57,21 @@ static void wait_sources_place(llg_wait_slot_t* table, size_t mask, const void* 
     table[slot].row = row;
 }
 
+// Advances with every row created and with each runtime lifetime; never 0,
+// which a zeroed cache holds. A key found without a row has none while the
+// count holds (llg_nba_shadow_t.row). `wait_source_lifetime` is the count the
+// current lifetime began at: rows kept from an earlier one are gone.
+static uint64_t wait_source_inserts = 1;
+static uint64_t wait_source_lifetime = 1;
+// Advances whenever the filter gains a bit: a row created for a key whose bit
+// was clear, every rebuild, and each lifetime. A key found without a row while
+// its bit was clear has none while this holds, however often the rows of other
+// keys come and go, as those of waiters that re-arm after each wake do.
+static uint64_t wait_source_new_bits = 1;
+
 // The filter of the live rows' keys.
 static void wait_sources_refilter(void) {
+    ++wait_source_new_bits;
     address_filter_reset(&g.wait_source_filter, g.wait_sources_capacity, "wait source filter");
     for (size_t i = 0; i < g.wait_sources_capacity; i++)
         if (g.wait_sources[i].key) address_filter_set(&g.wait_source_filter, g.wait_sources[i].key);
@@ -83,13 +96,6 @@ static void wait_sources_reserve(void) {
     g.wait_sources_capacity = capacity;
     wait_sources_refilter();
 }
-
-// Advances with every row created and with each runtime lifetime; never 0,
-// which a zeroed cache holds. A key found without a row has none while the
-// count holds (llg_nba_shadow_t.row). `wait_source_lifetime` is the count the
-// current lifetime began at: rows kept from an earlier one are gone.
-static uint64_t wait_source_inserts = 1;
-static uint64_t wait_source_lifetime = 1;
 
 static llg_wait_source_t* wait_source_find(const void* key) {
     if (!key || !g.n_wait_sources || !address_filter_maybe(&g.wait_source_filter, key))
@@ -195,7 +201,9 @@ static llg_wait_source_t* wait_source_insert(const void* key) {
     source->key = key;
     source->late = (uint8_t)late_cell(key);
     wait_sources_place(g.wait_sources, g.wait_sources_capacity - 1, key, source);
+    size_t ones = g.wait_source_filter.ones;
     address_filter_set(&g.wait_source_filter, key);
+    wait_source_new_bits += g.wait_source_filter.ones != ones;
     g.n_wait_sources++;
     ++wait_source_inserts;
     return source;

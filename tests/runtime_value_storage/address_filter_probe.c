@@ -119,6 +119,44 @@ static void exercise_row_churn(void) {
     llg_rt_cleanup();
 }
 
+/* A shadow's kept absence: with the target's bit clear it outlives the rows of
+ * other keys coming and going, and a row created for the target ends it; with
+ * the bit set (a freed row's, or another key's) any created row ends it. */
+static void exercise_shadow_absence(void) {
+    enum { LIVE = 4 };
+    llg_rt_init();
+    llg_wait_subscription_t nodes[LIVE] = {{0}}, target = {0};
+    for (size_t i = 0; i < LIVE; ++i) {
+        nodes[i].source = wait_source_get(key(i));
+        wait_subscription_insert(&nodes[i], &nodes[i].source->head);
+    }
+    size_t clear = LIVE;
+    while (address_filter_maybe(&g.wait_source_filter, key(clear))) ++clear;
+    llg_nba_shadow_t shadow = {0};
+    shadow.target = key(clear);
+    CHECK(nba_shadow_row(&shadow) == NULL && (shadow.row_epoch & 1u));
+    uint64_t kept = shadow.row_epoch;
+    for (size_t wake = 0; wake < 100; ++wake) {
+        wait_subscription_unlink(&nodes[0]);
+        nodes[0].source = wait_source_get(key(0));
+        wait_subscription_insert(&nodes[0], &nodes[0].source->head);
+        CHECK(nba_shadow_row(&shadow) == NULL && shadow.row_epoch == kept);
+    }
+    target.source = wait_source_get(key(clear));
+    wait_subscription_insert(&target, &target.source->head);
+    CHECK(nba_shadow_row(&shadow) == target.source);
+    /* Freed, the target keeps its bit: only the count of created rows holds
+     * the absence now, and the row it gets again is found. */
+    wait_subscription_unlink(&target);
+    CHECK(nba_shadow_row(&shadow) == NULL && !(shadow.row_epoch & 1u));
+    target.source = wait_source_get(key(clear));
+    wait_subscription_insert(&target, &target.source->head);
+    CHECK(nba_shadow_row(&shadow) == target.source);
+    wait_subscription_unlink(&target);
+    for (size_t i = 0; i < LIVE; ++i) wait_subscription_unlink(&nodes[i]);
+    llg_rt_cleanup();
+}
+
 /* A shadow's kept row: the target's row through its row being freed and
  * created again, its pooled row going to another key, and a new lifetime. */
 static void exercise_shadow_rows(void) {
@@ -215,6 +253,7 @@ int main(void) {
     exercise_filter();
     exercise_rows();
     exercise_row_churn();
+    exercise_shadow_absence();
     exercise_shadow_rows();
     exercise_address_index();
     exercise_bindings();
