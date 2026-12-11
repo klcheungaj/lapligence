@@ -56,6 +56,11 @@
 //!   `-DCMAKE_C_FLAGS` (e.g. sanitizer flags).  Flags containing a double
 //!   quote are rejected: they cannot be passed through the CMake cache
 //!   reliably.
+//! - `LLG_MODEL_LTO` ([`MODEL_LTO_ENV`]) — link-time optimization of the
+//!   model: `1`, `on`, `true` or `yes` turns it on, `0`, `off`, `false` or
+//!   `no` off (any case); empty counts as unset, any other value is an error.
+//!   Unset keeps [`DEFAULT_MODEL_LTO`]. The name is also the generated
+//!   project's CMake switch.
 //! - `LLG_CMAKE` — explicit cmake program override; default `cmake`
 //!   (also used by [`cmake_available`]).
 //! - `CMAKE_BUILD_PARALLEL_LEVEL` — positive job count for both
@@ -330,6 +335,10 @@ impl Default for ModelLto {
     }
 }
 
+/// Environment fallback for [`CmakeBuildOpts::model_lto`]; values as
+/// [`ModelLto::from_switch`] reads them.
+pub const MODEL_LTO_ENV: &str = "LLG_MODEL_LTO";
+
 impl ModelLto {
     /// `On` for `true`: the command line and `llg.toml` spell it as a bool.
     pub const fn from_enabled(enabled: bool) -> Self {
@@ -337,6 +346,17 @@ impl ModelLto {
             Self::On
         } else {
             Self::Off
+        }
+    }
+
+    /// A [`MODEL_LTO_ENV`] value: `1`, `on`, `true` or `yes` is `On`, `0`,
+    /// `off`, `false` or `no` is `Off` (any case, surrounding blanks
+    /// ignored); anything else is `None`.
+    pub fn from_switch(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "on" | "true" | "yes" => Some(Self::On),
+            "0" | "off" | "false" | "no" => Some(Self::Off),
+            _ => None,
         }
     }
 
@@ -404,7 +424,7 @@ if(LLG_MODEL_LTO)
     else()
       set(llg_lto_reason "${llg_lto_output}")
     endif()
-    message(FATAL_ERROR "llg: link-time optimization is on, but ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION} (${CMAKE_C_COMPILER}) cannot build with it: ${llg_lto_reason}. It needs ${llg_lto_needs}. Install them, or build without link-time optimization: llg --no-model-lto, model_lto = false under [build] in llg.toml, or -DLLG_MODEL_LTO=OFF when configuring this project.")
+    message(FATAL_ERROR "llg: link-time optimization is on, but ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION} (${CMAKE_C_COMPILER}) cannot build with it: ${llg_lto_reason}. It needs ${llg_lto_needs}. Install them, or build without link-time optimization: llg --no-model-lto, LLG_MODEL_LTO=0 in the environment, model_lto = false under [build] in llg.toml, or -DLLG_MODEL_LTO=OFF when configuring this project.")
   endif()
 {LTO_TARGET}endif()
 "#;
@@ -541,8 +561,9 @@ pub struct CmakeBuildOpts {
     /// projects retain the selection. Defaults to [`DEFAULT_MODEL_OPT_LEVEL`].
     pub model_opt_level: ModelOptLevel,
     /// Link-time optimization ([`ModelLto`]); source-only projects retain it.
-    /// Defaults to [`DEFAULT_MODEL_LTO`].
-    pub model_lto: ModelLto,
+    /// `None` uses `$LLG_MODEL_LTO` ([`MODEL_LTO_ENV`]), then
+    /// [`DEFAULT_MODEL_LTO`].
+    pub model_lto: Option<ModelLto>,
     /// CMake program. `None` uses `$LLG_CMAKE`, then `cmake`.
     pub cmake: Option<String>,
     /// Parallel job count passed as `cmake --build --parallel <N>` to the
@@ -630,6 +651,8 @@ pub enum BuildError {
     },
     /// One `LLG_CFLAGS` token cannot be represented safely in CMake's cache.
     InvalidCompilerFlag(String),
+    /// `$LLG_MODEL_LTO` holds no switch value ([`ModelLto::from_switch`]).
+    InvalidModelLto(String),
     /// Generated source is missing or has an incompatible value ownership ABI.
     InvalidModelAbi(String),
     /// Invalid value/kernel selection or unavailable GMP input.
@@ -678,6 +701,7 @@ impl BuildError {
         match self {
             Self::Io { .. } => &c::BUILD_IO,
             Self::InvalidCompilerFlag(_) => &c::BUILD_COMPILER_FLAG,
+            Self::InvalidModelLto(_) => &c::BUILD_MODEL_LTO,
             Self::InvalidModelAbi(_) => &c::BUILD_MODEL_ABI,
             Self::InvalidValueConfig(_) => &c::BUILD_VALUE_CONFIG,
             Self::InvalidDpiLibrary { .. } => &c::BUILD_DPI_LIBRARY,
@@ -710,6 +734,10 @@ impl fmt::Display for BuildError {
             Self::InvalidCompilerFlag(flag) => write!(
                 f,
                 "LLG_CFLAGS flag `{flag}` contains a double quote; quoted flags cannot be passed through the CMake cache"
+            ),
+            Self::InvalidModelLto(value) => write!(
+                f,
+                "{MODEL_LTO_ENV}={value:?} is not a switch value; use 1, on, true or yes, or 0, off, false or no"
             ),
             Self::InvalidValueConfig(value) => write!(f, "invalid value build configuration: {value}"),
             Self::InvalidModelAbi(value) => write!(f, "incompatible generated model value ABI `{value}`; regenerate the model for the selected value backend"),
@@ -902,7 +930,7 @@ fn build_model_cmake_timed(
 
     let configure_args = [
         format!("-DLLG_RUNTIME_LIBRARY={}", runtime_library.display()),
-        format!("-DLLG_MODEL_LTO={}", opts.model_lto.cmake_value()),
+        format!("-DLLG_MODEL_LTO={}", resolve_model_lto(opts)?.cmake_value()),
         format!("-DLLG_LTO_JOBS={jobs}"),
     ];
     let template = run_configure(
@@ -1419,7 +1447,7 @@ fn write_cmakelists(
         .replace(
             "{MODEL_LTO}",
             &model_lto_setup(
-                opts.model_lto,
+                resolve_model_lto(opts)?,
                 extra
                     .iter()
                     .any(|(name, _)| *name == super::emit_c::MODEL_HEADER),
@@ -2263,6 +2291,27 @@ fn default_cmake() -> String {
     std::env::var("LLG_CMAKE").unwrap_or_else(|_| "cmake".to_string())
 }
 
+/// Explicit option, else `$LLG_MODEL_LTO`, else [`DEFAULT_MODEL_LTO`].
+fn resolve_model_lto(opts: &CmakeBuildOpts) -> Result<ModelLto, BuildError> {
+    select_model_lto(opts.model_lto, std::env::var(MODEL_LTO_ENV).ok().as_deref())
+}
+
+/// The precedence of [`resolve_model_lto`] without the environment. An empty
+/// variable counts as unset; an unknown value is an error, never the default.
+fn select_model_lto(
+    explicit: Option<ModelLto>,
+    env_value: Option<&str>,
+) -> Result<ModelLto, BuildError> {
+    if let Some(lto) = explicit {
+        return Ok(lto);
+    }
+    match env_value.map(str::trim).filter(|value| !value.is_empty()) {
+        None => Ok(DEFAULT_MODEL_LTO),
+        Some(value) => ModelLto::from_switch(value)
+            .ok_or_else(|| BuildError::InvalidModelLto(value.to_owned())),
+    }
+}
+
 /// `-DCMAKE_C_FLAGS` payload: explicit flags, else `$LLG_CFLAGS`. The generated
 /// project prefixes compiler-specific optimization and warnings.
 fn c_flags(opts: &CmakeBuildOpts) -> Result<String, BuildError> {
@@ -2597,6 +2646,47 @@ mod tests {
         );
     }
 
+    /// The option beats `$LLG_MODEL_LTO`, which beats the default; LTO is off
+    /// only when asked, and a value that is no switch is an error.
+    #[test]
+    fn model_lto_environment_switch_ranks_below_the_option() {
+        assert_eq!(select_model_lto(None, None).unwrap(), ModelLto::On);
+        assert_eq!(select_model_lto(None, Some("")).unwrap(), ModelLto::On);
+        assert_eq!(select_model_lto(None, Some("  ")).unwrap(), ModelLto::On);
+        for off in ["0", "off", "OFF", "false", "No", " 0 "] {
+            assert_eq!(
+                select_model_lto(None, Some(off)).unwrap(),
+                ModelLto::Off,
+                "{off:?}"
+            );
+        }
+        for on in ["1", "on", "True", "yes"] {
+            assert_eq!(
+                select_model_lto(None, Some(on)).unwrap(),
+                ModelLto::On,
+                "{on:?}"
+            );
+        }
+        assert_eq!(
+            select_model_lto(Some(ModelLto::On), Some("0")).unwrap(),
+            ModelLto::On
+        );
+        assert_eq!(
+            select_model_lto(Some(ModelLto::Off), Some("1")).unwrap(),
+            ModelLto::Off
+        );
+        for bad in ["2", "of", "disable"] {
+            let error = select_model_lto(None, Some(bad)).unwrap_err();
+            assert!(matches!(error, BuildError::InvalidModelLto(_)), "{bad:?}");
+            assert!(error.to_string().contains(MODEL_LTO_ENV), "{error}");
+        }
+        assert_eq!(
+            select_model_lto(Some(ModelLto::Off), Some("bad")).unwrap(),
+            ModelLto::Off,
+            "an explicit option never reads the variable"
+        );
+    }
+
     #[test]
     fn explicit_cflags_replace_environment_and_follow_the_level() {
         assert_eq!(resolve_c_flags(None, None).unwrap(), "");
@@ -2880,7 +2970,7 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let project = |extra: &[(&str, &str)], lto: ModelLto| {
             let opts = CmakeBuildOpts {
-                model_lto: lto,
+                model_lto: Some(lto),
                 ..Default::default()
             };
             generate_model_sources_with_opts(&directory, extra, &opts).unwrap();
@@ -2888,7 +2978,7 @@ mod tests {
         };
         let unit = ("exports.c", "int llg_unit_probe(void);\n");
         let header = (crate::sim::emit_c::MODEL_HEADER, "\n");
-        let single = project(&[unit], ModelLto::default());
+        let single = project(&[unit], DEFAULT_MODEL_LTO);
         assert!(single.contains("set(LLG_MODEL_LTO ON)"), "{single}");
         assert!(single.contains("check_ipo_supported("), "{single}");
         assert!(!single.contains("INTERPROCEDURAL_OPTIMIZATION"), "{single}");

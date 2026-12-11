@@ -173,6 +173,7 @@ No messages.
 | `BUILD-012` | error | the build produced no model executable | - |
 | `BUILD-013` | error | the build produced no runtime archive | - |
 | `BUILD-014` | error | another process did not finish populating the runtime cache | - |
+| `BUILD-015` | error | `LLG_MODEL_LTO` holds no switch value | - |
 
 ## RUN
 

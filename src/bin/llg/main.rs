@@ -497,7 +497,7 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
         let opts = sim::build::CmakeBuildOpts {
             dpi_libraries,
             model_opt_level,
-            model_lto,
+            model_lto: Some(model_lto),
             value_config,
             gmp_root: None,
             ..Default::default()
@@ -528,7 +528,7 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
         cc,
         cflags,
         model_opt_level,
-        model_lto,
+        model_lto: Some(model_lto),
         cmake,
         build_jobs,
         value_config,

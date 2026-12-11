@@ -41,15 +41,18 @@ option that has an environment variable follows it:
 |---|---|---|---|---|
 | C compiler | `--cc` | `$LLG_CC`, then `$CC` | `build.cc` | `cl` (MSVC) on Windows, `cc` elsewhere |
 | C flags | `--cflags` | `$LLG_CFLAGS` | `build.cflags` | none |
+| Model link-time optimization | `--model-lto`, `--no-model-lto` | `$LLG_MODEL_LTO` | `build.model_lto` | on |
 | CMake program | `--cmake` | `$LLG_CMAKE` | `build.cmake` | `cmake` |
 | CMake generator | `--generator` | `$CMAKE_GENERATOR` | `build.generator` | `Ninja` (must be installed) |
 | C compiler launcher | `--launcher` | `$LLG_C_LAUNCHER` | `build.launcher` | none |
 | Build jobs | `--build-jobs` | `$CMAKE_BUILD_PARALLEL_LEVEL` | `build.jobs` | available CPUs |
 | Runtime cache | `--runtime-cache` | `$LLG_RUNTIME_CACHE_DIR` | `output.runtime_cache` | `<out-dir>/llg-runtime-cache` |
 
-An empty `$LLG_CC`, `$CC`, `$LLG_CMAKE`, `$CMAKE_GENERATOR`, `$LLG_C_LAUNCHER` or
-`$LLG_RUNTIME_CACHE_DIR` counts as unset, and so does a
-`$CMAKE_BUILD_PARALLEL_LEVEL` that is not a positive integer. An empty
+An empty `$LLG_CC`, `$CC`, `$LLG_CMAKE`, `$CMAKE_GENERATOR`, `$LLG_C_LAUNCHER`,
+`$LLG_MODEL_LTO` or `$LLG_RUNTIME_CACHE_DIR` counts as unset, and so does a
+`$CMAKE_BUILD_PARALLEL_LEVEL` that is not a positive integer.
+`$LLG_MODEL_LTO` takes `1`, `on`, `true` or `yes` and `0`, `off`, `false` or
+`no` (any case); any other value is an error, never the default. An empty
 `$LLG_CFLAGS` is a value (no extra flags) and beats `build.cflags`; the same
 holds for `--cflags ""`. All other options (`--model-opt-level`,
 `--stop-policy`, ...) have no environment variable: command line, config,
@@ -535,7 +538,7 @@ executes prints one `SIM-024` note naming the switch.
 - `model_opt_level` (`"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`) — model/runtime C
   optimization (`--model-opt-level`, default `O3`).
 - `model_lto` (bool) — link-time optimization of the model (`--model-lto`,
-  `--no-model-lto`, default on). While it is on, configuring any model checks
+  `--no-model-lto`, `$LLG_MODEL_LTO`, default on). While it is on, configuring any model checks
   that the C toolchain can do it and stops with the missing tool otherwise;
   only a model split into units links with it
   ([toolchains](cross_platform.md#generated-models)).

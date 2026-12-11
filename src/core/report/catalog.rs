@@ -430,6 +430,13 @@ pub const BUILD_CACHE_LOCK: MessageDef = def(
     "another process did not finish populating the runtime cache",
     NONE,
 );
+pub const BUILD_MODEL_LTO: MessageDef = def(
+    Tool::Build,
+    15,
+    Severity::Error,
+    "`LLG_MODEL_LTO` holds no switch value",
+    NONE,
+);
 
 pub const RUN_START: MessageDef = def(
     Tool::Run,
@@ -508,6 +515,7 @@ pub const HOST_MESSAGES: &[&MessageDef] = &[
     &BUILD_NO_EXECUTABLE,
     &BUILD_NO_RUNTIME,
     &BUILD_CACHE_LOCK,
+    &BUILD_MODEL_LTO,
     &RUN_START,
     &RUN_SIGNAL,
     &RUN_STATUS,
