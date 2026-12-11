@@ -728,6 +728,12 @@ impl Validator<'_> {
                             format!("net-group index {} is out of bounds", binding.group),
                         )
                     })?;
+                    if group.stored_cell.is_some() {
+                        return self.fail(
+                            format_args!("{binding_path}.group"),
+                            "a group stored in its net-array cell has no views",
+                        );
+                    }
                     if binding.slot >= group.n_drivers {
                         return self.fail(
                             format_args!("{binding_path}.slot"),
@@ -777,7 +783,7 @@ impl Validator<'_> {
                         format!("net-group index {group} is out of bounds"),
                     )
                 })?;
-                if slot >= net.n_drivers {
+                if slot >= net.n_drivers || net.stored_cell.is_some() {
                     return self.fail(
                         format_args!("{path}.net_driver"),
                         format!("driver slot {slot} is out of bounds for group {group}"),
@@ -815,6 +821,20 @@ impl Validator<'_> {
         for (idx, group) in self.model.net_groups.iter().enumerate() {
             let path = format_args!("net_groups[{idx}]");
             self.validate_width(group.width, format_args!("{path}.width"))?;
+            if let Some((array, element)) = group.stored_cell {
+                let stored = self
+                    .model
+                    .arrays
+                    .get(array)
+                    .and_then(|array| array.net.as_ref())
+                    .is_some_and(|net| net.stored.iter().any(|(cell, _)| *cell == element));
+                if !group.plain || !stored {
+                    return self.fail(
+                        format_args!("{path}.stored_cell"),
+                        "a stored group is plain and names a stored net-array cell",
+                    );
+                }
+            }
             if group.n_drivers == 0 {
                 return self.fail(format_args!("{path}.n_drivers"), "net group has no drivers");
             }
@@ -1201,6 +1221,19 @@ impl Validator<'_> {
                 }
             }
             if let Some(net) = &array.net {
+                for (element, signal) in &net.stored {
+                    let valid = self.model.signals.get(*signal).is_some_and(|signal| {
+                        signal.net_driver.is_none()
+                            && signal.net_alias.is_empty()
+                            && signal.alias.is_none()
+                            && signal.ty.width() == array.elem_width
+                            && signal.c_name == format!("{}[{element}]", array.c_name)
+                    });
+                    if array.real || *element >= array.total || !valid || !elements.insert(*element)
+                    {
+                        return self.fail("array.net.stored", "invalid stored net-array cell");
+                    }
+                }
                 let mut next = 0u64;
                 let mut covered = elements.len() as u64;
                 for run in &net.constant_cells {

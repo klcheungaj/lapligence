@@ -114,16 +114,19 @@ pub(in crate::sim::emit_c) fn nba_element_shadow_tables(model: &IrModel) -> Vec<
 
 pub(super) fn render_signal_decls(model: &IrModel, out: &mut String) {
     let mut emitted: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for sig in &model.signals {
+    let cell_stored = model.cell_stored_signals();
+    for (index, sig) in model.signals.iter().enumerate() {
         if sig.net_driver.is_some()
             || sig.alias.is_some()
             || (sig.omit && sig.net_alias.is_empty())
             || sig.net_view_part().is_some()
+            || cell_stored[index]
             || !emitted.insert(sig.c_name.as_str())
         {
             // Net-group members: storage is emitted with its group; omitted
             // signals are pruned by `unused_storage`; one-run views read
-            // their group and have no storage.
+            // their group and have no storage; a net-array cell is its
+            // array's.
             continue;
         }
         match sig.ty {
@@ -147,7 +150,7 @@ pub(super) fn render_signal_decls(model: &IrModel, out: &mut String) {
     let names = model
         .net_groups
         .iter()
-        .filter(|group| groups_emitted.insert(group.c_name.as_str()))
+        .filter(|group| group.stored_cell.is_none() && groups_emitted.insert(group.c_name.as_str()))
         .map(|group| group.c_name.as_str())
         .collect::<Vec<_>>();
     for chunk in names.chunks(NET_DECLARATIONS_PER_LINE) {

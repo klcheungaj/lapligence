@@ -1,0 +1,9 @@
+t=0 x3=3412
+t=1 x3=262e
+t=2 cnt=1 x0=0001 x4=3c12 x8=3c12 picked=0008 acc=00000000
+t=3 x3=3612
+t=4 cnt=2 x0=0002 x4=0002 x8=0002 picked=2624 acc=00003c1a
+t=6 cnt=3 x0=0003 x4=3e12 x8=3e12 picked=262c acc=00006240
+t=16 cnt=8 x0=0008 x4=0008 x8=0008 picked=0008 acc=00018504
+t=32 cnt=16 x0=0010 x4=0010 x8=0010 picked=2412 acc=0002a27d
+acc=0003c1d1 x1=001e b3=2a12 a5=001e

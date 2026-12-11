@@ -17,7 +17,13 @@ its `llg_net_t`, views and readers, its drivers store into the resolved value
 driver. Its module docs list what keeps the slots; every write that is no
 driver site's own (a force, release, clocking drive, also through a virtual
 interface, in any body) comes from the storage reference walk
-(`opt::walk_storage_references`). A whole input/output connection between two
+(`opt::walk_storage_references`). A plain group that is exactly one cell of a net array (a cell a port
+merges bit by bit, or one continuous assignment drives) keeps its value in
+that cell (`plain_groups/cells.rs`): the cell's signal becomes the variable
+stored there, the group's driver slots, views and their port sinks alias it,
+the storage names the IR holds as text are renamed
+(`opt::walk_storage_names_mut`), and the group has no `llg_net_t`, view or
+array alias, so its driver is a member's store into the cell. A whole input/output connection between two
 nets whose sink has another driver or a type of its own joins the inout union
 before the type plan (`nets/port_merges.rs`, A21-D4): it is a port edge of
 `port_batch` (without the codegen dissimilar-type warning, which the frontend

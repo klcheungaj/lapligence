@@ -92,6 +92,7 @@ fn undriven_net_cell_runs_cover_each_cell_exactly_once() {
         let mut array = IrArray::new("a".into(), "a".into(), 4, false, vec![(0, 5)]).unwrap();
         array.net = Some(IrNetArray {
             constant_cells: runs,
+            stored: Vec::new(),
         });
         model.arrays.push(array);
         model.validate()

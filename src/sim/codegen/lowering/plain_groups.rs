@@ -11,7 +11,8 @@
 //! two drivers or none, or a constant driver with z bits (T0-D4); other driven bits
 //! start x (6.7, T0-D3). Writes come from the storage reference walk, which counts
 //! every member of an interface a virtual interface may name as written, so such an
-//! interface's nets keep their slots.
+//! interface's nets keep their slots. A plain group that is exactly one
+//! net-array cell is then stored in that cell (`plain_groups/cells.rs`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -81,6 +82,7 @@ pub(super) fn mark_plain_groups(model: &mut IrModel, enabled: bool) {
     for (group, decision) in model.net_groups.iter_mut().zip(decisions) {
         group.plain = decision.is_ok();
     }
+    cells::store_plain_cells(model);
 }
 
 /// For every net group of `model`: plain, or why it keeps its driver slots.
@@ -418,6 +420,9 @@ impl StorageRefs for GroupWrites<'_> {
         self.keep(cells, self.reason());
     }
 }
+
+#[path = "plain_groups/cells.rs"]
+mod cells;
 
 #[cfg(test)]
 #[path = "plain_groups/tests.rs"]

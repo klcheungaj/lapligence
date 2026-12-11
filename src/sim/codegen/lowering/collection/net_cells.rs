@@ -417,6 +417,7 @@ impl Codegen<'_> {
             }
             self.model.arrays[array.ir].net = Some(IrNetArray {
                 constant_cells: runs,
+                stored: Vec::new(),
             });
         }
         Ok(())

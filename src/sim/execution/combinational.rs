@@ -504,6 +504,21 @@ impl MemberGraph {
                 storage.node(StorageKey::Named(view)),
             ));
         }
+        // A net-array cell that stores a plain group's value is written by
+        // name and read through its array too.
+        for (array, net) in ir
+            .arrays
+            .iter()
+            .enumerate()
+            .filter_map(|(index, array)| Some((index, array.net.as_ref()?)))
+        {
+            for (_, signal) in &net.stored {
+                pairs.push((
+                    storage.node(StorageKey::Named(ir.signals[*signal].c_name())),
+                    storage.node(StorageKey::Array(array)),
+                ));
+            }
+        }
         for (member, &index) in members.iter().enumerate() {
             let process = &processes[index];
             let semantic = &ir.processes[process.semantic_process];

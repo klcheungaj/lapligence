@@ -462,7 +462,7 @@ fn net_storage_lifecycle(
     let groups = model
         .net_groups
         .iter()
-        .filter(|group| emitted.insert(group.c_name.as_str()))
+        .filter(|group| group.stored_cell.is_none() && emitted.insert(group.c_name.as_str()))
         .collect::<Vec<_>>();
     if groups.is_empty() {
         return;
@@ -673,7 +673,10 @@ fn net_delay_starts(model: &IrModel, tables: &mut StorageTables, initialize: &mu
     let mut emitted = HashSet::new();
     let mut started = Vec::new();
     for group in &model.net_groups {
-        if !group.starts_unknown || !emitted.insert(group.c_name.as_str()) {
+        if !group.starts_unknown
+            || group.stored_cell.is_some()
+            || !emitted.insert(group.c_name.as_str())
+        {
             continue;
         }
         if group.runtime_delay {
@@ -718,11 +721,13 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     let mut block = StorageBlock::default();
     let mut fixed_defaults = String::new();
     let mut emitted = HashSet::new();
-    for signal in &model.signals {
+    let cell_stored = model.cell_stored_signals();
+    for (index, signal) in model.signals.iter().enumerate() {
         if signal.net_driver.is_some()
             || signal.alias.is_some()
             || (signal.omit && signal.net_alias.is_empty())
             || signal.net_view_part().is_some()
+            || cell_stored[index]
             || !emitted.insert(signal.c_name.clone())
         {
             continue;
@@ -768,7 +773,11 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             table_loop(&table)
         ));
     }
-    if !model.net_groups.is_empty() {
+    if model
+        .net_groups
+        .iter()
+        .any(|group| group.stored_cell.is_none())
+    {
         destroy.push_str(&format!(
             "    {}\n        llg_net_alias_clear(llg_net_storage[_llg_n].net);\n",
             table_loop("llg_net_storage")
@@ -1425,6 +1434,23 @@ fn initialization_step(
                 );
                 frame.line("}");
             }
+            // A cell that stores a plain group's value starts X, as the
+            // group's driven bits do (decision T0-D3).
+            for (first, count) in stored_cell_runs(array) {
+                frame.line(format!(
+                    "for (uint64_t _i = {first}ULL; _i < {}ULL; ++_i) {{",
+                    first + count
+                ));
+                frame.assign(
+                    &format!("&{}[_i]", array.c_name),
+                    &format!(
+                        "sv4_fill(2, {}, {})",
+                        array.elem_width,
+                        u8::from(array.signed)
+                    ),
+                );
+                frame.line("}");
+            }
             if !array.net_elements.is_empty() {
                 let offset = model.arrays[..*index]
                     .iter()
@@ -1628,6 +1654,19 @@ fn narrow_driven_run(value: &IrConst, net_width: u32) -> Option<(u32, IrConst)> 
     let [bits, x] = planes;
     let part = IrConst::packed(bits, x, vec![0; limbs], span, false, None).ok()?;
     Some((low, part))
+}
+
+/// The cells of `array` that store a plain group's value
+/// (`IrNetArray::stored`), as `(first, count)` runs of consecutive cells.
+fn stored_cell_runs(array: &crate::sim::ir::IrArray) -> Vec<(u64, u64)> {
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for (element, _) in array.net.iter().flat_map(|net| &net.stored) {
+        match runs.last_mut() {
+            Some((first, count)) if *first + *count == *element => *count += 1,
+            _ => runs.push((*element, 1)),
+        }
+    }
+    runs
 }
 
 #[cfg(test)]

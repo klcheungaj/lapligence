@@ -213,6 +213,11 @@ pub struct IrNetGroup {
     /// has no driver slot, resolution or deferral; its views, readers and
     /// tables stay those of a group.
     pub(in crate::sim) plain: bool,
+    /// The net-array cell `(array, element)` that holds the value of this
+    /// plain group, which is exactly that cell (`plain_groups/cells.rs`):
+    /// the group's signals are storage aliases of the cell, so nothing
+    /// names the group and it has no `llg_net_t`.
+    pub(in crate::sim) stored_cell: Option<(usize, u64)>,
 }
 
 impl IrNetGroup {
@@ -251,6 +256,7 @@ impl IrNetGroup {
             strength_view: None,
             silent_slots: 0,
             plain: false,
+            stored_cell: None,
         })
     }
 
@@ -302,12 +308,19 @@ pub struct IrNetCellRun {
     pub(in crate::sim) kind: IrNetKind,
 }
 
-/// Electrical layout of a net array. Every cell is either one entry of
-/// `IrArray::net_elements` or covered by exactly one of `constant_cells`.
+/// Electrical layout of a net array. Every cell is exactly one entry of
+/// `IrArray::net_elements` or of `stored`, or covered by exactly one of
+/// `constant_cells`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IrNetArray {
     /// Ascending, disjoint runs of undriven cells.
     pub(in crate::sim) constant_cells: Vec<IrNetCellRun>,
+    /// `(element, signal)`, ascending by element: cells that are the
+    /// storage of a plain group's value (`IrNetGroup::stored_cell`). The
+    /// signal is the variable whose `c_name` names the cell; its drivers
+    /// store into it like into a variable, it starts X (decision T0-D3)
+    /// and the array declares and releases it.
+    pub(in crate::sim) stored: Vec<(u64, usize)>,
 }
 
 /// How a waveform dump names the cells of an array.

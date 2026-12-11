@@ -27,7 +27,9 @@ mod constants;
 use constants::{as_packed_const, real_of, value_to_const};
 mod traversal;
 use traversal::walk_execution_exprs_mut;
-pub(in crate::sim) use traversal::{walk_expr_mut, walk_model_exprs_mut, walk_stmts_mut};
+pub(in crate::sim) use traversal::{
+    walk_expr_mut, walk_model_exprs_mut, walk_stmts_mut, walk_storage_names_mut,
+};
 mod folding;
 use folding::fold_expr;
 mod identities;

@@ -505,6 +505,19 @@ fn quoted_end(bytes: &[u8], mut index: usize) -> usize {
     bytes.len()
 }
 
+/// The index after the `]` of a decimal subscript `[<digits>]` at `index`.
+fn constant_subscript_end(bytes: &[u8], index: usize) -> Option<usize> {
+    if bytes.get(index) != Some(&b'[') {
+        return None;
+    }
+    let digits = bytes[index + 1..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let close = index + 1 + digits;
+    (digits != 0 && bytes.get(close) == Some(&b']')).then_some(close + 1)
+}
+
 /// The entity of a statement counter access `<counters>[<entity>]` whose
 /// name ends at `index`, and the index after its `]`.
 fn statement_counter_at(bytes: &[u8], index: usize) -> Option<(u32, usize)> {
@@ -599,6 +612,23 @@ fn normalize(
             }
         } else if bytes[index].is_ascii_alphabetic() || bytes[index] == b'_' {
             index = word_end(bytes, index);
+            // A net-array cell that stores a signal (`IrNetArray::stored`)
+            // is named `array[n]`.
+            if let Some(end) = constant_subscript_end(bytes, index) {
+                let cell = &source[start..end];
+                if let Some((candidate, false)) = named.get(cell, generated) {
+                    let slot = *pointer_slots.entry(cell).or_insert_with(|| {
+                        operands.push(candidate.clone());
+                        operands.len() - 1
+                    });
+                    out.push_str(&source[copied..start]);
+                    operand_at(&mut out, slot);
+                    index = end;
+                    copied = index;
+                    last_word = cell;
+                    continue;
+                }
+            }
             let word = &source[start..index];
             last_word = word;
             if word == counters {
