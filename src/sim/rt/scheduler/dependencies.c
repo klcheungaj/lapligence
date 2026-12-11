@@ -1129,8 +1129,10 @@ static llg_change_t* change_marker_defer(sv4_t* marker, int32_t* rowless, int32_
     return change;
 }
 
-// Toggles a marker now; `rowless` as for marker_flip.
-static void marker_toggle(sv4_t* marker, int32_t rowless) {
+// Toggles a marker now; `rowless` as for marker_flip. Only storage bound to
+// markers gets here: out of line, so the write paths that test for that stay
+// as small as they are.
+static LLG_NOINLINE void marker_toggle(sv4_t* marker, int32_t rowless) {
     if (!(rowless && marker_flip(marker, 1))) llg_dependency_changed(marker);
 }
 
@@ -1182,8 +1184,9 @@ LLG_OUTLYING void llg_record_changed(sv4_t* dependency) {
 }
 
 // The check of changed storage: its deferred markers will toggle.
-// A marker whose record is open toggles at its check.
-static void fire_marker(sv4_t* marker) {
+// A marker whose record is open toggles at its check. Out of line, as
+// marker_toggle.
+static LLG_NOINLINE void fire_marker(sv4_t* marker) {
     llg_wait_source_t* source = wait_source_find(marker);
     if (source && source->change && source->change->kind == LLG_CHANGE_MARKER)
         source->change->fire = 1;
