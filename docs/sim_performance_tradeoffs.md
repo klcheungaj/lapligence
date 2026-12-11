@@ -2369,24 +2369,42 @@ processes or clock edges, at the cost of a few bytes per object.
     (`llg_address_filter_t` in `state.c`, `LLG_ADDRESS_FILTER_BITS` = 4 bits
     per index entry, a 32nd of the memory of 16-byte entries). A clear bit
     answers the lookup of a key the index lacks from one word; a set bit
-    probes as before. Freed rows keep their bits until they reach an eighth
-    of the index (`LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR`), when the filter is
-    rebuilt from the live rows; every growth rebuilds it too. In the three
-    testbenches counted 1 to 15% of the absent keys pass. With the filter
-    answering its misses, the row index may be three quarters full instead
-    of half: its longer probe sequences fall on hits alone.
+    probes as before. Freed rows keep their bits; the filter counts its set
+    bits and is rebuilt from the live rows once they outnumber the rows by
+    an eighth of the index (`LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR`), and on
+    every growth. A row freed and created again for the same storage, as a
+    waiter that re-arms after each wake makes, comes back to its own bit and
+    never rebuilds it. In the three testbenches counted 1 to 15% of the
+    absent keys pass. With the filter answering most misses, a row index of
+    `LLG_WAIT_SOURCES_DENSE` (4096) entries or more may be three quarters
+    full instead of half, for its memory; a smaller one stays at most half
+    full, since its memory does not count and at three quarters the filter
+    passes more absent keys into longer probe sequences (`seq_top`'s 1474
+    rows in 2048 entries probed 4.5 slots per lookup the filter passed).
   - A static NBA shadow keeps its target's row, or none (`nba_shadow_row`).
     Rows stay allocated for the runtime's lifetime (freed ones are pooled
     without their key), so a kept row is the target's while it still names
-    the target; a kept absence holds until a row is created
-    (`wait_source_inserts`); a new lifetime voids both. A register whose
+    the target. A kept absence found while the target's filter bit was
+    clear holds until the filter gains a bit (`wait_source_new_bits`), so
+    the rows of waiters that re-arm after each wake cost it nothing; one
+    found behind a set bit holds until any row is created
+    (`wait_source_inserts`); a new lifetime voids all. A register whose
     waiter leaves and comes back on every wake gets its pooled row back and
     still needs no lookup. A member's store passes the row its fanout
     subscription keeps. The shadow grows by 16 bytes, which the fuller row
     index pays for.
-  - Not taken: an epoch that every created or freed row advances. It voids
-    every kept row whenever any waiter wakes and re-arms: `dense_engine`
-    spent 5.2% of its samples on the lookups it sent back.
+  - The rare paths these touch stay out of line (a shadow's lookup after a
+    change, a row's release, the toggle and fire of markers): with the
+    filter checks inlined around them GCC inlined them into the wake,
+    write and publish paths of every store, which cost `prio_mux` 3 to 4%
+    and an associative-array loop 1%.
+  - Not taken: an epoch that every created or freed row advances, or one
+    that every created row advances for the kept absences. They void the
+    kept state whenever any waiter wakes and re-arms: `dense_engine` spent
+    5.2%, then 3.5%, of its samples on the lookups they sent back. Not taken
+    either: rebuilding the filter after each eighth of the index's worth of
+    freed rows, which a clock's waiter made every few cycles on a small
+    index (`prio_mux`: a million rebuilds in five million cycles).
   - Not taken: the plan's record per static storage that every store site
     names (its row, bindings and consumers, kept current wherever rows and
     bindings come and go). It costs memory for every storage, an index from
@@ -2404,7 +2422,7 @@ processes or clock edges, at the cost of a few bytes per object.
   testbench executables on one CPU of an otherwise idle core set; outputs
   identical on all 38 testbenches. `head_post` runs 1.11 times as fast
   (6.65 s to 6.01 s), `dense_engine` 1.05, `tmac_slice` 1.04,
-  `tmac_engine` 1.03 and `bitnet_core` 1.02; `seq_top` runs 1.1% slower
+  `tmac_engine` 1.03 and a core design 1.02; `seq_top` runs 1.1% slower
   (2 of 5 pairs faster), most of it the fuller row index: with the index
   half full it runs 0.8% faster, as `tmac_slice` does by 0.7%, while
   `head_post`'s peak RSS grows by 0.7 MB. Peak RSS is lower or equal on
