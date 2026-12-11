@@ -291,10 +291,16 @@ static size_t clocking_edge_slot(sv4_t* signal) {
     return slot;
 }
 
-static llg_clocking_edge_t* find_clocking_edge(sv4_t* signal) {
+// Most writes stop at the count or filter test of find_clocking_edge, which
+// is inlined into every write; only a key the filter passes probes.
+static LLG_NOINLINE llg_clocking_edge_t* clocking_edge_probe(sv4_t* signal) {
+    return g.clocking_index[clocking_edge_slot(signal)];
+}
+
+LLG_CO_INLINE llg_clocking_edge_t* find_clocking_edge(sv4_t* signal) {
     if (!g.clocking_count || !signal || !address_filter_maybe(&g.clocking_filter, signal))
         return NULL;
-    return g.clocking_index[clocking_edge_slot(signal)];
+    return clocking_edge_probe(signal);
 }
 
 static llg_clocking_edge_t* clocking_edge_get(sv4_t* signal) {
