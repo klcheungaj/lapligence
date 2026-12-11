@@ -2460,23 +2460,25 @@ processes or clock edges, at the cost of a few bytes per object.
     fold made `head_post` 2.5% slower (0 of 3 pairs faster).
 - **Evidence:** CPU time of alternating base and tip runs of the same
   testbench executables on one CPU of an otherwise idle core set; outputs
-  identical on all 38 testbenches. `head_post` runs 1.11 times as fast
-  (6.65 s to 6.01 s), `dense_engine` 1.05, `tmac_slice` 1.04,
-  `tmac_engine` 1.03 and a core design 1.02; `seq_top` runs 1.1% slower
-  (2 of 5 pairs faster), most of it the fuller row index: with the index
-  half full it runs 0.8% faster, as `tmac_slice` does by 0.7%, while
-  `head_post`'s peak RSS grows by 0.7 MB. Peak RSS is lower or equal on
-  every testbench (`head_post` 36.4 to 36.0 MB). Row, binding and address
-  lookups take 6.8% of `head_post`'s samples, 9.8% of `dense_engine`'s and
-  3.5% of `tmac_engine`'s, against 13.4%, 13.1% and 5.0% before. What is
-  left: blocking writes from the model (1.5 to 1.8%), which pass no row;
-  in `dense_engine` the kept absences that waiters re-arming void (3.5%:
-  of 296 M commits 207 M re-check, 158 M of them at the filter alone); and
-  the clock-signal and sampled-record lookups of sampled-value clocks
-  (1.9% of `head_post`). Of the 19 perf rows (5 batched pairs) 11 ran
-  slower, within their spreads of 1 to 11%; with 15 pairs `v_mul65` stays
-  1.8% slower, also built with functions aligned to 64 bytes, and
-  `d_prio_mux` 1.1%; peak RSS of the rows is unchanged.
+  identical on all 38 testbenches. `head_post` runs 1.12 times as fast
+  (5.67 s to 5.06 s), `dense_engine` 1.11, `tmac_engine` 1.05,
+  `tmac_slice` 1.03, `seq_top` 1.005 (1.007 in 12 alternating rounds) and
+  a core design 1.00; peak RSS moves within the 256 kB step between runs
+  of one binary (`head_post` 34.9 to 34.7 MB). Row, binding and address
+  lookups take 7.4% of `head_post`'s samples, 6.3% of `dense_engine`'s and
+  3.8% of `tmac_engine`'s, against 18.3%, 14.9% and 5.7% before. What is
+  left: binding lookups (up to 3.9%), the address indexes of sampled-value
+  clocks and records (1.1 to 1.6%) and the row lookups of blocking writes
+  from the model, which pass no row (0.8 to 2.1%). Of the 19 perf rows,
+  `d_prio_mux` runs 1 to 2% faster, and within 0.7% either way when built
+  with functions aligned to 64 bytes. With 15 batched pairs `v_mul65`
+  stays 1.8 to 2.7% slower (also aligned), `c_wide_values` 1.2 to 1.6%,
+  and `v_containers` 0.2 to 2.2%; neither design has rows or NBAs. For
+  `v_containers` and an associative-array loop the cost came in two steps,
+  with the filters and with the kept rows; moving the base's code by
+  never-run padding, aligning its functions to 32, 64 or 128 bytes or
+  padding its global state as the change does moves it by at most 1%.
+  Peak RSS of the rows is unchanged.
 
 ### Time steps that visit only regions with work
 
