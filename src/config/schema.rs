@@ -138,6 +138,7 @@ pub(super) struct RawBuild {
     pub cflags: Option<String>,
     pub model_opt_level: Option<String>,
     pub model_lto: Option<bool>,
+    pub model_pgo: Option<bool>,
     pub cmake: Option<String>,
     pub jobs: Option<u64>,
     #[serde(default)]

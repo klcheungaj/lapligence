@@ -281,10 +281,7 @@ fn memo_key(cc: &str, path: &Path, env: impl Fn(&str) -> Option<OsString>) -> Op
 }
 
 fn file_name(key: &str) -> String {
-    let hash = key.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-    });
-    format!("{hash:016x}")
+    format!("{:016x}", super::KeyHash::of(key.as_bytes()))
 }
 
 /// Memo file body: the format line, then each field as `<name> <byte length>`

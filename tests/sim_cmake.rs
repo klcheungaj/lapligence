@@ -223,9 +223,11 @@ fn generated_sources_keep_value_runtime_as_a_separate_translation_unit() {
         "set_source_files_properties(llg_co.c PROPERTIES COMPILE_DEFINITIONS LLG_CO_HOST_ALLOC=1)"
     ));
     assert!(cmake.contains(
-        "set_source_files_properties(model.c PROPERTIES COMPILE_OPTIONS \"-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth=32768>\")"
+        "set_source_files_properties(model.c PROPERTIES COMPILE_OPTIONS \"-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth=32768>;$<$<AND:$<C_COMPILER_ID:GNU>,$<STREQUAL:${LLG_MODEL_PGO},USE>>:-Werror=missing-profile>\")"
     ));
     assert!(cmake.contains("if(LLG_RUNTIME_LIBRARY)"));
+    // Profile-guided builds are off unless the configure asks for them.
+    assert!(cmake.contains("if(NOT DEFINED LLG_MODEL_PGO)\n  set(LLG_MODEL_PGO OFF)\nendif()"));
     assert!(!cmake.contains("target_compile_definitions(sim PRIVATE LLG_MODEL_STACK_VALUES"));
     let (runtime_header, runtime_source) = sim::rt::runtime_sources();
     assert!(runtime_header.contains("#include \"llg_value.h\""));
@@ -2035,5 +2037,341 @@ fn a_data_heavy_model_spreads_its_objects_over_units() {
     assert!(
         holding_data >= 2,
         "units holding data: {holding_data} of {units:?}"
+    );
+}
+
+/// The `pgo=` outcome of each `LLG_BUILD_TIMINGS` line in `record`.
+fn pgo_outcomes(record: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(record)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            line.split('\t')
+                .find_map(|field| field.strip_prefix("pgo=").map(str::to_owned))
+        })
+        .collect()
+}
+
+/// The `profile-<key>` directories of a model's profile-guided tree.
+fn pgo_profiles(model: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(model.join("pgo"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| name.starts_with("profile-"))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// `--model-pgo` with GCC: the first run builds model and runtime
+/// instrumented, trains once (the training output goes to its log, not to
+/// the run's), builds again with the profile and prints what the ordinary
+/// build prints. A second run of the same model reuses the build; a changed
+/// source trains a new profile and removes the old one. A split model links
+/// with LTO and the profile. Other host compilers skip.
+#[test]
+fn a_profile_guided_build_trains_once_and_matches_the_plain_build() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    if c_compiler::cmake_compiler_id(&c_compiler::host_c_compiler()) != Some("GNU") {
+        eprintln!("SKIP: the profile-guided flow runs with GCC hosts only");
+        return;
+    }
+    let dir = fresh_dir("pgo-flow");
+    let record = dir.path().join("timings.tsv");
+    let cache = sim::build::runtime_cache_dir_from_env()
+        .unwrap_or_else(|| dir.path().join("runtime-cache"));
+    let run = |out: &str, source: &str, options: &[&str], unit_bytes: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
+        command
+            .args(["--top", "tb", "--out-dir", out, "--build-jobs", "4"])
+            // Each training compiles the runtime twice; O1 keeps that short.
+            .args(["--model-opt-level", "O1"])
+            .args(options)
+            .arg("--runtime-cache")
+            .arg(&cache)
+            .arg(source)
+            .env_remove(sim::build::MODEL_PGO_ENV)
+            .env_remove("LLG_MODEL_UNIT_BYTES")
+            .env(sim::build::BUILD_TIMINGS_ENV, &record)
+            .current_dir(dir.path());
+        if let Some(bytes) = unit_bytes {
+            command.env("LLG_MODEL_UNIT_BYTES", bytes);
+        }
+        let output = sim_harness::run_command(&mut command, Duration::from_secs(300))
+            .expect("llg should start");
+        assert!(
+            output.status.success(),
+            "{out}: exit {:?}, stderr: {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (
+            String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+            dir.path().join(out).join("sim/tb"),
+        )
+    };
+    std::fs::write(dir.path().join("counter.sv"), COUNTER_SV).expect("write source");
+
+    let (plain, _) = run("plain", "counter.sv", &[], None);
+    assert_eq!(plain, EXPECTED_STDOUT);
+    let (trained, model) = run("pgo", "counter.sv", &["--model-pgo"], None);
+    assert_eq!(trained, plain, "the profile changes no output");
+    let training = std::fs::read_to_string(model.join("pgo/training.log")).expect("training log");
+    assert!(training.contains("count=9 done=0"), "{training}");
+    let profiles = pgo_profiles(&model);
+    assert_eq!(profiles.len(), 1, "{profiles:?}");
+    assert!(model.join("pgo").join(&profiles[0]).join("ready").is_file());
+    let rules = sim_build_rules(&model.join("pgo/build"));
+    assert!(rules.contains("-fprofile-use="), "{rules}");
+    assert!(!rules.contains("-fprofile-generate"), "{rules}");
+    assert!(rules.contains("-Werror=missing-profile"), "{rules}");
+    assert!(
+        rules.contains("llg_runtime.dir/llg_rt.c"),
+        "the runtime is built in the tree"
+    );
+
+    let (reused, _) = run("pgo", "counter.sv", &["--model-pgo"], None);
+    assert_eq!(reused, plain);
+    assert_eq!(pgo_profiles(&model), profiles);
+
+    let changed = COUNTER_SV.replace("4'h5", "4'h6");
+    std::fs::write(dir.path().join("counter.sv"), changed).expect("write source");
+    let (retrained, _) = run("pgo", "counter.sv", &["--model-pgo"], None);
+    assert_eq!(retrained, "count=9 done=0\ncount=10 done=0\n");
+    let new_profiles = pgo_profiles(&model);
+    assert_eq!(new_profiles.len(), 1, "{new_profiles:?}");
+    assert_ne!(
+        new_profiles, profiles,
+        "a changed model never uses the old profile"
+    );
+
+    std::fs::write(dir.path().join("counter.sv"), COUNTER_SV).expect("write source");
+    let (split, split_model) = run(
+        "split",
+        "counter.sv",
+        &["--model-pgo", "--model-lto"],
+        Some("256"),
+    );
+    assert_eq!(split, plain);
+    assert!(split_model.join("model.h").is_file());
+    let rules = sim_build_rules(&split_model.join("pgo/build"));
+    assert!(rules.contains("-fprofile-use="), "{rules}");
+    assert!(rules.contains("-flto"), "{rules}");
+
+    assert_eq!(
+        pgo_outcomes(&record),
+        ["trained", "reused", "trained", "trained"]
+    );
+}
+
+/// A compiler that cannot build the instrumentation fails the profile-guided
+/// build at configure, before the model compiles, with the ways to turn the
+/// option off; the same model then builds without it. A training run that
+/// leaves no profile, or ends by a signal, fails too, and nothing is built
+/// without the profile. The compiler is a wrapper around the host `cc` that
+/// rejects GCC's and Clang's instrumentation options.
+#[cfg(unix)]
+#[test]
+fn a_profile_guided_build_fails_without_a_profile() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    if c_compiler::cmake_compiler_id(&c_compiler::host_c_compiler()) != Some("GNU") {
+        eprintln!("SKIP: the profile-guided flow runs with GCC hosts only");
+        return;
+    }
+    let Some(host_cc) = find_on_path(&c_compiler::host_c_compiler()) else {
+        eprintln!("SKIP: the host compiler is not on PATH");
+        return;
+    };
+    let dir = fresh_dir("pgo-errors");
+    let wrapper = dir.path().join("cc-without-profiles");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in -fprofile-generate*) echo 'cc-without-profiles: no instrumentation' >&2; exit 1;; esac; done\nexec '{}' \"$@\"\n",
+            host_cc.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let opts = sim::build::CmakeBuildOpts {
+        runtime_cache_dir: Some(dir.path().join("runtime-cache")),
+        build_jobs: Some(4),
+        model_opt_level: sim::build::ModelOptLevel::O1,
+        model_lto: Some(sim::build::ModelLto::Off),
+        ..Default::default()
+    };
+    let build = |model: &str,
+                 opts: &sim::build::CmakeBuildOpts,
+                 training: &dyn Fn(&std::path::Path) -> Command| {
+        let model_dir = dir.path().join(model);
+        sim_harness::with_cwd(dir.path(), || {
+            std::fs::create_dir_all(&model_dir).unwrap();
+            let generated = compile_counter(&model_dir).expect("counter compiles");
+            Ok(sim::build::build_model_cmake_pgo(
+                &model_dir,
+                &[("model.c", generated.model_c.as_str())],
+                opts,
+                training,
+            ))
+        })
+        .expect("the test directory")
+    };
+    let model_run = |exe: &std::path::Path| Command::new(exe);
+
+    let wrapped = sim::build::CmakeBuildOpts {
+        cc: Some(wrapper.to_string_lossy().into_owned()),
+        ..opts.clone()
+    };
+    let error = build("wrapped", &wrapped, &model_run)
+        .expect_err("the compiler cannot instrument")
+        .to_string()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for expected in [
+        "llg: profile-guided optimization is on",
+        "an instrumented test program did not build",
+        "llg --no-model-pgo",
+        "LLG_MODEL_PGO=0 in the environment",
+        "model_pgo = false",
+        "-DLLG_MODEL_PGO=OFF",
+    ] {
+        assert!(
+            error.contains(expected),
+            "{expected:?} missing from: {error}"
+        );
+    }
+    assert!(!dir.path().join("wrapped/pgo/build/bin").exists());
+    let log = std::fs::read_to_string(dir.path().join("wrapped/pgo/build/llg-pgo-check.log"))
+        .expect("check log");
+    assert!(log.contains("cc-without-profiles"), "{log}");
+    let stdout = build_counter(dir.path(), &dir.path().join("wrapped-off"), &wrapped)
+        .expect("the ordinary build needs no instrumentation");
+    assert_eq!(stdout, EXPECTED_STDOUT);
+
+    let exit_zero = wrapper_true(dir.path());
+    let error = build("idle", &opts, &|_| Command::new(&exit_zero)).expect_err("no profile");
+    assert!(
+        matches!(error, sim::build::BuildError::ModelPgo { .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("left no profile"), "{error}");
+    let error = build("killed", &opts, &|exe| {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg("\"$0\"; kill -KILL $$").arg(exe);
+        command
+    })
+    .expect_err("killed");
+    assert!(
+        error.to_string().contains("ended without an exit status"),
+        "{error}"
+    );
+    for model in ["idle", "killed"] {
+        let root = dir.path().join(model).join("pgo");
+        assert!(!root.join("built").exists(), "{model}");
+        assert!(
+            pgo_profiles(&dir.path().join(model))
+                .iter()
+                .all(|profile| !root.join(profile).join("ready").exists()),
+            "{model}"
+        );
+    }
+}
+
+/// A program that exits 0 at once, written beside the test's files.
+#[cfg(unix)]
+fn wrapper_true(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("exit-zero");
+    std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// A source-only project builds with a profile only from one: `USE` without
+/// a profile and an unknown mode fail configure, never a plain build.
+#[test]
+fn a_profile_guided_configure_needs_its_profile() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    if c_compiler::cmake_compiler_id(&c_compiler::host_c_compiler()) != Some("GNU") {
+        eprintln!("SKIP: the profile-guided flow runs with GCC hosts only");
+        return;
+    }
+    let dir = fresh_dir("pgo-configure");
+    std::fs::write(dir.path().join("counter.sv"), COUNTER_SV).expect("write source");
+    let mut generate = Command::new(env!("CARGO_BIN_EXE_llg"));
+    generate
+        .args([
+            "--top",
+            "tb",
+            "--gen-only",
+            "--out-dir",
+            "gen",
+            "counter.sv",
+        ])
+        .current_dir(dir.path());
+    let output =
+        sim_harness::run_command(&mut generate, Duration::from_secs(60)).expect("llg should start");
+    assert!(output.status.success(), "{output:?}");
+    let empty = dir.path().join("empty-profile");
+    std::fs::create_dir_all(&empty).unwrap();
+    let configure = |build: &str, options: &[String]| {
+        let mut command = Command::new("cmake");
+        command
+            .args([
+                "-S",
+                "gen/sim/tb",
+                "-B",
+                build,
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DLLG_MODEL_LTO=OFF",
+            ])
+            .arg(format!(
+                "-DCMAKE_C_COMPILER={}",
+                c_compiler::host_c_compiler()
+            ))
+            .args(options)
+            .current_dir(dir.path());
+        let output =
+            sim_harness::run_command(&mut command, Duration::from_secs(120)).expect("cmake starts");
+        assert!(!output.status.success(), "{build}: {output:?}");
+        String::from_utf8_lossy(&output.stderr)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let error = configure(
+        "use",
+        &[
+            "-DLLG_MODEL_PGO=USE".to_owned(),
+            format!(
+                "-DLLG_PGO_DIR={}",
+                empty.to_string_lossy().replace('\\', "/")
+            ),
+        ],
+    );
+    assert!(error.contains("holds no profile"), "{error}");
+    assert!(error.contains("-DLLG_MODEL_PGO=OFF"), "{error}");
+    let error = configure("on", &["-DLLG_MODEL_PGO=ON".to_owned()]);
+    assert!(
+        error.contains("LLG_MODEL_PGO takes OFF, GENERATE or USE"),
+        "{error}"
     );
 }
