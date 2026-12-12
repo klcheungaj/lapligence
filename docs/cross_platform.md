@@ -134,6 +134,28 @@ without it. The runtime archive is never built for LTO.
   `llvm-ar`. A Windows LTO link of a model with DPI-C exports passes `/DEF`
   through `/LTCG`, which only Windows CI exercises.
 
+### Profile-guided models
+
+`--model-pgo` (`$LLG_MODEL_PGO`, `build.model_pgo`, off by default; the flow is in
+[configuration](config.md#build--model-build-llg-only) and the `src/sim/build/pgo.rs`
+module docs) compiles the runtime from its sources inside the model's tree, so model
+and runtime both carry the profile; it combines with LTO and split models.
+
+| C compiler | Instrumented build | Build with the profile | Also needs |
+| --- | --- | --- | --- |
+| GCC | `-fprofile-generate=<dir> -fprofile-update=single` | `-fprofile-use=<dir> -fprofile-correction` | libgcov |
+| Clang, AppleClang | `-fprofile-generate=<dir>` (IR instrumentation) | `-fprofile-use=<dir>/llg.profdata`, merged by `llvm-profdata` | `llvm-profdata` (beside the compiler, `llvm-profdata-<major>` on `PATH`, or `xcrun --find` on macOS) and compiler-rt's profile runtime |
+| MSVC and others | - | - | not supported: configure fails |
+
+- The instrumented configure builds a test program with the instrumentation and
+  stops with its log (`llg-pgo-check.log`) when that fails, before anything of
+  the model is compiled; a missing `llvm-profdata` stops it too. Each error names
+  the ways to turn the option off. A Debian host with only the `clang`
+  package has neither (they come with `llvm-<N>` and `libclang-rt-<N>-dev`).
+- A configure with `LLG_MODEL_PGO=USE` and no profile in `LLG_PGO_DIR` fails;
+  a GCC profile that does not match its source stays an error (GCC's default).
+- Only Linux GCC runs it locally; the other rows are not exercised by CI.
+
 ## Paths and text
 
 - Resolve and compare paths the way `ffi/secure_fs.rs` does, never by string.
