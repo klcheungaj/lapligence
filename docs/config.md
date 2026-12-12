@@ -42,6 +42,7 @@ option that has an environment variable follows it:
 | C compiler | `--cc` | `$LLG_CC`, then `$CC` | `build.cc` | `cl` (MSVC) on Windows, `cc` elsewhere |
 | C flags | `--cflags` | `$LLG_CFLAGS` | `build.cflags` | none |
 | Model link-time optimization | `--model-lto`, `--no-model-lto` | `$LLG_MODEL_LTO` | `build.model_lto` | on |
+| Profile-guided model build | `--model-pgo`, `--no-model-pgo` | `$LLG_MODEL_PGO` | `build.model_pgo` | off |
 | CMake program | `--cmake` | `$LLG_CMAKE` | `build.cmake` | `cmake` |
 | CMake generator | `--generator` | `$CMAKE_GENERATOR` | `build.generator` | `Ninja` (must be installed) |
 | C compiler launcher | `--launcher` | `$LLG_C_LAUNCHER` | `build.launcher` | none |
@@ -49,10 +50,11 @@ option that has an environment variable follows it:
 | Runtime cache | `--runtime-cache` | `$LLG_RUNTIME_CACHE_DIR` | `output.runtime_cache` | `<out-dir>/llg-runtime-cache` |
 
 An empty `$LLG_CC`, `$CC`, `$LLG_CMAKE`, `$CMAKE_GENERATOR`, `$LLG_C_LAUNCHER`,
-`$LLG_MODEL_LTO` or `$LLG_RUNTIME_CACHE_DIR` counts as unset, and so does a
-`$CMAKE_BUILD_PARALLEL_LEVEL` that is not a positive integer.
-`$LLG_MODEL_LTO` takes `1`, `on`, `true` or `yes` and `0`, `off`, `false` or
-`no` (any case); any other value is an error, never the default. An empty
+`$LLG_MODEL_LTO`, `$LLG_MODEL_PGO` or `$LLG_RUNTIME_CACHE_DIR` counts as unset,
+and so does a `$CMAKE_BUILD_PARALLEL_LEVEL` that is not a positive integer.
+`$LLG_MODEL_LTO` and `$LLG_MODEL_PGO` take `1`, `on`, `true` or `yes` and `0`,
+`off`, `false` or `no` (any case); any other value is an error, never the
+default. An empty
 `$LLG_CFLAGS` is a value (no extra flags) and beats `build.cflags`; the same
 holds for `--cflags ""`. All other options (`--model-opt-level`,
 `--stop-policy`, ...) have no environment variable: command line, config,
@@ -196,6 +198,7 @@ server, accepted and ignored by `llg`.
 | `build.cflags` | string | llg | `--cflags` (an empty value means no flags) |
 | `build.model_opt_level` | `O0` `O1` `O2` `O3` `Os` | llg | `--model-opt-level` |
 | `build.model_lto` | bool | llg | `--model-lto` / `--no-model-lto` |
+| `build.model_pgo` | bool | llg | `--model-pgo` / `--no-model-pgo` |
 | `build.jobs` | positive integer | llg | `--build-jobs` |
 | `build.dpi_libs` | strings | llg | `--dpi-lib` |
 | `output.out_dir` | string | llg | `--out-dir` |
@@ -542,6 +545,25 @@ executes prints one `SIM-024` note naming the switch.
   that the C toolchain can do it and stops with the missing tool otherwise;
   only a model split into units links with it
   ([toolchains](cross_platform.md#generated-models)).
+- `model_pgo` (bool) — profile-guided build of the model and its runtime
+  (`--model-pgo`, `--no-model-pgo`, `$LLG_MODEL_PGO`, default off). The first
+  run of a model builds model and runtime instrumented under
+  `<out_dir>/sim/<design>/pgo/`, runs the simulation once with the same
+  arguments, environment and working directory (standard input empty, its
+  output in `pgo/training.log`, not shown), builds both again with that
+  profile and runs the result. Later runs of the same model reuse the built
+  executable. The profile belongs to one model: any change of the generated
+  model, the runtime, the toolchain, the build options or a `--dpi-lib`
+  library trains a new one and removes the old. Run-time arguments do not
+  count, so later runs with other plusargs use the first run's profile; delete
+  the `pgo/` directory to train again. Files the design writes are written by
+  both the training run and the run itself. These builds do not use the
+  compiler launcher (`build.launcher`): ccache rewrites paths differently in
+  the instrumented and the profile-using compile. The option needs GCC, or Clang
+  with `llvm-profdata` and its profile runtime; any other toolchain fails
+  configure with an error ([toolchains](cross_platform.md#profile-guided-models)).
+  It is ignored with `--gen-only`, whose project builds with
+  `-DLLG_MODEL_PGO=GENERATE` or `USE` and `-DLLG_PGO_DIR=<absolute dir>`.
 - `jobs` (positive integer) — parallel compile jobs (`--build-jobs`).
 - `dpi_libs` (array of strings) — explicit DPI-C libraries (`--dpi-lib`).
 

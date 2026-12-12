@@ -279,6 +279,12 @@ Common options:
   checks that the C toolchain supports it and fails with what is missing
   (for example `llvm-ar` beside Clang); a model large enough to be split
   into units then links with it ([toolchains](docs/cross_platform.md#generated-models)).
+- `--model-pgo`, `--no-model-pgo`: build model and runtime with a profile of
+  the model's own run (default off; `$LLG_MODEL_PGO`, `build.model_pgo`). The
+  first run of a model adds an instrumented build, one training run and a
+  second build; later runs of the same model reuse the result. GCC, or Clang
+  with `llvm-profdata`; other toolchains fail with an error
+  ([details](docs/config.md#build--model-build-llg-only)).
 - `--cflags <flags>`: extra C compiler flags, appended after the selected
   optimization level so user optimization flags override it. The option
   replaces `LLG_CFLAGS`; an empty string suppresses the environment flags.

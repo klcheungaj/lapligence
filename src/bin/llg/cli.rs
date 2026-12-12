@@ -31,7 +31,7 @@ pub(crate) const USAGE: &str = "usage: llg [generate options] [build options] <f
 generate: --config <file>  --top <module>  --edition <v2001|sv2009>  --compilation-units <separate|merged>  --delay-select <min|typ|max>  --timescale <unit>/<precision>  --include-dir <path>  --define <NAME[=VALUE]>  --param-override <NAME=VALUE>  --define-system-task <prototype>  --libmap <file>  --libfile [<library>=]<file>  --library-order <library>[,<library>...]  --default-library <library>  --gen-only  --no-gen-only  --no-opt  --opt  --vpi  --vpi-port-delays
 lint:     --lint-only  --no-lint-only  --lint-json [<path>]  -Werror  -Wno-error  # lint always runs
 wave:     --wave-tasks  --no-wave-tasks  --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas  # off by default
-build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --[no-]model-lto  --cmake <program>  --build-jobs <N>
+build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --[no-]model-lto  --[no-]model-pgo  --cmake <program>  --build-jobs <N>
 output:   --out-dir <dir>  --runtime-cache <dir>
 append:   --append-<list> <value>  # adds to the list instead of replacing it; see --help
 stop:     --stop-policy <resume|exit>  # `$stop` handling (default: resume)
@@ -104,6 +104,7 @@ pub(crate) struct Cli {
     pub cflags: Option<String>,
     pub model_opt_level: Option<sim::build::ModelOptLevel>,
     pub model_lto: Option<sim::build::ModelLto>,
+    pub model_pgo: Option<sim::build::ModelPgo>,
     pub cmake: Option<String>,
     pub build_jobs: Option<usize>,
     pub out_dir: Option<PathBuf>,
@@ -181,6 +182,7 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<Cli, i32> {
     let mut cflags: Option<String> = None;
     let mut model_opt_level: Option<sim::build::ModelOptLevel> = None;
     let mut model_lto: Option<sim::build::ModelLto> = None;
+    let mut model_pgo: Option<sim::build::ModelPgo> = None;
     let mut cmake: Option<String> = None;
     let mut build_jobs: Option<usize> = None;
     let mut out_dir: Option<PathBuf> = None;
@@ -364,6 +366,12 @@ Options:
                               Link a split model with link-time optimization;
                               when on, configure fails if the toolchain lacks it
                               (default: $LLG_MODEL_LTO, build.model_lto, {model_lto_default})
+      --model-pgo, --no-model-pgo
+                              Build model and runtime with a profile of the model's
+                              first run: an instrumented build, one training run
+                              (output in <model>/pgo/training.log), a second build;
+                              later runs of the same model reuse it; GCC or Clang
+                              (default: $LLG_MODEL_PGO, build.model_pgo, {model_pgo_default})
       --cmake <program>      CMake program (default: $LLG_CMAKE, cmake)
       --build-jobs <N>       Parallel compile jobs (default: $CMAKE_BUILD_PARALLEL_LEVEL,
                               available CPUs)
@@ -378,6 +386,10 @@ Options:
                     model_lto_default = match sim::build::DEFAULT_MODEL_LTO {
                         sim::build::ModelLto::On => "on",
                         sim::build::ModelLto::Off => "off",
+                    },
+                    model_pgo_default = match sim::build::DEFAULT_MODEL_PGO {
+                        sim::build::ModelPgo::On => "on",
+                        sim::build::ModelPgo::Off => "off",
                     },
                 );
                 return Err(0);
@@ -645,6 +657,8 @@ Options:
             },
             "--model-lto" => model_lto = Some(sim::build::ModelLto::On),
             "--no-model-lto" => model_lto = Some(sim::build::ModelLto::Off),
+            "--model-pgo" => model_pgo = Some(sim::build::ModelPgo::On),
+            "--no-model-pgo" => model_pgo = Some(sim::build::ModelPgo::Off),
             "--out-dir" => match it.next() {
                 Some(value) if !value.is_empty() => out_dir = Some(PathBuf::from(value)),
                 _ => {
@@ -838,6 +852,7 @@ Options:
         cflags,
         model_opt_level,
         model_lto,
+        model_pgo,
         cmake,
         build_jobs,
         out_dir,

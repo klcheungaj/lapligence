@@ -81,7 +81,7 @@ fn external_gmp(root: PathBuf) -> Result<ExternalGmp, BuildError> {
             root.display()
         ))
     })?;
-    let mut hash = 0xcbf29ce484222325u64;
+    let mut hash = super::KeyHash::new();
     for path in [&header, &library] {
         let canonical = crate::ffi::platform::canonicalize(path).map_err(|error| {
             BuildError::InvalidValueConfig(format!("missing GMP input {}: {error}", path.display()))
@@ -97,14 +97,12 @@ fn external_gmp(root: PathBuf) -> Result<ExternalGmp, BuildError> {
             path: canonical,
             source,
         })?;
-        for byte in bytes {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-        }
+        hash.bytes(&bytes);
     }
     Ok(ExternalGmp {
         include: root.join("include"),
         library,
-        identity: format!("gmp64-nail0-{hash:016x}"),
+        identity: format!("gmp64-nail0-{:016x}", hash.0),
     })
 }
 
@@ -125,14 +123,12 @@ pub(super) fn guard_header(opts: &CmakeBuildOpts) -> Result<String, BuildError> 
 }
 
 fn cmake_path(path: &std::path::Path) -> Result<String, BuildError> {
-    let value = path.to_string_lossy().replace('\\', "/");
-    if value.contains(['"', ';', '\n', '\r', '$']) {
-        return Err(BuildError::InvalidValueConfig(format!(
+    super::cmake_path(path).ok_or_else(|| {
+        BuildError::InvalidValueConfig(format!(
             "GMP path cannot be represented in CMake: {}",
             path.display()
-        )));
-    }
-    Ok(value)
+        ))
+    })
 }
 
 pub(super) fn cmake_setup(opts: &CmakeBuildOpts, target: &str) -> Result<String, BuildError> {

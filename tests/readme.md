@@ -67,6 +67,9 @@ process-global changes go through the shared harness lock or a standalone binary
   archivers (Clang: `llvm-ar`, `llvm-ranlib`). A local lane on a host without
   them sets `LLG_MODEL_LTO=0` next to `LLG_CC`/`LLG_CFLAGS`; tests that check
   LTO itself pin the setting.
+- `--model-pgo` is off by default. Its tests (`sim_cmake::a_profile_guided_*`)
+  run the flow with GCC only and skip other host compilers; the error tests
+  use a compiler wrapper that rejects the instrumentation.
 
 ### Suite contracts
 
