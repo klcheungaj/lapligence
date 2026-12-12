@@ -10,6 +10,11 @@
 //! older than every owner still registered in them. Both are decided when the body is
 //! taken (`Frame::resolve_regions`); the retention argument is in
 //! [evaluation](../evaluation.md#value-scope-regions).
+//!
+//! The frame itself takes its base mark only when code anywhere in it registers an
+//! owner or it opens a heap scope for its temporaries (`FrameScopes`); otherwise every
+//! end of the frame's scopes (`FRAME_END`) resolves to nothing, or to the release of
+//! its C-stack temporaries.
 use super::*;
 
 /// The runtime entry points that return with an owner registered on the
@@ -35,9 +40,45 @@ pub(super) fn registers_owner(text: &str) -> bool {
     })
 }
 
+/// The line that ends every scope the frame registered since its base mark,
+/// at each of the frame's exits (`Frame::end_frame_scopes`).
+pub(super) const FRAME_END: &str = "llg_value_scopes_end_since(_llg_frame_base);";
+
+/// The most temporaries a C-stack frame keeps in a C array instead of a heap
+/// scope: 8 compact descriptors (192 bytes on LP64) per plain function frame,
+/// of which 255 can nest (`LLG_HOST_STACK_MEASURED_BYTES` in `llg_rt.h`).
+pub(super) const STACK_TEMPORARIES_MAX: usize = 8;
+
+/// Where a frame's evaluator temporaries (`_llg_t`) live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Temporaries {
+    /// The frame uses none.
+    None,
+    /// Another owner's: the runtime's (member functions) or the caller's
+    /// (randomize feeds, outlined runs).
+    Borrowed,
+    /// A zeroed C array of that many cells, released at each frame end.
+    Stack(usize),
+    /// A heap scope registered on the process (`llg_value_scope_begin_temporaries`).
+    Heap,
+}
+
+/// How a frame opens and ends its value scopes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FrameScopes {
+    /// The frame takes a base mark and ends the scopes since it at its exits.
+    pub(super) base: bool,
+    pub(super) temporaries: Temporaries,
+}
+
 /// The value-scope regions of one frame.
 #[derive(Default)]
 pub(super) struct Regions {
+    /// Code emitted anywhere in the frame registers an owner.
+    frame_owners: bool,
+    /// The scope decision the frame's prologue took (`Frame::prologue`,
+    /// `Frame::feed_prologue`); its ends follow it.
+    decided: std::cell::Cell<Option<FrameScopes>>,
     /// Every region opened in the frame, by id.
     records: Vec<Region>,
     /// The ids of the open regions, the innermost last.
@@ -106,15 +147,65 @@ impl Frame<'_, '_> {
         self.line(format!("llg_value_scopes_end_since({access});"));
     }
 
-    /// Record that the innermost open region registers an owner when `text`
-    /// calls a registering entry point (`Frame::line`). Code outside every
-    /// region belongs to the frame, whose base mark ends it.
+    /// Record that the frame and its innermost open region register an owner
+    /// when `text` calls a registering entry point (`Frame::line`). Code
+    /// outside every region belongs to the frame, whose base mark ends it.
     pub(super) fn note_owners(&mut self, text: &str) {
-        if let Some(&id) = self.regions.open.last() {
-            if !self.regions.records[id].owners && registers_owner(text) {
-                self.regions.records[id].owners = true;
-            }
+        let region = self.regions.open.last().copied();
+        let known =
+            self.regions.frame_owners && region.is_none_or(|id| self.regions.records[id].owners);
+        if known || !registers_owner(text) {
+            return;
         }
+        self.regions.frame_owners = true;
+        if let Some(id) = region {
+            self.regions.records[id].owners = true;
+        }
+    }
+
+    /// Whether code emitted so far anywhere in the frame registers an owner.
+    pub(super) fn registers_owners(&self) -> bool {
+        self.regions.frame_owners
+    }
+
+    /// End the frame's scopes here (`FRAME_END`), as its prologue decided.
+    pub(super) fn end_frame_scopes(&mut self) {
+        self.line(FRAME_END);
+    }
+
+    /// Record the scope decision of the frame's prologue for its ends.
+    pub(super) fn decide_frame_scopes(&self, scopes: FrameScopes) {
+        self.regions.decided.set(Some(scopes));
+    }
+
+    /// `code` with each frame end resolved as the prologue decided (or would
+    /// decide, `Frame::frame_scopes`): the release of C-stack temporaries
+    /// and, with a base mark, the end of the scopes since it.
+    pub(super) fn resolve_frame_ends<'c>(&self, code: Cow<'c, str>) -> Cow<'c, str> {
+        let scopes = self
+            .regions
+            .decided
+            .get()
+            .unwrap_or_else(|| self.frame_scopes());
+        let release = match scopes.temporaries {
+            Temporaries::Stack(count) => Some(count),
+            _ => None,
+        };
+        if scopes.base && release.is_none() {
+            return code;
+        }
+        let line = format!("    {FRAME_END}\n");
+        if !code.contains(&line) {
+            return code;
+        }
+        let mut replacement = String::new();
+        if let Some(count) = release {
+            replacement.push_str(&format!("    sv4_destroy_array(_llg_t, {count});\n"));
+        }
+        if scopes.base {
+            replacement.push_str(&line);
+        }
+        Cow::Owned(code.replace(&line, &replacement))
     }
 
     /// Before a jump that leaves the open regions from position `first` on:

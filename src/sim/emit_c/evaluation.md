@@ -176,13 +176,14 @@ Emit ordered setup, calls and cleanup, not nested allocating C expressions.
 Non-addressable real results are scalar temporaries; addressable real locals use registered stable cells selected by the escape
 proof below.
 Packed locals have separate lexical cells from expression temporaries.
-A frame's temporaries (`_llg_t`) live in one scope from
-`llg_value_scope_begin_temporaries`: a temporary is only ever a destination
-or operand of a value operation or a read-only binding (an iterator, a call
-argument a later default reads, a mutation's current value, a stream index),
-never a write, NBA, drive, wait, clocking or force target, so it takes no
-address-index entry and no clocking/change forget at release. A value that
-must be such a target gets a local cell instead.
+A frame's temporaries (`_llg_t`) are only ever a destination or operand of
+a value operation or a read-only binding (an iterator, a call argument a
+later default reads, a mutation's current value, a stream index), never a
+write, NBA, drive, wait, clocking or force target, so nothing looks one up by
+address. They live in one scope from `llg_value_scope_begin_temporaries`
+(no address-index entry, no clocking/change forget at release), or, in a
+C-stack frame (frame base and temporaries, below), in a zeroed C array. A
+value that must be such a target gets a local cell instead.
 No compiler cleanup attributes, statement expressions, VLAs, alloca, C++
 destructors or simulation-lifetime temporary arena.
 
@@ -428,3 +429,24 @@ registered directly in it or in one of its open descendants, after its mark:
   caller's frame base or the unwind;
 - fork: a branch has its own chain; storage it shares lives in an owned frame
   object that the declaring region registers, so that region keeps its mark.
+
+Frame base and temporaries (`Frame::frame_scopes`). A frame takes its base
+mark only when code anywhere in it registers an owner or its temporaries need
+a heap scope; every end of the frame's scopes (`regions::FRAME_END`, at each
+exit) follows that decision when the body is taken. Without owners nothing is
+registered on the chain while the frame runs except by callees, which end
+theirs on every return (a randomize feed that leaves owners on a run exit is
+called with lent temporaries, so its caller keeps a heap scope and its base).
+A coroutine frame with scope fields keeps both: its prologue runs once per
+body, not per resumption. Temporaries are
+- none when the frame uses no slot;
+- borrowed in member functions (the runtime's `comb.temps`), randomize feeds
+  and outlined runs (the caller's);
+- a zeroed C array in a C-stack frame on the compact descriptor without the
+  VPI catalog that uses at most `regions::STACK_TEMPORARIES_MAX` slots and
+  lends none to a feed: each frame end destroys the array
+  (`sv4_destroy_array`, empty cells after a normal path, what a failed-access
+  or budget exit left otherwise); plain frames are never abandoned (the DPI
+  guard's `longjmp` only abandons foreign code, after the exported function
+  returned);
+- otherwise the heap scope, as before.

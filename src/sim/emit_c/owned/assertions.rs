@@ -70,7 +70,7 @@ fn predicate(
     }
     let result = frame.scalar("int", value.truth());
     frame.discard(value);
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     frame.line(format!("return {result};"));
     Ok(format!(
         "static int {}(void* data) {{\n{}\n}}\n\n",
@@ -94,7 +94,7 @@ fn sampled_value(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Result<Str
     }
     frame.line(format!("sv4_move(out, &{});", value.code));
     frame.discard(value);
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     Ok(format!(
         "static void {name}(void* data, sv4_t* out) {{\n{}\n}}\n\n",
         frame.callback_code("return;")
@@ -147,7 +147,7 @@ fn future_capture(
         frame.line(format!("sv4_copy(&slots[{slot}], {});", value.address()));
         frame.discard(value);
     }
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     Ok(format!(
         "static void {}(void* data, sv4_t* slots) {{\n{}\n}}\n\n",
         assertion_capture_name(index),
@@ -170,7 +170,7 @@ fn sampled_clock_gate(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Resul
     }
     let result = frame.scalar("int", value.truth());
     frame.discard(value);
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     frame.line(format!("return {result};"));
     Ok(format!(
         "static int {name}(void* data) {{\n{}\n}}\n\n",

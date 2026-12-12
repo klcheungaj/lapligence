@@ -823,8 +823,23 @@ impl Frame<'_, '_> {
         } else {
             ("sv4_t* _llg_t", "_llg_t", "    (void)_llg_t;\n")
         };
+        // The run's temporaries are the caller's; it takes a base mark only
+        // when it registers an owner itself.
+        let base = helper.registers_owners();
+        helper.decide_frame_scopes(super::regions::FrameScopes {
+            base,
+            temporaries: super::regions::Temporaries::Borrowed,
+        });
+        let (mark, end) = if base {
+            (
+                "    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n",
+                "    llg_value_scopes_end_since(_llg_frame_base);\n",
+            )
+        } else {
+            ("", "")
+        };
         let source = format!(
-            "static int {name}({parameters}) {{\n{}    int _llg_exit = 1;\n    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n{unused}{}    _llg_exit = 0;\n    if (0) goto _llg_return;\n    _llg_return: ;\n    llg_value_scopes_end_since(_llg_frame_base);\n    return _llg_exit;\n}}\n",
+            "static int {name}({parameters}) {{\n{}    int _llg_exit = 1;\n{mark}{unused}{}    _llg_exit = 0;\n    if (0) goto _llg_return;\n    _llg_return: ;\n{end}    return _llg_exit;\n}}\n",
             helper.stack_cells,
             helper.body()
         );

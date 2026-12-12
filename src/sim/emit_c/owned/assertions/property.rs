@@ -48,7 +48,7 @@ fn atom_callback(
         }
         let result = frame.scalar("int", value.truth());
         frame.discard(value);
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         frame.line(format!("return {result}; }}"));
     }
     let sampled = property.atoms().len();
@@ -60,11 +60,11 @@ fn atom_callback(
         let value = value?;
         let result = frame.scalar("int", value.truth());
         frame.discard(value);
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         frame.line(format!("return {result}; }}"));
     }
     frame.line("default: break; }");
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     frame.line("return 0;");
     Ok(format!(
         "static int {name}(uint32_t atom, void* data) {{\n{}\n}}\n\n",
