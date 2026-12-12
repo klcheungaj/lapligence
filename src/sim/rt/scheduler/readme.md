@@ -424,8 +424,17 @@ the record of a clock signal (`llg_clock_signal_t`) lists the sampled-value
 clocks on it and the assertions it clocks, leading or extra, by position in
 registration order, so a signal that clocks nothing costs one probe and an
 edge visits only what it clocks, in the order the walk over every assertion
-had (`assertion_clock_signal_changed`, `sampled_domain_clock_signal_changed`).
-Sampled records are found the same way (`g.sampled_index`). The fields the
+had (`assertion_clock_signal_changed`, `sampled_domain_clock_signal_changed`);
+a change that is none of the edges its assertions take (`assertion_edges`)
+visits none. Each assertion an edge reaches is marked (`g.assertion_marks`,
+one bit per position, and `g.assertion_mark_words`, one bit per nonzero word),
+and an Observed pass visits the marked assertions in registration order, the
+order of the former walk over every assertion; the Preponed step clears what
+a stopped pass left. An assertion with global clocking future functions stays
+marked, and one whose procedural instance matures is marked for that pass. A
+visit of an unmarked assertion would do nothing (`assertion_marks_check`
+under `LLG_CO_DEBUG`). Sampled records are found the same way
+(`g.sampled_index`). The fields the
 assertion walk reads
 before it acts form a 64-byte hot part per assertion (`llg_assertion_hot_t`:
 leading clock and edge, `disable iff` signal, clock gate, extra clocks, kind,

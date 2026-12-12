@@ -936,6 +936,7 @@ static void assertion_clock_signal_changed(const struct llg_clock_signal* users,
                                            sv4_t old, sv4_t value);
 struct llg_concurrent_assertion;
 static void free_assertion_clock_events(struct llg_concurrent_assertion* assertion);
+static void assertion_marks_preponed(void);
 static int32_t proc_is_delayed_call(const llg_proc_t* proc);
 static void free_delayed_calls(void);
 static void wake_proc(llg_proc_t* p);

@@ -637,13 +637,7 @@ int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
 // without assertions or sampled values runs a few straight lines here.
 static void sample_preponed_values(void) {
     g.assertion_edges_pending = 0;
-    if (LLG_CO_UNLIKELY(g.assertions != NULL)) {
-        for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
-             assertion = assertion->next) {
-            assertion->edge_pending = 0;
-            free_assertion_clock_events(assertion);
-        }
-    }
+    if (LLG_CO_UNLIKELY(g.assertions != NULL)) assertion_marks_preponed();
     // The scheduler revisits PREPONED for zero-delay deltas in the same time
     // slot. #1step samples are fixed at the slot boundary and must not observe
     // values written by later active/NBA iterations.

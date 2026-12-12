@@ -1433,11 +1433,12 @@ static llg_clock_signal_t* clock_signal_get(const sv4_t* signal) {
     return users;
 }
 
-// Note that the assertion at `position` of g.assertion_hot consumes edges of
-// `signal`. The positions stay ascending and unique: an extra clock can be
-// added to an assertion after later assertions took the same signal.
-static void clock_signal_add_assertion(const sv4_t* signal, size_t position) {
+// Note that the assertion at `position` of g.assertion_hot consumes `edge`
+// events of `signal`. The positions stay ascending and unique: an extra clock
+// can be added to an assertion after later assertions took the same signal.
+static void clock_signal_add_assertion(const sv4_t* signal, size_t position, int32_t edge) {
     llg_clock_signal_t* users = clock_signal_get(signal);
+    users->assertion_edges |= (uint8_t)(1u << edge);
     size_t at = users->assertion_count;
     while (at && users->assertions[at - 1] > position) at--;
     if (at && users->assertions[at - 1] == position) return;
