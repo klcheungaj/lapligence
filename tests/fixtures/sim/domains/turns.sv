@@ -1,11 +1,11 @@
 // Clock domains: the turns of members (simb-clocked). Two domains wake on one
 // clock edge (a posedge list and a posedge list with an asynchronous reset)
-// next to a negedge domain; a member's named block is disabled from outside
-// while the member waits; a member updates a register and an array cell with
-// an update that leaves them as they are and then, in the same turn, one that
-// changes them, between updates of other registers; two clocked processes
-// that draw random numbers from equal seeds stay out of the domain next to
-// members and draw equal streams.
+// next to a negedge domain; the named blocks of members are disabled from
+// outside while they wait; a member updates a register, a 72-bit register and
+// an array cell with an update that leaves them as they are and then, in the
+// same turn, one that changes them, between updates of other registers; two
+// clocked processes that draw random numbers from equal seeds stay out of the
+// domain next to members and draw equal streams.
 `timescale 1ns/1ns
 module stage(input bit clk, input bit rst, input logic [7:0] d, output logic [7:0] q,
              output logic [7:0] r);
@@ -21,6 +21,7 @@ module tb;
   bit clk, rst;
   logic [7:0] d = 8'd5, a = 8'd0, b = 8'd0, c = 8'd0;
   logic [7:0] h;
+  logic [71:0] w;
   logic en = 1'b0;
   logic [7:0] q1, r1, q2, r2;
   logic [7:0] mem[4];
@@ -30,8 +31,10 @@ module tb;
   always @(posedge clk) begin
     a <= d;
     h <= h;
+    w <= w;
     b <= a;
     if (en) h <= d + 8'd100;
+    if (en) w <= {w[63:0], d};
     mem[d[1:0]] <= mem[d[1:0]];
     if (en) mem[d[1:0]] <= h;
   end
@@ -41,6 +44,7 @@ module tb;
   always @(posedge clk) x1 <= x1 == 0 ? $urandom(17) : $urandom;
   always @(posedge clk) x2 <= x2 == 0 ? $urandom(17) : $urandom;
   always @(h) $display("%0t h=%0d", $time, h);
+  always @(w) $display("%0t w=%h", $time, w);
   always @(negedge clk)
     $display("%0t a=%0d b=%0d h=%0d c=%0d q1=%0d r1=%0d q2=%0d r2=%0d mem=%0d,%0d,%0d,%0d same=%0d",
              $time, a, b, h, c, q1, r1, q2, r2, mem[0], mem[1], mem[2], mem[3], x1 == x2);

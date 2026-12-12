@@ -60,27 +60,28 @@ posedge counter moves at 13 and 16 ns only. 8 members.
 `turns.sv`: the turns of members (a member arms its event control once, to
 join; each turn resumes it there and ends at the end of its statement).
 Two domains wake on the clock's posedge (`@(posedge clk)` and the stages'
-`@(posedge clk or posedge rst)`) next to a negedge domain and a change
-domain (`@(h)`). Another process disables the named blocks of two members
-(`s1.body`, `s2.body`) while they wait; 9.6.2 L12440-12441: "If the block
-is not currently executing, the disable has no effect." A member updates `h` and a cell of
-`mem` first with an update that leaves it as it is and then, when `en` is
-set, in the same turn with one that changes it, between updates of `a` and
-`b`; the observer of `h` prints once per change; 4.3 L3039-3040: "Every
-change in state of a net or variable in the system description being
-simulated is considered an update event." Two clocked processes that call
+`@(posedge clk or posedge rst)`) next to a negedge domain and two change
+domains (`@(h)`, `@(w)`). Another process disables the named blocks of two
+members (`s1.body`, `s2.body`) while they wait; 9.6.2 L12440-12441: "If the
+block is not currently executing, the disable has no effect." A member
+updates `h`, the 72-bit `w` and a cell of `mem` first with an update that
+leaves it as it is and then, when `en` is set, in the same turn with one
+that changes it, between updates of `a` and `b`; the observers of `h` and
+`w` print once per change; 4.3 L3039-3040: "Every change in state of a net
+or variable in the system description being simulated is considered an
+update event." Two clocked processes that call
 `$urandom` are no members; they seed with 17 at their first turn and draw
 equal streams (`same=1`); 18.13.1 L31020-31022: "The seed is an optional
 argument that determines the sequence of random numbers generated. [...]
 The random number generator (RNG) shall generate the same sequence of
 random numbers every time the same seed is used." The loop whose control
 sits inside a named block (`wrap`) is no member either; disabled while it
-waits there, it starts its block again. 7 members.
+waits there, it starts its block again. 8 members.
 
 `step_limit.sv`: a member whose loop charges four steps per turn and whose
 turn charges one more (the budget point at the end of its statement), with
-two posedges of the clock in one time step at 15 ns. As written it prints
-the output above (`step_limit.out`). With `LLG_PROCESS_STEP_LIMIT=8` (llg's
+two posedges of the clock in one time step at 15 ns. As written its output
+is `step_limit.out`, the reference's. With `LLG_PROCESS_STEP_LIMIT=8` (llg's
 step budget, a policy the standard does not have) the ninth step, the last
 loop step of the second turn at 15 ns, stops the run with the
 nonconvergence error naming the process, after the first two lines. 1

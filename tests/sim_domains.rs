@@ -139,20 +139,20 @@ fn member_turns_keep_disables_unchanged_updates_and_random_streams() {
         SUITE,
         "turns",
         include_str!("fixtures/sim/domains/turns.out"),
-        "INFO: turns.sv:56:8: [SIM-001] (tb @ 85 ns) $finish called\n",
+        "INFO: turns.sv:60:8: [SIM-001] (tb @ 85 ns) $finish called\n",
         &[],
     );
-    // The registers' process, the observer of `h` and the printer of the
-    // testbench and both processes of each stage; the loop whose control is
-    // inside a named block and the random draws stay out.
-    assert_eq!(members("turns"), 7);
+    // The registers' process, the observers of `h` and `w` and the printer of
+    // the testbench and both processes of each stage; the loop whose control
+    // is inside a named block and the random draws stay out.
+    assert_eq!(members("turns"), 8);
     // With statement counters in front of each member's event control, which
     // the end of a turn repeats.
     sim_cli::run_case_with_args(
         SUITE,
         "turns",
         include_str!("fixtures/sim/domains/turns.out"),
-        "INFO: turns.sv:56:8: [SIM-001] (tb @ 85 ns) $finish called
+        "INFO: turns.sv:60:8: [SIM-001] (tb @ 85 ns) $finish called
 ",
         &[],
         &["--code-coverage=statement"],
