@@ -132,3 +132,70 @@ fn four_state_and_vector_clocks_wake_their_domains_on_their_edges() {
     );
     assert_eq!(members("xz_clock"), 8);
 }
+
+#[test]
+fn member_turns_keep_disables_unchanged_updates_and_random_streams() {
+    sim_cli::run_case(
+        SUITE,
+        "turns",
+        include_str!("fixtures/sim/domains/turns.out"),
+        "INFO: turns.sv:56:8: [SIM-001] (tb @ 85 ns) $finish called\n",
+        &[],
+    );
+    // The registers' process, the observer of `h` and the printer of the
+    // testbench and both processes of each stage; the loop whose control is
+    // inside a named block and the random draws stay out.
+    assert_eq!(members("turns"), 7);
+    // With statement counters in front of each member's event control, which
+    // the end of a turn repeats.
+    sim_cli::run_case_with_args(
+        SUITE,
+        "turns",
+        include_str!("fixtures/sim/domains/turns.out"),
+        "INFO: turns.sv:56:8: [SIM-001] (tb @ 85 ns) $finish called
+",
+        &[],
+        &["--code-coverage=statement"],
+    );
+}
+
+#[test]
+fn a_member_turn_charges_one_step_of_its_budget() {
+    sim_cli::run_case(
+        SUITE,
+        "step_limit",
+        include_str!("fixtures/sim/domains/step_limit.out"),
+        "INFO: step_limit.sv:20:5: [SIM-001] (tb @ 20 ns) $finish called\n",
+        &[],
+    );
+    assert_eq!(members("step_limit"), 1);
+    // Four steps of the loop and one for the turn, twice at 15 ns: the ninth
+    // is the second turn's last loop step.
+    for &optimized in crate::sim_harness::optimizer_modes() {
+        let output = sim_cli::invoke_with_env(
+            SUITE,
+            "step_limit",
+            optimized,
+            &[],
+            &[("LLG_PROCESS_STEP_LIMIT", "8")],
+            &["LLG_ZERO_LOOP_LIMIT", "LLG_NONCONVERGENCE_LIMIT"],
+        );
+        let seen = sim_cli::observed_output(&output);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "optimized={optimized}: {seen}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "5 turn acc=0\n15 turn acc=1\n",
+            "optimized={optimized}: {seen}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "nonconvergent zero-time execution in process `tb` at time 15 (process step limit 8)"
+            ),
+            "optimized={optimized}: {seen}"
+        );
+    }
+}
