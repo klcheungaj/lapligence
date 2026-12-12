@@ -160,11 +160,14 @@ written, so storages are first written, and their changes settled, in the
 same order. A selected update copies the variable into the shadow when it
 opens it: the single writer leaves nothing else to change it before the
 commit. An update that leaves the variable as it is links nothing: the shadow
-keeps the sequence number (`nba_shadow_unchanged`), and a later update of the
+keeps the sequence number (`nba_shadow_unchanged`; a whole update does this in
+line, in `llg_nba_shadow` of `llg_rt.h`, which reads and takes the numbers of
+the exported `llg_nba_order` and calls `llg_nba_shadow_update` only for an
+update that holds a value), and a later update of the
 same batch that changes the variable links it at that number on the late
 list (`g.nba_late_head`), which the commit merges by sequence as well (sorted
 with `llg_sort` when late links came out of order). Each commit, and an NBA
-step with nothing to commit, moves `g.nba_shadow_base` past the numbers
+step with nothing to commit, moves `llg_nba_order.kept` past the numbers
 issued so far, so a kept number never outlives its batch. Shadows hold updates of the issuing slot only, so they follow the
 matured batch, and a run that ends with one held commits nothing
 (`free_all_nbas` unlinks it; the model releases the value). The cells of a

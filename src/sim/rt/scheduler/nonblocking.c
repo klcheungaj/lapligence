@@ -1,10 +1,14 @@
 
+// Outside the runtime state `g`: whole shadow updates read and take numbers
+// in line (llg_nba_shadow, llg_rt.h). llg_rt_cleanup resets it with `g`.
+LLG_INTERNAL llg_nba_order_t llg_nba_order;
+
 static uint64_t nba_next_sequence(void) {
-    if (g.nba_sequence == UINT64_MAX) {
+    if (llg_nba_order.sequence == UINT64_MAX) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "nonblocking assignment sequence overflow");
         abort();
     }
-    return g.nba_sequence++;
+    return llg_nba_order.sequence++;
 }
 
 static llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
@@ -56,8 +60,8 @@ static void nba_queue_remove(llg_nba_queue_t* queue, llg_nba_t* n) {
 // The `next` of the last held shadow, so that a held shadow never has NULL.
 static llg_nba_shadow_t nba_shadow_end;
 // The `next` of a shadow that holds nothing but keeps the position of this
-// batch's first update of it (nba_shadow_unchanged).
-static llg_nba_shadow_t nba_shadow_unheld;
+// batch's first update of it (llg_nba_shadow, nba_shadow_unchanged).
+LLG_INTERNAL llg_nba_shadow_t llg_nba_shadow_unheld;
 
 static int32_t nba_shadow_sequence_order(const void* left, const void* right) {
     uint64_t first = (*(const llg_nba_shadow_t* const*)left)->sequence;
@@ -112,7 +116,7 @@ static void nba_shadow_take(llg_nba_shadow_t* shadow) {
 
 // The batch is committed, or held nothing: kept positions are older ones.
 static void nba_shadow_batch_end(void) {
-    g.nba_shadow_base = g.nba_sequence;
+    llg_nba_order.kept = llg_nba_order.sequence;
 }
 
 static llg_nba_bucket_t* delayed_nba_bucket(uint64_t time) {
@@ -547,13 +551,13 @@ static uint64_t nba_shadow_sequence(void) {
 }
 
 static int32_t nba_shadow_held(const llg_nba_shadow_t* shadow) {
-    return shadow->next != NULL && shadow->next != &nba_shadow_unheld;
+    return shadow->next != NULL && shadow->next != &llg_nba_shadow_unheld;
 }
 
 // Whether `shadow`, holding nothing, keeps the position of this batch's
 // first update of it.
 static int32_t nba_shadow_placed(const llg_nba_shadow_t* shadow) {
-    return shadow->next == &nba_shadow_unheld && shadow->sequence >= g.nba_shadow_base;
+    return shadow->next == &llg_nba_shadow_unheld && shadow->sequence >= llg_nba_order.kept;
 }
 
 // An update leaving the target as it is holds nothing: nothing else writes
@@ -563,7 +567,7 @@ static int32_t nba_shadow_placed(const llg_nba_shadow_t* shadow) {
 static void nba_shadow_unchanged(llg_nba_shadow_t* shadow) {
     if (nba_shadow_placed(shadow)) return;
     shadow->sequence = nba_shadow_sequence();
-    shadow->next = &nba_shadow_unheld;
+    shadow->next = &llg_nba_shadow_unheld;
 }
 
 // Holds `shadow` at the position of the batch's first update of it. A kept
@@ -588,16 +592,11 @@ static void nba_shadow_hold(llg_nba_shadow_t* shadow) {
     g.nba_shadow_tail = shadow;
 }
 
-void llg_nba_shadow(llg_nba_shadow_t* shadow, sv4_t value) {
+// llg_nba_shadow has kept the updates that leave the target as it is, except
+// at the last sequence number, whose hold reports the overflow.
+void llg_nba_shadow_update(llg_nba_shadow_t* shadow, sv4_t value) {
     if (!region_can_mutate("nonblocking scheduling")) return;
-    if (!nba_shadow_held(shadow)) {
-        if (llg_sv4_width(*shadow->target) == llg_sv4_width(value) &&
-            sv4_same(*shadow->target, value)) {
-            nba_shadow_unchanged(shadow);
-            return;
-        }
-        nba_shadow_hold(shadow);
-    }
+    if (!nba_shadow_held(shadow)) nba_shadow_hold(shadow);
     sv4_copy(&shadow->value, &value);
 }
 
@@ -660,11 +659,6 @@ LLG_CO_INLINE llg_wait_source_t* nba_shadow_row(llg_nba_shadow_t* shadow) {
 
 // A cell's shadow is one of a table the model leaves zeroed: the update names
 // its cell, which never changes for one entry.
-void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value) {
-    shadow->target = cell;
-    llg_nba_shadow(shadow, value);
-}
-
 void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
                                      sv4_select_plan_t plan, int32_t reverse) {
     shadow->target = cell;
