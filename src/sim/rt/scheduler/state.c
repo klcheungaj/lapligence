@@ -1049,6 +1049,9 @@ typedef struct {
     llg_nba_shadow_t* nba_late_head;
     llg_nba_shadow_t* nba_late_tail;
     int32_t nba_late_unsorted;
+    // Positions kept by shadows that hold nothing are this batch's from this
+    // sequence number on (nba_shadow_placed).
+    uint64_t nba_shadow_base;
     llg_nba_bucket_t* delayed_nba_buckets;
     llg_nba_hold_t* nba_holds;     // every hold, for the GC and for cleanup
     llg_nba_hold_t* nba_hold_open; // takes new updates instead of the queues
@@ -1057,6 +1060,7 @@ typedef struct {
     llg_inertial_t* inertial_pending_tail;
     llg_module_path_set_t* module_path_sets; // bound sets, owned path state
     llg_timing_check_set_t* timing_check_sets; // started sets, owned state
+    uint64_t nba_sequence;
     // Destination of the next NBA, set by llg_nba_locate_*.
     struct llg_nba_locator* nba_locator;
     uint64_t nba_bind_mark; // updates from this sequence on are bound (llg_nba_bind_end)

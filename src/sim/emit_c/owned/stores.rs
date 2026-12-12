@@ -1258,11 +1258,14 @@ impl<'a, 'm> Frame<'a, 'm> {
                     Some(ShadowTarget {
                         address,
                         cell: None,
-                    }) => format!("llg_nba_shadow({address}, {});", value.code),
+                    }) => format!("llg_nba_shadow({address}, {});", value.address()),
                     Some(ShadowTarget {
                         address,
                         cell: Some(cell),
-                    }) => format!("llg_nba_element_shadow({address}, {cell}, {});", value.code),
+                    }) => format!(
+                        "llg_nba_element_shadow({address}, {cell}, {});",
+                        value.address()
+                    ),
                     None => format!(
                         "llg_nba_after({}, {}, {ticks});",
                         binding.address, value.code

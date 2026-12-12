@@ -649,7 +649,7 @@ void llg_rt_run(void) {
             llg_wave_slot_end(g.now);
 #endif
             g.now = t;
-            g.nba_slot_sequence = llg_nba_order.sequence;
+            g.nba_slot_sequence = g.nba_sequence;
             g.region_passes = 0;
         }
         llg_wait_t* wait = g.timed_head;
