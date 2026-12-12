@@ -1194,7 +1194,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     }) {
         frame.line("llg_rng_initializer_scope_end();");
     }
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     out.push_str(&tables.source);
     out.push_str(&storage);
     out.push_str(&format!(

@@ -72,9 +72,8 @@ impl Frame<'_, '_> {
         if !self.exits_to_return {
             return format!("{prologue}{body}");
         }
-        format!(
-            "{prologue}    {{\n{body}    }}\n    _llg_return: ;\n    llg_value_scopes_end_since(_llg_frame_base);\n    {fallback}"
-        )
+        let end = self.resolve_frame_ends(Cow::Owned(format!("    {}\n", regions::FRAME_END)));
+        format!("{prologue}    {{\n{body}    }}\n    _llg_return: ;\n{end}    {fallback}")
     }
     pub(super) fn condition(&mut self, expr: &IrExpr) -> Result<String, String> {
         if let Some(result) = self.narrow_condition(expr)? {

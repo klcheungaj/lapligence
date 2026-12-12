@@ -1183,7 +1183,7 @@ fn render_function<'m>(
                 }
             }
         }
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         frame.poison_completed_frame();
         frame.line("return LLG_CO_DONE;");
     } else if function.ret_string || function.ret_chandle {
@@ -1199,7 +1199,7 @@ fn render_function<'m>(
             format!("*({})", binding.address)
         };
         frame.line(format!("{return_type} _llg_returned = {value};"));
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         frame.line("return _llg_returned;");
     } else if let Some(ty) = function.ret {
         let binding = frame
@@ -1213,18 +1213,18 @@ fn render_function<'m>(
                     matches!(ty, IrType::Real { shortreal: true })
                 )
             ));
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             frame.line("return _llg_returned;");
         } else {
             // A queued selected NBA may still retain this return cell. Copy
             // instead of moving its payload before that NBA commits.
             frame.line(format!("sv4_copy(_llg_result, {});", binding.address));
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             frame.line("return;");
         }
     } else {
         if feed_mark {
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
         }
         frame.line("return;");
     }
@@ -1464,13 +1464,15 @@ fn member_function_unlocated<'a, 'm>(
     frame.block(evaluation.leading)?;
     frame.line("goto _llg_return;");
     frame.line("_llg_return: ;");
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     frame.line("return;");
     let helpers = frame.outlined_helpers();
     if !helpers.is_empty() {
         return Err("a combinational member body was outlined".to_owned());
     }
-    let prologue = frame.feed_prologue(true)?;
+    // The temporaries are the runtime's: the member marks its frame only
+    // when its body registers an owner.
+    let prologue = frame.feed_prologue(frame.registers_owners())?;
     let outputs = frame.comb_outputs.take().unwrap_or_default();
     let description = format!(
         "if (llg_comb_describe(describe, (const llg_wait_dependency_t[]){{ {} }}, {}, {}, {}u, {}u, {})) goto _llg_return;",
@@ -1584,7 +1586,7 @@ fn render_process(
     }
     frame.line("goto _llg_return;");
     frame.line("_llg_return: ;");
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     if coroutine {
         frame.poison_completed_frame();
         frame.line("return LLG_CO_DONE;");

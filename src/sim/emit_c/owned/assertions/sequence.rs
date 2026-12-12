@@ -23,11 +23,11 @@ pub(super) fn render(
         }
         let result = frame.scalar("int", value.truth());
         frame.discard(value);
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         frame.line(format!("return {result}; }}"));
     }
     frame.line("default: break; }");
-    frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+    frame.end_frame_scopes();
     frame.line("return 0;");
     let atom_name = format!("llg_assertion_sequence_{index}_{role}_atom");
     let mut out = format!(
@@ -47,7 +47,7 @@ pub(super) fn render(
             frame.discard(value);
             frame.line("}");
         }
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         out.push_str(&format!(
             "static void {init_name}(void* data) {{\n{}\n}}\n\n",
             frame.callback_code("return;")
@@ -68,7 +68,7 @@ pub(super) fn render(
             frame.line("break; }");
         }
         frame.line("default: break; }");
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         out.push_str(&format!(
             "static void {match_name}(uint32_t item, void* data) {{\n{}\n}}\n\n",
             frame.callback_code("return;")

@@ -157,7 +157,7 @@ fn render_with_frame(
             frame.terminal_activation = false;
             frame.line("goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             if coroutine {
                 frame.line("return LLG_CO_DONE;");
             } else {
@@ -215,7 +215,7 @@ fn render_with_frame(
             frame.line("}");
             frame.line("if (0) goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             let ty = if *real { "double" } else { "sv4_t" };
             Ok((
                 format!(
@@ -257,7 +257,7 @@ fn render_with_frame(
             frame.line("}");
             frame.line("if (0) goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             Ok((
                 format!(
                     "static void {c_name}(llg_fmt_arg_t* out, void* context) {{\n{}{}\n}}\n",
@@ -295,7 +295,7 @@ fn render_with_frame(
             frame.line("}");
             frame.line("if (0) goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             Ok((
                 format!(
                     "static void {c_name}(llg_display_read_t* out, void* context) {{\n{}{}\n}}\n",
@@ -337,7 +337,7 @@ fn render_with_frame(
             frame.line("}");
             frame.line("if (0) goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             let item_params = match (*item, *real_item) {
                 (true, true) => "double __llg_method_item, sv4_t __llg_method_index, ",
                 (true, false) => "sv4_t __llg_method_item, sv4_t __llg_method_index, ",
@@ -367,7 +367,7 @@ fn render_with_frame(
             frame.line("}");
             frame.line("if (0) goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             Ok((
                 format!(
                     "static void {c_name}(double* out, void* context) {{\n{}{}\n}}\n",
@@ -393,7 +393,7 @@ fn render_with_frame(
             frame.block(body)?;
             frame.line("goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             Ok((
                 format!(
                     "static void {c_name}(llg_frame_t* frame) {{\n{}{}\n}}\n",
@@ -427,7 +427,7 @@ fn render_with_frame(
             frame.line("}");
             frame.line("if (0) goto _llg_return;");
             frame.line("_llg_return: ;");
-            frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+            frame.end_frame_scopes();
             Ok((
                 format!(
                     "static void {c_name}(llg_frame_t* frame) {{\n{}{}\n}}\n",

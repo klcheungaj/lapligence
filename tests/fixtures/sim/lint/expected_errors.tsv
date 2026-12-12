@@ -46,6 +46,7 @@ feature_completion/ki_record_shapes/shapes_st_nba.sv	mixed-assignments	46:3
 feature_completion/ki_record_shapes/shapes_str_nba.sv	mixed-assignments	18:3
 feature_completion/ki_record_shapes/shapes_str_nba.sv	mixed-assignments	46:3
 feature_completion/ki_select_bugs/element_members.sv	mixed-assignments	38:3
+feature_completion/ki_simb_owners/member_loop.sv	combinational-loop	4:15
 feature_completion/ki_static_members/implicit.sv	mixed-assignments	28:3
 feature_completion/ki_static_members/scopes.sv	mixed-assignments	74:3
 feature_completion/ki_static_members/uses.sv	mixed-assignments	70:3

@@ -1589,12 +1589,69 @@ impl<'a, 'm> Frame<'a, 'm> {
         }
         Ok(())
     }
-    pub(super) fn prologue(&self) -> String {
+    /// How this frame opens and ends its value scopes, from the code emitted
+    /// so far (`regions::FrameScopes`). A coroutine frame with scope fields
+    /// keeps both: its prologue runs once per body, not per resumption. Otherwise the base mark is taken only when code in the frame
+    /// registers an owner or the temporaries need a heap scope, and a C-stack
+    /// frame on the compact descriptor without the VPI catalog keeps up to
+    /// `STACK_TEMPORARIES_MAX` temporaries in a C array: nothing looks a
+    /// temporary up by address (`llg_value_scope_begin_temporaries`), and
+    /// each frame end destroys what an early exit left in them.
+    fn frame_scopes(&self) -> regions::FrameScopes {
+        use regions::{FrameScopes, Temporaries};
         if self.layout.storage() == FrameStorage::CoFrame && self.scope_fields {
-            format!("    F->_llg_frame_base = llg_value_scope_mark();\n    F->_llg_temp_scope = llg_value_scope_begin_temporaries({});\n    F->_llg_t = llg_value_scope_values(F->_llg_temp_scope);\n    (void)F->_llg_t;\n", self.temp_count())
-        } else {
-            format!("{}{}    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n    llg_value_scope_t* _llg_temp_scope = llg_value_scope_begin_temporaries({});\n    sv4_t* _llg_t = llg_value_scope_values(_llg_temp_scope);\n    (void)_llg_t;\n", self.stack_cells, if self.layout.storage() == FrameStorage::CoFrame { "    (void)F;\n    (void)ch;\n" } else { "" }, self.temp_count())
+            return FrameScopes {
+                base: true,
+                temporaries: Temporaries::Heap,
+            };
         }
+        let count = self.slots.len();
+        let temporaries = if count == 0 && self.feed_temps.is_empty() {
+            Temporaries::None
+        } else if self.layout.storage() == FrameStorage::CStack
+            && self.feed_temps.is_empty()
+            && count <= regions::STACK_TEMPORARIES_MAX
+            && !self.ctx.model.vpi_catalog
+            && self.ctx.value_backend == crate::sim::value_backend::ValueBackend::Compact
+        {
+            Temporaries::Stack(count)
+        } else {
+            Temporaries::Heap
+        };
+        FrameScopes {
+            base: self.registers_owners() || temporaries == Temporaries::Heap,
+            temporaries,
+        }
+    }
+    pub(super) fn prologue(&self) -> String {
+        use regions::Temporaries;
+        let scopes = self.frame_scopes();
+        self.decide_frame_scopes(scopes);
+        if self.layout.storage() == FrameStorage::CoFrame && self.scope_fields {
+            return format!("    F->_llg_frame_base = llg_value_scope_mark();\n    F->_llg_temp_scope = llg_value_scope_begin_temporaries({});\n    F->_llg_t = llg_value_scope_values(F->_llg_temp_scope);\n    (void)F->_llg_t;\n", self.temp_count());
+        }
+        let mut prologue = self.stack_cells.clone();
+        if self.layout.storage() == FrameStorage::CoFrame {
+            prologue.push_str("    (void)F;\n    (void)ch;\n");
+        }
+        if scopes.base {
+            prologue.push_str("    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n");
+        }
+        match scopes.temporaries {
+            Temporaries::None | Temporaries::Borrowed => {
+                prologue.push_str("    sv4_t* _llg_t = NULL;\n");
+            }
+            Temporaries::Stack(count) => {
+                prologue.push_str(&format!(
+                    "    sv4_t _llg_t[{count}];\n    memset(_llg_t, 0, sizeof(_llg_t));\n"
+                ));
+            }
+            Temporaries::Heap => {
+                prologue.push_str(&format!("    llg_value_scope_t* _llg_temp_scope = llg_value_scope_begin_temporaries({});\n    sv4_t* _llg_t = llg_value_scope_values(_llg_temp_scope);\n", self.temp_count()));
+            }
+        }
+        prologue.push_str("    (void)_llg_t;\n");
+        prologue
     }
     /// The prologue of a randomize feed function in plain form: its
     /// temporaries are the caller's `_llg_t` parameter, so it begins no
@@ -1606,6 +1663,10 @@ impl<'a, 'm> Frame<'a, 'm> {
                 "a randomize feed function cannot lend temporaries to another feed".to_owned(),
             );
         }
+        self.decide_frame_scopes(regions::FrameScopes {
+            base: mark,
+            temporaries: regions::Temporaries::Borrowed,
+        });
         let mark = if mark {
             "    llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();\n"
         } else {
@@ -1661,7 +1722,7 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// its declaration gets a `(void)sizeof` use there (compilers diagnose an
     /// unused variable); a body without such locals is the buffer itself.
     pub(super) fn body(&self) -> Cow<'_, str> {
-        let code = self.resolve_regions(&self.code);
+        let code = self.resolve_frame_ends(self.resolve_regions(&self.code));
         if self.native_use_checks == 0 {
             code
         } else {
@@ -1714,7 +1775,8 @@ impl<'a, 'm> Frame<'a, 'm> {
             // Region marks first: a mark's declaration is a deferred
             // declaration and its name a frame field, which the passes below
             // resolve and rewrite like any other.
-            if let Cow::Owned(resolved) = self.resolve_regions(&self.code) {
+            if let Cow::Owned(resolved) = self.resolve_frame_ends(self.resolve_regions(&self.code))
+            {
                 self.code = resolved;
             }
             let flattened = self.layout.finalize_paths()?;

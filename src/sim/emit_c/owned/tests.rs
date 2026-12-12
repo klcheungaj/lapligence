@@ -13,6 +13,7 @@ mod debug_poison;
 mod event_captures;
 mod fixed_array_reductions;
 mod frame_cells;
+mod frame_scopes;
 mod instance_sharing;
 mod narrow_trees;
 mod net_storage;

@@ -104,7 +104,7 @@ pub(in crate::sim::emit_c) fn redrive_sources<'m>(
         frame.line("}");
         frame.line("if (0) goto _llg_return;");
         frame.line("_llg_return: ;");
-        frame.line("llg_value_scopes_end_since(_llg_frame_base);");
+        frame.end_frame_scopes();
         // Cold: a release is rare, and the helpers these functions call
         // must not change how the processes inline them.
         let name = redrive_function(index);
