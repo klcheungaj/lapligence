@@ -45,3 +45,17 @@ clock edge.
 - 9.6.2 L12387-12388: "The disable statement shall terminate the activity of
   a task or a named block. Execution shall resume at the statement following
   the block or following the task-enabling statement."
+
+## `member_loop.sv`: a member loop at the zero-delay limit
+
+An `always_comb` and a continuous assignment feed each other until the value
+reaches 50, so the members settle at time 1 after a fixed number of
+evaluations, each one pass of the zero-delay limit (`LLG_ZERO_LOOP_LIMIT`,
+an llg setting: the suite checks the pass at which the loop stops, not
+reference output). The combinational loop is the point of the source, so its
+lint error is listed in `../../lint/expected_errors.tsv`.
+
+- 9.2.2.1 L11135-11136: "If an always procedure has no control for
+  simulation time to advance, it will create a simulation deadlock
+  condition." The text sets no bound on zero-delay iterations; the limit and
+  its count are llg's.

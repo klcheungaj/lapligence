@@ -4,6 +4,7 @@
 //! scope. Every `.out` is the output of an industry-standard simulator on the
 //! same source; the fixture readme says what each source exercises.
 use super::sim_cli;
+use super::sim_harness;
 use llg::core::compile::{compile_sources_checked, CompileOpts, OwnedSource};
 use llg::core::db::Db;
 use llg::sim::codegen::{generate_from_db_with_codegen_options, CodegenOptions};
@@ -159,4 +160,39 @@ fn temporaries_across_returns_disables_and_callbacks() {
             args,
         );
     }
+}
+
+/// The step-limit variables a host could pass on to the run.
+const STEP_LIMITS: [&str; 3] = [
+    "LLG_ZERO_LOOP_LIMIT",
+    "LLG_PROCESS_STEP_LIMIT",
+    "LLG_NONCONVERGENCE_LIMIT",
+];
+
+/// Two members that feed each other settle at time 1 within 103 passes of
+/// the zero-delay limit, each member evaluation one pass: a limit of 102
+/// stops the loop at the member that would take the 103rd, in both
+/// optimizer modes, whether or not the members mark their frames.
+#[test]
+fn a_member_loop_stops_at_the_same_pass() {
+    for &optimized in sim_harness::optimizer_modes() {
+        let output = sim_cli::invoke_with_env(
+            SUITE,
+            "member_loop",
+            optimized,
+            &[],
+            &[("LLG_ZERO_LOOP_LIMIT", "103")],
+            &STEP_LIMITS[1..],
+        );
+        let seen = sim_cli::observed_output(&output);
+        assert_eq!(output.status.code(), Some(0), "{optimized}: {seen}");
+        assert_eq!(output.stdout, b"a=50 b=50\n", "{optimized}: {seen}");
+    }
+    sim_cli::reject_case_with_env(
+        SUITE,
+        "member_loop",
+        "zero-delay loop detected at time 1 in process `tb.always_comb` (scheduler pass limit 102)",
+        &[("LLG_ZERO_LOOP_LIMIT", "102")],
+        &STEP_LIMITS[1..],
+    );
 }
