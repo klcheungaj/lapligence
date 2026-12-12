@@ -792,7 +792,11 @@ processes or clock edges, at the cost of a few bytes per object.
   the sequence number its record would have taken, and `commit_nbas` writes
   the shadow once at that position among the remaining records, so
   storages are first written, and their changes settled, in the same order
-  (T1-D11). A commit step per clock domain was rejected: it would move a
+  (T1-D11). A whole update of at most 64 bits that leaves the target of a
+  shadow holding nothing as it is costs a compare in the model and takes
+  its number there (`llg_nba_shadow` in `llg_rt.h`, `llg_nv_same`;
+  simb-clocked); other updates call the runtime, which compares only wider
+  values. A commit step per clock domain was rejected: it would move a
   shadow's write past a record issued between two of its updates and so
   reorder wake-ups. The updates that keep a record (array elements other
   than the cells of small arrays, below, nets, reals, native values,
@@ -1926,14 +1930,19 @@ processes or clock edges, at the cost of a few bytes per object.
   and whose turn changes nothing another process reads before the NBA region
   (blocking stores only into variables no other process reads or writes;
   prints, nonblocking assignments, calls of functions that store nothing
-  outside themselves), and the model arms each member's one event control
-  with `llg_domain_arm_*` in place of the ordinary arm. At run time the
+  outside themselves), and each member's one event control joins its
+  domain at the first arm (`llg_domain_join_*` in place of the ordinary
+  arm). At run time the
   members that arm one event list (storage, edges, order) share a carrier
   whose one wait stays registered (state byte, serial rule, dormant
   subscriptions); its turn runs every
   member it woke, in declaration order, each as a turn of its own (current
-  process, zero-delay pass, the check that ends it, retirement), and a
-  member's arm only suspends. Every rule is a compile-time fact per process
+  process, zero-delay pass, the check that ends it, retirement). A turn
+  resumes the member at its event control and ends at the end of its
+  statement with `LLG_CO_SUSPEND_AT` of the control's resume point: one
+  call of its body with no arm, status change or waiter (simb-clocked; the
+  record keeps its random stream, name, step budget and `disable` target).
+  Every rule is a compile-time fact per process
   and no domain is undone at run time; a domain of one member still saves
   its re-registration, so there is no threshold. Other processes run the
   ordinary arms, registration, spawn and wake unchanged, and the domain code
@@ -1980,6 +1989,27 @@ processes or clock edges, at the cost of a few bytes per object.
   Every model's runtime grows by 5.3 KB of text (3.7 KB of code behind the
   model's other code, 0.5 KB in `.text` from different inlining) and 64
   bytes each of data and bss. Generation time was not measured separately.
+- **Member turns as calls (simb-clocked):** a turn costs the resume, the
+  body, the step-budget point and the check that ends it; a narrow shadow
+  update that leaves its register as it is costs a compare in the model.
+  Profiles of `sfu` (SIGPROF): the shadow calls fall from 12.4% of the
+  samples to 0.3% (the updates that change their register), the member arms
+  from 2.4% to none and the carrier's turn from 5.5% to 2.6%. A reduced
+  workload of 1,024 registers that change at every edge runs 1.13 to 1.16x
+  faster in three passes (about 31 ns to 26.3-27.5 ns per register turn,
+  against a target of 22 ns); the commit of the updates (`sig_write_at`,
+  `sig_publish`) is now about half its time. Against the base (alternating runs on one CPU, CPU seconds), `sfu`
+  ran 1.19x faster and `head_post`, `sfu_exp2`, `attn_block` and
+  `attn_units` 1.04 to 1.08x; the other testbenches measured stayed within
+  the noise of a host loaded by unrelated jobs. The first in-line test
+  compared descriptors passed by value and passed the value on by value;
+  the model then copied the descriptors through the stack around the test
+  (16-byte loads of 8-byte stores), and the reduced workload ran 3.8%
+  slower than the base, `head_post` 5% slower. Comparing through pointers
+  (`llg_nv_same`) and passing the value on by pointer costs it 0.8%
+  against the turn change alone. Rows without a member or a shadow site
+  compile to the same model code. Peak RSS is within 520 kB on every
+  testbench and row.
 
 ### Narrow expressions evaluated natively
 
@@ -2546,4 +2576,4 @@ processes or clock edges, at the cost of a few bytes per object.
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
 | Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `attn_block` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `attn_block` within the A/A spread of the host (3 pairs), `seq_top` flat; peak RSS +768 kB (+4%) on `attn_block` and +512 kB on `seq_top` from a wait-source row and a fanout per shadow target | Rejected |
 | Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `sfu`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken: widens the runtime/model interface for one design |
-| Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `sfu` and their arms 0.8%, 1.3% of `attn_block` in all; a member still needs its own process record for its random stream, name and step budget | Deferred |
+| Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `sfu` and their arms 0.8%, 1.3% of `attn_block` in all; a member still needs its own process record for its random stream, name and step budget | Taken without a second function form (simb-clocked, Clock domains above): a member keeps its coroutine and record, and its turn is one resume of its body with no arm, status change or waiter |
