@@ -792,11 +792,10 @@ processes or clock edges, at the cost of a few bytes per object.
   the sequence number its record would have taken, and `commit_nbas` writes
   the shadow once at that position among the remaining records, so
   storages are first written, and their changes settled, in the same order
-  (T1-D11). A whole update of at most 64 bits that leaves the target of a
-  shadow holding nothing as it is costs a compare in the model and takes
-  its number there (`llg_nba_shadow` in `llg_rt.h`, `llg_nv_same`;
-  simb-clocked); other updates call the runtime, which compares only wider
-  values. A commit step per clock domain was rejected: it would move a
+  (T1-D11). A whole update passes the address of its value, so a call
+  copies no descriptor, and a value of at most 64 bits is compared with the
+  target through the pointers (`llg_nv_same`; simb-clocked). A commit step
+  per clock domain was rejected: it would move a
   shadow's write past a record issued between two of its updates and so
   reorder wake-ups. The updates that keep a record (array elements other
   than the cells of small arrays, below, nets, reals, native values,
@@ -1990,26 +1989,26 @@ processes or clock edges, at the cost of a few bytes per object.
   model's other code, 0.5 KB in `.text` from different inlining) and 64
   bytes each of data and bss. Generation time was not measured separately.
 - **Member turns as calls (simb-clocked):** a turn costs the resume, the
-  body, the step-budget point and the check that ends it; a narrow shadow
-  update that leaves its register as it is costs a compare in the model.
-  Profiles of `sfu` (SIGPROF): the shadow calls fall from 12.4% of the
-  samples to 0.3% (the updates that change their register), the member arms
-  from 2.4% to none and the carrier's turn from 5.5% to 2.6%. A reduced
-  workload of 1,024 registers that change at every edge runs 1.13 to 1.16x
-  faster in three passes (about 31 ns to 26.3-27.5 ns per register turn,
+  body, the step-budget point and the check that ends it. Profiles of `sfu`
+  (SIGPROF): the member arms fall from 2.4% of the samples to none and the
+  carrier's turn from 5.5% to 2.6%. A reduced workload of 1,024 registers
+  that change at every edge runs 1.13 to 1.16x faster in three passes with
+  the in-line form below (about 31 ns to 26.3-27.5 ns per register turn,
   against a target of 22 ns); the commit of the updates (`sig_write_at`,
-  `sig_publish`) is now about half its time. Against the base (alternating runs on one CPU, CPU seconds), `sfu`
-  ran 1.19x faster and `head_post`, `sfu_exp2`, `attn_block` and
-  `attn_units` 1.04 to 1.08x; the other testbenches measured stayed within
-  the noise of a host loaded by unrelated jobs. The first in-line test
-  compared descriptors passed by value and passed the value on by value;
-  the model then copied the descriptors through the stack around the test
-  (16-byte loads of 8-byte stores), and the reduced workload ran 3.8%
-  slower than the base, `head_post` 5% slower. Comparing through pointers
-  (`llg_nv_same`) and passing the value on by pointer costs it 0.8%
-  against the turn change alone. Rows without a member or a shadow site
-  compile to the same model code. Peak RSS is within 520 kB on every
-  testbench and row.
+  `sig_publish`) is now about half its time. Shadow updates (`llg_nba_shadow`, 9.8% of the samples
+  of `sfu` and 11.5% of `head_post` with the element form) took their value
+  by value: every call site copied the descriptor with 16-byte loads of
+  just-written 8-byte stores, which cannot be forwarded. Three forms were
+  built into one project each (alternating runs on one CPU, a host loaded
+  by unrelated jobs): the compare in line at every site, the compare in
+  line with the value by pointer, and the call with the value by pointer.
+  In line, the bodies of `head_post` grow by 12% (143 KB for 963 sites);
+  with the value passed by value it ran 12 to 17% slower than the base
+  (medians), while `sfu` ran 1.23 to 1.31x and the reduced workload 1.27 to
+  1.36x faster with each of the three. The call by pointer, which has the
+  smallest code, ran `head_post` as fast as the base within the noise and
+  is the one taken. Rows without a member or a shadow site compile to the
+  same model code. Peak RSS is within 520 kB on every testbench and row.
 
 ### Narrow expressions evaluated natively
 
