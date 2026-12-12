@@ -104,6 +104,57 @@ static void dense_images(void) {
     sv4_destroy(&outside);
 }
 
+/* The granule map in front of the image search: every cell of an image is
+ * in a set granule and a cell more than a granule away from every image is
+ * not, through rebuilds (an image below the mapped range) and additions
+ * inside it. The images are carved from one pool, so the storage between
+ * them lies within the images' bounds. */
+#define POOL 4096u
+static sv4_t pool[POOL];
+static const struct {
+    unsigned first, count;
+} pool_images[] = {{2048u, 64u}, {0u, 64u}, {4000u, 50u}, {1000u, 1u}};
+#define POOL_IMAGES (sizeof(pool_images) / sizeof(pool_images[0]))
+
+static unsigned pool_distance(unsigned cell, size_t images) {
+    unsigned best = POOL;
+    for (size_t i = 0; i < images; i++) {
+        unsigned low = pool_images[i].first, high = low + pool_images[i].count - 1u;
+        unsigned d = cell < low ? low - cell : cell > high ? cell - high : 0u;
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+static void dense_map(void) {
+    llg_rt_init();
+    for (unsigned i = 0; i < POOL; i++) pool[i] = sv4_zero(8, 0);
+    const unsigned granule_cells =
+        (unsigned)(((size_t)1 << LLG_SAMPLED_CELL_MAP_MIN_SHIFT) / sizeof(sv4_t)) + 1u;
+    for (size_t added = 1; added <= POOL_IMAGES; added++) {
+        CHECK(llg_sampled_cells(&pool[pool_images[added - 1u].first],
+                                pool_images[added - 1u].count) != NULL);
+        CHECK(fixed_dense_shift == LLG_SAMPLED_CELL_MAP_MIN_SHIFT);
+        for (unsigned cell = 0; cell < POOL; cell++) {
+            unsigned d = pool_distance(cell, added);
+            int maybe = fixed_dense_maybe((uintptr_t)&pool[cell]);
+            if (d == 0) CHECK(maybe);
+            if (d > granule_cells) CHECK(!maybe);
+        }
+    }
+    /* A write between the images lists nothing; one inside lists its cell. */
+    next_slot();
+    write_cell(&pool[500], 5);
+    write_cell(&pool[1000], 6);
+    write_cell(&pool[3000], 7);
+    for (llg_sampled_cells_t* item = g.sampled_cells; item; item = item->next)
+        CHECK(item->changed_count == (item->base == (uintptr_t)&pool[1000] ? 1u : 0u));
+    next_slot();
+    llg_rt_cleanup();
+    CHECK(fixed_dense_map == NULL);
+    for (unsigned i = 0; i < POOL; i++) sv4_destroy(&pool[i]);
+}
+
 static llg_fixed_array_t descriptor;
 static uint8_t shadow[DESCRIPTOR_CELLS];
 
@@ -159,6 +210,7 @@ static void save_table_shrinks(void) {
 
 int main(void) {
     dense_images();
+    dense_map();
     save_table_shrinks();
     puts("sampled cells: OK");
     return 0;

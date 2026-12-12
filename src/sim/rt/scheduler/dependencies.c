@@ -1651,7 +1651,7 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     // Each per-write consumer below is predicted absent, so that a write
     // runs its tests on a few lines and the consumers sit behind them.
     if (LLG_CO_UNLIKELY(g.sampled != NULL)) sampled_record_write(target);
-    if (LLG_CO_UNLIKELY(deferred && g.sampled_edge_clocks))
+    if (LLG_CO_UNLIKELY(deferred && g.sampled_edge_gates))
         sampled_clock_gates_latch(target, old, value);
     // Ordinary accept_on/reject_on controls are also asynchronous. Their
     // predicate is evaluated only after the write is visible, while the

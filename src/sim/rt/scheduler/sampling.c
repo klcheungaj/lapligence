@@ -410,6 +410,7 @@ int32_t llg_sampled_clock_register_edge(uint64_t identity, sv4_t* signal, int32_
     clock->data = data;
     clock->next_edge = g.sampled_edge_clocks;
     g.sampled_edge_clocks = clock;
+    if (gate) ++g.sampled_edge_gates;
     llg_clock_signal_t* users = clock_signal_get(signal);
     clock->next_signal = users->sampled;
     users->sampled = clock;
@@ -541,7 +542,8 @@ static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users,
 
 /* An event clock's gate is read at the event (AA-D6), which a deferred change
  * reaches only at its check. A change that ends on the clock's edge ended on a
- * write matching it, so the last matching write is the one that counts. */
+ * write matching it, so the last matching write is the one that counts. Only
+ * models with a gated edge clock call this, at every deferred write. */
 static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
     const llg_clock_signal_t* users = clock_signal_find(signal);
     if (!users) return;

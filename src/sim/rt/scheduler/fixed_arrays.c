@@ -69,6 +69,18 @@ static size_t fixed_marked_arrays;
 /* Bounds of the cells of the dense arrays with an image; high is 0 without
  * images. */
 static uintptr_t fixed_dense_low = UINTPTR_MAX, fixed_dense_high;
+/* One bit per granule of 1 << fixed_dense_shift bytes from fixed_dense_map_low
+ * up to fixed_dense_map_high, a range around those bounds: set where an
+ * image's cells lie. The bounds span the static storage between the images
+ * too, and a write there is told apart by this bit instead of a search of the
+ * images. */
+static uint64_t* fixed_dense_map;
+static uint32_t fixed_dense_shift;
+static uintptr_t fixed_dense_map_low, fixed_dense_map_high;
+/* The map's size bound in bits; a wider span takes larger granules. */
+#define LLG_SAMPLED_CELL_MAP_MAX_BITS (1u << 20)
+/* The smallest granule, a cache line. */
+#define LLG_SAMPLED_CELL_MAP_MIN_SHIFT 6u
 
 /* Cells driven through an inertial delay, by address. Few cells ever are. */
 struct llg_fixed_inertial {
@@ -170,16 +182,57 @@ static size_t fixed_block_bytes(const struct llg_fixed_block* block) {
     return sizeof(*block) + block->cells * (fixed_paged(block->array) ? sizeof(sv4_t) : sizeof(llg_fixed_cell_t));
 }
 
+static void fixed_dense_map_set(uintptr_t low, uintptr_t high) {
+    size_t first = (size_t)((low - fixed_dense_map_low) >> fixed_dense_shift);
+    size_t last = (size_t)((high - 1u - fixed_dense_map_low) >> fixed_dense_shift);
+    for (size_t granule = first; granule <= last; granule++)
+        fixed_dense_map[granule / 64u] |= 1ULL << (granule % 64u);
+}
+
+/* Registration time. An image inside the mapped range sets its granules; one
+ * outside it rebuilds the map over a range three times the images' span, so
+ * images registered in address order rebuild it a logarithmic number of
+ * times. */
 static void fixed_marked_dense_add(uintptr_t low, uintptr_t high) {
     ++fixed_marked_arrays;
     if (low < fixed_dense_low) fixed_dense_low = low;
     if (high > fixed_dense_high) fixed_dense_high = high;
+    if (fixed_dense_map && low >= fixed_dense_map_low && high <= fixed_dense_map_high) {
+        fixed_dense_map_set(low, high);
+        return;
+    }
+    uintptr_t span = fixed_dense_high - fixed_dense_low;
+    fixed_dense_map_low = fixed_dense_low > span ? fixed_dense_low - span : 0;
+    fixed_dense_map_high =
+        UINTPTR_MAX - fixed_dense_high > span ? fixed_dense_high + span : UINTPTR_MAX;
+    uintptr_t mapped = fixed_dense_map_high - fixed_dense_map_low;
+    uint32_t shift = LLG_SAMPLED_CELL_MAP_MIN_SHIFT;
+    while ((mapped >> shift) >= LLG_SAMPLED_CELL_MAP_MAX_BITS) shift++;
+    size_t granules = (size_t)(mapped >> shift) + 1u;
+    free(fixed_dense_map);
+    fixed_dense_map = (uint64_t*)llg_checked_calloc((granules + 63u) / 64u,
+                                                    sizeof(*fixed_dense_map),
+                                                    "sampled array cell map");
+    fixed_dense_shift = shift;
+    for (size_t i = 0; i < g.sampled_cell_index_count; i++) {
+        const llg_sampled_cells_t* item = g.sampled_cell_index[i];
+        fixed_dense_map_set(item->base, item->base + item->bytes);
+    }
 }
 
 static void fixed_marked_dense_clear(size_t arrays) {
     fixed_marked_arrays -= arrays;
     fixed_dense_low = UINTPTR_MAX;
     fixed_dense_high = 0;
+    free(fixed_dense_map);
+    fixed_dense_map = NULL;
+}
+
+/* Whether `address` may lie within an image's cells. */
+static int32_t fixed_dense_maybe(uintptr_t address) {
+    if (address < fixed_dense_low || address >= fixed_dense_high) return 0;
+    size_t granule = (size_t)((address - fixed_dense_map_low) >> fixed_dense_shift);
+    return (int32_t)((fixed_dense_map[granule / 64u] >> (granule % 64u)) & 1u);
 }
 
 static void fixed_block_file(struct llg_fixed_block* block) {
@@ -278,8 +331,7 @@ static struct llg_fixed_block* fixed_marked_written(const sv4_t* target) {
         struct llg_fixed_block* block = fixed_block_of(target);
         if (block) return block;
     }
-    uintptr_t address = (uintptr_t)target;
-    return address >= fixed_dense_low && address < fixed_dense_high ? &fixed_dense_block : NULL;
+    return fixed_dense_maybe((uintptr_t)target) ? &fixed_dense_block : NULL;
 }
 
 // A real publication, or a store that publishes nothing (a private store, a
@@ -287,8 +339,7 @@ static struct llg_fixed_block* fixed_marked_written(const sv4_t* target) {
 static void fixed_dense_written(const void* target) {
     if (LLG_CO_LIKELY(!fixed_marked_arrays)) return;
     uintptr_t address = (uintptr_t)target;
-    if (address >= fixed_dense_low && address < fixed_dense_high)
-        (void)sampled_cells_written(address);
+    if (fixed_dense_maybe(address)) (void)sampled_cells_written(address);
 }
 
 static sv4_t* fixed_block_contents(const struct llg_fixed_block* block) {

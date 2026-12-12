@@ -1092,6 +1092,8 @@ typedef struct {
     llg_sampled_clock_t** sampled_clocks;
     size_t sampled_clocks_capacity;
     llg_sampled_clock_t* sampled_edge_clocks;
+    // How many of them have a gate: only those latch it at deferred writes.
+    size_t sampled_edge_gates;
     // Signals with a sampled-value edge clock or an assertion clock on them.
     llg_address_index_t clock_signals;
     llg_clock_signal_t* clock_signal_records;
