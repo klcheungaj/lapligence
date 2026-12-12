@@ -68,11 +68,16 @@ Wait/sampling split and clockvar publication: `dependencies.c` and
 `$realtobits` image signal; the `_real` variants decode it into the `double`
 sample.
 `llg_sampled_register_value` keeps only a signal's Preponed value in a
-separate list, so it adds no history and no per-write lookup. The model
-registers exactly the signals its rendered code reads through
-`llg_sampled_copy` or `llg_sampled_real` (`SampledReads` in
-`src/sim/emit_c/context.rs`); a lookup of any other signal is a model bug and
-stops the run. `llg_sampled_register` adds Observed clocking
+separate list, so it adds no history and no per-write lookup; it returns the
+image, which keeps its address until cleanup (a later history registration
+promotes the record in place), and `llg_sampled_register_real` does the same
+for a real variable. The model registers exactly the signals its rendered
+code reads through the snapshot (`SampledReads` in
+`src/sim/emit_c/context.rs`) and keeps each image in a model-level pointer
+(`llg_sampled_<signal>`) that its reads borrow: no read looks a record up.
+`llg_sampled_copy`, `llg_sampled_value` and `llg_sampled_real` find a record by
+address for runtime callers; a lookup of an unregistered signal stops the
+run. `llg_sampled_register` adds Observed clocking
 copies; `llg_sampled_register_history` keeps the slots the deepest declared input
 skew can select (the newest at or before `now - ticks` and everything newer),
 promoting an earlier value-only entry. `llg_sampled_cells` and

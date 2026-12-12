@@ -96,14 +96,17 @@ void llg_sampled_register_history(sv4_t* signal, uint64_t ticks) {
     sampled_register(signal, ticks);
 }
 
-void llg_sampled_register_value(sv4_t* signal) {
+const sv4_t* llg_sampled_register_value(sv4_t* signal) {
     if (!signal) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "cannot register a null sampled signal");
         llg_last_failure = 1;
         g.finish = 1;
-        return;
+        return NULL;
     }
-    if (sampled_record(signal)) return;
+    // A history registration promotes the record in place, so the image
+    // stays where it is.
+    llg_sampled_value_t* found = sampled_record(signal);
+    if (found) return &found->value;
     llg_sampled_value_t* item = (llg_sampled_value_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled value");
     item->signal = signal;
@@ -115,6 +118,7 @@ void llg_sampled_register_value(sv4_t* signal) {
     address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
     item->next = g.sampled_values;
     g.sampled_values = item;
+    return &item->value;
 }
 
 const sv4_t* llg_sampled_value(const sv4_t* signal) {
@@ -132,15 +136,16 @@ int32_t llg_sampled_copy(const sv4_t* signal, sv4_t* out) {
     return 1;
 }
 
-void llg_sampled_register_real(double* signal) {
+const double* llg_sampled_register_real(double* signal) {
     if (!signal) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "cannot register a null sampled signal");
         llg_last_failure = 1;
         g.finish = 1;
-        return;
+        return NULL;
     }
-    if (address_index_find(&g.sampled_real_index, signal, offsetof(llg_sampled_real_t, signal)))
-        return;
+    llg_sampled_real_t* found = (llg_sampled_real_t*)address_index_find(
+        &g.sampled_real_index, signal, offsetof(llg_sampled_real_t, signal));
+    if (found) return &found->value;
     llg_sampled_real_t* item = (llg_sampled_real_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled real value");
     item->signal = signal;
@@ -148,6 +153,7 @@ void llg_sampled_register_real(double* signal) {
     address_index_insert(&g.sampled_real_index, item, offsetof(llg_sampled_real_t, signal));
     item->next = g.sampled_reals;
     g.sampled_reals = item;
+    return &item->value;
 }
 
 double llg_sampled_real(const double* signal) {

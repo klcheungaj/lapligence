@@ -230,6 +230,15 @@ impl Frame<'_, '_> {
         self.constant(&constant, borrow)
     }
 
+    /// The image pointer through which this frame reads packed signal
+    /// `index`, when it reads the signal's sampled value (recorded).
+    pub(super) fn sampled_image(&self, index: usize) -> Option<String> {
+        let sampled = self.sampled_reads
+            && !self.ctx.model.reads_current_value(index)
+            && self.ctx.model.signal(index).ty.width() != 0;
+        sampled.then(|| self.ctx.sampled_reads.image(index))
+    }
+
     /// The caller must consume the returned borrow before any later effect or yield.
     pub(super) fn operand(&mut self, expr: &IrExpr) -> Result<Value, String> {
         if let Some(leaf) = self.narrow_leaf_value(expr) {
@@ -247,16 +256,27 @@ impl Frame<'_, '_> {
                 Ok(value)
             }
             IrExprKind::SigRead(index)
-                if !self.sampled_reads
-                    && self.callback_signal_overrides.is_empty()
-                    && self.ctx.model.signal(*index).net_alias.is_empty()
-                    && expr.width != 0 =>
+                if self.callback_signal_overrides.is_empty() && expr.width != 0 =>
             {
-                Ok(Self::borrow(
-                    self.ctx.model.signal(*index).c_name.clone(),
-                    expr.width,
-                    expr.signed,
-                ))
+                if let Some(image) = self.sampled_image(*index) {
+                    // The image changes only in the Preponed region.
+                    return Ok(Value {
+                        code: format!("(*{image})"),
+                        width: expr.width,
+                        signed: expr.signed,
+                        fill: None,
+                        slot: None,
+                        borrowed_address: Some(image),
+                        truth: false,
+                        two_state: false,
+                    });
+                }
+                let signal = self.ctx.model.signal(*index);
+                if signal.net_alias.is_empty() {
+                    Ok(Self::borrow(signal.c_name.clone(), expr.width, expr.signed))
+                } else {
+                    self.expression(expr)
+                }
             }
             IrExprKind::LocalRead(name) if !self.item_callback && expr.width != 0 => {
                 let binding = self.read_lookup(name)?;
