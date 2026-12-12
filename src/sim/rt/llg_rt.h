@@ -3882,9 +3882,37 @@ typedef struct llg_nba_shadow {
     struct llg_wait_source* row;
     uint64_t row_epoch;
 } llg_nba_shadow_t;
+// The runtime's numbering of nonblocking updates (scheduler/nonblocking.c):
+// `sequence` is the number the next update takes, and a shadow holding
+// nothing keeps the position of its batch's first update while its `sequence`
+// is at least `kept`; its `next` is then llg_nba_shadow_unheld.
+typedef struct llg_nba_order {
+    uint64_t sequence;
+    uint64_t kept;
+} llg_nba_order_t;
+LLG_INTERNAL extern llg_nba_order_t llg_nba_order;
+LLG_INTERNAL extern llg_nba_shadow_t llg_nba_shadow_unheld;
+// An update llg_nba_shadow does not finish in line: the shadow holds a value,
+// the update changes the target, or the values are wider than 64 bits.
+LLG_INTERNAL void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value);
+// A narrow update that leaves the target as it is costs the compare and, as
+// the batch's first update of the shadow, its position (IEEE 1800-2009 4.3: no
+// update event); the region checks of llg_nba_shadow_update hold for every
+// shadow site, an always procedure's statement in its Active-region turn.
 // `value` is read during the call only: the model passes the address of the
-// value it computed, so a call copies no descriptor.
-void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value);
+// value it computed, so no descriptor is copied.
+static inline void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) {
+    llg_nba_shadow_t* next = shadow->next;
+    if ((next == NULL || next == &llg_nba_shadow_unheld) && llg_nv_same(shadow->target, value)) {
+        if (next != NULL && shadow->sequence >= llg_nba_order.kept) return;
+        if (llg_nba_order.sequence != UINT64_MAX) {
+            shadow->sequence = llg_nba_order.sequence++;
+            shadow->next = &llg_nba_shadow_unheld;
+            return;
+        }
+    }
+    llg_nba_shadow_update(shadow, value);
+}
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
                              sv4_select_plan_t plan, int32_t reverse);
 void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow);
@@ -3893,7 +3921,11 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow);
 // the one of `cell`, and the update sets its target, so a cell no update
 // reaches costs only its untouched table entry. llg_nba_shadows_destroy
 // releases `count` shadows of one table after llg_rt_cleanup.
-void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell, const sv4_t* value);
+static inline void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell,
+                                          const sv4_t* value) {
+    shadow->target = cell;
+    llg_nba_shadow(shadow, value);
+}
 void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
                                      sv4_select_plan_t plan, int32_t reverse);
 void llg_nba_shadows_destroy(llg_nba_shadow_t* shadows, size_t count);
