@@ -1712,6 +1712,8 @@ static void test_plain_groups(void) {
 // Clock domains (decision T1-D16): the members that arm one event list wait
 // as one process and run back to back in spawn order behind the processes
 // that wait on the signal themselves; a member that ends leaves its domain.
+// A member arms once, joining, and each turn ends suspended at that arm's
+// resume point, as the model emits members.
 static sv4_t dm_a, dm_b;
 static char dm_log[64];
 static int32_t dm_n;
@@ -1732,38 +1734,35 @@ LLG_SELFTEST_PROCESS(dm_waiter, 1) {
 // Members of the posedge domain of a.
 LLG_SELFTEST_PROCESS(dm_first, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_edge(self, &dm_a, 1));
-        dm_note('1');
-    }
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_edge(self, &dm_a, 1));
+    dm_note('1');
+    LLG_CO_SUSPEND_AT(co, 1);
 }
 
 LLG_SELFTEST_PROCESS(dm_ending, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (F->index = 0; F->index < 2; F->index++) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_edge(self, &dm_a, 1));
-        dm_note('3');
-    }
+    F->index = 0;
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_edge(self, &dm_a, 1));
+    dm_note('3');
+    if (++F->index < 2) LLG_CO_SUSPEND_AT(co, 1);
     LLG_SELFTEST_DONE();
 }
 
 // The only member of the domain of the list (posedge a, negedge b).
 LLG_SELFTEST_PROCESS(dm_list, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_any_events(
-            self, (llg_event_spec_t[]){{&dm_a, LLG_EV_POSEDGE}, {&dm_b, LLG_EV_NEGEDGE}}, 2));
-        dm_note('2');
-    }
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_any_events(
+        self, (llg_event_spec_t[]){{&dm_a, LLG_EV_POSEDGE}, {&dm_b, LLG_EV_NEGEDGE}}, 2));
+    dm_note('2');
+    LLG_CO_SUSPEND_AT(co, 1);
 }
 
 // The only member of the domain of any change of a.
 LLG_SELFTEST_PROCESS(dm_change, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_any(self, (sv4_t*[]){&dm_a}, 1));
-        dm_note('4');
-    }
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_any(self, (sv4_t*[]){&dm_a}, 1));
+    dm_note('4');
+    LLG_CO_SUSPEND_AT(co, 1);
 }
 
 LLG_SELFTEST_PROCESS(dm_writer, 7) {

@@ -1552,7 +1552,33 @@ fn render_process(
                         }
                     ));
                 }
-                frame.line(format!("goto {};", label(*target)));
+                if frame.domain_member && *target <= index {
+                    // A clock domain member's turn ends here: the domain
+                    // resumes it at its event control for the next one, so
+                    // the statement counters in front of the control count
+                    // this iteration's pass now.
+                    let resume = frame.domain_resume.ok_or_else(|| {
+                        "internal error: a clock domain member's loop has no event control"
+                            .to_owned()
+                    })?;
+                    let head = &execution.blocks[*target].operations;
+                    let counters = head
+                        .iter()
+                        .take_while(|operation| operation.is_statement_hit())
+                        .count();
+                    if !head.get(counters).is_some_and(|control| {
+                        matches!(control.unlocated(), IrStmt::WaitEvents { .. })
+                    }) {
+                        return Err(
+                            "internal error: a clock domain member's loop returns past its event control"
+                                .to_owned(),
+                        );
+                    }
+                    frame.statements(&head[..counters])?;
+                    frame.line(format!("LLG_CO_SUSPEND_AT(co, {resume});"));
+                } else {
+                    frame.line(format!("goto {};", label(*target)));
+                }
             }
         }
     }

@@ -426,6 +426,14 @@ size_t llg_co_backtrace(const llg_co_chain_t* ch, llg_co_visit_fn visit,
     llg_co_resume_##n:            \
     (void)0
 
+/* Suspension at resume point `n`, defined elsewhere in the function: the next
+ * resume continues there. The host keeps the frame's waiter itself. */
+#define LLG_CO_SUSPEND_AT(co, n)  \
+    do {                          \
+        (co)->state = (n);        \
+        return LLG_CO_PENDING;    \
+    } while (0)
+
 /* Arm once; suspend if needed; continue after the wake. The runtime delivers
  * the result (key, message, order flag) before waking, so no re-arm. */
 #define LLG_CO_AWAIT(co, ch, n, arm_expr) \

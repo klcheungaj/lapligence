@@ -38,19 +38,28 @@ fn render(stem: &str, options: &OptConfig, vpi: bool) -> String {
     .model_c
 }
 
-/// How many event controls of the model arm as a clock domain member's: one
-/// per member, since each member's body is its own here (no module of these
-/// fixtures has the four instances that would share one body) and holds one
-/// event control, and no other body calls a member arm.
+/// How many event controls of the model join a clock domain: one per member,
+/// since each member's body is its own here (no module of these fixtures has
+/// the four instances that would share one body) and holds one event
+/// control, and no other body calls a join.
 fn member_arms(source: &str) -> usize {
-    source.matches("llg_domain_arm_").count()
+    source.matches("llg_domain_join_").count()
 }
 
 /// How many processes of `stem` are members, the same in both optimizer
-/// modes; a model with the VPI catalog has none.
+/// modes; a model with the VPI catalog has none. Each member ends its turn
+/// once, suspending at its event control without arming it again, and no
+/// other body suspends that way.
 fn members(stem: &str) -> usize {
-    let counts = [OptConfig::default(), OptConfig::none()]
-        .map(|options| member_arms(&render(stem, &options, false)));
+    let counts = [OptConfig::default(), OptConfig::none()].map(|options| {
+        let source = render(stem, &options, false);
+        assert_eq!(
+            source.matches("LLG_CO_SUSPEND_AT(").count(),
+            member_arms(&source),
+            "{stem}: one turn end per member"
+        );
+        member_arms(&source)
+    });
     assert_eq!(counts[0], counts[1], "{stem}: both optimizer modes");
     assert_eq!(
         member_arms(&render(stem, &OptConfig::default(), true)),

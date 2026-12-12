@@ -3204,12 +3204,15 @@ llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
 // run as its domain's turn (src/sim/execution/domains.rs); the model emits
 // them at that event control only, and no other process calls them. The
 // members whose controls arm one list of signals and edges wait as one
-// process and run back to back in spawn order when the list fires. The copy
-// contract above holds for them too.
-llg_co_arm_t llg_domain_arm_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge);
-llg_co_arm_t llg_domain_arm_any(llg_proc_t* self, sv4_t** sigs, int32_t n);
-llg_co_arm_t llg_domain_arm_any_events(llg_proc_t* self, const llg_event_spec_t* specs,
-                                       int32_t n);
+// process and run back to back in spawn order when the list fires. A member
+// arms once, at its first iteration, and so joins its domain; each turn
+// resumes it at that control, and it ends the turn with LLG_CO_SUSPEND_AT of
+// the control's resume point instead of arming again. The copy contract
+// above holds for them too.
+llg_co_arm_t llg_domain_join_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge);
+llg_co_arm_t llg_domain_join_any(llg_proc_t* self, sv4_t** sigs, int32_t n);
+llg_co_arm_t llg_domain_join_any_events(llg_proc_t* self, const llg_event_spec_t* specs,
+                                        int32_t n);
 // An implicit or process-evaluated event control's dependency wait: unlike
 // llg_arm_any_dependencies (a wait condition's), an occurrence while the
 // process is suspended is withheld and resume() resensitizes it (SV 9.7).

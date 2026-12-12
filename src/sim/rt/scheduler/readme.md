@@ -271,8 +271,8 @@ never appear as threads, so a model with the VPI catalog keeps its procedures
 processes ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
 Clock domains (decision T1-D16, `domains.c`): the model arms the event
-control of each plain clocked process with `llg_domain_arm_edge`,
-`llg_domain_arm_any` or `llg_domain_arm_any_events` in place of the ordinary
+control of each plain clocked process with `llg_domain_join_edge`,
+`llg_domain_join_any` or `llg_domain_join_any_events` in place of the ordinary
 arm (the rule is in `src/sim/execution/readme.md`), and the members that arm
 one event list, by storage address, edge and order, wait as one process.
 Every other process runs the ordinary arms, unchanged, and all domain code is
@@ -298,9 +298,13 @@ the Active region; its turn (`domain_run`) runs the turn of each member it
 woke as `run_region_queue` runs a process turn: current process, last process
 name, one pass of the zero-delay limit per member (the carrier's counts for
 the first), the check that ends the turn, and retirement of a member that
-ended. A member's arm in that turn checks that it is the member running and
-that its list is the domain's, marks it waiting and suspends; the carrier
-takes the snapshots again and arms once every member has run. A member that
+ended. A member arms only once, joining; each turn resumes it at that arm,
+and it ends the turn at the end of its statement with `LLG_CO_SUSPEND_AT`
+of the arm's resume point, so a turn is one call of its body: no arm, no
+status change (a member stays in the Active region and waiting from its
+join on; only a process handle reads the status, and a member has none
+another process could hold) and no waiter. The carrier takes the snapshots
+again and arms once every member has run. A member that
 ends leaves its domain in that turn, before it is released (`unregister_proc`
 stops with an internal error otherwise). With `LLG_CO_DEBUG` a member registers no wait of its own
 (`register_wait`; the qualification admits no statement that waits, so the
