@@ -3893,16 +3893,15 @@ typedef struct llg_nba_order {
 LLG_INTERNAL extern llg_nba_order_t llg_nba_order;
 LLG_INTERNAL extern llg_nba_shadow_t llg_nba_shadow_unheld;
 // An update llg_nba_shadow does not finish in line: the shadow holds a value,
-// or the update changes the target.
-LLG_INTERNAL void llg_nba_shadow_update(llg_nba_shadow_t* shadow, sv4_t value);
-// An update that leaves the target as it is costs the compare and, as the
-// batch's first update of the shadow, its position (IEEE 1800-2009 4.3: no
+// the update changes the target, or the values are wider than 64 bits.
+LLG_INTERNAL void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value);
+// A narrow update that leaves the target as it is costs the compare and, as
+// the batch's first update of the shadow, its position (IEEE 1800-2009 4.3: no
 // update event); the region checks of llg_nba_shadow_update hold for every
 // shadow site, an always procedure's statement in its Active-region turn.
 static inline void llg_nba_shadow(llg_nba_shadow_t* shadow, sv4_t value) {
     llg_nba_shadow_t* next = shadow->next;
-    if ((next == NULL || next == &llg_nba_shadow_unheld) &&
-        llg_sv4_width(*shadow->target) == llg_sv4_width(value) && sv4_same(*shadow->target, value)) {
+    if ((next == NULL || next == &llg_nba_shadow_unheld) && llg_nv_same(shadow->target, &value)) {
         if (next != NULL && shadow->sequence >= llg_nba_order.kept) return;
         if (llg_nba_order.sequence != UINT64_MAX) {
             shadow->sequence = llg_nba_order.sequence++;
@@ -3910,7 +3909,7 @@ static inline void llg_nba_shadow(llg_nba_shadow_t* shadow, sv4_t value) {
             return;
         }
     }
-    llg_nba_shadow_update(shadow, value);
+    llg_nba_shadow_update(shadow, &value);
 }
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
                              sv4_select_plan_t plan, int32_t reverse);

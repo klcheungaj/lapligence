@@ -592,12 +592,21 @@ static void nba_shadow_hold(llg_nba_shadow_t* shadow) {
     g.nba_shadow_tail = shadow;
 }
 
-// llg_nba_shadow has kept the updates that leave the target as it is, except
-// at the last sequence number, whose hold reports the overflow.
-void llg_nba_shadow_update(llg_nba_shadow_t* shadow, sv4_t value) {
+// llg_nba_shadow has kept the narrow updates that leave the target as it is,
+// except at the last sequence number, whose hold reports the overflow; a wider
+// one is compared here.
+void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value) {
     if (!region_can_mutate("nonblocking scheduling")) return;
-    if (!nba_shadow_held(shadow)) nba_shadow_hold(shadow);
-    sv4_copy(&shadow->value, &value);
+    if (!nba_shadow_held(shadow)) {
+        uint32_t width = llg_sv4_width(*value);
+        if (width > 64 && llg_sv4_width(*shadow->target) == width &&
+            sv4_same(*shadow->target, *value)) {
+            nba_shadow_unchanged(shadow);
+            return;
+        }
+        nba_shadow_hold(shadow);
+    }
+    sv4_copy(&shadow->value, value);
 }
 
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
