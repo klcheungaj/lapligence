@@ -831,9 +831,11 @@ static LLG_COLD LLG_OUTLYING void comb_redrive(const void* row) {
     comb_mark((uint32_t)index);
 }
 
+// Only cleanup frees runners. It discards the region queues without
+// unlinking them, and a queued runner's neighbours may already be freed, so
+// the runner is not removed from its queue.
 static void comb_runner_free(llg_proc_t* p) {
     if (!p) return;
-    if (p->queued) remove_region_entry(p);
     value_scopes_unwind(p);
     free_proc_record(p);
 }
