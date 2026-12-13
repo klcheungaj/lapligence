@@ -1913,6 +1913,40 @@ processes or clock edges, at the cost of a few bytes per object.
   each member function carries its describe block); executables of the
   others change by -7.8% to +7.4%.
 
+### Member fusion
+
+- **Trade-off:** a combinational member that only computes an intermediate
+  for one other member costs a whole evaluation of its own (the take from its
+  rank's queue, the call, the store and the walk of its readers) for a value
+  only that reader uses. Substituting its expression into the reader and
+  marking the reader directly from its inputs would save the take too, but
+  then the reader is queued at the write of an input instead of at the
+  intermediate's store, so members of the same rank and the waiters behind
+  them change order; and dropping the intermediate's storage would hide it
+  from VPI, waveforms and hierarchical references.
+- **Decision (simb-fuse phase 1):** fuse only where nothing else can observe
+  the intermediate and keep every publication at its old place
+  (`src/sim/execution/fusion.rs`, readme). The absorbed member keeps its
+  rank, subscriptions and queue slot; once its reader has started, taking it
+  only marks the reader (`llg_comb_member_t.relay`), which evaluates the
+  member's expression in place of the read. The reader must read nothing
+  else a member stores, so a relay never queues it ahead of another member's
+  store; a relay can still evaluate the reader when the intermediate would
+  not have changed, and that evaluation changes nothing. The intermediate
+  keeps its storage. A model with the VPI catalog or waveform support fuses
+  nothing; no rule depends on a size or a threshold.
+- **Evidence:** in the tmac testbenches 51-53 % of the member evaluations
+  belong to intermediates that nothing else observes, but most of their
+  readers combine two or more of them, so the rule above absorbs 2.9 %
+  (`tmac_slice`) and 4.4 % (`tmac_engine`) of the evaluations, 0.7 % in
+  `head_post`. Alternating runs on one CPU: a chain of 1,024 single-reader
+  stages 1.27x (three pairs, 3/3 faster), 1.20x when its input changes
+  once in 16 cycles; `tmac_slice` 1.002x over seven pairs, `tmac_engine`
+  1.007x over three, within noise.
+  Outputs are identical on 38 testbenches and the perf rows; generated C
+  +0.8 % (`tmac_slice`), -0.4 % (`tmac_engine`), +7.8 % on the chain (one
+  relay field per absorbed row and a fused body per reader).
+
 ### Clock domains
 
 - **Trade-off:** every clocked process waited on its clock by itself, so at
