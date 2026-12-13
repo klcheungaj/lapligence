@@ -39,6 +39,13 @@ pub const MAX_NESTED_DEFINITIONS: usize = 63;
 pub(crate) const OWNER_MIGRATION_DIAGNOSTIC: &str =
     "legacy expression/statement fragments cannot manage dynamic sv4_t owners; use whole-model emission through the structured ownership emitter";
 
+/// The cooperative step check at a loop back-edge (`llg_budget_check`,
+/// `llg_rt.h`) for the C expression `location`; nonzero when the process
+/// step limit stopped the process.
+fn budget_check(location: &str) -> String {
+    format!("llg_budget_check({location})")
+}
+
 pub(crate) fn require_owned_emission() -> Result<(), EmitError> {
     Err(EmitError::new(OWNER_MIGRATION_DIAGNOSTIC))
 }

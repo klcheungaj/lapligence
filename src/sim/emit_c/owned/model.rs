@@ -1545,8 +1545,8 @@ fn render_process(
             | ExecutionTerminator::Suspend { resume: target, .. } => {
                 if *target <= index {
                     frame.line(format!(
-                        "if (LLG_CO_UNLIKELY(llg_budget_point({}))) {}",
-                        c_string_literal(process.label()),
+                        "if ({}) {}",
+                        crate::sim::emit_c::budget_check(&c_string_literal(process.label())),
                         if coroutine {
                             "return LLG_CO_EXIT;"
                         } else {

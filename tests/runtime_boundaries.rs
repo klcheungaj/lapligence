@@ -124,6 +124,51 @@ fn process_budget_probes_cover_exact_limit_and_invalid_configuration() {
         infinite
     );
 
+    // Every limit source sets the flag the generated checks test; without a
+    // limit (or with the "no limit" maximum) no check calls or counts.
+    for (env, limited) in [
+        (&[][..], false),
+        (&[("LLG_PROCESS_STEP_LIMIT", "4")][..], true),
+        (&[("LLG_NONCONVERGENCE_LIMIT", "4")][..], true),
+        (&[("LLG_ZERO_LOOP_LIMIT", "4")][..], true),
+        (
+            &[("LLG_PROCESS_STEP_LIMIT", "18446744073709551615")][..],
+            false,
+        ),
+    ] {
+        let mut command = Command::new(&executable);
+        command.arg("--budget-flag-probe");
+        for name in [
+            "LLG_ZERO_LOOP_LIMIT",
+            "LLG_PROCESS_STEP_LIMIT",
+            "LLG_NONCONVERGENCE_LIMIT",
+        ] {
+            command.env_remove(name);
+        }
+        command.envs(env.iter().copied());
+        let flag = sim_harness::run_command(&mut command, Duration::from_secs(10))
+            .expect("process-budget flag probe should start");
+        assert!(flag.status.success(), "{env:?}: {flag:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&flag.stdout),
+            format!("limited={}\n", i32::from(limited)),
+            "{env:?}"
+        );
+    }
+    let mut unlimited = Command::new(&executable);
+    unlimited.arg("--budget-finite-probe");
+    for name in [
+        "LLG_ZERO_LOOP_LIMIT",
+        "LLG_PROCESS_STEP_LIMIT",
+        "LLG_NONCONVERGENCE_LIMIT",
+    ] {
+        unlimited.env_remove(name);
+    }
+    let unlimited = sim_harness::run_command(&mut unlimited, Duration::from_secs(10))
+        .expect("unlimited process-budget probe should start");
+    assert!(unlimited.status.success(), "no limit failed: {unlimited:?}");
+    assert!(unlimited.stderr.is_empty(), "{unlimited:?}");
+
     let invalid = sim_harness::run_command(
         Command::new(&executable)
             .arg("--budget-finite-probe")

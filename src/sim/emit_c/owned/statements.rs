@@ -45,20 +45,17 @@ impl Frame<'_, '_> {
         Ok(())
     }
     fn budget(&mut self) {
-        let call = format!(
-            "llg_budget_point({})",
-            c_string_literal(
-                self.ctx
-                    .func
-                    .map(|f| f.diagnostic_name())
-                    .unwrap_or(self.ctx.model.design_name())
-            )
-        );
+        let call = crate::sim::emit_c::budget_check(&c_string_literal(
+            self.ctx
+                .func
+                .map(|f| f.diagnostic_name())
+                .unwrap_or(self.ctx.model.design_name()),
+        ));
         if self.plain_exits() {
             self.exits_to_return = true;
-            self.line(format!("if (LLG_CO_UNLIKELY({call})) goto _llg_return;"));
+            self.line(format!("if ({call}) goto _llg_return;"));
         } else {
-            self.line(format!("if (LLG_CO_UNLIKELY({call})) return LLG_CO_EXIT;"));
+            self.line(format!("if ({call}) return LLG_CO_EXIT;"));
         }
     }
     /// The code of a read-only callback (assertion predicates, sequence and

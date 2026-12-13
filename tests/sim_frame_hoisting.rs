@@ -558,7 +558,7 @@ endmodule
         .unwrap()..];
     let plain = &plain[..plain.find("\n}\n").unwrap()];
     assert!(
-        plain.contains("llg_budget_point(\"tb.plain_loop\")"),
+        plain.contains("if (llg_budget_check(\"tb.plain_loop\")) goto _llg_return;"),
         "{plain}"
     );
     assert!(plain.contains("goto _llg_return;"), "{plain}");
@@ -568,7 +568,7 @@ endmodule
         .unwrap()..];
     let timed = &timed[..timed.find("\n}\n").unwrap()];
     assert!(
-        timed.contains("llg_budget_point(\"tb.timed_loop\")"),
+        timed.contains("if (llg_budget_check(\"tb.timed_loop\")) return LLG_CO_EXIT;"),
         "{timed}"
     );
     assert!(timed.contains("return LLG_CO_EXIT;"), "{timed}");

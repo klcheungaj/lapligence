@@ -112,7 +112,10 @@ static int32_t load_limit(const char* name, uint64_t fallback, uint64_t* value,
     return 1;
 }
 
+int32_t llg_process_steps_limited;
+
 static int32_t configure_limits(void) {
+    llg_process_steps_limited = 0;
     int32_t sequence_present = 0;
     if (!load_limit("LLG_SEQUENCE_THREAD_LIMIT", (uint64_t)LLG_SEQUENCE_THREAD_LIMIT,
                     &g.sequence_thread_limit, &sequence_present)) {
@@ -147,6 +150,9 @@ static int32_t configure_limits(void) {
             return 0;
         }
     }
+    // UINT64_MAX is the documented "no limit" (SB-D3): no run reaches that
+    // many steps in one time step, so it needs no count.
+    llg_process_steps_limited = g.process_step_limit != UINT64_MAX;
     return 1;
 }
 

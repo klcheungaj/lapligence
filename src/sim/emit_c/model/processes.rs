@@ -39,7 +39,10 @@ pub(super) fn render_process_fn(
         ExecutionTerminator::Jump { target }
             if executable.blocks.len() == 1 && *target == executable.entry =>
         {
-            out.push_str(&format!("for (;;) {{\n    llg_budget_point({location});\n"));
+            out.push_str(&format!(
+                "for (;;) {{\n    (void){};\n",
+                crate::sim::emit_c::budget_check(&location)
+            ));
             out.push_str(&block_stmts_of(ctx, &entry.operations)?);
             out.push_str("    }\n");
         }
@@ -48,7 +51,10 @@ pub(super) fn render_process_fn(
             resume,
             region,
         } if executable.blocks.len() == 1 && *resume == executable.entry => {
-            out.push_str(&format!("for (;;) {{\n    llg_budget_point({location});\n"));
+            out.push_str(&format!(
+                "for (;;) {{\n    (void){};\n",
+                crate::sim::emit_c::budget_check(&location)
+            ));
             out.push_str(&block_stmts_of(ctx, &entry.operations)?);
             out.push_str(&wait_any_text_in_region(ctx, reads, *region));
             out.push_str("    }\n");
@@ -69,7 +75,10 @@ pub(super) fn render_process_fn(
                     }
                     ExecutionTerminator::Jump { target } => {
                         if *target <= index {
-                            out.push_str(&format!("    llg_budget_point({location});\n"));
+                            out.push_str(&format!(
+                                "    (void){};\n",
+                                crate::sim::emit_c::budget_check(&location)
+                            ));
                         }
                         out.push_str(&format!("    goto {};\n", label(*target)));
                     }

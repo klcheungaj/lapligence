@@ -615,16 +615,18 @@ fn render_stmt_scoped(
         IrStmt::While { cond, body } => {
             let rc = render_expr(ctx, cond)?;
             format!(
-                "while ({}) {{\n    llg_budget_point(NULL);\n{}}}\n",
+                "while ({}) {{\n    (void){};\n{}}}\n",
                 bool_code(&rc),
+                super::budget_check("NULL"),
                 block_stmts(ctx, body, scopes)?
             )
         }
         IrStmt::Repeat { count, body } => {
             let rc = render_expr(ctx, count)?;
             format!(
-                "{{ for (sv4_t _rc = sv4_repeat_count({}); sv4_to_bool(_rc); _rc = sv4_sub(_rc, sv4_from_u64(1, llg_sv4_width(_rc), 0))) {{\n    llg_budget_point(NULL);\n{}}}}}\n",
+                "{{ for (sv4_t _rc = sv4_repeat_count({}); sv4_to_bool(_rc); _rc = sv4_sub(_rc, sv4_from_u64(1, llg_sv4_width(_rc), 0))) {{\n    (void){};\n{}}}}}\n",
                 rc.code,
+                super::budget_check("NULL"),
                 block_stmts(ctx, body, scopes)?
             )
         }
@@ -638,7 +640,7 @@ fn render_stmt_scoped(
             let mut out = String::from("{\n");
             out.push_str(&block_stmts(ctx, init, scopes)?);
             out.push_str(&format!("for (; {};) {{\n", bool_code(&rc)));
-            out.push_str("    llg_budget_point(NULL);\n");
+            out.push_str(&format!("    (void){};\n", super::budget_check("NULL")));
             out.push_str(&block_stmts(ctx, body, scopes)?);
             out.push_str(&block_stmts(ctx, incr, scopes)?);
             out.push_str("}\n}\n");
@@ -646,7 +648,8 @@ fn render_stmt_scoped(
         }
         IrStmt::Forever { body } => {
             format!(
-                "for (;;) {{\n    llg_budget_point(NULL);\n{}}}\n",
+                "for (;;) {{\n    (void){};\n{}}}\n",
+                super::budget_check("NULL"),
                 block_stmts(ctx, body, scopes)?
             )
         }
@@ -861,7 +864,8 @@ fn render_stmt_scoped(
         IrStmt::WaitCond { cond, sens, body } => {
             let rc = render_expr(ctx, cond)?;
             let mut out = format!(
-                "    for (;;) {{\n        llg_budget_point(NULL);\n        if ({}) break;\n",
+                "    for (;;) {{\n        (void){};\n        if ({}) break;\n",
+                super::budget_check("NULL"),
                 bool_code(&rc)
             );
             if sens.is_empty() {
