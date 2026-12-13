@@ -346,9 +346,19 @@ fn a_reader_that_another_member_feeds_keeps_the_member() {
 fn an_output_read_as_a_target_index_is_replaced_there() {
     // y[x] = a: the index reads x.
     let mut process = driver("py", Some(1), Y, read(A), &[X, A]);
+    let low_bit = IrExpr::new(
+        IrExprKind::PartSel {
+            base: Box::new(read(A)),
+            left: 0,
+            right: 0,
+        },
+        1,
+        false,
+        None,
+    );
     process.body = vec![IrStmt::Assign {
         lhs: IrLhs::Bit(Y, Box::new(read(X)), false),
-        rhs: IrExpr::new(IrExprKind::SigRead(A), 1, false, None),
+        rhs: low_bit,
         nba: false,
     }];
     let model = model(vec![copy("px", X, B), process]);

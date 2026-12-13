@@ -1503,25 +1503,25 @@ static void test_combinational_members(void) {
     // then wv, wr and hr.
     enum { CM_MEMBERS = 14 + CM_MANY };
     static llg_comb_member_t members[CM_MEMBERS];
-    members[0] = (llg_comb_member_t){cm_y_member, NULL, "cm-y", 2};
-    members[1] = (llg_comb_member_t){cm_x_member, NULL, "cm-x", 1};
-    members[2] = (llg_comb_member_t){cm_z_member, NULL, "cm-z", 3};
+    members[0] = (llg_comb_member_t){cm_y_member, NULL, "cm-y", 2, 0};
+    members[1] = (llg_comb_member_t){cm_x_member, NULL, "cm-x", 1, 0};
+    members[2] = (llg_comb_member_t){cm_z_member, NULL, "cm-z", 3, 0};
     for (uint32_t i = 0; i < CM_MANY; i++) {
         cm_index[i] = i;
         members[3 + i] = (llg_comb_member_t){cm_many_member, &cm_index[i], "cm-member",
-                                             4 + (CM_MANY - 1 - i) / 2};
+                                             4 + (CM_MANY - 1 - i) / 2, 0};
     }
-    members[3 + CM_MANY] = (llg_comb_member_t){cm_self_member, NULL, "cm-self", 4 + CM_MANY / 2};
-    members[4 + CM_MANY] = (llg_comb_member_t){cm_self2_member, NULL, "cm-self2", 1};
-    members[5 + CM_MANY] = (llg_comb_member_t){cm_v_member, NULL, "cm-v", 1};
-    members[6 + CM_MANY] = (llg_comb_member_t){cm_r_member, NULL, "cm-r", 2};
-    members[7 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-d", 1};
-    members[8 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-e", 1};
-    members[9 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-unstarted-d", 1};
-    members[10 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-unstarted-e", 1};
-    members[11 + CM_MANY] = (llg_comb_member_t){cm_wv_member, NULL, "cm-wv", 1};
-    members[12 + CM_MANY] = (llg_comb_member_t){cm_wr_member, NULL, "cm-wr", 2};
-    members[13 + CM_MANY] = (llg_comb_member_t){cm_hr_member, NULL, "cm-hr", 1};
+    members[3 + CM_MANY] = (llg_comb_member_t){cm_self_member, NULL, "cm-self", 4 + CM_MANY / 2, 0};
+    members[4 + CM_MANY] = (llg_comb_member_t){cm_self2_member, NULL, "cm-self2", 1, 0};
+    members[5 + CM_MANY] = (llg_comb_member_t){cm_v_member, NULL, "cm-v", 1, 0};
+    members[6 + CM_MANY] = (llg_comb_member_t){cm_r_member, NULL, "cm-r", 2, 0};
+    members[7 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-d", 1, 0};
+    members[8 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-e", 1, 0};
+    members[9 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-unstarted-d", 1, 0};
+    members[10 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-unstarted-e", 1, 0};
+    members[11 + CM_MANY] = (llg_comb_member_t){cm_wv_member, NULL, "cm-wv", 1, 0};
+    members[12 + CM_MANY] = (llg_comb_member_t){cm_wr_member, NULL, "cm-wr", 2, 0};
+    members[13 + CM_MANY] = (llg_comb_member_t){cm_hr_member, NULL, "cm-hr", 1, 0};
     llg_comb_register(members, CM_MEMBERS, 4 + CM_MANY / 2);
     // Startup order: x, y, z start, the waiters and the writer spawn, then
     // the other members start; the last two never do, so marks skip them.
@@ -1685,11 +1685,11 @@ static void test_plain_groups(void) {
     sv4_replace(&pg_pub.resolved, SV4_X(4));
     pg_n = 0;
     static llg_comb_member_t members[5];
-    members[0] = (llg_comb_member_t){pg_low_member, NULL, "pg-low", 1};
-    members[1] = (llg_comb_member_t){pg_high_member, NULL, "pg-high", 1};
-    members[2] = (llg_comb_member_t){pg_pub_member, NULL, "pg-pub", 1};
-    members[3] = (llg_comb_member_t){pg_low_reader, NULL, "pg-low-reader", 2};
-    members[4] = (llg_comb_member_t){pg_high_reader, NULL, "pg-high-reader", 2};
+    members[0] = (llg_comb_member_t){pg_low_member, NULL, "pg-low", 1, 0};
+    members[1] = (llg_comb_member_t){pg_high_member, NULL, "pg-high", 1, 0};
+    members[2] = (llg_comb_member_t){pg_pub_member, NULL, "pg-pub", 1, 0};
+    members[3] = (llg_comb_member_t){pg_low_reader, NULL, "pg-low-reader", 2, 0};
+    members[4] = (llg_comb_member_t){pg_high_reader, NULL, "pg-high-reader", 2, 0};
     llg_comb_register(members, 5, 2);
     llg_spawn(&pg_waiter_desc, "pg-waiter");
     llg_comb_start(0, 5);

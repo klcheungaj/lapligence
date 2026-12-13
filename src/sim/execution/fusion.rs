@@ -209,7 +209,10 @@ fn analyze(
         .map(|(row, entry)| (entry.process, row))
         .collect::<HashMap<_, _>>();
     for (_, absorbed, reader, output, value) in candidates {
-        if fusion.absorbed.contains_key(&reader) || fusion.fused.contains_key(&absorbed) {
+        if fusion.absorbed.contains_key(&reader)
+            || fusion.fused.contains_key(&absorbed)
+            || fusion.fused.contains_key(&reader)
+        {
             continue;
         }
         let Some(body) = fused_body(ir, processes, order, &uses, reader, output, &value) else {
