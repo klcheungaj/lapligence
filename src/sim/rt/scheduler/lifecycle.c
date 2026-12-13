@@ -125,6 +125,7 @@ static void free_sampled_values(void) {
     g.sampled_clocks = NULL;
     g.sampled_clocks_capacity = 0;
     g.sampled_edge_clocks = NULL;
+    g.sampled_edge_gates = 0;
 }
 
 /* Assertion clock events are recycled: every sequence assertion edge queues
@@ -325,6 +326,10 @@ static void free_assertions(void) {
     free(g.assertion_hot_block);
     g.assertion_hot_block = NULL;
     g.assertion_hot = NULL;
+    free(g.assertion_marks);
+    g.assertion_marks = NULL;
+    free(g.assertion_mark_words);
+    g.assertion_mark_words = NULL;
     g.assertion_count = 0;
     g.assertion_hot_capacity = 0;
     g.async_aborts = NULL;

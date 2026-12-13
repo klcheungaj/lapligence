@@ -135,6 +135,53 @@ fn sampled_contexts_record_their_operands_and_current_contexts_nothing() {
 }
 
 #[test]
+fn sampled_operands_are_read_in_place_from_their_images() {
+    let model = reader_model();
+    let reads = SampledReads::default();
+    let ctx = RCtx {
+        value_backend: crate::sim::value_backend::ValueBackend::Legacy,
+        model: &model,
+        effects: &crate::sim::execution::EffectSummaries::new(&model),
+        func: None,
+        sampled: true,
+        activation_label: None,
+        constants: None,
+        sampled_reads: &reads,
+    };
+    let mut frame = Frame::new(&ctx);
+    // A lazy operand of a native tree is a plain leaf too: `a != 0 && b`.
+    let nonzero = IrExpr::new(
+        IrExprKind::Un {
+            op: IrUnOp::RedOr,
+            a: Box::new(read(0, 8)),
+        },
+        1,
+        false,
+        None,
+    );
+    let both = IrExpr::new(
+        IrExprKind::Bin {
+            op: IrBinOp::LogAnd,
+            a: Box::new(nonzero),
+            b: Box::new(read(1, 8)),
+        },
+        1,
+        false,
+        None,
+    );
+    let value = frame.expression(&both).unwrap();
+    frame.discard(value);
+    let body = frame.body();
+    assert!(body.contains("LLG_NV_A(llg_sampled_0, 8, 0)"), "{body}");
+    assert!(body.contains("llg_sampled_1"), "{body}");
+    assert!(
+        !body.contains("sv4_copy") && !body.contains("sv4_clone"),
+        "{body}"
+    );
+    assert_eq!(reads.signals(), vec![0, 1]);
+}
+
+#[test]
 fn call_bodies_record_only_where_they_read_sampled_values() {
     let model = reader_model();
     // A call elsewhere in an assertion reads current values in its body
@@ -266,12 +313,26 @@ fn the_model_registers_exactly_the_recorded_snapshots() {
     assert_eq!(
         registrations,
         vec![
-            "llg_sampled_register_value(&G_a);",
-            "llg_sampled_register_value(&G_b);",
-            "llg_sampled_register_real(&D_r);",
+            "llg_sampled_1 = llg_sampled_register_value(&G_a);",
+            "llg_sampled_2 = llg_sampled_register_value(&G_b);",
+            "llg_sampled_6 = llg_sampled_register_real(&D_r);",
         ],
         "{source}"
     );
+    // Reads go through the pointers the registrations set, declared before
+    // every body; none looks the record up by address.
+    for declaration in [
+        "static const sv4_t* llg_sampled_1;",
+        "static const sv4_t* llg_sampled_2;",
+        "static const double* llg_sampled_6;",
+    ] {
+        let at = source.find(declaration).expect(declaration);
+        assert!(at < source.find("llg_sampled_1)").unwrap(), "{source}");
+    }
+    assert!(!source.contains("llg_sampled_copy("), "{source}");
+
+    assert!(!source.contains("llg_sampled_value("), "{source}");
+    assert!(!source.contains("llg_sampled_real("), "{source}");
     // The registrations precede the start code that calls them.
     let defined = source
         .find("static int llg_model_assertions_init(void)")

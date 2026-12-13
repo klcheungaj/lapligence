@@ -3596,13 +3596,16 @@ void llg_sampled_register(sv4_t* signal);
 void llg_sampled_register_history(sv4_t* signal, uint64_t ticks);
 // Register a signal for its Preponed value only (procedural `$sampled`,
 // IEEE 1800-2009 16.9.3). It keeps no per-slot history, so its memory stays
-// constant. A later history registration promotes it.
-void llg_sampled_register_value(sv4_t* signal);
+// constant. A later history registration promotes it. Returns the
+// runtime-owned image, which keeps its address until llg_rt_cleanup, so
+// generated code reads it without a lookup; NULL after a reported error.
+const sv4_t* llg_sampled_register_value(sv4_t* signal);
 const sv4_t* llg_sampled_value(const sv4_t* signal);
 int32_t llg_sampled_copy(const sv4_t* signal, sv4_t* out);
 // Real variables keep their own numeric Preponed snapshot. Reading an
 // unregistered real reports the same controlled diagnostic and yields 0.0.
-void llg_sampled_register_real(double* signal);
+// Returns the image as llg_sampled_register_value does.
+const double* llg_sampled_register_real(double* signal);
 double llg_sampled_real(const double* signal);
 // Keep a Preponed image of the `count` cells of a dense unpacked array that a
 // sampled expression selects (IEEE 1800-2009 16.5.1, 16.9.3): every cell is

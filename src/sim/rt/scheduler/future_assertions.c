@@ -322,6 +322,9 @@ int32_t llg_assertion_future(uint64_t identity, uint64_t global_clock, uint32_t 
         return 0;
     }
     assertion->future_clock = clock;
+    // Every Observed pass visits it: a global clock tick replays its
+    // deferred attempts without an edge of its own clocks.
+    assertion_mark((size_t)(assertion->hot - g.assertion_hot));
     assertion->future_capture = capture;
     assertion->future_slots = slots;
     return 1;

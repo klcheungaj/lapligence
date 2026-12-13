@@ -1433,11 +1433,12 @@ static llg_clock_signal_t* clock_signal_get(const sv4_t* signal) {
     return users;
 }
 
-// Note that the assertion at `position` of g.assertion_hot consumes edges of
-// `signal`. The positions stay ascending and unique: an extra clock can be
-// added to an assertion after later assertions took the same signal.
-static void clock_signal_add_assertion(const sv4_t* signal, size_t position) {
+// Note that the assertion at `position` of g.assertion_hot consumes `edge`
+// events of `signal`. The positions stay ascending and unique: an extra clock
+// can be added to an assertion after later assertions took the same signal.
+static void clock_signal_add_assertion(const sv4_t* signal, size_t position, int32_t edge) {
     llg_clock_signal_t* users = clock_signal_get(signal);
+    users->assertion_edges |= (uint8_t)(1u << edge);
     size_t at = users->assertion_count;
     while (at && users->assertions[at - 1] > position) at--;
     if (at && users->assertions[at - 1] == position) return;
@@ -1650,7 +1651,7 @@ static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     // Each per-write consumer below is predicted absent, so that a write
     // runs its tests on a few lines and the consumers sit behind them.
     if (LLG_CO_UNLIKELY(g.sampled != NULL)) sampled_record_write(target);
-    if (LLG_CO_UNLIKELY(deferred && g.sampled_edge_clocks))
+    if (LLG_CO_UNLIKELY(deferred && g.sampled_edge_gates))
         sampled_clock_gates_latch(target, old, value);
     // Ordinary accept_on/reject_on controls are also asynchronous. Their
     // predicate is evaluated only after the write is visible, while the

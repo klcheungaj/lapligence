@@ -2116,7 +2116,10 @@ fn render_model(
     out.insert_str(event_tables_at, &referenced);
     let referenced = referenced_descriptor_tables(&out, &activation_descriptors);
     out.insert_str(activation_descriptors_at, &referenced);
-    out.insert_str(constant_declarations_at, &constants.declarations());
+    out.insert_str(
+        constant_declarations_at,
+        &(constants.declarations() + &sampled_reads.declarations(model)),
+    );
     let external = model
         .funcs
         .iter()

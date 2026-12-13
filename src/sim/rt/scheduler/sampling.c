@@ -96,14 +96,17 @@ void llg_sampled_register_history(sv4_t* signal, uint64_t ticks) {
     sampled_register(signal, ticks);
 }
 
-void llg_sampled_register_value(sv4_t* signal) {
+const sv4_t* llg_sampled_register_value(sv4_t* signal) {
     if (!signal) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "cannot register a null sampled signal");
         llg_last_failure = 1;
         g.finish = 1;
-        return;
+        return NULL;
     }
-    if (sampled_record(signal)) return;
+    // A history registration promotes the record in place, so the image
+    // stays where it is.
+    llg_sampled_value_t* found = sampled_record(signal);
+    if (found) return &found->value;
     llg_sampled_value_t* item = (llg_sampled_value_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled value");
     item->signal = signal;
@@ -115,6 +118,7 @@ void llg_sampled_register_value(sv4_t* signal) {
     address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
     item->next = g.sampled_values;
     g.sampled_values = item;
+    return &item->value;
 }
 
 const sv4_t* llg_sampled_value(const sv4_t* signal) {
@@ -132,15 +136,16 @@ int32_t llg_sampled_copy(const sv4_t* signal, sv4_t* out) {
     return 1;
 }
 
-void llg_sampled_register_real(double* signal) {
+const double* llg_sampled_register_real(double* signal) {
     if (!signal) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "cannot register a null sampled signal");
         llg_last_failure = 1;
         g.finish = 1;
-        return;
+        return NULL;
     }
-    if (address_index_find(&g.sampled_real_index, signal, offsetof(llg_sampled_real_t, signal)))
-        return;
+    llg_sampled_real_t* found = (llg_sampled_real_t*)address_index_find(
+        &g.sampled_real_index, signal, offsetof(llg_sampled_real_t, signal));
+    if (found) return &found->value;
     llg_sampled_real_t* item = (llg_sampled_real_t*)llg_checked_malloc(
         1, sizeof(*item), "sampled real value");
     item->signal = signal;
@@ -148,6 +153,7 @@ void llg_sampled_register_real(double* signal) {
     address_index_insert(&g.sampled_real_index, item, offsetof(llg_sampled_real_t, signal));
     item->next = g.sampled_reals;
     g.sampled_reals = item;
+    return &item->value;
 }
 
 double llg_sampled_real(const double* signal) {
@@ -404,6 +410,7 @@ int32_t llg_sampled_clock_register_edge(uint64_t identity, sv4_t* signal, int32_
     clock->data = data;
     clock->next_edge = g.sampled_edge_clocks;
     g.sampled_edge_clocks = clock;
+    if (gate) ++g.sampled_edge_gates;
     llg_clock_signal_t* users = clock_signal_get(signal);
     clock->next_signal = users->sampled;
     users->sampled = clock;
@@ -535,7 +542,8 @@ static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users,
 
 /* An event clock's gate is read at the event (AA-D6), which a deferred change
  * reaches only at its check. A change that ends on the clock's edge ended on a
- * write matching it, so the last matching write is the one that counts. */
+ * write matching it, so the last matching write is the one that counts. Only
+ * models with a gated edge clock call this, at every deferred write. */
 static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
     const llg_clock_signal_t* users = clock_signal_find(signal);
     if (!users) return;
@@ -631,13 +639,7 @@ int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
 // without assertions or sampled values runs a few straight lines here.
 static void sample_preponed_values(void) {
     g.assertion_edges_pending = 0;
-    if (LLG_CO_UNLIKELY(g.assertions != NULL)) {
-        for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
-             assertion = assertion->next) {
-            assertion->edge_pending = 0;
-            free_assertion_clock_events(assertion);
-        }
-    }
+    if (LLG_CO_UNLIKELY(g.assertions != NULL)) assertion_marks_preponed();
     // The scheduler revisits PREPONED for zero-delay deltas in the same time
     // slot. #1step samples are fixed at the slot boundary and must not observe
     // values written by later active/NBA iterations.

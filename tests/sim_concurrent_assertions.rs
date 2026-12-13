@@ -378,6 +378,18 @@ fn concurrent_assertions_tick_only_on_their_own_clocks() {
 }
 
 #[test]
+fn concurrent_assertions_visit_only_the_clocks_that_ticked() {
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "clock_marks",
+        "fast fails 6 sum 5263\nfast 0 x1\nfast 3 x1\nfast 5 x2\nfast 77 x1\nfast 99 x1\n\
+         slow fails 2 sum 3120\nslow 19 x1\nslow 59 x1\nneg 1 any 51\n",
+        "INFO: clock_marks.sv:66:5: [SIM-001] (tb @ 58 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
 fn concurrent_assertions_resolve_abort_control_variants() {
     sim_cli::run_case(
         "concurrent_assertions",

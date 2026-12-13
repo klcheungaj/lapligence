@@ -93,34 +93,43 @@ static void check_fields(sv4_t* clocks, sv4_t* disable) {
     }
 }
 
+static int marked(size_t position) {
+    return (int)((g.assertion_marks[position >> 6] >> (position & 63u)) & 1u);
+}
+
 /* A posedge of clock `clock` marks exactly the live assertions with that
  * leading or extra clock edge, whether or not their disable iff holds then:
- * a pending edge, or a clock event of a sequence assertion. The Observed
- * region tests the condition with its current value (decision SB-D1). */
+ * a pending edge, or a clock event of a sequence assertion, and the mark that
+ * makes the Observed pass visit it. The Observed region tests the condition
+ * with its current value (decision SB-D1). A negedge reaches the assertions
+ * on that edge alone. */
 static void check_clock_walk(sv4_t* clocks, sv4_t* disable, unsigned off, unsigned clock) {
     sv4_t zero = sv4_zero(1, 0);
     sv4_t one = sv4_from_u64(1, 1, 0);
     for (int disabled = 0; disabled < 2; disabled++) {
         sv4_replace(disable, sv4_from_u64((uint64_t)disabled, 1, 0));
-        for (llg_concurrent_assertion_t* a = g.assertions; a; a = a->next) {
-            a->edge_pending = 0;
-            free_assertion_clock_events(a);
+        for (int rising = 1; rising >= 0; rising--) {
+            assertion_marks_preponed();
+            for (unsigned index = 0; index < ASSERTIONS; index++) CHECK(!marked(index));
+            g.assertion_edges_pending = 0;
+            assertion_clock_signal_changed(clock_signal_find(&clocks[clock]), &clocks[clock],
+                                           rising ? zero : one, rising ? one : zero);
+            unsigned reached = 0;
+            for (unsigned index = 0; index < ASSERTIONS; index++) {
+                int leading = index % CLOCKS == clock &&
+                              edge_of(index) == (rising ? LLG_EV_POSEDGE : LLG_EV_NEGEDGE);
+                int extra = sequence_of(index) && clock == EXTRA_CLOCK && rising;
+                int expected = (leading || extra) && index != off;
+                const llg_concurrent_assertion_t* record = g.assertion_hot[index].record;
+                CHECK(record->edge_pending == (expected && !sequence_of(index)));
+                CHECK((record->clock_events != NULL) == (expected && sequence_of(index)));
+                CHECK(marked(index) == expected);
+                reached += (unsigned)expected;
+            }
+            CHECK(reached != 0 && g.assertion_edges_pending == 1);
         }
-        g.assertion_edges_pending = 0;
-        assertion_clock_signal_changed(clock_signal_find(&clocks[clock]), &clocks[clock], zero,
-                                       one);
-        unsigned marked = 0;
-        for (unsigned index = 0; index < ASSERTIONS; index++) {
-            int leading = index % CLOCKS == clock && edge_of(index) == LLG_EV_POSEDGE;
-            int extra = sequence_of(index) && clock == EXTRA_CLOCK;
-            int expected = (leading || extra) && index != off;
-            const llg_concurrent_assertion_t* record = g.assertion_hot[index].record;
-            CHECK(record->edge_pending == (expected && !sequence_of(index)));
-            CHECK((record->clock_events != NULL) == (expected && sequence_of(index)));
-            marked += (unsigned)expected;
-        }
-        CHECK(marked != 0 && g.assertion_edges_pending == 1);
     }
+    assertion_marks_preponed();
     sv4_replace(disable, sv4_zero(1, 0));
     sv4_destroy(&zero);
     sv4_destroy(&one);
@@ -225,9 +234,72 @@ static void exercise(void) {
     sv4_destroy(&disable);
 }
 
+/* The marks of many assertions: a walk finds exactly the marked positions in
+ * ascending order across words and summary words, reaches a mark set ahead of
+ * it during the walk and leaves one set behind it for the next walk. */
+#define MANY 10000u
+
+static int many_predicate(void* data) {
+    (void)data;
+    return 1;
+}
+
+static void exercise_marks(void) {
+    llg_rt_init();
+    sv4_t clock = sv4_zero(1, 0);
+    for (unsigned index = 0; index < MANY; index++)
+        CHECK(llg_assertion_register(&clock, LLG_EV_POSEDGE, NULL, NULL, many_predicate, NULL,
+                                     NULL, NULL, LLG_ASSERTION_ASSERT, 1, index, "a", "l",
+                                     "s") == 1);
+    CHECK(assertion_mark_next(0) == SIZE_MAX);
+    static uint8_t expected[MANY];
+    uint64_t state = 0x9e3779b97f4a7c15ULL;
+    for (unsigned round = 0; round < 4; round++) {
+        memset(expected, 0, sizeof(expected));
+        /* Sparse rounds leave whole summary words empty; dense ones fill
+         * whole words. */
+        uint64_t density = round % 2u ? 3u : 997u;
+        for (unsigned index = 0; index < MANY; index++) {
+            state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+            if ((state >> 33) % density == 0 || index == MANY - 1u) {
+                expected[index] = 1;
+                assertion_mark(index);
+            }
+        }
+        size_t at = 0, behind = SIZE_MAX, ahead = SIZE_MAX;
+        for (size_t next = assertion_mark_next(0); next != SIZE_MAX;
+             next = assertion_mark_next(next + 1)) {
+            while (at < next) CHECK(!expected[at++]);
+            CHECK(expected[next]);
+            expected[next] = 0;
+            assertion_unmark(next);
+            at = next + 1;
+            if (behind == SIZE_MAX && next > 5000u) {
+                /* Marked during the walk: one behind it, one far ahead. */
+                behind = next / 2;
+                ahead = next + 2000u < MANY - 1u ? next + 2000u : MANY - 2u;
+                if (!expected[ahead]) {
+                    expected[ahead] = 1;
+                    assertion_mark(ahead);
+                }
+                assertion_mark(behind);
+            }
+        }
+        while (at < MANY) CHECK(!expected[at++]);
+        CHECK(behind != SIZE_MAX);
+        CHECK(assertion_mark_next(0) == behind);
+        assertion_unmark(behind);
+        CHECK(assertion_mark_next(0) == SIZE_MAX);
+    }
+    llg_rt_cleanup();
+    CHECK(g.assertion_marks == NULL && g.assertion_mark_words == NULL);
+    sv4_destroy(&clock);
+}
+
 int main(void) {
     /* A second run after cleanup starts from an empty array again. */
     for (int run = 0; run < 2; run++) exercise();
+    exercise_marks();
     CHECK(value_test_live() == 0);
     puts("assertion hot parts: OK");
     return 0;

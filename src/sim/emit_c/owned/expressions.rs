@@ -137,22 +137,17 @@ impl Frame<'_, '_> {
                 // Sampled contexts read an active free checker variable's
                 // current value (IEEE 1800-2009 17.7.2).
                 let sampled = self.sampled_reads && !self.ctx.model.reads_current_value(*index);
-                if sampled && (matches!(signal.ty, IrType::Real { .. }) || signal.ty.width() != 0) {
-                    // The snapshot this reads is registered from the record.
-                    self.ctx.sampled_reads.record(*index);
-                }
                 if sampled && matches!(signal.ty, IrType::Real { .. }) {
                     // Real variables keep their own numeric Preponed snapshot.
-                    self.value(format!("llg_sampled_real(&{})", signal.c_name), 0, false)
+                    let image = self.ctx.sampled_reads.image(*index);
+                    self.value(format!("(*{image})"), 0, false)
                 } else if sampled && signal.ty.width() != 0 {
-                    let addr = if signal.net_alias.is_empty() {
-                        format!("&{}", signal.c_name)
-                    } else {
-                        format!("&llg_net_alias_{index}.visible")
-                    };
-                    let value = self.reserve(signal.ty.width(), signal.ty.signed());
-                    self.line(format!("llg_sampled_copy({addr}, &{});", value.code));
-                    value
+                    let image = self.ctx.sampled_reads.image(*index);
+                    self.value(
+                        format!("sv4_clone({image})"),
+                        signal.ty.width(),
+                        signal.ty.signed(),
+                    )
                 } else {
                     let code = if matches!(signal.ty, IrType::Real { .. }) {
                         signal.c_name.clone()

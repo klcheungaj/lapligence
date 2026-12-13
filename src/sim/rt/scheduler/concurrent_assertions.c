@@ -470,7 +470,7 @@ static void assertion_add_extra_clock(llg_concurrent_assertion_t* assertion,
         hot->extra_clocks = clocks;
     }
     hot->extra_clocks[hot->extra_clock_count++] = (llg_property_clock_t){signal, edge};
-    clock_signal_add_assertion(signal, (size_t)(hot - g.assertion_hot));
+    clock_signal_add_assertion(signal, (size_t)(hot - g.assertion_hot), edge);
     clocking_edge_get(signal)->keep_ticks = 1;
 }
 
@@ -480,6 +480,85 @@ static void assertion_add_graph_clocks(llg_concurrent_assertion_t* assertion,
     for (uint32_t index = 0; index < graph->transition_count; index++)
         assertion_add_extra_clock(assertion, graph->transitions[index].clock,
                                   graph->transitions[index].edge);
+}
+
+/* Bit `i` of a word with only bit `i` set, at (word * LLG_DEBRUIJN64) >> 58:
+ * portable, so the runtime needs no compiler's bit-scan builtin. */
+#define LLG_DEBRUIJN64 0x03f79d71b4cb0a89ULL
+static const uint8_t assertion_mark_bit[64] = {
+    0,  1,  48, 2,  57, 49, 28, 3,  61, 58, 50, 42, 38, 29, 17, 4,
+    62, 55, 59, 36, 53, 51, 43, 22, 45, 39, 33, 30, 24, 18, 12, 5,
+    63, 47, 56, 27, 60, 41, 37, 16, 54, 35, 52, 21, 44, 32, 23, 11,
+    46, 26, 40, 15, 34, 20, 31, 10, 25, 14, 19, 9,  13, 8,  7,  6,
+};
+
+static uint32_t assertion_mark_lowest(uint64_t bits) {
+    return assertion_mark_bit[((bits & (0u - bits)) * LLG_DEBRUIJN64) >> 58];
+}
+
+static void assertion_mark(size_t position) {
+    size_t word = position >> 6;
+    g.assertion_marks[word] |= 1ULL << (position & 63u);
+    g.assertion_mark_words[word >> 6] |= 1ULL << (word & 63u);
+}
+
+static void assertion_unmark(size_t position) {
+    size_t word = position >> 6;
+    uint64_t bits = g.assertion_marks[word] & ~(1ULL << (position & 63u));
+    g.assertion_marks[word] = bits;
+    if (!bits) g.assertion_mark_words[word >> 6] &= ~(1ULL << (word & 63u));
+}
+
+/* The first marked position at or after `from`, or SIZE_MAX. A walk asks
+ * again after each visit, so a mark set ahead of it during the visit is
+ * still reached in this walk, and one set behind waits for the next. */
+static size_t assertion_mark_next(size_t from) {
+    size_t words = (g.assertion_count + 63u) >> 6;
+    size_t word = from >> 6;
+    if (word >= words) return SIZE_MAX;
+    uint64_t bits = g.assertion_marks[word] & (~0ULL << (from & 63u));
+    if (bits) return (word << 6) + assertion_mark_lowest(bits);
+    size_t next = word + 1;
+    size_t summary = next >> 6;
+    size_t summaries = (words + 63u) >> 6;
+    if (summary >= summaries) return SIZE_MAX;
+    uint64_t nonzero = g.assertion_mark_words[summary] & (~0ULL << (next & 63u));
+    while (!nonzero) {
+        if (++summary >= summaries) return SIZE_MAX;
+        nonzero = g.assertion_mark_words[summary];
+    }
+    word = (summary << 6) + assertion_mark_lowest(nonzero);
+    return (word << 6) + assertion_mark_lowest(g.assertion_marks[word]);
+}
+
+/* The mark bitmaps for `capacity` positions, keeping the marks set so far. */
+static void assertion_marks_reserve(size_t capacity) {
+    size_t words = (capacity + 63u) >> 6;
+    size_t summaries = (words + 63u) >> 6;
+    size_t had = (g.assertion_count + 63u) >> 6;
+    size_t had_summaries = (had + 63u) >> 6;
+    uint64_t* marks = (uint64_t*)llg_checked_calloc(words, sizeof(*marks), "assertion marks");
+    uint64_t* summary = (uint64_t*)llg_checked_calloc(summaries, sizeof(*summary),
+                                                      "assertion marks");
+    if (had) memcpy(marks, g.assertion_marks, had * sizeof(*marks));
+    if (had_summaries)
+        memcpy(summary, g.assertion_mark_words, had_summaries * sizeof(*summary));
+    free(g.assertion_marks);
+    free(g.assertion_mark_words);
+    g.assertion_marks = marks;
+    g.assertion_mark_words = summary;
+}
+
+/* Preponed: the events an Observed pass did not consume (only after a stop)
+ * are dropped; only marked assertions can hold any. Assertions with future
+ * sampled functions stay marked: every pass visits them. */
+static void assertion_marks_preponed(void) {
+    for (size_t at = assertion_mark_next(0); at != SIZE_MAX; at = assertion_mark_next(at + 1)) {
+        llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
+        assertion->edge_pending = 0;
+        free_assertion_clock_events(assertion);
+        if (!assertion->future_clock) assertion_unmark(at);
+    }
 }
 
 static void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
@@ -528,12 +607,20 @@ static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_
     }
     uint64_t order = llg_assertion_event_order++;
     // Most publications are of a signal that clocks no assertion, and nothing
-    // below acts then. An edge visits the assertions it clocks in
+    // below acts then; nor for a change that is no edge any assertion takes
+    // from the signal. An edge visits the assertions it clocks in
     // registration order; each one's tests read its hot part only, and the
-    // rest of the record is read when it acts.
+    // rest of the record is read when it acts. Each one it reaches is marked
+    // for the Observed pass.
     if (!users) return;
+    const uint8_t edges = users->assertion_edges;
+    if (!(edges & (1u << LLG_EV_ANY)) &&
+        !((edges & (1u << LLG_EV_POSEDGE)) && ev_matches(old, value, LLG_EV_POSEDGE)) &&
+        !((edges & (1u << LLG_EV_NEGEDGE)) && ev_matches(old, value, LLG_EV_NEGEDGE)))
+        return;
     for (size_t at = 0; at < users->assertion_count; at++) {
-        llg_assertion_hot_t* hot = &g.assertion_hot[users->assertions[at]];
+        const size_t position = users->assertions[at];
+        llg_assertion_hot_t* hot = &g.assertion_hot[position];
         if (!assertion_clock_live(hot) ||
             (hot->kind == LLG_ASSERTION_EXPECT && !hot->expect_active))
             continue;
@@ -552,6 +639,7 @@ static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_
                 assertion_clock_event_append(assertion, signal, hot->edge, order);
             else
                 assertion->edge_pending = 1;
+            assertion_mark(position);
             g.assertion_edges_pending = 1;
             continue;
         }
@@ -559,6 +647,7 @@ static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_
             const llg_property_clock_t* extra = &hot->extra_clocks[extra_index];
             if (extra->signal != signal || !ev_matches(old, value, extra->edge)) continue;
             assertion_clock_event_append(hot->record, signal, extra->edge, order);
+            assertion_mark(position);
             g.assertion_edges_pending = 1;
         }
     }
@@ -964,6 +1053,10 @@ static void procedural_begin_at_tick(llg_concurrent_assertion_t* assertion,
  * next leading clocking event. */
 static void procedural_instance_mature(llg_concurrent_assertion_t* assertion,
                                        llg_frame_t* values) {
+    // This pass visits the assertion as it visited every assertion before
+    // passes visited only marked ones: an attempt begun here meets its
+    // disable iff condition in the same pass.
+    assertion_mark((size_t)(assertion->hot - g.assertion_hot));
     if (assertion_root_event_pending(assertion)) {
         assertion->procedural_matured++;
     } else if (assertion->procedural_disabled_tick == g.now + 1) {
@@ -998,13 +1091,44 @@ static void procedural_assertions_mature(void) {
     }
 }
 
+#ifdef LLG_CO_DEBUG
+/* A visit of an unmarked assertion would do nothing: it holds no clock event,
+ * and a disable iff condition that holds has no attempt left to discard (its
+ * watch discarded them when it became true). */
+static void assertion_marks_check(void) {
+    for (size_t at = 0; at < g.assertion_count; at++) {
+        if (g.assertion_marks[at >> 6] & (1ULL << (at & 63u))) continue;
+        const llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
+        const sv4_t* disable = g.assertion_hot[at].disable;
+        if (assertion->edge_pending || assertion->clock_events ||
+            (disable && sv4_to_bool(*disable) && assertion_has_attempts(assertion))) {
+            llg_msg(LLG_MSG_RUNTIME_ERROR, NULL,
+                    "concurrent assertion %" PRIu64 " has Observed work but no mark",
+                    (uint64_t)at);
+            llg_last_failure = 1;
+            g.finish = 1;
+            return;
+        }
+    }
+}
+#endif
+
+/* Visits the marked assertions in registration order, the order in which a
+ * visit of every assertion acted. An assertion that keeps an event after its
+ * visit (a stop cut it short) stays marked for the next pass. */
 static int32_t run_concurrent_assertions_pass(void) {
     procedural_assertions_mature();
     if (g.finish) return 0;
     g.assertion_edges_pending = 0;
-    for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
-         assertion = assertion->next) {
+#ifdef LLG_CO_DEBUG
+    assertion_marks_check();
+    if (g.finish) return 0;
+#endif
+    for (size_t at = assertion_mark_next(0); at != SIZE_MAX; at = assertion_mark_next(at + 1)) {
+        llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
+        if (!assertion->future_clock) assertion_unmark(at);
         run_concurrent_assertion(assertion);
+        if (assertion->edge_pending || assertion->clock_events) assertion_mark(at);
         if (g.finish) return 0;
     }
     return 1;
@@ -1054,6 +1178,7 @@ static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_new(sv4_t* cloc
         g.assertion_hot_block = block;
         g.assertion_hot = hots;
         g.assertion_hot_capacity = capacity;
+        assertion_marks_reserve(capacity);
     }
     llg_concurrent_assertion_t* assertion =
         (llg_concurrent_assertion_t*)llg_checked_calloc(1, sizeof(*assertion), what);
@@ -1061,7 +1186,7 @@ static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_new(sv4_t* cloc
     memset(hot, 0, sizeof(*hot));
     hot->record = assertion;
     hot->clock = clock;
-    if (clock) clock_signal_add_assertion(clock, (size_t)(hot - g.assertion_hot));
+    if (clock) clock_signal_add_assertion(clock, (size_t)(hot - g.assertion_hot), edge);
     hot->edge = (uint8_t)edge;
     hot->disable = disable;
     hot->kind = (uint8_t)kind;

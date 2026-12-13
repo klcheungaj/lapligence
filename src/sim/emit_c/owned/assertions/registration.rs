@@ -25,16 +25,18 @@ pub(in crate::sim::emit_c) fn render(
     // Values only: per-slot history belongs to clocking skews, which
     // register their sources separately; keeping it here would grow with
     // simulated time.
+    // Each registration sets the pointer through which reads find the image.
     for index in sampled_reads.signals() {
         let signal = model.signal(index);
+        let image = crate::sim::emit_c::context::image_name(index);
         if matches!(signal.ty, IrType::Real { .. }) {
             out.push_str(&format!(
-                "    llg_sampled_register_real(&{});\n",
+                "    {image} = llg_sampled_register_real(&{});\n    if (!{image}) return 0;\n",
                 signal.c_name
             ));
         } else {
             out.push_str(&format!(
-                "    llg_sampled_register_value(&{});\n",
+                "    {image} = llg_sampled_register_value(&{});\n    if (!{image}) return 0;\n",
                 signal_name(model, index)
             ));
         }
