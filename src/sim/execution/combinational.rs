@@ -30,6 +30,13 @@ pub struct CombinationalOrder {
     /// By lowered process (`ExecutionProcess::semantic_process`): the
     /// member's rank, from 1, or 0 for any other process.
     ranks: Vec<u32>,
+    /// By lowered process, like `ranks` (empty without members): whether the
+    /// member shares a loop of the logic with another member.
+    looped: Vec<bool>,
+    /// By lowered process, like `looped`: the only member that stores into
+    /// what the member reads (a lowered process index), or `u32::MAX` for
+    /// none or several.
+    feeders: Vec<u32>,
     members: u32,
     /// The highest rank.
     highest: u32,
@@ -77,6 +84,25 @@ impl CombinationalOrder {
         evaluation(ir.processes.get(process.semantic_process)?, process)
     }
 
+    /// Whether member `process` shares a loop of the logic (a strongly
+    /// connected component of the graph) with another member.
+    pub fn in_loop(&self, process: &ExecutionProcess) -> bool {
+        self.looped
+            .get(process.semantic_process)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// The only member that stores into anything member `process` reads, by
+    /// lowered process index: `None` when no member or several do, or the
+    /// member reads its own output.
+    pub fn sole_feeder(&self, process: &ExecutionProcess) -> Option<usize> {
+        self.feeders
+            .get(process.semantic_process)
+            .filter(|&&feeder| feeder != u32::MAX)
+            .map(|&feeder| feeder as usize)
+    }
+
     /// How many processes are members.
     pub fn members(&self) -> usize {
         self.members as usize
@@ -109,6 +135,8 @@ impl CombinationalOrder {
         if members.is_empty() || members.len() >= Self::MAX_RANK as usize {
             return Self {
                 ranks,
+                looped: Vec::new(),
+                feeders: Vec::new(),
                 members: 0,
                 highest: 0,
             };
@@ -117,16 +145,34 @@ impl CombinationalOrder {
         let Some(graph) = MemberGraph::new(ir, processes, &members) else {
             return Self {
                 ranks,
+                looped: Vec::new(),
+                feeders: Vec::new(),
                 members: 0,
                 highest: 0,
             };
         };
-        let (levels, highest) = graph.levels();
-        for (&index, level) in members.iter().zip(levels) {
-            ranks[processes[index].semantic_process] = level + 1;
+        let (component, components) = graph.components();
+        let (levels, highest) = graph.levels(&component, components);
+        // Members per component: a loop has two or more.
+        let mut sizes = vec![0u32; components as usize];
+        for &of in &component[..members.len()] {
+            sizes[of as usize] += 1;
+        }
+        let sole = graph.feeders(&component, components);
+        let mut looped = vec![false; ir.processes.len()];
+        let mut feeders = vec![u32::MAX; ir.processes.len()];
+        for (member, (&index, level)) in members.iter().zip(levels).enumerate() {
+            let semantic = processes[index].semantic_process;
+            ranks[semantic] = level + 1;
+            looped[semantic] = sizes[component[member] as usize] > 1;
+            if let Some(&feeder) = members.get(sole[member] as usize) {
+                feeders[semantic] = processes[feeder].semantic_process as u32;
+            }
         }
         Self {
             ranks,
+            looped,
+            feeders,
             members: members.len() as u32,
             highest,
         }
@@ -581,24 +627,8 @@ impl MemberGraph {
     /// above the highest member that writes what it reads. The members of a
     /// loop (a strongly connected component) take consecutive levels in
     /// process order, and what reads the loop lies above all of them.
-    fn levels(&self) -> (Vec<u32>, u32) {
-        let (component, components) = self.components();
-        let nodes = self.nodes();
-        // The nodes of each component, ascending.
-        let mut starts = vec![0u32; components as usize + 1];
-        for &of in &component {
-            starts[of as usize + 1] += 1;
-        }
-        for at in 0..components as usize {
-            starts[at + 1] += starts[at];
-        }
-        let mut next = starts.clone();
-        let mut grouped = vec![0u32; nodes];
-        for node in 0..nodes as u32 {
-            let slot = &mut next[component[node as usize] as usize];
-            grouped[*slot as usize] = node;
-            *slot += 1;
-        }
+    fn levels(&self, component: &[u32], components: u32) -> (Vec<u32>, u32) {
+        let (starts, grouped) = grouped(component, components);
         // `components` numbers a component after every component it
         // reaches, so the numbers descend along a topological order.
         let mut first = vec![0u32; components as usize];
@@ -624,6 +654,52 @@ impl MemberGraph {
             }
         }
         (level, levels)
+    }
+
+    /// By member node: the only member node that stores into what it reads,
+    /// through storage nodes, else `u32::MAX` (none) or `u32::MAX - 1`
+    /// (several, or a loop on the way). Components are visited in
+    /// topological order (`components` numbers a component after every
+    /// component it reaches), so a node's feeder is final before it passes
+    /// it on.
+    fn feeders(&self, component: &[u32], components: u32) -> Vec<u32> {
+        const NONE: u32 = u32::MAX;
+        const SEVERAL: u32 = u32::MAX - 1;
+        let (starts, grouped) = grouped(component, components);
+        let mut feeder = vec![NONE; self.nodes()];
+        for at in (0..components as usize).rev() {
+            let inside = &grouped[starts[at] as usize..starts[at + 1] as usize];
+            if inside.len() > 1 {
+                for &node in inside {
+                    feeder[node as usize] = SEVERAL;
+                }
+            }
+            for &node in inside {
+                let passed = if (node as usize) < self.members {
+                    node
+                } else {
+                    feeder[node as usize]
+                };
+                if passed == NONE {
+                    continue;
+                }
+                for &successor in self.successors(node) {
+                    let slot = &mut feeder[successor as usize];
+                    *slot = match *slot {
+                        NONE => passed,
+                        same if same == passed => same,
+                        _ => SEVERAL,
+                    };
+                }
+            }
+        }
+        feeder.truncate(self.members);
+        for slot in &mut feeder {
+            if *slot == SEVERAL {
+                *slot = NONE;
+            }
+        }
+        feeder
     }
 
     /// By node: its strongly connected component, and the number of
@@ -681,6 +757,26 @@ impl MemberGraph {
         }
         (component, components)
     }
+}
+
+/// The nodes of each component, ascending: component `c` holds
+/// `grouped[starts[c]..starts[c + 1]]`.
+fn grouped(component: &[u32], components: u32) -> (Vec<u32>, Vec<u32>) {
+    let mut starts = vec![0u32; components as usize + 1];
+    for &of in component {
+        starts[of as usize + 1] += 1;
+    }
+    for at in 0..components as usize {
+        starts[at + 1] += starts[at];
+    }
+    let mut next = starts.clone();
+    let mut grouped = vec![0u32; component.len()];
+    for (node, &of) in component.iter().enumerate() {
+        let slot = &mut next[of as usize];
+        grouped[*slot as usize] = node as u32;
+        *slot += 1;
+    }
+    (starts, grouped)
 }
 
 #[cfg(test)]
@@ -775,6 +871,43 @@ mod tests {
         .unwrap();
         ir.vpi_catalog = catalog;
         ExecutionModel::lower(ir).unwrap()
+    }
+
+    /// The sole feeder of each of `processes`, in their order.
+    fn feeders(processes: Vec<IrProcess>) -> Vec<Option<usize>> {
+        let model = lowered(processes);
+        model
+            .processes()
+            .iter()
+            .map(|process| model.combinational().sole_feeder(process))
+            .collect()
+    }
+
+    #[test]
+    fn a_member_fed_by_one_member_names_it() {
+        // x = a; y = x; z = y, x: y is fed by x's driver alone, z by two.
+        assert_eq!(
+            feeders(vec![
+                driver("px", X, &[A]),
+                driver("py", Y, &[X]),
+                driver("pz", Z, &[Y, X]),
+            ]),
+            [None, Some(0), None]
+        );
+        // A loop feeds nothing it reaches alone: x = y; y = x; z = y.
+        assert_eq!(
+            feeders(vec![
+                driver("px", X, &[Y]),
+                driver("py", Y, &[X]),
+                driver("pz", Z, &[Y]),
+            ]),
+            [None, None, None]
+        );
+        // Neither does a member reading its own output: x = x, a; y = x.
+        assert_eq!(
+            feeders(vec![driver("px", X, &[X, A]), driver("py", Y, &[X])]),
+            [None, None]
+        );
     }
 
     /// The ranks of `processes`, in their order, and the highest rank.

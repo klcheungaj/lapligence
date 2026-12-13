@@ -1,0 +1,20 @@
+0 hier t 11
+0 monitor t 11
+s1 3: 2d 2d 2d 2d 2d 2d 2d 2d z11z
+3 hier t 21
+3 wait t 21
+3 monitor t 21
+5 sampled t rose 21
+s2 6: 1d 1d 1d 1d 1d 1d 1d 1d z21z
+s3 9: 1d 1d 1d 69 1d 1d 1d 1d z21z
+9 hier t 32
+9 monitor t 32
+s4 12: 0e 0e 0e 69 0e 0e 0e 0e z32z
+s5 15: 0e 0e 0e 0e 0e 0e 0e 0e z32z
+15 hier t ff
+15 monitor t ff
+s6 25: c3 c3 c3 c3 c3 c3 c3 c3 zffz
+25 hier t 42
+25 sampled t rose 42
+25 monitor t 42
+s7 35: 7e 7e 7e 7e 7e 7e 7e 7e z42z

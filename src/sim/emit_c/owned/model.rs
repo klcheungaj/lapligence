@@ -1419,14 +1419,18 @@ const MEMBER_DESCRIPTION: &str = "__llg_member_description__";
 /// (`llg_comb_fn_t`, scheduler/combinational.c): one evaluation of it, or,
 /// with `describe` set, its description (and an `always @*` member's start).
 /// Its temporaries are the runtime's `_llg_t`; a body shared between
-/// instances reads its instance record through `context`.
+/// instances reads its instance record through `context`. A member that
+/// absorbs others (`execution::MemberFusion`) evaluates `fused`, and its
+/// start, a describe call (`LLG_COMB_ABSORBS`), evaluates `evaluation.body`,
+/// which reads the absorbed outputs as before.
 pub(in crate::sim::emit_c) fn member_function<'a, 'm>(
     ctx: &'a RCtx<'m>,
     process: &IrProcess,
     evaluation: &crate::sim::execution::MemberEvaluation<'_>,
+    fused: Option<&[IrStmt]>,
     names: &'a StorageNames<'m>,
 ) -> Result<(String, super::net_batches::ProcessTables), String> {
-    member_function_unlocated(ctx, process, evaluation, names)
+    member_function_unlocated(ctx, process, evaluation, fused, names)
         .map_err(|error| locate_at_origin(process.origin(), error))
 }
 
@@ -1434,6 +1438,7 @@ fn member_function_unlocated<'a, 'm>(
     ctx: &'a RCtx<'m>,
     process: &IrProcess,
     evaluation: &crate::sim::execution::MemberEvaluation<'_>,
+    fused: Option<&[IrStmt]>,
     names: &'a StorageNames<'m>,
 ) -> Result<(String, super::net_batches::ProcessTables), String> {
     let mut frame = Frame::new(ctx);
@@ -1443,7 +1448,11 @@ fn member_function_unlocated<'a, 'm>(
     frame.comb_outputs = Some(Vec::new());
     frame.cell_eligibility = frame_cells::CellEligibility::analyze(
         ctx,
-        evaluation.leading.iter().chain(evaluation.body),
+        evaluation
+            .leading
+            .iter()
+            .chain(evaluation.body)
+            .chain(fused.into_iter().flatten()),
     );
     frame
         .cell_eligibility
@@ -1457,10 +1466,13 @@ fn member_function_unlocated<'a, 'm>(
     frame.line("(void)_llg_t;");
     frame.line("if (LLG_CO_UNLIKELY(describe != NULL)) {");
     frame.line(MEMBER_DESCRIPTION);
+    if fused.is_some() {
+        frame.block(evaluation.body)?;
+    }
     frame.block(evaluation.leading)?;
     frame.line("goto _llg_return;");
     frame.line("}");
-    frame.block(evaluation.body)?;
+    frame.block(fused.unwrap_or(evaluation.body))?;
     frame.block(evaluation.leading)?;
     frame.line("goto _llg_return;");
     frame.line("_llg_return: ;");
@@ -1485,10 +1497,11 @@ fn member_function_unlocated<'a, 'm>(
         },
         outputs.len(),
         frame.temp_slots(),
-        if evaluation.waits_first {
-            "LLG_COMB_WAITS_FIRST"
-        } else {
-            "0u"
+        match (evaluation.waits_first, fused.is_some()) {
+            (false, false) => "0u",
+            (true, false) => "LLG_COMB_WAITS_FIRST",
+            (false, true) => "LLG_COMB_ABSORBS",
+            (true, true) => "LLG_COMB_WAITS_FIRST | LLG_COMB_ABSORBS",
         },
     );
     let body = frame.body().replacen(MEMBER_DESCRIPTION, &description, 1);

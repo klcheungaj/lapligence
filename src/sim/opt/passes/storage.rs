@@ -70,6 +70,10 @@ pub(in crate::sim) trait StorageRefs {
     /// Every dependency the walk finds (a wait, sensitivity, force,
     /// monitor or trigger source), before its signal, if any, is read.
     fn dependency(&mut self, _dependency: &IrDependency) {}
+    /// The dependencies that follow are the sensitivity list or the trigger
+    /// of process `process` (`Some`, by index in `IrModel::processes`),
+    /// read outside its body; `None` ends them.
+    fn sensitivity(&mut self, _process: Option<usize>) {}
 }
 
 /// Signals referenced so far, plus a name index: lowering spells some
@@ -434,9 +438,10 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
     }
     // Sensitivity loops and execution trigger plans are reads; waits inside
     // statements are counted by the statement walk.
-    for process in processes {
+    for (index, process) in processes.iter().enumerate() {
         match &process.shape {
             crate::sim::ir::IrShape::SensLoop { reads } => {
+                rw.sensitivity(Some(index));
                 for dependency in reads {
                     mark_dependency_read(dependency, model, rw);
                 }
@@ -446,6 +451,7 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
     }
     if let Some(processes) = execution {
         for process in processes {
+            rw.sensitivity(Some(process.semantic_process));
             for block in &process.blocks {
                 if let crate::sim::execution::ExecutionTerminator::Suspend {
                     trigger: TriggerPlan::Signals(signals),
@@ -459,6 +465,7 @@ pub(in crate::sim) fn walk_storage_references<R: StorageRefs>(
             }
         }
     }
+    rw.sensitivity(None);
     for func in funcs {
         // A lowered static result signal is read by the generated function
         // epilogue even when no IR expression directly names that return

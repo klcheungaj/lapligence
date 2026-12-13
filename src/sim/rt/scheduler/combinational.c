@@ -40,6 +40,12 @@
 // evaluates its members once each in spawn order, as their processes' first
 // turns did, and what those evaluations change waits behind the starts still
 // queued like any other change.
+//
+// An absorbed member (relay != 0, execution/fusion.rs) is one whose only
+// output just its relay member reads, and which that member computes itself
+// once started: taking it then only marks the relay member, at the place its
+// store would have marked it. Until the relay member has started, it is
+// evaluated as before, so the relay member's start reads its output.
 
 // Position of the lowest set bit of a nonzero word. A de Bruijn product
 // needs no compiler builtin, so the runtime keeps one source for every
@@ -126,7 +132,7 @@ LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
     if (describe->start) return 0;
     uint32_t member = describe->member;
     if (member >= comb->count || describe->described || n < 0 || (n && !deps) ||
-        (n_outputs && !outputs) || (flags & ~LLG_COMB_WAITS_FIRST) != 0) {
+        (n_outputs && !outputs) || (flags & ~(LLG_COMB_WAITS_FIRST | LLG_COMB_ABSORBS)) != 0) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member description");
         abort();
     }
@@ -620,6 +626,14 @@ static void comb_settle(llg_proc_t* runner) {
             report_zero_delay_loop();
             break;
         }
+        // An absorbed member whose reader has started: the reader computes
+        // its value, so it only takes the mark its store would have made.
+        uint32_t relay = comb->links[member].relay;
+        if (relay && comb->states[relay - 1u] != LLG_COMB_UNSTARTED) {
+            comb->states[member] = LLG_COMB_IDLE;
+            comb_mark(relay - 1u);
+            continue;
+        }
         comb->states[member] = LLG_COMB_RUNNING;
         comb->output_base = slot->outputs;
         runner->budget_time = g.now;
@@ -659,14 +673,17 @@ LLG_CO_ROOT_FRAME_OK(llg_comb_token_frame_t);
 // Start the members of a token in order, as their processes' first turns:
 // one that evaluates first is evaluated, and one that waits first runs the
 // statements in front of its wait. Each is armed from its start on, so what
-// a later start changes marks it.
+// a later start changes marks it. A member that absorbs others still reads
+// their outputs here: until it has started they evaluate as before.
 static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t count) {
     llg_comb_t* comb = &g.comb;
     for (uint32_t member = first; member < first + count; member++) {
         llg_comb_slot_t* slot = &comb->members[member];
         if (comb->states[member] != LLG_COMB_UNSTARTED) continue;
         llg_comb_describe_t start = {member, 1, 0};
-        int32_t waits = (slot->flags & LLG_COMB_WAITS_FIRST) != 0;
+        // A start request: an always @* member runs what precedes its wait,
+        // one that absorbs others the evaluation that reads their outputs.
+        int32_t request = (slot->flags & (LLG_COMB_WAITS_FIRST | LLG_COMB_ABSORBS)) != 0;
         runner->name = slot->label;
         g.last_process_name = slot->label;
         runner->budget_time = g.now;
@@ -674,7 +691,7 @@ static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t coun
         comb->output_base = slot->outputs;
         comb->states[member] = LLG_COMB_RUNNING;
         comb->evaluating = member + 1u;
-        slot->fn(slot->context, comb->temps, waits ? &start : NULL);
+        slot->fn(slot->context, comb->temps, request ? &start : NULL);
         comb->evaluating = 0;
         comb->states[member] = LLG_COMB_IDLE;
         if (LLG_CO_UNLIKELY(runner->chain.exiting != LLG_EXIT_NONE || g.finish ||
@@ -760,7 +777,8 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
     for (uint32_t member = 0; member < count; member++) {
         const llg_comb_member_t* row = &members[member];
         llg_comb_slot_t* slot = &comb->members[member];
-        if (!row->fn || !row->rank || row->rank > highest) {
+        if (!row->fn || !row->rank || row->rank > highest || row->relay > count ||
+            row->relay == member + 1u) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member %" PRIu32, member);
             abort();
         }
@@ -769,6 +787,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
         slot->label = row->label ? row->label : "combinational member";
         comb->links[member].rank = row->rank;
         comb->links[member].next = LLG_COMB_NONE;
+        comb->links[member].relay = row->relay;
         llg_comb_describe_t describe = {member, 0, 0};
         row->fn(slot->context, NULL, &describe);
         if (!describe.described) {

@@ -382,10 +382,12 @@ impl<'a> Codegen<'a> {
         let lowered = self.emit_cont_assign_driver(inst, path, ca);
         self.continuous_lowering = continuous;
         lowered?;
-        if self.db.is_program_instance(inst) {
-            for process in &mut self.model.processes[first..] {
+        let program = self.db.is_program_instance(inst);
+        for process in &mut self.model.processes[first..] {
+            if program {
                 process.set_program(Some(inst.0));
             }
+            process.set_instance(Some(inst.0));
         }
         Ok(())
     }
@@ -2285,6 +2287,21 @@ impl<'a> Codegen<'a> {
     }
 
     fn emit_process(&mut self, inst: NodeId, path: &str, proc: NodeId) -> Result<(), String> {
+        let first = self.model.processes.len();
+        self.emit_process_of_instance(inst, path, proc)?;
+        for process in &mut self.model.processes[first..] {
+            process.set_instance(Some(inst.0));
+        }
+        Ok(())
+    }
+
+    /// [`Self::emit_process`] before its processes name their instance.
+    fn emit_process_of_instance(
+        &mut self,
+        inst: NodeId,
+        path: &str,
+        proc: NodeId,
+    ) -> Result<(), String> {
         // A procedural checker's instantiation statement queues its static
         // assertions instead (17.3.1).
         if self.queued_by_procedural_checker(inst)

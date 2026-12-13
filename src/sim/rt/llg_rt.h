@@ -2804,15 +2804,23 @@ typedef struct llg_comb_describe llg_comb_describe_t;
 typedef void (*llg_comb_fn_t)(void* context, sv4_t* temps, llg_comb_describe_t* describe);
 // One member, in the order of the model's startup spawns: its function, its
 // context, its label (the process name messages use) and its rank, from 1 to
-// the highest rank: its level in the logic.
+// the highest rank: its level in the logic. `relay` is 0, or one more than
+// the row of the member this one is absorbed into (its one reader, which
+// computes this member's value itself): once that member has started, taking
+// this one from its rank's queue marks that member instead of evaluating
+// this one, which keeps every mark in its place.
 typedef struct {
     llg_comb_fn_t fn;
     const void* context;
     const char* label;
     uint32_t rank;
+    uint32_t relay;
 } llg_comb_member_t;
 // The member waits before its first evaluation (always @*).
 #define LLG_COMB_WAITS_FIRST 1u
+// The member absorbs others: its start is a call with a start request, which
+// runs the evaluation that reads the absorbed members' outputs.
+#define LLG_COMB_ABSORBS 2u
 // Report the member being described: its `n` dependencies (the list its
 // wait would arm, each with storage that stays put for the whole run), the
 // `n_outputs` packed signals it stores through llg_comb_store (output k is

@@ -219,6 +219,11 @@ pub struct IrProcess {
     /// Elaborated program-instance identity, independent of the process label.
     /// Descendants inherit this origin at runtime, even in module-defined tasks.
     pub(in crate::sim) program: Option<u32>,
+    /// The elaborated module instance whose body holds the process: a
+    /// continuous assignment, gate or procedure of the instance or of one of
+    /// its generate blocks. `None` for anything else (a port connection,
+    /// which joins two instances, or storage-maintenance code).
+    pub(in crate::sim) instance: Option<u32>,
     /// A procedure of a checker body: scheduled in the Reactive region like
     /// a program process (IEEE 1800-2009 17.7.3), so its nonblocking
     /// assignments update in Re-NBA, but never part of a program's lifetime.
@@ -335,6 +340,7 @@ impl IrProcess {
             pre_fns,
             body,
             program: None,
+            instance: None,
             checker: false,
             origin,
             callback_host: false,
@@ -422,6 +428,15 @@ impl IrProcess {
     /// module/Active scheduling and do not participate in program completion.
     pub(in crate::sim) fn set_program(&mut self, instance: Option<u32>) {
         self.program = instance;
+    }
+
+    /// The module instance whose body holds the process ([`IrProcess::instance`]).
+    pub(in crate::sim) fn instance(&self) -> Option<u32> {
+        self.instance
+    }
+
+    pub(in crate::sim) fn set_instance(&mut self, instance: Option<u32>) {
+        self.instance = instance;
     }
 
     /// Whether this process is a checker procedure (Reactive scheduling).

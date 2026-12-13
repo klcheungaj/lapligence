@@ -8,6 +8,7 @@ mod analysis;
 mod combinational;
 mod domains;
 mod effects;
+mod fusion;
 mod recursion;
 
 pub use analysis::{
@@ -19,6 +20,7 @@ pub use analysis::{
 pub use combinational::{CombinationalOrder, MemberEvaluation};
 pub use domains::ClockDomains;
 pub(in crate::sim) use effects::{EffectSummaries, NestedEffects};
+pub use fusion::{Kept, MemberCensus, MemberFusion, Outcome};
 
 use std::collections::{BTreeSet, HashSet};
 

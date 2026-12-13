@@ -192,11 +192,14 @@ impl CombMembers {
 
     /// The table: one row per member with its function and context (the
     /// shared body that replaced it and its instance record, from `shared`,
-    /// else its own function and NULL), label and rank. It follows every
-    /// member function and precedes the redrive tables, which name its rows.
+    /// else its own function and NULL), label and rank, and for a member
+    /// absorbed into another (`fusion`) one more than that member's row. It
+    /// follows every member function and precedes the redrive tables, which
+    /// name its rows.
     pub(in crate::sim::emit_c) fn render(
         &self,
         execution: &ExecutionModel,
+        fusion: &crate::sim::execution::MemberFusion,
         shared: &HashMap<String, (String, String)>,
         out: &mut String,
     ) {
@@ -213,8 +216,15 @@ impl CombMembers {
                 .map_or((name.as_str(), "NULL"), |(body, record)| {
                     (body.as_str(), record.as_str())
                 });
+            let relay = fusion
+                .absorbed_by(*process)
+                .and_then(|reader| {
+                    let reader = &execution.processes()[reader];
+                    self.row(model.processes[reader.semantic_process].c_name())
+                })
+                .map_or(String::new(), |row| format!(", {}u", row + 1));
             out.push_str(&format!(
-                "    {{ {function}, {context}, {}, {}u }},\n",
+                "    {{ {function}, {context}, {}, {}u{relay} }},\n",
                 c_string_literal(label),
                 execution.combinational().rank(executable)
             ));

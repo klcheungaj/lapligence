@@ -59,11 +59,33 @@ the members that write what it reads; the members of a loop (a strongly
 connected component) take consecutive ranks in process order, below what
 reads the loop. Members with no path between them can share a rank, and the
 runtime runs those in the order they were woken, so only a dependency
-reorders evaluations. A member that is one assignment to one target and calls
-nothing carries `DIRECT` in its table entry. The ranks only order evaluation:
+reorders evaluations. The ranks only order evaluation:
 the runtime wakes members from their real subscriptions and always takes the
 lowest pending rank, so a false or missing edge costs a repeated evaluation,
 never a result.
+
+`execution/fusion.rs` absorbs a member into its only reader
+(`MemberFusion`, emitted by `emit_c/model.rs`): member A whose one output,
+written by A alone, is read only by one member B of A's module instance
+(`IrProcess::instance`; a port link belongs to none) and by nothing else the
+storage walk sees (no other process, sensitivity, assertion, function,
+coverage, force or runtime read), in a model without the VPI catalog and
+without waveform support; neither is in a loop, A is one blocking assignment
+of its whole output from an expression that only computes a value, B one
+blocking assignment from such expressions that reads nothing else a member
+stores into (`CombinationalOrder::sole_feeder`: else the relay could queue B
+before another member's store would), and A starts before B (T0-D2). A
+member is absorbed or absorbs, never both, so no fused body reads another
+fused output. B's pass evaluations run the fused body, A's right-hand side,
+converted to the output's type, in place of each read of the output; B's
+start runs its own body. A keeps its rank, its subscriptions and its place
+in the queues: until B has started it evaluates as before, and from then on
+taking it only marks B (the relay column of the member table), where its
+store would have marked B. So every evaluation and publication keeps the
+order of the unfused model. The output keeps its storage, written only until
+B starts. A relay can evaluate B where the output would not have changed:
+B's store then changes nothing, and the zero-delay limit counts that
+evaluation.
 
 `execution/domains.rs` marks the members of clock domains
 (`ExecutionModel::domains`, decision T1-D16), computed with the ranks and for

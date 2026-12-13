@@ -19,8 +19,13 @@ impl<'a> Codegen<'a> {
     /// state ([`IrStmt::UdpStep`]) before publishing it. Pass switches take
     /// `emit_switch`; MOS switches never reach here (`legacy_unsupported`).
     pub(super) fn emit_gate(&mut self, inst: NodeId, path: &str, g: NodeId) -> Result<(), String> {
+        let first = self.model.processes.len();
         self.emit_gate_unlocated(inst, path, g)
-            .map_err(|error| self.locate_error(g, error))
+            .map_err(|error| self.locate_error(g, error))?;
+        for process in &mut self.model.processes[first..] {
+            process.set_instance(Some(inst.0));
+        }
+        Ok(())
     }
 
     /// [`Self::emit_gate`] before its failure is located.

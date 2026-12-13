@@ -16,8 +16,8 @@ use crate::sim::execution::{
     ExecutionTerminator, ScheduleRegion, SuspensionOperation, TriggerPlan,
 };
 use crate::sim::ir::{
-    IrConcurrentAssertionKind, IrFunc, IrModel, IrProcessKind, IrSequence, IrType, IrVpiObjectKind,
-    VirtualDispatch,
+    IrConcurrentAssertionKind, IrFunc, IrModel, IrProcessKind, IrSequence, IrStmt, IrType,
+    IrVpiObjectKind, VirtualDispatch,
 };
 use crate::sim::located::{locate_at, locate_at_origin};
 use std::borrow::Cow;
@@ -448,6 +448,7 @@ fn render_recursive_functions(
 /// text does not accumulate on top of the complete execution IR.
 fn render_coroutine_processes(
     execution: &mut Cow<'_, ExecutionModel>,
+    fusion: &crate::sim::execution::MemberFusion,
     backend: crate::sim::value_backend::ValueBackend,
     constants: &super::constants::PackedConstants,
     sampled_reads: &super::context::SampledReads,
@@ -487,6 +488,7 @@ fn render_coroutine_processes(
                         executable,
                         index,
                         &evaluation,
+                        fusion.fused_body(index),
                         execution.analysis(),
                         tables,
                     )?);
@@ -521,6 +523,7 @@ fn render_coroutine_processes(
                         executable,
                         index,
                         &evaluation,
+                        fusion.fused_body(index),
                         analysis,
                         tables,
                     )?);
@@ -568,6 +571,7 @@ fn render_member_function(
     executable: &ExecutionProcess,
     index: usize,
     evaluation: &crate::sim::execution::MemberEvaluation<'_>,
+    fused: Option<&[IrStmt]>,
     analysis: &ExecutionAnalysis,
     tables: RenderTables<'_, '_>,
 ) -> Result<MemberFunction, String> {
@@ -583,7 +587,7 @@ fn render_member_function(
     };
     let process = &model.processes[executable.semantic_process];
     let (source, net_tables) =
-        super::owned::model::member_function(&ctx, process, evaluation, tables.names)?;
+        super::owned::model::member_function(&ctx, process, evaluation, fused, tables.names)?;
     Ok(MemberFunction {
         process: index,
         name: process.c_name.clone(),
@@ -1419,8 +1423,16 @@ fn render_model(
         &sampled_reads,
         threshold,
     )?;
+    // Taken before any body is rendered: an owned model releases each body
+    // once it is rendered, and an absorbing member's body copies another's.
+    let fusion = crate::sim::execution::MemberFusion::of(
+        execution.ir(),
+        execution.processes(),
+        execution.combinational(),
+    );
     let (mut coroutine_processes, mut member_functions) = render_coroutine_processes(
         &mut execution,
+        &fusion,
         config.backend,
         &constants,
         &sampled_reads,
@@ -2060,7 +2072,7 @@ fn render_model(
     ));
     out.push_str(&sharing.bodies);
     if !members.is_empty() {
-        members.render(execution, &sharing.evaluators, &mut out);
+        members.render(execution, &fusion, &sharing.evaluators, &mut out);
     }
     out.push_str(&super::owned::assertions::callbacks(&ctx)?);
     // The registrations read the finished record of sampled reads, so they
