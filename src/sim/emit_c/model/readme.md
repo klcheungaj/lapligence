@@ -56,11 +56,13 @@ spawned; function, context, label, rank) follows every body;
 `llg_comb_register` precedes the spawns, and each run of member spawns becomes
 one `llg_comb_start(first, count)` at its position (T0-D2). With the VPI
 catalog a release marks a member through its `LLG_REDRIVE_MEMBER` row. A
-clock domain member (`ExecutionModel::domains`) arms its one event control
-with `llg_domain_arm_edge`, `llg_domain_arm_any` or
-`llg_domain_arm_any_events` (`owned/event_waits.rs`), so only members' bodies
-differ, and instance sharing never merges a member's body with another
-process's. Generated identifiers are standard C (never
+clock domain member (`ExecutionModel::domains`) joins its domain at its one
+event control with `llg_domain_join_edge`, `llg_domain_join_any` or
+`llg_domain_join_any_events` (`owned/event_waits.rs`) and ends each turn with
+`LLG_CO_SUSPEND_AT` of that control's resume point instead of looping back to
+it (`owned/model.rs`, the statement counters in front of the control repeated
+there), so only members' bodies differ, and instance sharing never merges a
+member's body with another process's. Generated identifiers are standard C (never
 `$`, checked by the all-fixture lint).
 
 The VPI catalog (`model/vpi.rs`) emits its object rows and expression/

@@ -2,7 +2,9 @@
 //!
 //! Flow: Slang compile and elaborate (`core::compile`), always-on lint (errors
 //! exit 1), lower to C11 (`sim::codegen::generate`), build through CMake unless
-//! `--gen-only`, then run the model, whose exit code is the driver's. Options
+//! `--gen-only` (`--model-pgo` trains the model once with the run's own command,
+//! `sim::build::build_model_cmake_pgo`), then run the model, whose exit code is
+//! the driver's. Options
 //! resolve command line, then environment, then the `--config` file (never
 //! discovered), then default (see `settings.rs`). Waveform dumping is off by
 //! default (decision S47-D16): `$dump*` tasks do nothing, the first one run
@@ -247,6 +249,7 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
         cflags,
         model_opt_level,
         model_lto,
+        model_pgo,
         cmake,
         build_jobs,
         out_dir: out_root,
@@ -543,26 +546,37 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
             reporter,
         ));
     }
-    let exe = match sim::build::build_model_cmake_with_opts(&out_dir, &model, &opts) {
+    // 6. Run the simulator; propagate its exit code. The generated model
+    // reads this explicit policy without inheriting an ambient setting from
+    // the driver's parent process. A profile-guided build trains with the
+    // same command.
+    let model_command = |exe: &std::path::Path| {
+        let mut command = Command::new(exe);
+        command
+            .args(&runtime_args)
+            .env("LLG_STOP_POLICY", stop_policy.env_value())
+            .env("LLG_INDEX_CHECKS", if index_checks { "on" } else { "off" });
+        if let Some(path) = &dll_search_path {
+            command.env("PATH", path);
+        }
+        command
+    };
+    let built = match model_pgo {
+        sim::build::ModelPgo::Off => {
+            sim::build::build_model_cmake_with_opts(&out_dir, &model, &opts)
+        }
+        sim::build::ModelPgo::On => {
+            sim::build::build_model_cmake_pgo(&out_dir, &model, &opts, &model_command)
+        }
+    };
+    let exe = match built {
         Ok(e) => e,
         Err(e) => {
             reporter.emit(Message::new(e.message(), e.to_string()));
             return Next::Exit(1);
         }
     };
-
-    // 6. Run the simulator; propagate its exit code. The generated model
-    // reads this explicit policy without inheriting an ambient setting from
-    // the driver's parent process.
-    let mut command = Command::new(&exe);
-    command
-        .args(&runtime_args)
-        .env("LLG_STOP_POLICY", stop_policy.env_value())
-        .env("LLG_INDEX_CHECKS", if index_checks { "on" } else { "off" });
-    if let Some(path) = dll_search_path {
-        command.env("PATH", path);
-    }
-    Next::Run(Box::new(command), exe)
+    Next::Run(Box::new(model_command(&exe)), exe)
 }
 
 /// Run the built model and return the driver's exit status.

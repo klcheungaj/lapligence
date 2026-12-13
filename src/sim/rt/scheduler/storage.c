@@ -797,8 +797,8 @@ struct llg_proc {
     // the registered one does.
     uint8_t next_wait_ordered;
     uint8_t wait_ordered;
-    // 1 while the process belongs to a clock domain: from its first
-    // llg_domain_arm_* until it ends (domains.c). The last byte of the flag
+    // 1 while the process belongs to a clock domain: from its
+    // llg_domain_join_* until it ends (domains.c). The last byte of the flag
     // padding.
     uint8_t domain_member;
     llg_process_handle_t* handle;

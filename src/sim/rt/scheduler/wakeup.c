@@ -103,8 +103,8 @@ static void register_wait(void) {
     // pending groups here also covers nested join_none groups and wait fork.
     start_pending_fork_children(p);
 #ifdef LLG_CO_DEBUG
-    // A clock domain member suspends only at the event control the model
-    // arms with llg_domain_arm_*: src/sim/execution/domains.rs admits no
+    // A clock domain member suspends only at the event control it joins its
+    // domain with (llg_domain_join_*): src/sim/execution/domains.rs admits no
     // statement that can wait, since a function has no timing control
     // (13.4) and a member calls no task. So no valid model reaches this, and
     // the check stays out of every other process's registration.

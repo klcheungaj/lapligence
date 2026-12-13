@@ -389,8 +389,11 @@ pub(super) struct Frame<'a, 'm> {
     /// output index.
     pub(super) comb_outputs: Option<Vec<String>>,
     /// The body is a clock domain member's (`ExecutionModel::domains`): its
-    /// one event control arms with `llg_domain_arm_*`.
+    /// one event control joins the domain (`llg_domain_join_*`), and each turn
+    /// ends at the end of its loop by suspending at that control's resume
+    /// point, `domain_resume` once the control is rendered.
     pub(super) domain_member: bool,
+    pub(super) domain_resume: Option<u32>,
     /// Rendering the exact branch of a narrow tree (`narrow.rs`): nothing
     /// inside it is lowered again.
     narrow_exact: u32,
@@ -665,6 +668,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             }),
             comb_outputs: None,
             domain_member: false,
+            domain_resume: None,
             narrow_exact: 0,
             narrow_leaves: Vec::new(),
             postponed_reader: false,

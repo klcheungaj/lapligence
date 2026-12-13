@@ -68,6 +68,8 @@ pub(crate) struct DriverOptions {
     pub cflags: Option<String>,
     pub model_opt_level: sim::build::ModelOptLevel,
     pub model_lto: sim::build::ModelLto,
+    /// Build with a profile of the model's own run (`--model-pgo`).
+    pub model_pgo: sim::build::ModelPgo,
     pub cmake: Option<String>,
     pub build_jobs: Option<usize>,
     pub out_dir: PathBuf,
@@ -118,6 +120,9 @@ pub(crate) struct Env {
     /// [`resolve`] reads it with `sim::build::ModelLto::from_switch` and
     /// rejects any other value.
     pub model_lto: Option<String>,
+    /// `$LLG_MODEL_PGO`, read like `model_lto` with
+    /// `sim::build::ModelPgo::from_switch`.
+    pub model_pgo: Option<String>,
 }
 
 impl Env {
@@ -138,6 +143,9 @@ impl Env {
                 .filter(|jobs| *jobs > 0),
             runtime_cache: non_empty(sim::build::RUNTIME_CACHE_DIR_ENV).map(PathBuf::from),
             model_lto: get(sim::build::MODEL_LTO_ENV)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+            model_pgo: get(sim::build::MODEL_PGO_ENV)
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty()),
         }
@@ -440,6 +448,15 @@ pub(crate) fn resolve(
             })
         })
         .transpose()?;
+    let env_model_pgo = env
+        .model_pgo
+        .as_deref()
+        .map(|value| {
+            sim::build::ModelPgo::from_switch(value).ok_or_else(|| {
+                SettingsError(sim::build::BuildError::InvalidModelPgo(value.to_owned()).to_string())
+            })
+        })
+        .transpose()?;
 
     let cli_build_options = cli.generator.is_some()
         || cli.launcher.is_some()
@@ -447,7 +464,8 @@ pub(crate) fn resolve(
         || cli.cflags.is_some()
         || cli.cmake.is_some()
         || cli.build_jobs.is_some()
-        || cli.runtime_cache.is_some();
+        || cli.runtime_cache.is_some()
+        || cli.model_pgo.is_some();
     if cli.dpi_import_lib.is_some() && cli.gen_only == Some(true) {
         return Err(SettingsError(
             "--dpi-import-lib builds the import library with CMake and cannot be combined \
@@ -508,6 +526,8 @@ pub(crate) fn resolve(
             .or(config.build.model_opt_level)
             .unwrap_or_default(),
         model_lto: layered(cli.model_lto, env_model_lto, config.build.model_lto)
+            .unwrap_or_default(),
+        model_pgo: layered(cli.model_pgo, env_model_pgo, config.build.model_pgo)
             .unwrap_or_default(),
         cmake: layered(cli.cmake, env.cmake.clone(), config.build.cmake.clone()),
         build_jobs: layered(cli.build_jobs, env.build_jobs, config.build.jobs),
@@ -1536,6 +1556,47 @@ files = ["a.sv"]
     }
 
     #[test]
+    fn model_pgo_follows_the_precedence_rules() {
+        use sim::build::ModelPgo;
+        let dir = temp("model-pgo");
+        let defaults = resolve_no_env(cli(&["x.sv"]), None).unwrap();
+        assert_eq!(defaults.model_pgo, sim::build::DEFAULT_MODEL_PGO);
+        assert_eq!(defaults.model_pgo, ModelPgo::Off);
+        let cfg = config(&dir, "schema_version = 1\n[build]\nmodel_pgo = true\n");
+        let options = resolve_no_env(cli(&["x.sv"]), Some(&cfg)).unwrap();
+        assert_eq!(options.model_pgo, ModelPgo::On);
+        assert!(!options.cli_build_options, "a config value never warns");
+        let options = resolve_no_env(cli(&["--no-model-pgo", "x.sv"]), Some(&cfg)).unwrap();
+        assert_eq!(options.model_pgo, ModelPgo::Off);
+        let options = resolve_no_env(cli(&["--model-pgo", "x.sv"]), None).unwrap();
+        assert_eq!(options.model_pgo, ModelPgo::On);
+        // A source-only project cannot train, so --gen-only calls it ignored.
+        assert!(options.cli_build_options);
+
+        // `$LLG_MODEL_PGO` ranks between the command line and the config.
+        let env = |value: &str| Env {
+            model_pgo: Some(value.to_owned()),
+            ..Env::default()
+        };
+        let off_cfg = config(&dir, "schema_version = 1\n[build]\nmodel_pgo = false\n");
+        let options = resolve(cli(&["x.sv"]), &env("on"), Some(&off_cfg)).unwrap();
+        assert_eq!(options.model_pgo, ModelPgo::On);
+        let options = resolve(cli(&["x.sv"]), &env("0"), Some(&cfg)).unwrap();
+        assert_eq!(options.model_pgo, ModelPgo::Off);
+        let options = resolve(cli(&["--model-pgo", "x.sv"]), &env("no"), None).unwrap();
+        assert_eq!(options.model_pgo, ModelPgo::On);
+        let options = resolve(cli(&["--no-model-pgo", "x.sv"]), &env("TRUE"), None).unwrap();
+        assert_eq!(options.model_pgo, ModelPgo::Off);
+        let error = resolve(cli(&["x.sv"]), &env("2"), None).unwrap_err();
+        assert!(error.0.contains("LLG_MODEL_PGO=\"2\""), "{}", error.0);
+        let parsed = Env::from_lookup(|name| (name == "LLG_MODEL_PGO").then(|| " yes ".to_owned()));
+        assert_eq!(parsed.model_pgo.as_deref(), Some("yes"));
+        let parsed = Env::from_lookup(|name| (name == "LLG_MODEL_PGO").then(String::new));
+        assert_eq!(parsed.model_pgo, None, "an empty value is unset");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn code_coverage_follows_the_precedence_rules() {
         use sim::codegen::CodeCoverageKinds;
         let dir = temp("code-coverage");
@@ -1763,6 +1824,7 @@ runtime_cache = "cfgcache"
             build_jobs: Some(3),
             runtime_cache: Some(PathBuf::from("envcache")),
             model_lto: None,
+            model_pgo: None,
         }
     }
 

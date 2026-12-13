@@ -8,7 +8,8 @@
 //! Rebuilds are deterministic (no disk accumulation in the output tree):
 //!
 //! - After writing, every entry directly under `out_dir` that is not part of
-//!   the current source set (and is not the CMake `build/` directory) is
+//!   the current source set (and is not the CMake `build/` directory or the
+//!   profile-guided `pgo/` directory of [`build_model_cmake_pgo`]) is
 //!   deleted — stale sources or artifacts from earlier runs never linger.
 //! - The CMake build dir is reused incrementally only when it is compatible:
 //!   a `build/` without a readable `CMakeCache.txt` (partial/failed
@@ -92,6 +93,7 @@ mod compiler_probe;
 mod dpi_link;
 mod import_library;
 mod legacy_pli;
+mod pgo;
 mod timings;
 mod toolchain_seed;
 mod tree_template;
@@ -133,7 +135,7 @@ project(llg_sim_model C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
-{OPTIMIZATION_SETUP}
+{OPTIMIZATION_SETUP}{MODEL_PGO}
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -199,8 +201,11 @@ endif()"#;
 /// polymorphic types along every path of nested struct types: a coroutine frame
 /// embeds its callee's frame per call site, so the paths are those of the call
 /// graph, exponentially many where tasks call the next one twice.
+/// A GCC build with a profile ([`pgo::CMAKE`]) fails where a model source finds
+/// no profile: every model object runs in the training run, so a miss means
+/// the profile is not where GCC looks, never a cold source.
 const MODEL_SOURCE_OPTIONS: &str = r#"if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  set_source_files_properties({MODEL_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth={BRACKET_DEPTH}>")
+  set_source_files_properties({MODEL_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth={BRACKET_DEPTH}>;$<$<AND:$<C_COMPILER_ID:GNU>,$<STREQUAL:${LLG_MODEL_PGO},USE>>:-Werror=missing-profile>")
 endif()
 "#;
 
@@ -353,11 +358,7 @@ impl ModelLto {
     /// `off`, `false` or `no` is `Off` (any case, surrounding blanks
     /// ignored); anything else is `None`.
     pub fn from_switch(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "on" | "true" | "yes" => Some(Self::On),
-            "0" | "off" | "false" | "no" => Some(Self::Off),
-            _ => None,
-        }
+        switch_value(value).map(Self::from_enabled)
     }
 
     const fn cmake_value(self) -> &'static str {
@@ -365,6 +366,56 @@ impl ModelLto {
             Self::On => "ON",
             Self::Off => "OFF",
         }
+    }
+}
+
+/// The switch values of [`ModelLto::from_switch`] and [`ModelPgo::from_switch`].
+fn switch_value(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Some(true),
+        "0" | "off" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Profile-guided build of the model and its runtime (`--[no-]model-pgo`,
+/// `build.model_pgo`): [`build_model_cmake_pgo`] and the `pgo` module docs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelPgo {
+    /// Train once per model, then build and run with the profile.
+    On,
+    /// The ordinary build.
+    Off,
+}
+
+/// Off: the first run of a model pays an instrumented build, a training run
+/// and a second build, which only repeated runs of the same model earn back.
+pub const DEFAULT_MODEL_PGO: ModelPgo = ModelPgo::Off;
+
+impl Default for ModelPgo {
+    fn default() -> Self {
+        DEFAULT_MODEL_PGO
+    }
+}
+
+/// Environment layer of `llg --model-pgo`; values as
+/// [`ModelPgo::from_switch`] reads them. Only the driver reads it: the library builds with a profile only
+/// when the caller supplies the training run.
+pub const MODEL_PGO_ENV: &str = "LLG_MODEL_PGO";
+
+impl ModelPgo {
+    /// `On` for `true`: the command line and `llg.toml` spell it as a bool.
+    pub const fn from_enabled(enabled: bool) -> Self {
+        if enabled {
+            Self::On
+        } else {
+            Self::Off
+        }
+    }
+
+    /// A [`MODEL_PGO_ENV`] value, spelled as for [`ModelLto::from_switch`].
+    pub fn from_switch(value: &str) -> Option<Self> {
+        switch_value(value).map(Self::from_enabled)
     }
 }
 
@@ -653,6 +704,12 @@ pub enum BuildError {
     InvalidCompilerFlag(String),
     /// `$LLG_MODEL_LTO` holds no switch value ([`ModelLto::from_switch`]).
     InvalidModelLto(String),
+    /// `$LLG_MODEL_PGO` holds no switch value ([`ModelPgo::from_switch`]).
+    InvalidModelPgo(String),
+    /// A profile-guided build could not train its profile: the training run
+    /// ended without an exit status or left no profile, or the profile
+    /// directory cannot be passed to CMake.
+    ModelPgo { reason: String },
     /// Generated source is missing or has an incompatible value ownership ABI.
     InvalidModelAbi(String),
     /// Invalid value/kernel selection or unavailable GMP input.
@@ -702,6 +759,8 @@ impl BuildError {
             Self::Io { .. } => &c::BUILD_IO,
             Self::InvalidCompilerFlag(_) => &c::BUILD_COMPILER_FLAG,
             Self::InvalidModelLto(_) => &c::BUILD_MODEL_LTO,
+            Self::InvalidModelPgo(_) => &c::BUILD_MODEL_PGO,
+            Self::ModelPgo { .. } => &c::BUILD_PGO_TRAINING,
             Self::InvalidModelAbi(_) => &c::BUILD_MODEL_ABI,
             Self::InvalidValueConfig(_) => &c::BUILD_VALUE_CONFIG,
             Self::InvalidDpiLibrary { .. } => &c::BUILD_DPI_LIBRARY,
@@ -739,6 +798,11 @@ impl fmt::Display for BuildError {
                 f,
                 "{MODEL_LTO_ENV}={value:?} is not a switch value; use 1, on, true or yes, or 0, off, false or no"
             ),
+            Self::InvalidModelPgo(value) => write!(
+                f,
+                "{MODEL_PGO_ENV}={value:?} is not a switch value; use 1, on, true or yes, or 0, off, false or no"
+            ),
+            Self::ModelPgo { reason } => write!(f, "profile-guided build: {reason}"),
             Self::InvalidValueConfig(value) => write!(f, "invalid value build configuration: {value}"),
             Self::InvalidModelAbi(value) => write!(f, "incompatible generated model value ABI `{value}`; regenerate the model for the selected value backend"),
             Self::InvalidDpiLibrary { path, reason } => write!(
@@ -857,7 +921,27 @@ pub fn build_model_cmake_with_opts(
 ) -> Result<PathBuf, BuildError> {
     let started = Instant::now();
     let mut timings = timings::BuildTimings::default();
-    let result = build_model_cmake_timed(out_dir, extra, opts, &mut timings, None);
+    let result = build_model_cmake_timed(out_dir, extra, opts, &mut timings, None, None);
+    timings.finish(out_dir, started, result.is_ok());
+    result
+}
+
+/// Build the model in `out_dir` with a profile of its own runs
+/// ([`ModelPgo::On`]) and return the executable (`<out_dir>/pgo/build/bin/sim`).
+/// The first build of a model compiles model and runtime instrumented, runs
+/// `training(executable)` once with its output in `<out_dir>/pgo/training.log`,
+/// and builds both again with the profile; a later build of the same model
+/// returns that executable unbuilt. The `pgo` module docs give the key and the
+/// toolchains; a toolchain without profile-guided builds fails configure.
+pub fn build_model_cmake_pgo(
+    out_dir: &Path,
+    extra: &[(&str, &str)],
+    opts: &CmakeBuildOpts,
+    training: &dyn Fn(&Path) -> Command,
+) -> Result<PathBuf, BuildError> {
+    let started = Instant::now();
+    let mut timings = timings::BuildTimings::default();
+    let result = build_model_cmake_timed(out_dir, extra, opts, &mut timings, None, Some(training));
     timings.finish(out_dir, started, result.is_ok());
     result
 }
@@ -876,18 +960,27 @@ pub fn build_model_import_library(
 ) -> Result<PathBuf, BuildError> {
     let started = Instant::now();
     let mut timings = timings::BuildTimings::default();
-    let result = build_model_cmake_timed(out_dir, extra, opts, &mut timings, Some(IMPORT_TARGET));
+    let result = build_model_cmake_timed(
+        out_dir,
+        extra,
+        opts,
+        &mut timings,
+        Some(IMPORT_TARGET),
+        None,
+    );
     timings.finish(out_dir, started, result.is_ok());
     result
 }
 
-/// Build the model (`target` `None`) or one named target of its project.
+/// Build the model (`target` `None`) or one named target of its project;
+/// with `training`, the profile-guided build of [`build_model_cmake_pgo`].
 fn build_model_cmake_timed(
     out_dir: &Path,
     extra: &[(&str, &str)],
     opts: &CmakeBuildOpts,
     timings: &mut timings::BuildTimings,
     target: Option<&str>,
+    training: Option<&dyn Fn(&Path) -> Command>,
 ) -> Result<PathBuf, BuildError> {
     let phase = Instant::now();
     let check = Instant::now();
@@ -899,117 +992,51 @@ fn build_model_cmake_timed(
 
     let cc = resolve_cc(opts);
     let flags = c_flags(opts)?;
-    let build_dir = out_dir.join("build");
     let cmake_prog = resolve_cmake(opts);
-    let wave = wave_support(extra);
-    let jobs = build_jobs_for(opts);
     let generator = generator_for(opts);
     let launcher = resolve_launcher(opts);
     let cache_root = runtime_cache_root(opts)?;
     let phase = Instant::now();
     let compiler = compiler_probe::facts(&cc, &cache_root);
     timings.record("probe", phase);
-    let toolchain = toolchain_seed::Toolchain {
-        cmake: &cmake_prog,
-        generator: &generator,
-        cc: &cc,
-        flags: &flags,
-        launcher: &launcher,
-        compiler_identity: &compiler.identity,
-        compiler_target: &compiler.target,
+    let build = ModelBuild {
+        out_dir,
+        extra,
+        opts,
+        toolchain: toolchain_seed::Toolchain {
+            cmake: &cmake_prog,
+            generator: &generator,
+            cc: &cc,
+            flags: &flags,
+            launcher: &launcher,
+            compiler_identity: &compiler.identity,
+            compiler_target: &compiler.target,
+        },
+        cache_root: &cache_root,
+        wave: wave_support(extra),
+        jobs: build_jobs_for(opts),
     };
+    if let Some(training) = training {
+        return pgo::build(&build, training, timings);
+    }
     let phase = Instant::now();
-    let runtime_library = prepare_runtime_cache(wave, &toolchain, jobs, opts, timings)?;
+    let runtime_library =
+        prepare_runtime_cache(build.wave, &build.toolchain, build.jobs, opts, timings)?;
     timings.record("runtime", phase);
 
     // Drop an incompatible CMake build tree so configure starts clean: no
     // cache means a previous configure died midway; a generator mismatch
     // would make cmake refuse the directory outright.  A compatible tree is
     // kept — reconfigure + build are incremental.
+    let build_dir = out_dir.join("build");
     remove_incompatible_build_dir(&build_dir, &generator);
 
-    let configure_args = [
-        format!("-DLLG_RUNTIME_LIBRARY={}", runtime_library.display()),
-        format!("-DLLG_MODEL_LTO={}", resolve_model_lto(opts)?.cmake_value()),
-        format!("-DLLG_LTO_JOBS={jobs}"),
-    ];
-    let template = run_configure(
-        out_dir,
-        &build_dir,
-        &toolchain,
-        &configure_args,
-        &cache_root,
-        true,
-        timings,
-    )?;
-    let launch_error = |source| BuildError::CmakeLaunch {
-        program: cmake_prog.clone(),
-        source,
-    };
-
-    // Build.
-    let phase = Instant::now();
-    let mut build_cmd = build_command(&cmake_prog, &build_dir, jobs, target);
-    let output = build_cmd.output().map_err(launch_error);
-    timings.record("build", phase);
-    let mut output = output?;
-    if !output.status.success() {
-        if let Some(template) = template {
-            // The tree came from a template: build it once more from a real
-            // configure, and stop using the template if that succeeds.
-            remove_dir_all_quiet(&build_dir);
-            run_configure(
-                out_dir,
-                &build_dir,
-                &toolchain,
-                &configure_args,
-                &cache_root,
-                false,
-                timings,
-            )?;
-            timings.note("template", "failed-build");
-            let phase = Instant::now();
-            let mut build_cmd = build_command(&cmake_prog, &build_dir, jobs, target);
-            let retried = build_cmd.output().map_err(launch_error);
-            timings.record("build", phase);
-            output = retried?;
-            if output.status.success() {
-                let reason = "a build from the template failed where a configured tree built";
-                template.reject(reason);
-                timings.detail("template_reason", reason);
-            }
-        }
-    }
-    if !output.status.success() {
-        let transcript = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        if target.is_some() {
-            if transcript.contains(import_library::UNSUPPORTED_MARKER) {
-                return Err(BuildError::ImportLibraryUnsupported {
-                    compiler: cc.clone(),
-                });
-            }
-            return Err(BuildError::Compile {
-                output: output_tail(&output),
-            });
-        }
-        if let Some(missing) =
-            dpi_link::missing_dpi_symbols(out_dir, &transcript, !opts.dpi_libraries.is_empty())
-        {
-            return Err(BuildError::MissingDpiSymbol {
-                imports: missing.imports,
-                routines: missing.routines,
-                unresolved: missing.unresolved,
-                output: format!("linker output:\n{}", output_tail(&output)),
-            });
-        }
-        return Err(BuildError::Compile {
-            output: output_tail(&output),
-        });
-    }
+    let mut configure_args = vec![format!(
+        "-DLLG_RUNTIME_LIBRARY={}",
+        runtime_library.display()
+    )];
+    configure_args.extend(build.lto_args()?);
+    build.configure_and_build(&build_dir, &configure_args, true, target, timings)?;
 
     if target.is_some() {
         let library = build_dir.join(import_library::IMPORT_LIBRARY);
@@ -1021,6 +1048,123 @@ fn build_model_cmake_timed(
         return Ok(library);
     }
     find_sim_exe(&build_dir.join("bin"))
+}
+
+/// One model build's sources, options and resolved toolchain.
+#[derive(Clone, Copy)]
+struct ModelBuild<'a> {
+    out_dir: &'a Path,
+    extra: &'a [(&'a str, &'a str)],
+    opts: &'a CmakeBuildOpts,
+    toolchain: toolchain_seed::Toolchain<'a>,
+    cache_root: &'a Path,
+    wave: WaveSupport,
+    jobs: usize,
+}
+
+impl ModelBuild<'_> {
+    /// The link-time optimization definitions of every model configure.
+    fn lto_args(&self) -> Result<[String; 2], BuildError> {
+        Ok([
+            format!(
+                "-DLLG_MODEL_LTO={}",
+                resolve_model_lto(self.opts)?.cmake_value()
+            ),
+            format!("-DLLG_LTO_JOBS={}", self.jobs),
+        ])
+    }
+
+    /// Configure `build_dir` with `configure_args` (from a configured-tree
+    /// template where `templates` allows) and build the model, or `target`.
+    fn configure_and_build(
+        &self,
+        build_dir: &Path,
+        configure_args: &[String],
+        templates: bool,
+        target: Option<&str>,
+        timings: &mut timings::BuildTimings,
+    ) -> Result<(), BuildError> {
+        let template = run_configure(
+            self.out_dir,
+            build_dir,
+            &self.toolchain,
+            configure_args,
+            self.cache_root,
+            templates,
+            timings,
+        )?;
+        let cmake_prog = self.toolchain.cmake;
+        let launch_error = |source| BuildError::CmakeLaunch {
+            program: cmake_prog.to_owned(),
+            source,
+        };
+
+        let phase = Instant::now();
+        let mut build_cmd = build_command(cmake_prog, build_dir, self.jobs, target);
+        let output = build_cmd.output().map_err(launch_error);
+        timings.record("build", phase);
+        let mut output = output?;
+        if !output.status.success() {
+            if let Some(template) = template {
+                // The tree came from a template: build it once more from a real
+                // configure, and stop using the template if that succeeds.
+                remove_dir_all_quiet(build_dir);
+                run_configure(
+                    self.out_dir,
+                    build_dir,
+                    &self.toolchain,
+                    configure_args,
+                    self.cache_root,
+                    false,
+                    timings,
+                )?;
+                timings.note("template", "failed-build");
+                let phase = Instant::now();
+                let mut build_cmd = build_command(cmake_prog, build_dir, self.jobs, target);
+                let retried = build_cmd.output().map_err(launch_error);
+                timings.record("build", phase);
+                output = retried?;
+                if output.status.success() {
+                    let reason = "a build from the template failed where a configured tree built";
+                    template.reject(reason);
+                    timings.detail("template_reason", reason);
+                }
+            }
+        }
+        if output.status.success() {
+            return Ok(());
+        }
+        let transcript = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if target.is_some() {
+            if transcript.contains(import_library::UNSUPPORTED_MARKER) {
+                return Err(BuildError::ImportLibraryUnsupported {
+                    compiler: self.toolchain.cc.to_owned(),
+                });
+            }
+            return Err(BuildError::Compile {
+                output: output_tail(&output),
+            });
+        }
+        if let Some(missing) = dpi_link::missing_dpi_symbols(
+            self.out_dir,
+            &transcript,
+            !self.opts.dpi_libraries.is_empty(),
+        ) {
+            return Err(BuildError::MissingDpiSymbol {
+                imports: missing.imports,
+                routines: missing.routines,
+                unresolved: missing.unresolved,
+                output: format!("linker output:\n{}", output_tail(&output)),
+            });
+        }
+        Err(BuildError::Compile {
+            output: output_tail(&output),
+        })
+    }
 }
 
 /// Write the runtime sources plus `extra` (the generated `model.c`)
@@ -1146,7 +1290,7 @@ const FIXED_SOURCE_NAMES: [&str; 32] = [
 ];
 
 /// Delete every direct child of `out_dir` that is neither a current source
-/// file nor the `build/` directory (rm-all-then-write semantics for the flat
+/// file nor the `build/` or `pgo/` directory (rm-all-then-write semantics for the flat
 /// source set).  Refuses to run unless the canonicalized `out_dir` is an
 /// absolute path at least two levels below the filesystem root: unresolvable
 /// (e.g. empty) paths, `/`, and shallow roots like `/tmp` are rejected, while
@@ -1221,7 +1365,7 @@ fn prune_stale_entries_for(
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if name == "build" || expected.contains(&name) {
+        if name == "build" || name == pgo::DIR || expected.contains(&name) {
             continue;
         }
         let path = out_dir.join(name);
@@ -1453,6 +1597,7 @@ fn write_cmakelists(
                     .any(|(name, _)| *name == super::emit_c::MODEL_HEADER),
             ),
         )
+        .replace("{MODEL_PGO}", pgo::CMAKE)
         .replace("{MODEL_SOURCE_OPTIONS}", &model_source_options)
         .replace("{MODEL_SOURCES}", &model_sources.join(" "))
         .replace(
@@ -1903,6 +2048,36 @@ fn runtime_cache_key(
     )
 }
 
+/// `path` as a CMake value, with forward slashes; `None` when it holds a
+/// character CMake would read as syntax.
+fn cmake_path(path: &Path) -> Option<String> {
+    let value = path.to_string_lossy().replace('\\', "/");
+    (!value.contains(['"', ';', '\n', '\r', '$'])).then_some(value)
+}
+
+/// 64-bit FNV-1a, the hash of the build's cache keys. Not collision
+/// resistant against intent: it tells apart builds, not adversaries.
+#[derive(Clone, Copy)]
+struct KeyHash(u64);
+
+impl KeyHash {
+    const fn new() -> Self {
+        Self(0xcbf29ce484222325)
+    }
+
+    fn of(bytes: &[u8]) -> u64 {
+        let mut hash = Self::new();
+        hash.bytes(bytes);
+        hash.0
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+        }
+    }
+}
+
 fn runtime_cache_key_with_compiler(
     wave: WaveSupport,
     cc: &str,
@@ -1912,7 +2087,7 @@ fn runtime_cache_key_with_compiler(
     compiler: &str,
     target: &str,
 ) -> String {
-    let mut hash = 0xcbf29ce484222325u64;
+    let mut hash = KeyHash::new();
     let generator = generator_for(opts);
     let launcher = resolve_launcher(opts);
     for text in [
@@ -1956,33 +2131,27 @@ fn runtime_cache_key_with_compiler(
         std::env::consts::OS,
         std::env::consts::ARCH,
     ] {
-        for byte in text.as_bytes() {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
+        hash.bytes(text.as_bytes());
     }
     for (name, source) in super::rt::platform_headers()
         .iter()
         .chain(super::rt::message_headers())
         .chain(super::rt::value_backend_sources(opts.value_config.backend))
     {
-        for byte in name.bytes().chain(source.bytes()) {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-        }
+        hash.bytes(name.as_bytes());
+        hash.bytes(source.as_bytes());
     }
-    hash = (hash ^ u64::from(opts.value_config.kernel.selector())).wrapping_mul(0x100000001b3);
+    hash.bytes(&[opts.value_config.kernel.selector()]);
     if wave.enabled() {
         for (_, source) in super::rt::waveform_sources() {
-            for byte in source.as_bytes() {
-                hash ^= u64::from(*byte);
-                hash = hash.wrapping_mul(0x100000001b3);
-            }
+            hash.bytes(source.as_bytes());
         }
     }
     format!(
-        "owned-v{}-wave{}-{hash:016x}",
+        "owned-v{}-wave{}-{:016x}",
         opts.value_config.backend.abi(),
-        wave.key()
+        wave.key(),
+        hash.0
     )
 }
 

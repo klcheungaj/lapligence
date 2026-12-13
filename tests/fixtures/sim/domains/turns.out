@@ -1,0 +1,16 @@
+12 a=5 b=0 h=x c=1 q1=6 r1=0 q2=1 r2=0 mem=x,x,x,x same=1
+17 h=108
+17 w=xxxxxxxxxxxxxxxx08
+22 a=8 b=5 h=108 c=2 q1=9 r1=6 q2=7 r2=1 mem=x,x,x,x same=1
+32 a=11 b=8 h=108 c=3 q1=12 r1=9 q2=10 r2=7 mem=x,x,x,x same=1
+37 h=114
+37 w=xxxxxxxxxxxxxx080e
+42 a=14 b=11 h=114 c=4 q1=15 r1=12 q2=13 r2=10 mem=x,x,108,x same=1
+52 a=17 b=14 h=114 c=5 q1=18 r1=15 q2=16 r2=13 mem=x,x,108,x same=1
+57 h=120
+57 w=xxxxxxxxxxxx080e14
+62 a=20 b=17 h=120 c=6 q1=21 r1=18 q2=19 r2=16 mem=114,x,108,x same=1
+72 a=23 b=20 h=120 c=7 q1=24 r1=21 q2=22 r2=19 mem=114,x,108,x same=1
+77 h=126
+77 w=xxxxxxxxxx080e141a
+82 a=26 b=23 h=126 c=8 q1=27 r1=24 q2=25 r2=22 mem=114,x,120,x same=1

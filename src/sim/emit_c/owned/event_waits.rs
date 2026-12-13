@@ -63,19 +63,22 @@ impl Frame<'_, '_> {
 
     pub(super) fn wait_events(&mut self, specs: &[(IrWaitSrc, IrEdge)]) -> Result<(), String> {
         // A clock domain member's one event control is a list of signals
-        // (src/sim/execution/domains.rs); its arms are the domain's.
+        // (src/sim/execution/domains.rs); its arm joins the domain, and the
+        // end of each turn suspends at its resume point.
         let arm = if self.domain_member {
-            if specs.is_empty()
+            if self.domain_resume.is_some()
+                || specs.is_empty()
                 || !specs
                     .iter()
                     .all(|(source, _)| matches!(source, IrWaitSrc::Sig(_)))
             {
                 return Err(
-                    "internal error: a clock domain member waits on something other than signals"
+                    "internal error: a clock domain member waits on something other than one list of signals"
                         .to_owned(),
                 );
             }
-            "llg_domain_arm"
+            self.domain_resume = self.pending_sites.front().map(|site| site.resume);
+            "llg_domain_join"
         } else {
             "llg_arm"
         };

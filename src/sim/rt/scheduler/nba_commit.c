@@ -197,7 +197,7 @@ static void commit_nbas(llg_region_t region) {
                 change_check();
             }
             nba_shadow_take(shadow);
-            if (shadow->sequence >= g.nba_shadow_base) g.nba_shadow_base = shadow->sequence + 1u;
+            if (shadow->sequence >= llg_nba_order.kept) llg_nba_order.kept = shadow->sequence + 1u;
             sig_write_at(shadow->target, shadow->value, change_defer_active,
                          nba_shadow_row(shadow));
             continue;
@@ -208,7 +208,8 @@ static void commit_nbas(llg_region_t region) {
             change_check();
         }
         nba_queue_remove(queue, next);
-        if (shadows && next->sequence >= g.nba_shadow_base) g.nba_shadow_base = next->sequence + 1u;
+        if (shadows && next->sequence >= llg_nba_order.kept)
+            llg_nba_order.kept = next->sequence + 1u;
         apply_nba(next);
         nba_destroy(next);
     }

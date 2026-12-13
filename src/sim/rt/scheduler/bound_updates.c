@@ -106,7 +106,7 @@ static LLG_OUTLYING void bound_update_drop(llg_fork_group_t* grp) {
 }
 
 LLG_OUTLYING void llg_nba_bind_begin(void) {
-    g.nba_bind_mark = g.nba_sequence;
+    g.nba_bind_mark = llg_nba_order.sequence;
 }
 
 // Only updates of this time slot are bound: with a delay they outlive their

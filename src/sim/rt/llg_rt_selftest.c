@@ -100,7 +100,7 @@ typedef struct test_temp_owner {
 } test_temp_owner_t;
 static test_temp_owner_t* test_temporaries;
 
-static sv4_t test_temp(sv4_t owned) {
+static const sv4_t* test_temp_at(sv4_t owned) {
     test_temp_owner_t* node = (test_temp_owner_t*)malloc(sizeof(*node));
     if (!node) {
         sv4_destroy(&owned);
@@ -112,7 +112,11 @@ static sv4_t test_temp(sv4_t owned) {
     sv4_move(&node->value, &owned);
     node->next = test_temporaries;
     test_temporaries = node;
-    return node->value; // borrowed until test_clear_temporaries()
+    return &node->value; // borrowed until test_clear_temporaries()
+}
+
+static sv4_t test_temp(sv4_t owned) {
+    return *test_temp_at(owned);
 }
 
 static void test_clear_temporaries(void) {
@@ -1712,6 +1716,8 @@ static void test_plain_groups(void) {
 // Clock domains (decision T1-D16): the members that arm one event list wait
 // as one process and run back to back in spawn order behind the processes
 // that wait on the signal themselves; a member that ends leaves its domain.
+// A member arms once, joining, and each turn ends suspended at that arm's
+// resume point, as the model emits members.
 static sv4_t dm_a, dm_b;
 static char dm_log[64];
 static int32_t dm_n;
@@ -1732,38 +1738,35 @@ LLG_SELFTEST_PROCESS(dm_waiter, 1) {
 // Members of the posedge domain of a.
 LLG_SELFTEST_PROCESS(dm_first, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_edge(self, &dm_a, 1));
-        dm_note('1');
-    }
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_edge(self, &dm_a, 1));
+    dm_note('1');
+    LLG_CO_SUSPEND_AT(co, 1);
 }
 
 LLG_SELFTEST_PROCESS(dm_ending, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (F->index = 0; F->index < 2; F->index++) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_edge(self, &dm_a, 1));
-        dm_note('3');
-    }
+    F->index = 0;
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_edge(self, &dm_a, 1));
+    dm_note('3');
+    if (++F->index < 2) LLG_CO_SUSPEND_AT(co, 1);
     LLG_SELFTEST_DONE();
 }
 
 // The only member of the domain of the list (posedge a, negedge b).
 LLG_SELFTEST_PROCESS(dm_list, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_any_events(
-            self, (llg_event_spec_t[]){{&dm_a, LLG_EV_POSEDGE}, {&dm_b, LLG_EV_NEGEDGE}}, 2));
-        dm_note('2');
-    }
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_any_events(
+        self, (llg_event_spec_t[]){{&dm_a, LLG_EV_POSEDGE}, {&dm_b, LLG_EV_NEGEDGE}}, 2));
+    dm_note('2');
+    LLG_CO_SUSPEND_AT(co, 1);
 }
 
 // The only member of the domain of any change of a.
 LLG_SELFTEST_PROCESS(dm_change, 1) {
     LLG_SELFTEST_BEGIN(1);
-    for (;;) {
-        LLG_SELFTEST_AWAIT(1, llg_domain_arm_any(self, (sv4_t*[]){&dm_a}, 1));
-        dm_note('4');
-    }
+    LLG_SELFTEST_AWAIT(1, llg_domain_join_any(self, (sv4_t*[]){&dm_a}, 1));
+    dm_note('4');
+    LLG_CO_SUSPEND_AT(co, 1);
 }
 
 LLG_SELFTEST_PROCESS(dm_writer, 7) {
@@ -2786,10 +2789,10 @@ LLG_SELFTEST_PROCESS(sh_producer, 2) {
     LLG_SELFTEST_BEGIN(2);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
     llg_nba_after(&sh_sig_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow(&sh_a, test_temp(SV4_C(1, 8)));
+    llg_nba_shadow(&sh_a, test_temp_at(SV4_C(1, 8)));
     llg_nba_after(&sh_sig_m, test_temp(SV4_C(2, 8)), 0);
-    llg_nba_shadow(&sh_b, test_temp(SV4_C(3, 8)));
-    llg_nba_shadow(&sh_a, test_temp(SV4_C(4, 8)));
+    llg_nba_shadow(&sh_b, test_temp_at(SV4_C(3, 8)));
+    llg_nba_shadow(&sh_a, test_temp_at(SV4_C(4, 8)));
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 0), 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 9), 0);
@@ -2805,7 +2808,7 @@ LLG_SELFTEST_PROCESS(sh_producer, 2) {
 
 LLG_SELFTEST_PROCESS(sh_finisher, 0) {
     LLG_SELFTEST_BEGIN(0);
-    llg_nba_shadow(&sh_a, test_temp(SV4_C(9, 8)));
+    llg_nba_shadow(&sh_a, test_temp_at(SV4_C(9, 8)));
     LLG_SELFTEST_FINISH();
 }
 
@@ -2896,21 +2899,21 @@ UN_WAITER(un_wait_q, un_rec_q, 'q')
 LLG_SELFTEST_PROCESS(un_producer, 4) {
     LLG_SELFTEST_BEGIN(4);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
-    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(0, 8)));
+    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(0, 8)));
     llg_nba_after(&un_rec_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow(&un_sh[1], test_temp(SV4_C(3, 8)));
-    llg_nba_shadow(&un_sh[3], test_temp(SV4_C(0, 8)));
-    llg_nba_shadow(&un_sh[4], test_temp(SV4_C(0, 8)));
+    llg_nba_shadow(&un_sh[1], test_temp_at(SV4_C(3, 8)));
+    llg_nba_shadow(&un_sh[3], test_temp_at(SV4_C(0, 8)));
+    llg_nba_shadow(&un_sh[4], test_temp_at(SV4_C(0, 8)));
     llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(0, 1)), sv4_select_plan_bit(8, 0), 0);
-    llg_nba_shadow(&un_sh[5], test_temp(sv4_x(8, 0)));
-    llg_nba_shadow(&un_sh[6], test_temp(SV4_C(0x5a5a5a5a5aULL, 100)));
+    llg_nba_shadow(&un_sh[5], test_temp_at(sv4_x(8, 0)));
+    llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(0x5a5a5a5a5aULL, 100)));
     // Only `b` holds an update; the others keep their positions.
     un_skip_ok = un_sh[1].next != NULL && u(un_sig[0]) == 0;
-    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(4, 8)));
-    llg_nba_shadow(&un_sh[4], test_temp(SV4_C(5, 8)));
-    llg_nba_shadow(&un_sh[3], test_temp(SV4_C(6, 8)));
+    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(4, 8)));
+    llg_nba_shadow(&un_sh[4], test_temp_at(SV4_C(5, 8)));
+    llg_nba_shadow(&un_sh[3], test_temp_at(SV4_C(6, 8)));
     llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
-    llg_nba_shadow(&un_sh[6], test_temp(SV4_C(1, 100)));
+    llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(1, 100)));
     un_issue_ok = u(un_sig[0]) == 0 && u(un_sig[3]) == 0;
     LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
     un_commit_ok = u(un_sig[0]) == 4 && u(un_sig[1]) == 3 && u(un_sig[2]) == 2 &&
@@ -2918,11 +2921,11 @@ LLG_SELFTEST_PROCESS(un_producer, 4) {
                    un_sh[0].next == NULL && un_sh[2].next == NULL;
     // Time 2: unchanged updates only, so the NBA region has nothing to
     // commit; at time 3 a record and then a change of `a`.
-    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(4, 8)));
-    llg_nba_shadow(&un_sh[5], test_temp(sv4_x(8, 0)));
+    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(4, 8)));
+    llg_nba_shadow(&un_sh[5], test_temp_at(sv4_x(8, 0)));
     LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
     llg_nba_after(&un_rec_q, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow(&un_sh[0], test_temp(SV4_C(7, 8)));
+    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(7, 8)));
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     LLG_SELFTEST_FINISH();
 }
@@ -2991,11 +2994,11 @@ LLG_SELFTEST_PROCESS(rc_waiter_other, 2) {
 LLG_SELFTEST_PROCESS(rc_producer, 5) {
     LLG_SELFTEST_BEGIN(5);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
-    llg_nba_shadow(&rc_shadow, test_temp(SV4_C(1, 8)));
+    llg_nba_shadow(&rc_shadow, test_temp_at(SV4_C(1, 8)));
     LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
-    llg_nba_shadow(&rc_shadow, test_temp(SV4_C(2, 8)));
+    llg_nba_shadow(&rc_shadow, test_temp_at(SV4_C(2, 8)));
     LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
-    llg_nba_shadow(&rc_shadow, test_temp(SV4_C(3, 8)));
+    llg_nba_shadow(&rc_shadow, test_temp_at(SV4_C(3, 8)));
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     llg_ba(&rc_other, test_temp(SV4_C(1, 8)));
     LLG_SELFTEST_AWAIT(5, llg_arm_time(self, 1));
@@ -3052,10 +3055,10 @@ LLG_SELFTEST_PROCESS(es_producer, 2) {
     LLG_SELFTEST_BEGIN(2);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
     llg_nba_after(&es_sig_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp(SV4_C(5, 8)));
-    llg_nba_shadow(&es_a, test_temp(SV4_C(1, 8)));
-    llg_nba_element_shadow(&es_shadows[0], &es_cells[0], test_temp(SV4_C(7, 8)));
-    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp(SV4_C(6, 8)));
+    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp_at(SV4_C(5, 8)));
+    llg_nba_shadow(&es_a, test_temp_at(SV4_C(1, 8)));
+    llg_nba_element_shadow(&es_shadows[0], &es_cells[0], test_temp_at(SV4_C(7, 8)));
+    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp_at(SV4_C(6, 8)));
     llg_nba_element_shadow_selected(&es_shadows[1], &es_cells[1], test_temp(SV4_C(1, 1)),
                                     sv4_select_plan_bit(8, 3), 0);
     // Reads before the commit see the old values.

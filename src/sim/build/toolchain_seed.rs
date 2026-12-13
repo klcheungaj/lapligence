@@ -72,6 +72,7 @@ pub(super) const KEY_ENVIRONMENT: [&str; 22] = [
 ];
 
 /// Configure inputs that determine CMake's toolchain detection.
+#[derive(Clone, Copy)]
 pub(super) struct Toolchain<'a> {
     pub cmake: &'a str,
     pub generator: &'a str,
@@ -234,10 +235,7 @@ fn key_text(
 }
 
 pub(super) fn entry_name(key: &str) -> String {
-    let hash = key.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-    });
-    format!("{hash:016x}")
+    format!("{:016x}", super::KeyHash::of(key.as_bytes()))
 }
 
 /// `cmake --version`, probed once per CMake program and process.

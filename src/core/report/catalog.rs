@@ -437,6 +437,20 @@ pub const BUILD_MODEL_LTO: MessageDef = def(
     "`LLG_MODEL_LTO` holds no switch value",
     NONE,
 );
+pub const BUILD_MODEL_PGO: MessageDef = def(
+    Tool::Build,
+    16,
+    Severity::Error,
+    "`LLG_MODEL_PGO` holds no switch value",
+    NONE,
+);
+pub const BUILD_PGO_TRAINING: MessageDef = def(
+    Tool::Build,
+    17,
+    Severity::Error,
+    "the training run of a profile-guided build left no profile",
+    NONE,
+);
 
 pub const RUN_START: MessageDef = def(
     Tool::Run,
@@ -516,6 +530,8 @@ pub const HOST_MESSAGES: &[&MessageDef] = &[
     &BUILD_NO_RUNTIME,
     &BUILD_CACHE_LOCK,
     &BUILD_MODEL_LTO,
+    &BUILD_MODEL_PGO,
+    &BUILD_PGO_TRAINING,
     &RUN_START,
     &RUN_SIGNAL,
     &RUN_STATUS,

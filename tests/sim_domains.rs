@@ -38,19 +38,28 @@ fn render(stem: &str, options: &OptConfig, vpi: bool) -> String {
     .model_c
 }
 
-/// How many event controls of the model arm as a clock domain member's: one
-/// per member, since each member's body is its own here (no module of these
-/// fixtures has the four instances that would share one body) and holds one
-/// event control, and no other body calls a member arm.
+/// How many event controls of the model join a clock domain: one per member,
+/// since each member's body is its own here (no module of these fixtures has
+/// the four instances that would share one body) and holds one event
+/// control, and no other body calls a join.
 fn member_arms(source: &str) -> usize {
-    source.matches("llg_domain_arm_").count()
+    source.matches("llg_domain_join_").count()
 }
 
 /// How many processes of `stem` are members, the same in both optimizer
-/// modes; a model with the VPI catalog has none.
+/// modes; a model with the VPI catalog has none. Each member ends its turn
+/// once, suspending at its event control without arming it again, and no
+/// other body suspends that way.
 fn members(stem: &str) -> usize {
-    let counts = [OptConfig::default(), OptConfig::none()]
-        .map(|options| member_arms(&render(stem, &options, false)));
+    let counts = [OptConfig::default(), OptConfig::none()].map(|options| {
+        let source = render(stem, &options, false);
+        assert_eq!(
+            source.matches("LLG_CO_SUSPEND_AT(").count(),
+            member_arms(&source),
+            "{stem}: one turn end per member"
+        );
+        member_arms(&source)
+    });
     assert_eq!(counts[0], counts[1], "{stem}: both optimizer modes");
     assert_eq!(
         member_arms(&render(stem, &OptConfig::default(), true)),
@@ -122,4 +131,71 @@ fn four_state_and_vector_clocks_wake_their_domains_on_their_edges() {
         &[],
     );
     assert_eq!(members("xz_clock"), 8);
+}
+
+#[test]
+fn member_turns_keep_disables_unchanged_updates_and_random_streams() {
+    sim_cli::run_case(
+        SUITE,
+        "turns",
+        include_str!("fixtures/sim/domains/turns.out"),
+        "INFO: turns.sv:60:8: [SIM-001] (tb @ 85 ns) $finish called\n",
+        &[],
+    );
+    // The registers' process, the observers of `h` and `w` and the printer of
+    // the testbench and both processes of each stage; the loop whose control
+    // is inside a named block and the random draws stay out.
+    assert_eq!(members("turns"), 8);
+    // With statement counters in front of each member's event control, which
+    // the end of a turn repeats.
+    sim_cli::run_case_with_args(
+        SUITE,
+        "turns",
+        include_str!("fixtures/sim/domains/turns.out"),
+        "INFO: turns.sv:60:8: [SIM-001] (tb @ 85 ns) $finish called
+",
+        &[],
+        &["--code-coverage=statement"],
+    );
+}
+
+#[test]
+fn a_member_turn_charges_one_step_of_its_budget() {
+    sim_cli::run_case(
+        SUITE,
+        "step_limit",
+        include_str!("fixtures/sim/domains/step_limit.out"),
+        "INFO: step_limit.sv:20:5: [SIM-001] (tb @ 20 ns) $finish called\n",
+        &[],
+    );
+    assert_eq!(members("step_limit"), 1);
+    // Four steps of the loop and one for the turn, twice at 15 ns: the ninth
+    // is the second turn's last loop step.
+    for &optimized in crate::sim_harness::optimizer_modes() {
+        let output = sim_cli::invoke_with_env(
+            SUITE,
+            "step_limit",
+            optimized,
+            &[],
+            &[("LLG_PROCESS_STEP_LIMIT", "8")],
+            &["LLG_ZERO_LOOP_LIMIT", "LLG_NONCONVERGENCE_LIMIT"],
+        );
+        let seen = sim_cli::observed_output(&output);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "optimized={optimized}: {seen}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "5 turn acc=0\n15 turn acc=1\n",
+            "optimized={optimized}: {seen}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(
+                "nonconvergent zero-time execution in process `tb` at time 15 (process step limit 8)"
+            ),
+            "optimized={optimized}: {seen}"
+        );
+    }
 }

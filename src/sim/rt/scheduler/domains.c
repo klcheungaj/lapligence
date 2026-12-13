@@ -1,15 +1,18 @@
-// The model arms its plain clocked processes (src/sim/execution/domains.rs) with
-// llg_domain_arm_*: an `always @(e) s` whose only suspension is that event
-// control on signals with edges, whose blocking stores reach only storage no other
-// process reads or writes, and which shows another process nothing before the end
-// of its turn but prints and nonblocking assignments. Members waiting on the same
-// storage with the same edges in the same order form one domain, which waits as a
-// single process: its runtime-owned carrier keeps the one wait registered, runs
-// each woken member's turn in spawn order (T0-D2) and re-arms the list afterwards.
-// Member turns change nothing another process reads before the NBA region, so
-// running them back to back is one valid Active-region order (4.7 leaves it
-// open). Only designs with members reach this code, so every function here is
-// LLG_OUTLYING and other processes keep their code and layout.
+// The model joins its plain clocked processes (src/sim/execution/domains.rs) to
+// their domains with llg_domain_join_*: an `always @(e) s` whose only suspension
+// is that event control on signals with edges, whose blocking stores reach only
+// storage no other process reads or writes, and which shows another process
+// nothing before the end of its turn but prints and nonblocking assignments.
+// Members waiting on the same storage with the same edges in the same order form
+// one domain, which waits as a single process: its runtime-owned carrier keeps
+// the one wait registered, runs each woken member's turn in spawn order (T0-D2)
+// and re-arms the list afterwards. A member joins at its event control's first
+// arm; from then on its coroutine is resumed there for each turn and suspends at
+// the end of its statement without arming (LLG_CO_SUSPEND_AT). Member turns
+// change nothing another process reads before the NBA region, so running them
+// back to back is one valid Active-region order (4.7 leaves it open). Only
+// designs with members reach this code, so every function here is LLG_OUTLYING
+// and other processes keep their code and layout.
 
 typedef struct llg_domain {
     // Every domain, newest first (domains_release).
@@ -173,10 +176,13 @@ static LLG_COLD LLG_OUTLYING llg_domain_t* domain_create(const llg_event_spec_t*
     return d;
 }
 
-// The first arm of member `self`: it joins the domain of its list.
+// Member `self` joins the domain of its list, once, at the first arm of its
+// event control, outside every domain's turn.
 static LLG_COLD LLG_OUTLYING llg_co_arm_t domain_join(llg_proc_t* self,
                                                       const llg_event_spec_t* specs,
                                                       sv4_t* const* sigs, int32_t n) {
+    if (g.domains.running || self->domain_member)
+        domain_misuse(self, "arms its event control in a domain's turn");
     if (n < 1 || self->has_wait_resume_region || self->deadlock_counted || self->suspended ||
         region_is_reactive(self->region))
         domain_misuse(self, "arms an event control no domain can hold");
@@ -200,41 +206,27 @@ static LLG_COLD LLG_OUTLYING llg_co_arm_t domain_join(llg_proc_t* self,
     return LLG_CO_ARM_SUSPEND;
 }
 
-// A member arms its event control: in its domain's turn it suspends, since
-// the carrier arms the list again for every member; its first arm joins.
-LLG_CO_INLINE llg_co_arm_t domain_arm(llg_proc_t* self, const llg_event_spec_t* specs,
-                                      sv4_t* const* sigs, int32_t n) {
-    llg_domain_t* d = g.domains.running;
-    if (LLG_CO_LIKELY(d && d->members[d->current] == self && domain_list_is(d, specs, sigs, n))) {
-        process_status_set(self, LLG_PROCESS_WAITING);
-        return LLG_CO_ARM_SUSPEND;
-    }
-    if (!d && !self->domain_member) return domain_join(self, specs, sigs, n);
-    domain_misuse(self, "arms another event control than its domain's");
-    return LLG_CO_ARM_READY;
-}
-
 // The entry checks of the ordinary arms (llg_arm_any, llg_arm_any_events).
-LLG_CO_INLINE int32_t domain_arm_allowed(llg_proc_t* self, int32_t n, const char* what) {
+LLG_CO_INLINE int32_t domain_join_allowed(llg_proc_t* self, int32_t n, const char* what) {
     llg_runtime_service_enter(self, what);
     return self && n >= 0 && region_can_mutate("wait scheduling");
 }
 
-LLG_OUTLYING llg_co_arm_t llg_domain_arm_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge) {
-    if (!domain_arm_allowed(self, 1, "edge wait")) return LLG_CO_ARM_READY;
+LLG_OUTLYING llg_co_arm_t llg_domain_join_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge) {
+    if (!domain_join_allowed(self, 1, "edge wait")) return LLG_CO_ARM_READY;
     llg_event_spec_t spec = {sig, posedge ? LLG_EV_POSEDGE : LLG_EV_NEGEDGE};
-    return domain_arm(self, &spec, NULL, 1);
+    return domain_join(self, &spec, NULL, 1);
 }
 
-LLG_OUTLYING llg_co_arm_t llg_domain_arm_any(llg_proc_t* self, sv4_t** sigs, int32_t n) {
-    if (!domain_arm_allowed(self, n, "signal wait")) return LLG_CO_ARM_READY;
-    return domain_arm(self, NULL, sigs, n);
+LLG_OUTLYING llg_co_arm_t llg_domain_join_any(llg_proc_t* self, sv4_t** sigs, int32_t n) {
+    if (!domain_join_allowed(self, n, "signal wait")) return LLG_CO_ARM_READY;
+    return domain_join(self, NULL, sigs, n);
 }
 
-LLG_OUTLYING llg_co_arm_t llg_domain_arm_any_events(llg_proc_t* self,
-                                                    const llg_event_spec_t* specs, int32_t n) {
-    if (!domain_arm_allowed(self, n, "edge wait")) return LLG_CO_ARM_READY;
-    return domain_arm(self, specs, NULL, n);
+LLG_OUTLYING llg_co_arm_t llg_domain_join_any_events(llg_proc_t* self,
+                                                     const llg_event_spec_t* specs, int32_t n) {
+    if (!domain_join_allowed(self, n, "edge wait")) return LLG_CO_ARM_READY;
+    return domain_join(self, specs, NULL, n);
 }
 
 // A publication that changed what an armed domain waits on. `serial` is that
@@ -263,7 +255,10 @@ LLG_CO_INLINE void domain_leave(llg_domain_t* d, uint32_t index) {
 // The turn of the carrier: the turn of each woken member, as
 // run_region_queue runs one, which has taken the carrier's pass of the
 // zero-delay limit, made the carrier current and opened the deferral of the
-// turn. A member's turn leaves both as that loop leaves a turn's.
+// turn. A member's turn leaves both as that loop leaves a turn's. A member
+// stays in the Active region and its status stays waiting from its join on:
+// only a process handle reads the status, and a member gives none away
+// (process control keeps a process out of every domain).
 LLG_CO_INLINE void domain_run(llg_domain_t* d) {
     g.domains.running = d;
     d->current = 0;
@@ -282,8 +277,6 @@ LLG_CO_INLINE void domain_run(llg_domain_t* d) {
         const llg_proc_t* active_tail = g.process_queues[LLG_REGION_ACTIVE].tail;
         uint32_t comb_pending = g.comb.pending_count;
 #endif
-        p->region = LLG_REGION_ACTIVE;
-        process_status_set(p, LLG_PROCESS_RUNNING);
         g.current = p;
         g.process_turn_active = 1;
         change_defer_active = 1;
@@ -301,8 +294,10 @@ LLG_CO_INLINE void domain_run(llg_domain_t* d) {
         if (LLG_CO_UNLIKELY(g.deferred_stop || g.suspended))
             domain_misuse(p, "stopped the simulation in its domain's turn");
         if (LLG_CO_LIKELY(status == LLG_CO_PENDING)) {
-            if (LLG_CO_UNLIKELY(p->status != LLG_PROCESS_WAITING))
+#ifdef LLG_CO_DEBUG
+            if (p->wait.kind != W_NONE || p->status != LLG_PROCESS_WAITING)
                 domain_misuse(p, "suspended outside its event control");
+#endif
             d->current++;
             continue;
         }

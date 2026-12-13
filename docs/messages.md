@@ -174,6 +174,8 @@ No messages.
 | `BUILD-013` | error | the build produced no runtime archive | - |
 | `BUILD-014` | error | another process did not finish populating the runtime cache | - |
 | `BUILD-015` | error | `LLG_MODEL_LTO` holds no switch value | - |
+| `BUILD-016` | error | `LLG_MODEL_PGO` holds no switch value | - |
+| `BUILD-017` | error | the training run of a profile-guided build left no profile | - |
 
 ## RUN
 

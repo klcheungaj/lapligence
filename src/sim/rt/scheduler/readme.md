@@ -160,11 +160,15 @@ written, so storages are first written, and their changes settled, in the
 same order. A selected update copies the variable into the shadow when it
 opens it: the single writer leaves nothing else to change it before the
 commit. An update that leaves the variable as it is links nothing: the shadow
-keeps the sequence number (`nba_shadow_unchanged`), and a later update of the
+keeps the sequence number (`nba_shadow_unchanged`; a whole update of at most
+64 bits does this in line, in `llg_nba_shadow` of `llg_rt.h`, which takes the
+value's address and compares through pointers (`llg_nv_same`), reads and takes
+the numbers of the exported `llg_nba_order` and calls `llg_nba_shadow_update`
+only for an update that holds a value or is wider), and a later update of the
 same batch that changes the variable links it at that number on the late
 list (`g.nba_late_head`), which the commit merges by sequence as well (sorted
 with `llg_sort` when late links came out of order). Each commit, and an NBA
-step with nothing to commit, moves `g.nba_shadow_base` past the numbers
+step with nothing to commit, moves `llg_nba_order.kept` past the numbers
 issued so far, so a kept number never outlives its batch. Shadows hold updates of the issuing slot only, so they follow the
 matured batch, and a run that ends with one held commits nothing
 (`free_all_nbas` unlinks it; the model releases the value). The cells of a
@@ -271,8 +275,8 @@ never appear as threads, so a model with the VPI catalog keeps its procedures
 processes ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).
 
 Clock domains (decision T1-D16, `domains.c`): the model arms the event
-control of each plain clocked process with `llg_domain_arm_edge`,
-`llg_domain_arm_any` or `llg_domain_arm_any_events` in place of the ordinary
+control of each plain clocked process with `llg_domain_join_edge`,
+`llg_domain_join_any` or `llg_domain_join_any_events` in place of the ordinary
 arm (the rule is in `src/sim/execution/readme.md`), and the members that arm
 one event list, by storage address, edge and order, wait as one process.
 Every other process runs the ordinary arms, unchanged, and all domain code is
@@ -298,9 +302,13 @@ the Active region; its turn (`domain_run`) runs the turn of each member it
 woke as `run_region_queue` runs a process turn: current process, last process
 name, one pass of the zero-delay limit per member (the carrier's counts for
 the first), the check that ends the turn, and retirement of a member that
-ended. A member's arm in that turn checks that it is the member running and
-that its list is the domain's, marks it waiting and suspends; the carrier
-takes the snapshots again and arms once every member has run. A member that
+ended. A member arms only once, joining; each turn resumes it at that arm,
+and it ends the turn at the end of its statement with `LLG_CO_SUSPEND_AT`
+of the arm's resume point, so a turn is one call of its body: no arm, no
+status change (a member stays in the Active region and waiting from its
+join on; only a process handle reads the status, and a member has none
+another process could hold) and no waiter. The carrier takes the snapshots
+again and arms once every member has run. A member that
 ends leaves its domain in that turn, before it is released (`unregister_proc`
 stops with an internal error otherwise). With `LLG_CO_DEBUG` a member registers no wait of its own
 (`register_wait`; the qualification admits no statement that waits, so the

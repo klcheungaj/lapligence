@@ -102,6 +102,20 @@ static inline void llg_nv_put(sv4_t* dst, uint64_t a, uint32_t width, int8_t is_
 }
 LLG_STRINGOP_OVERFLOW_END
 
+/* Whether `a` and `b` have one width of at most 64 bits and the same bits, X
+ * and Z included (sv4_same of narrow values of one width); 0 for wider
+ * values, which the caller compares itself. Through pointers, so a caller in
+ * generated code copies no descriptor. */
+static inline int32_t llg_nv_same(const sv4_t* a, const sv4_t* b) {
+#if LLG_SV4_USE_GMP
+    return a->width == b->width && a->width <= 64 && a->data.small.a == b->data.small.a &&
+           a->data.small.b == b->data.small.b;
+#else
+    return a->width == b->width && a->width <= 64 && a->bits[0] == b->bits[0] &&
+           a->x[0] == b->x[0] && a->z[0] == b->z[0];
+#endif
+}
+
 /* Even parity of a word (reduction XOR of a known value). */
 static inline uint64_t llg_nv_parity(uint64_t x) {
     x ^= x >> 32;
