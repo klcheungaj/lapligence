@@ -1992,7 +1992,7 @@ processes or clock edges, at the cost of a few bytes per object.
   model's other code, 0.5 KB in `.text` from different inlining) and 64
   bytes each of data and bss. Generation time was not measured separately.
 - **Member turns as calls (simb-clocked):** a turn costs the resume, the
-  body, the step-budget point and the check that ends it. Profiles of `sfu`
+  body, the step check and the check that ends it. Profiles of `sfu`
   (SIGPROF): the member arms fall from 2.4% of the samples to none and the
   carrier's turn from 5.5% to 2.6%. Shadow updates (`llg_nba_shadow`, 9.8%
   of the samples of `sfu` and 11.5% of `head_post` with the element form)
@@ -2625,6 +2625,44 @@ processes or clock edges, at the cost of a few bytes per object.
   between reruns (25 pairs, spreads 12-120% on the shared host) and with both
   sides built with `-falign-functions=64`: `many_registers` +7.8%, +10.0% and
   -4.5%, `many_masked` +2.3%, +2.0% and +6.7%, the others within ±2.6%.
+
+### Step checks only when a limit is set
+
+- **Trade-off:** every loop back-edge, process back-edge and clock domain
+  member turn called `llg_budget_point`, which found the current process,
+  compared its step time with the current time and counted a step, although
+  the process step limit is off unless a run sets one (SB-D3). On
+  `tmac_slice` half of those calls were member turns and a quarter loop
+  back-edges. `LLG_PROCESS_STEP_LIMIT` must keep its meaning when it is set.
+- **Decision:** the limit configuration sets `llg_process_steps_limited` once
+  at initialization when the effective limit (from any of its sources) is
+  finite, and generated code calls the in-line `llg_budget_check`, which
+  tests that flag before anything else; without a limit a check makes no
+  call and counts nothing. With a limit the counts, the stopping step, the
+  message and the exit status are the same. The in-line wrapper was chosen
+  over writing the flag test into the model text at each site: both give the
+  same code size within inlining noise (`head_post` +416 bytes, `tmac_slice`
+  -1.6 KB for the written-out form), the written-out form was never faster
+  (`tmac_slice` 0.90x, three pairs) and its text is longer at every site.
+  `LLG_CO_DEBUG` builds always call, so the runtime-service check of an
+  exiting process still runs at every point.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one fixed path on CPU 30 (load 6 to 12); outputs
+  identical on the 38 testbenches. `sfu` 1.051 (76.1 s to 72.4 s, 3/3),
+  `seq_top` 1.025 (4/5), `tmac_slice` 1.008 (4/5), `head_post` 1.004 (2/5,
+  even), `attn_units` 1.032 (848 s to
+  822 s, one pair). Text grows by 0.05% on `head_post`, 0.24% on `seq_top` (the
+  flag test sits in front of the call, which stays out of line), at most
+  1.1 KB on the perf rows; peak RSS is unchanged on every testbench and
+  row. Of the perf rows (5 batched pairs) five were above +0.5% and were
+  re-run with 100 pairs: `testbench_tasks`, `wide_values` and
+  `rtl_narrow` settle at 0.0%, -0.3% and 0.0%, `scheduler` at +0.7% and, with
+  both sides built with `-falign-functions=64`, 0.0%. `prio_mux` stays at
+  +2.0% (+1.2% aligned, spreads 6 to 12%): its only step sites (the clock
+  process's back-edge twice a cycle and the member turn once) became a load
+  and a test in place of a call, and the runtime's data addresses are
+  unchanged, so the difference is the position of the runtime's code, which
+  moved by 64 bytes.
 
 ## Rejected or deferred
 
