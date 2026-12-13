@@ -111,13 +111,7 @@ pub(super) fn render_expr_impl(ctx: &RCtx<'_>, e: &IrExpr) -> Result<RenderedExp
                 format!("llg_net_alias_read(&llg_net_alias_{idx})")
             };
             let code = if ctx.sampled {
-                ctx.sampled_reads.record(*idx);
-                let pointer = if s.net_alias.is_empty() {
-                    format!("&{}", s.c_name)
-                } else {
-                    format!("&llg_net_alias_{idx}.visible")
-                };
-                format!("(*llg_sampled_value({pointer}))")
+                format!("(*{})", ctx.sampled_reads.image(*idx))
             } else {
                 base
             };

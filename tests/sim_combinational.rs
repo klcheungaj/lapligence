@@ -199,6 +199,17 @@ fn monitors_strobes_and_forces_see_member_stores() {
 }
 
 #[test]
+fn a_finish_at_start_leaves_member_runners_queued() {
+    sim_cli::run_case(
+        SUITE,
+        "finish_at_start",
+        include_str!("fixtures/sim/combinational/finish_at_start.out"),
+        "INFO: finish_at_start.sv:9:5: [SIM-001] (tb @ 0 ns) $finish called\n",
+        &[],
+    );
+}
+
+#[test]
 fn members_wait_behind_the_processes_still_starting() {
     sim_cli::run_case(
         SUITE,

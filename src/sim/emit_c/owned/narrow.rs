@@ -320,9 +320,9 @@ impl<'m> Frame<'_, 'm> {
         }
         match &expr.kind {
             IrExprKind::SigRead(index)
-                if !self.sampled_reads
-                    && self.callback_signal_overrides.is_empty()
-                    && self.ctx.model.signal(*index).net_alias.is_empty() =>
+                if self.callback_signal_overrides.is_empty()
+                    && (self.ctx.model.signal(*index).net_alias.is_empty()
+                        || self.sampled_reads && !self.ctx.model.reads_current_value(*index)) =>
             {
                 Some(Shape::of(expr))
             }

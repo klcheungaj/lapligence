@@ -1514,7 +1514,8 @@ processes or clock edges, at the cost of a few bytes per object.
   record of the sampled reads, or a read of a signal without a snapshot stops
   the run.
 - **Decision:** the emitter records each signal it renders through the
-  snapshot (`llg_sampled_copy`, `llg_sampled_real`) in one `SampledReads` per
+  snapshot (now through the image pointers of [Observed passes, sampled reads
+  and sampled consumers](#observed-passes-sampled-reads-and-sampled-consumers)) in one `SampledReads` per
   model, reachable from every rendering context (`RCtx`), and renders the
   registrations from it after every body (`registration.rs`). The record
   follows the emitter's own sampled rules, so it is exact by construction:
@@ -2557,6 +2558,73 @@ processes or clock edges, at the cost of a few bytes per object.
   +1.4% (spreads 7 to 19%), and with both sides built with
   `-falign-functions=64` +0.2%, -0.4% and -0.2%; `mul65` never leaves one
   process turn, so its change is the runtime archive's code layout.
+
+### Observed passes, sampled reads and sampled consumers
+
+- **Trade-off:** three costs grew with the assertions and sampled reads of a
+  model rather than with what a time step did with them. Every Observed pass
+  visited every concurrent assertion (`run_concurrent_assertions`) and every
+  Preponed step cleared every assertion's events: a design with 220
+  assertions on one clock spent two visits per assertion per cycle, one of
+  them in the pass of the falling edge that clocks none. Every sampled read
+  looked its record up by address (`llg_sampled_copy`) and copied the image
+  into a temporary, and a sampled operand at a lazy position (`a && b`) kept
+  its tree out of the native narrow form. A deferred write looked its signal
+  up among the clock signals for gated sampled clocks even where no clock
+  has a gate, and a write between the dense sampled cell images searched
+  them.
+- **Decision:**
+  - An edge marks each assertion it reaches in a bitmap over the
+    registration positions (`g.assertion_marks`, with one summary bit per
+    word), and the Observed pass and the Preponed clearing walk the marked
+    assertions in registration order, the order of the former walk. An
+    assertion with global clocking future functions stays marked; a maturing
+    procedural instance marks its assertion for the pass, so an attempt it
+    begins meets its `disable iff` in the same pass. An unmarked assertion's
+    visit did nothing: it holds no event, and a `disable iff` that holds has
+    no attempt left (its watch discarded them); `LLG_CO_DEBUG` checks this
+    before every pass. A change that is none of the edges a signal's
+    assertions take visits none of them (`assertion_edges`).
+  - The registration of a sampled signal returns its image, which keeps its
+    address until cleanup, and the model keeps it in `llg_sampled_<signal>`.
+    A read borrows the image: an operand needs no lookup and no copy, and a
+    sampled leaf is a plain leaf of a native tree at any position.
+  - A deferred write latches sampled clock gates only while a gated edge
+    clock is registered (`sampled_edge_gates`). A write within the bounds of
+    the dense images searches them only when a granule map over those bounds
+    (`fixed_dense_map`, cache-line granules, at most
+    `LLG_SAMPLED_CELL_MAP_MAX_BITS` bits over three times the images' span)
+    marks its address; registration in address order rebuilds the map a
+    logarithmic number of times.
+  - Not taken: a storage record named at every store site, which would
+    remove the wait-source and dependency lookups that remain per write
+    (about 3% of `head_post`); and the clock lookup of a settled change
+    (`clock_consumers_changed`), which could come from the clocking history
+    entry only if every clock signal had one, adding a history record to
+    every write of an assertion clock.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one fixed path on one core of a shared host (load 11-30),
+  outputs identical, and the same outputs for 38 user testbenches and every
+  fixture and perf design in the default, `--no-opt` and `--vpi` modes.
+  `seq_top` (220 assertions on one clock) 1.26 times as fast with the first
+  two changes (8.25 s to 6.56 s, three pairs) and 1.14 with all (five pairs,
+  load 17); `sampler_top32` 1.15 and 1.10, `axi_rd_dma` 1.14 and 1.07,
+  `head_post` 1.02 and 1.04, and a 100-second testbench of another design 1.05
+  (three pairs, 104.2 s to 99.6 s). Without the lazy-position leaves `seq_top`
+  and `sampler_top32` are about 5% slower (three pairs each). In `head_post` the sampled reads' lookups
+  fall from 1.9% of the samples to under 0.1% and the sampled-cell search from
+  0.6% to none; in `seq_top` the sampled reads (5.8% of the samples with their
+  lookups) are gone and the Preponed step falls from 2.1% to 0.8%. Peak RSS
+  rises where assertion predicates now evaluate natively: their code has a
+  native and an exact path (19% larger in `head_post`, text +1.7%), so
+  `head_post` peaks 1.2% higher (34.7 to 35.1 MB, medians of ten runs; 0.5%
+  without the lazy-position leaves) and `seq_top` and the 100-second testbench
+  one 256 KiB step (1.0%); `sampler_top32` and `axi_rd_dma` are unchanged. Of
+  the 19 perf rows (9 batched pairs) `assertions` runs 9.9% faster; the eight
+  slower by over 0.5% have no assertion or sampled read and change sign
+  between reruns (25 pairs, spreads 12-120% on the shared host) and with both
+  sides built with `-falign-functions=64`: `many_registers` +7.8%, +10.0% and
+  -4.5%, `many_masked` +2.3%, +2.0% and +6.7%, the others within ±2.6%.
 
 ## Rejected or deferred
 

@@ -70,6 +70,16 @@ read 1. 4.8 L3475-3486, on `assign p = q;` against `#1 q = 0; $display(p);`:
 "The simulator is correct in displaying either a 1 or a 0."; 9.2.2.2
 L11176-11177 (quoted above for `chain.sv`).
 
+`finish_at_start.sv`: the first `initial` procedure writes the input of two
+`always_comb` members and calls `$finish` at time 0, while the member start
+and the second `initial` procedure are still queued. The run ends at once and
+its final procedure prints; cleanup frees the queued processes and the member
+runners without walking the queue between them (a sanitizer build read freed
+processes there). 9.2.3 L11258-11259: "No remaining scheduled events shall
+execute after all final procedures have executed."; L11261: "A final
+procedure executes when simulation ends due to an explicit or implicit call
+to $finish." The line is that of a trusted simulator.
+
 `waiters.sv`: processes that wait on the input of members and read their
 outputs. `a` is written at 2, 4 and 6 ns with blocking assignments and at 8
 and 10 ns with nonblocking ones. Three procedures wait on `a` and store what

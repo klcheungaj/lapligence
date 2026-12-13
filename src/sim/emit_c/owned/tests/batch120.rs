@@ -314,7 +314,15 @@ fn sampled_expression_uses_snapshot_reads_then_restores_live_reads() {
     assert!(!frame.sampled_reads);
     let value = frame.expression(&read).unwrap();
     frame.discard(value);
-    assert!(frame.body().contains("llg_sampled_copy(&G_value,"));
+    // A sampled read copies the image its registration points at.
+    assert!(
+        frame
+            .body()
+            .contains("sv4_copy(&_llg_t[0], llg_sampled_0);"),
+        "{}",
+        frame.body()
+    );
+    assert!(!frame.body().contains("llg_sampled_copy"));
     assert!(find_copy(&frame.body(), "&G_value").is_some());
     assert!(frame.slots.iter().all(|used| !used));
 }

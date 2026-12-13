@@ -112,3 +112,17 @@ llg does not evaluate in an assertion call (16.6.1 L21592-21593 lists
 "Associative arrays" and "Dynamic arrays" among the types not allowed in
 assertion expressions); `function_call_output` is the frontend's
 rejection of an output formal (16.6 L21547-21548).
+
+`clock_marks.sv` (expected output: the reference run of the same file) has
+two hundred assertions on two clocks of different rates, registered
+alternately, one on the other edge and a cover on either edge; the Observed
+pass visits only the assertions an edge reached (marked per clock edge).
+- 16.5 L21444: "a concurrent assertion is evaluated only at the occurrence
+  of a clock tick". The fast-clock failures at 7, 11, 13 and 45 ns and the
+  slow-clock failures at 21 and 45 ns (where both clocks tick) are the only
+  ones; the `negedge` assertion fails once, at 12 ns.
+- 16.13 L24455-24457: "If prior to the completion of that evaluation the
+  disable condition becomes true, then the overall evaluation of the
+  property results in disabled." The reset pulse at 24-26 ns disables the
+  slow attempts begun at 15 and 21 ns, so `g[49].a_s` (whose attempt of 21 ns
+  would fail at 33 ns) reports nothing.

@@ -478,6 +478,9 @@ typedef struct llg_clock_signal {
     size_t* assertions;
     size_t assertion_count;
     size_t assertion_capacity;
+    // Bit `1 << kind` for each LLG_EV_* edge an assertion takes from the
+    // signal: a change matching none of them reaches no assertion.
+    uint8_t assertion_edges;
 } llg_clock_signal_t;
 
 static llg_sampled_value_t* find_sampled_value(const sv4_t* signal);
@@ -1085,6 +1088,8 @@ typedef struct {
     llg_sampled_clock_t** sampled_clocks;
     size_t sampled_clocks_capacity;
     llg_sampled_clock_t* sampled_edge_clocks;
+    // How many of them have a gate: only those latch it at deferred writes.
+    size_t sampled_edge_gates;
     // Signals with a sampled-value edge clock or an assertion clock on them.
     llg_address_index_t clock_signals;
     llg_clock_signal_t* clock_signal_records;
@@ -1131,6 +1136,12 @@ typedef struct {
     void* assertion_hot_block;
     size_t assertion_count;
     size_t assertion_hot_capacity;
+    // The assertions the next Observed pass visits: one bit per position in
+    // g.assertion_hot, and one bit per nonzero word of those
+    // (assertion_mark). A clock edge marks the assertions it reaches, so a
+    // pass costs in proportion to them, not to every assertion.
+    uint64_t* assertion_marks;
+    uint64_t* assertion_mark_words;
     // Assertions with an asynchronous abort condition (`abort_condition`
     // without `abort_sync`), in registration order: the only ones a write
     // can abort (assertion_abort_condition_changed).

@@ -15,12 +15,13 @@ pub struct RenderedExpr {
     pub fill: Option<u8>,
 }
 
-/// The signals generated code reads through the runtime's Preponed snapshot
-/// (`llg_sampled_copy`, `llg_sampled_real`), recorded where each read is rendered.
-/// This is the single source of the value-only sampled registrations
-/// (`owned/assertions/registration.rs`), so each step's snapshot copies exactly the
-/// storage some sampled context reads. The registrations are rendered after every body,
-/// so the set is complete when they read it.
+/// The signals generated code reads through the runtime's Preponed snapshot,
+/// recorded where each read is rendered. This is the single source of the
+/// value-only sampled registrations (`owned/assertions/registration.rs`), so each
+/// step's snapshot copies exactly the storage some sampled context reads. The
+/// registrations are rendered after every body, so the set is complete when they
+/// read it. A read goes through the model-level pointer its registration sets
+/// ([`SampledReads::image`]), not through an address lookup per read.
 #[derive(Debug, Default)]
 pub struct SampledReads {
     signals: std::cell::RefCell<std::collections::BTreeSet<usize>>,
@@ -36,6 +37,35 @@ impl SampledReads {
     pub(in crate::sim) fn signals(&self) -> Vec<usize> {
         self.signals.borrow().iter().copied().collect()
     }
+
+    /// Record a sampled read of signal `index` and return the C name of the
+    /// pointer to its Preponed image (`const sv4_t*`, or `const double*` for a
+    /// real variable).
+    pub(in crate::sim) fn image(&self, index: usize) -> String {
+        self.record(index);
+        image_name(index)
+    }
+
+    /// The model-scope declarations of the recorded image pointers.
+    pub(in crate::sim) fn declarations(&self, model: &IrModel) -> String {
+        self.signals
+            .borrow()
+            .iter()
+            .map(|&index| {
+                let real = matches!(model.signal(index).ty, crate::sim::ir::IrType::Real { .. });
+                format!(
+                    "static const {}* {};\n",
+                    if real { "double" } else { "sv4_t" },
+                    image_name(index)
+                )
+            })
+            .collect()
+    }
+}
+
+/// The C name of signal `index`'s sampled image pointer.
+pub(in crate::sim) fn image_name(index: usize) -> String {
+    format!("llg_sampled_{index}")
 }
 
 /// Render context: the model tables plus the enclosing C function when
