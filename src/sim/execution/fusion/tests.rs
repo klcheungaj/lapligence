@@ -77,7 +77,7 @@ fn model_with(
             let ty = types
                 .iter()
                 .find(|(signal, _)| *signal == index)
-                .map_or_else(|| IrType::packed(8, false).unwrap(), |(_, ty)| ty.clone());
+                .map_or_else(|| IrType::packed(8, false).unwrap(), |(_, ty)| *ty);
             IrSignal::new((*name).to_owned(), None, ty, None).unwrap()
         })
         .collect();

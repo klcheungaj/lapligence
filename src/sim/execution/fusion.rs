@@ -125,7 +125,6 @@ pub enum Kept {
     Taken,
 }
 
-
 fn analyze(
     ir: &IrModel,
     processes: &[ExecutionProcess],
