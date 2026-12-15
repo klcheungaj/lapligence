@@ -1,31 +1,30 @@
-# simb-fuse: intermediates absorbed into their only reader
+# simb-fuse: combinational logic evaluated in groups
 
-A combinational member (decision T1-D15) whose one output only one other
-member of the same module instance reads, and that nothing else can observe,
-is absorbed into that reader: the reader computes the intermediate itself,
-and the absorbed member, at its own place in the evaluation order, only
-queues the reader once the reader has started
-([execution](../../../../../src/sim/execution/readme.md)).
-These sources check which intermediates are absorbed and that every output
-and every waiter's order stay those of the unfused model. `pairs.out` and
-`observers.out` are the output of an industry-standard simulator on the same
-source; `order.out` is llg's order (see below). Positive sources run through
-the public CLI in both optimizer modes; `pairs.sv` also with `--vpi`, which
-absorbs nothing ([suite](../../../../sim_feature_completion/ki_simb_fuse.rs)).
-Line numbers refer to `docs/specification/SystemVerilog-1800-2009.txt`.
+A combinational member (decision T1-D15) whose one output only members of
+its own module instance read, and that nothing else can observe, is an
+intermediate: it joins the group of its readers, and the group's root
+computes it once the time-0 hold is over (decision T1-D17,
+[execution](../../../../../src/sim/execution/readme.md)). These sources
+check which intermediates join a group, that every output stays that of the
+members evaluated one by one, and the order of waiters behind groups.
+`pairs.out`, `groups.out` and `observers.out` are the output of an
+industry-standard simulator on the same source; `order.out` and
+`time_zero.out` are llg's (see below). Positive sources run through the
+public CLI in both optimizer modes; `pairs.sv`, `groups.sv` and
+`time_zero.sv` also with `--vpi`, which has no groups
+([suite](../../../../sim_feature_completion/ki_simb_fuse.rs)). Line numbers
+refer to `docs/specification/SystemVerilog-1800-2009.txt`.
 
 ## `pairs.sv`: intermediates of several shapes
 
 A module instantiated twice and once with 72 bits, generate iterations, an
 intermediate wider than its source, a signed one and a two-state one (whose
-reader sees x and z bits as 0), a part select of an intermediate, an
-`always_comb` reader, two outputs of one level of the logic and a net
-intermediate are absorbed. Kept: an intermediate with two readers, one read
-by an assignment declared before it, and two intermediates read by one
-assignment, or one read with another assignment's result (that result's
-store could queue the reader later than the absorbed member would). Inputs
-start as x, change one at a time, together, back and forth within one
-process turn, and to x and z.
+reader sees x and z bits as 0), two intermediates read by one assignment, a
+part select of an intermediate, an `always_comb` reader, two outputs of one
+level of the logic, an intermediate read by an assignment declared before
+it, and net intermediates join groups. Kept: an intermediate read by the
+logic of two outputs. Inputs start as x, change one at a time, together,
+back and forth within one process turn, and to x and z.
 
 - 10.3.2 L12819-12821: "Assignments on nets or variables shall be continuous
   and automatic. In other words, whenever an operand in the right-hand
@@ -34,6 +33,31 @@ process turn, and to x and z.
   shall be assigned to the left-hand side."
 - 10.7 L13437: "The size of the left-hand side of an assignment forms the
   context for the right-hand expression."
+
+## `groups.sv`: chains and trees
+
+A tree whose intermediate is read twice (computed once into a local), a
+two-state and a signed intermediate each read more than once, a chain of 19
+intermediates (more than one group holds: two groups), and a 100-bit
+intermediate of an `always_comb` root. Kept: an intermediate read by the
+logic of two outputs, one read by an `always @*` procedure, one an
+`always @*` procedure computes (it waits for its input's first change), one
+a second assignment drives too, and one behind `assign #1`.
+
+- 9.2.2.2.2 L11199-11200: "always_comb automatically executes once at time
+  zero, whereas always @* waits until a change occurs on a signal in the
+  inferred sensitivity list."
+- 10.3.2 L12819-12821, as above.
+
+## `time_zero.sv`: time 0
+
+`initial` procedures declared before and after the groups write their
+inputs and read their outputs in time slot 0, before and after `#0`, and
+waiters see the outputs change. Every member evaluates alone until the first
+Active queue of the run is empty, so the output is the same with and without
+groups (`--vpi`). An industry-standard simulator evaluates a continuous
+assignment at the write of its input, so its first two lines show `y`
+already settled; T1-D15 documents that time-0 difference.
 
 ## `observers.sv`: intermediates something else observes
 
@@ -50,17 +74,15 @@ intermediate change as before.
   continuous assignment to the variable until a release procedural statement
   is executed on the variable."
 
-## `order.sv`: two outputs of one level of the logic
+## `order.sv`: two groups of one level
 
-`y` goes through an intermediate only `y`'s assignment reads, `w` does not;
-processes wait on each while the inputs change in both orders. llg evaluates
-the members of one level in the order they were woken, and the absorbed
-member queues `y`'s evaluation where the intermediate's change did, so the
-waiters run in the order of the unfused model. The order is llg's (T1-D15):
-the text leaves the order of Active events open, and an industry-standard
-simulator evaluates each assignment as its input is written, so it prints
-`y` before `w` at times 0 and 1 and also shows `w`'s intermediate value at
-time 5, which T1-D15 settles away.
+`y` and `w` each root a group, and `w` also reads `z` directly; processes
+wait on each while the inputs change in both orders. A group is woken at the
+first write of an input of any of its members (T1-D17), so the waiters run
+in the order of the inputs' writes after time 0. An industry-standard
+simulator prints the same from time 1 on, and also shows `w`'s intermediate
+value at time 5, which T1-D15 settles away; at time 0 llg keeps the order of
+the members evaluated one by one (`w` first).
 
 - 4.7 L3465-3466: "One source of nondeterminism is the fact that active
   events can be taken off the Active or Reactive event region and processed

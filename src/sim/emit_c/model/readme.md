@@ -54,7 +54,11 @@ a condition evaluator (`sharing.rs`, the instance record through `context`).
 The member table `llg_comb_members` (rows in spawn order, then any member not
 spawned; function, context, label, rank) follows every body;
 `llg_comb_register` precedes the spawns, and each run of member spawns becomes
-one `llg_comb_start(first, count)` at its position (T0-D2). With the VPI
+one `llg_comb_start(first, count)` at its position (T0-D2). With groups
+(`execution::MemberFusion`, T1-D17) the table `llg_comb_groups` (each
+absorbed member's row, then its root's) follows the member table and
+`llg_comb_fuse` follows `llg_comb_register`; a root's evaluation is its fused
+body while `llg_comb_fused` is set, else its own. With the VPI
 catalog a release marks a member through its `LLG_REDRIVE_MEMBER` row. A
 clock domain member (`ExecutionModel::domains`) joins its domain at its one
 event control with `llg_domain_join_edge`, `llg_domain_join_any` or

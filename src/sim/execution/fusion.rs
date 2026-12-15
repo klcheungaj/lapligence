@@ -128,6 +128,8 @@ pub enum Kept {
     Shape,
     /// A reader is not such an assignment (of any target), so it roots no group.
     ReaderShape,
+    /// A reader does not rank above it, so the ranks give no order to compute them in.
+    ReaderRank,
     /// Its readers belong to different groups.
     ReaderGroups,
     /// A reader reads part of the output, or with another type.
@@ -232,9 +234,21 @@ fn analyze(
     // By position: the position of its group's root, and a root's group size.
     let mut root_of = vec![NONE; members.len()];
     let mut size = vec![0usize; members.len()];
+    let ranks = members
+        .iter()
+        .map(|&index| order.rank(&processes[index]))
+        .collect::<Vec<_>>();
     for &at in &descending {
         if let Some((output, _)) = &values[at] {
-            let joined = join(&census[at].readers, *output, &position, &root_of, &reads);
+            let joined = join(
+                at,
+                &census[at].readers,
+                *output,
+                &position,
+                &ranks,
+                &root_of,
+                &reads,
+            );
             match joined.and_then(|root| {
                 (size[root] < LLG_FUSE_GROUP_MEMBERS)
                     .then_some(root)
@@ -281,18 +295,24 @@ fn analyze(
     (fusion, census)
 }
 
-/// The group (its root's position) every reader of an intermediate's `output` belongs to, or
-/// why the intermediate joins none.
+/// The group (its root's position) every reader of intermediate `intermediate`'s `output`
+/// belongs to, or why the intermediate joins none.
 fn join(
+    intermediate: usize,
     readers: &[usize],
     output: usize,
     position: &[usize],
+    ranks: &[u32],
     root_of: &[usize],
     reads: &[Vec<Read>],
 ) -> Result<usize, Kept> {
     let mut group = NONE;
     for &reader in readers {
         let at = position[reader];
+        // A group computes its members lowest rank first.
+        if ranks[at] <= ranks[intermediate] {
+            return Err(Kept::ReaderRank);
+        }
         let root = root_of[at];
         if root == NONE {
             return Err(Kept::ReaderShape);
