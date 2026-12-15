@@ -1,0 +1,6 @@
+s1 1: sel=0 d=1 | 0 0 0 0 0 0
+s2 2: sel=1 d=1 | x 1 0 x x x
+s3 3: sel=1 d=0 | x 1 0 x x x
+s4 4: sel=0 d=0 | 1 1 1 1 1 1
+s5 5: sel=0 d=x | x x x x x x
+s6 6: sel=x d=x | x x x x x x

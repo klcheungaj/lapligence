@@ -7,10 +7,10 @@ computes it once the time-0 hold is over (decision T1-D17,
 [execution](../../../../../src/sim/execution/readme.md)). These sources
 check which intermediates join a group, that every output stays that of the
 members evaluated one by one, and the order of waiters behind groups.
-`pairs.out`, `groups.out` and `observers.out` are the output of an
-industry-standard simulator on the same source; `order.out` and
+`pairs.out`, `groups.out`, `nets.out` and `observers.out` are the output of
+an industry-standard simulator on the same source; `order.out` and
 `time_zero.out` are llg's (see below). Positive sources run through the
-public CLI in both optimizer modes; `pairs.sv`, `groups.sv` and
+public CLI in both optimizer modes; `pairs.sv`, `groups.sv`, `nets.sv` and
 `time_zero.sv` also with `--vpi`, which has no groups
 ([suite](../../../../sim_feature_completion/ki_simb_fuse.rs)). Line numbers
 refer to `docs/specification/SystemVerilog-1800-2009.txt`.
@@ -48,6 +48,19 @@ a second assignment drives too, and one behind `assign #1`.
   zero, whereas always @* waits until a change occurs on a signal in the
   inferred sensitivity list."
 - 10.3.2 L12819-12821, as above.
+
+## `nets.sv`: nets that resolve
+
+A plain wire joins the group of its reader. A `tri0`, a `tri1`, a `wand`, a
+`wor` and a net driven with strengths keep their own evaluation, so their
+readers see the resolved value; each input drives z on one of its values,
+which only the resolving net types change.
+
+- 6.6.5 L5054-5056: "A tri0 net is equivalent to a wire net with a
+  continuous 0 value of pull strength driving it. A tri1 net is equivalent
+  to a wire net with a continuous 1 value of pull strength driving it."
+- 6.6.3 L4803: "Wired nets are of type wor, wand, trior, and triand and are
+  used to model wired logic configurations."
 
 ## `time_zero.sv`: time 0
 

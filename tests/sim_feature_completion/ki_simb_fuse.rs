@@ -2,10 +2,10 @@
 //! but that logic reads is evaluated in groups (`execution::MemberFusion`,
 //! decision T1-D17): a group's root computes its intermediates itself once
 //! the time-0 hold is over, and what they read marks the root. `pairs.out`,
-//! `groups.out` and `observers.out` are the output of an industry-standard
-//! simulator on the same source; `order.out` and `time_zero.out` are llg's
-//! (decisions T1-D17 and T1-D15). The fixture readme says what each source
-//! exercises.
+//! `groups.out`, `nets.out` and `observers.out` are the output of an
+//! industry-standard simulator on the same source; `order.out` and
+//! `time_zero.out` are llg's (decisions T1-D17 and T1-D15). The fixture
+//! readme says what each source exercises.
 use super::sim_cli;
 use llg::core::compile::{compile_sources_checked, CompileOpts, OwnedSource};
 use llg::core::db::Db;
@@ -143,7 +143,7 @@ fn every_observer_keeps_the_intermediate() {
 /// A model with the VPI catalog or waveform support has no groups.
 #[test]
 fn the_vpi_catalog_and_waveforms_keep_every_intermediate() {
-    for name in ["pairs", "groups", "observers", "order", "time_zero"] {
+    for name in ["pairs", "groups", "nets", "observers", "order", "time_zero"] {
         let catalog = render(
             name,
             CodegenOptions {
@@ -218,6 +218,25 @@ fn groups_settle_as_their_members_did() {
             "groups",
             include_str!("../fixtures/sim/feature_completion/ki_simb_fuse/groups.out"),
             "INFO: groups.sv:147:5: [SIM-001] (tb @ 16 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
+/// A plain wire joins the group of its reader; nets of a resolving type and
+/// a net driven with strengths keep their own evaluation, so their readers
+/// see the resolved value.
+#[test]
+fn resolved_nets_keep_their_evaluation() {
+    let c = render("nets", CodegenOptions::default());
+    assert_eq!(groups(&c), (vec!["tb.n.assign"], 1), "{c}");
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "nets",
+            include_str!("../fixtures/sim/feature_completion/ki_simb_fuse/nets.out"),
+            "INFO: nets.sv:52:5: [SIM-001] (tb @ 6 ns) $finish called\n",
             &[],
             args,
         );
