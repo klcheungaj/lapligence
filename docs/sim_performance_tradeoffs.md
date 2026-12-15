@@ -1916,36 +1916,41 @@ processes or clock edges, at the cost of a few bytes per object.
 ### Member fusion
 
 - **Trade-off:** a combinational member that only computes an intermediate
-  for one other member costs a whole evaluation of its own (the take from its
-  rank's queue, the call, the store and the walk of its readers) for a value
-  only that reader uses. Substituting its expression into the reader and
-  marking the reader directly from its inputs would save the take too, but
-  then the reader is queued at the write of an input instead of at the
-  intermediate's store, so members of the same rank and the waiters behind
-  them change order; and dropping the intermediate's storage would hide it
-  from VPI, waveforms and hierarchical references.
-- **Decision (simb-fuse phase 1):** fuse only where nothing else can observe
-  the intermediate and keep every publication at its old place
-  (`src/sim/execution/fusion.rs`, readme). The absorbed member keeps its
-  rank, subscriptions and queue slot; once its reader has started, taking it
-  only marks the reader (`llg_comb_member_t.relay`), which evaluates the
-  member's expression in place of the read. The reader must read nothing
-  else a member stores, so a relay never queues it ahead of another member's
-  store; a relay can still evaluate the reader when the intermediate would
-  not have changed, and that evaluation changes nothing. The intermediate
-  keeps its storage. A model with the VPI catalog or waveform support fuses
-  nothing; no rule depends on a size or a threshold.
-- **Evidence:** in the tmac testbenches 51-53 % of the member evaluations
-  belong to intermediates that nothing else observes, but most of their
-  readers combine two or more of them, so the rule above absorbs 2.9 %
-  (`tmac_slice`) and 4.4 % (`tmac_engine`) of the evaluations, 0.7 % in
-  `head_post`. Alternating runs on one CPU: a chain of 1,024 single-reader
-  stages 1.27x (three pairs, 3/3 faster), 1.20x when its input changes
-  once in 16 cycles; `tmac_slice` 1.002x over seven pairs, `tmac_engine`
-  1.007x over three, within noise.
-  Outputs are identical on 38 testbenches and the perf rows; generated C
-  +0.8 % (`tmac_slice`), -0.4 % (`tmac_engine`), +7.8 % on the chain (one
-  relay field per absorbed row and a fused body per reader).
+  for other members of its instance costs a whole evaluation of its own (the
+  take from its rank's queue, the call, the store and the walk of its
+  readers) for a value only that logic uses. Computing the intermediates
+  inside the logic that reads them saves all of that, but the reading logic
+  is then woken at the write of an input instead of at the intermediate's
+  store, so evaluations of one level of the logic, and the waiters behind
+  them, change order (decision T1-D17); the intermediates' variables are no
+  longer written, which VPI, waveforms or a hierarchical reference would see;
+  and a change of any input evaluates the whole group, where alone only the
+  members on the changed path were evaluated.
+- **Decision (simb-fuse):** groups of one instance whose intermediates
+  nothing else can observe (`src/sim/execution/fusion.rs`, readme), at most
+  `LLG_FUSE_GROUP_MEMBERS` (16) members, in models without the VPI catalog
+  or waveform support. Every member evaluates alone through the time-0 hold,
+  so time 0 is unchanged; then the runtime points the absorbed members'
+  fanout entries at their roots and roots evaluate their fused bodies
+  (`llg_comb_fuse`, `llg_comb_fused`). The settle pass and the member table
+  are unchanged, so a model without groups pays nothing: its generated C is
+  the same as before and the runtime's hot code is the same instruction for
+  instruction.
+- **Evidence:** groups absorb 40.9 % (`tmac_slice`, 4,458 members into 3,098
+  groups) and 38.8 % (`tmac_engine`) of the member evaluations, 5.3 % in
+  `head_post` and 4.6-4.7 % in the dense testbenches; a group root runs about
+  as often as it did alone (`dense_slice`: 8.19M to 8.25M evaluations, 4.6 %
+  fewer evaluations in all). Alternating runs on one CPU of a quiet host:
+  `tmac_slice` 1.093x (5/5 pairs faster), `tmac_engine` 1.080x (3/3),
+  `head_post` 1.008x (5/5), `dense_slice` 1.007x (4/5), `dense_engine` 0.997x
+  (2/3, within noise); a chain of 1,024 single-reader stages 11.3x, 4.5x when
+  its input changes once in 16 cycles. The perf rows stay within 0.5 % but
+  `v_rtl_narrow` (-6.3 %) and `v_scheduler_x10` (-1.1 %), with the same peak
+  RSS; the testbenches' RSS grows by up to 0.9 %. Generated C grows by 3.3 %
+  (`tmac_slice`) and 2.9 % (`tmac_engine`), at most 0.8 % elsewhere and
+  10.7 % on the chain (the group table and a root's second body); the C build
+  by 6.0 % on `tmac_slice` (its link-time optimization) and 30 ms (12 %) on
+  the chain, at most 1.8 % elsewhere.
 
 ### Clock domains
 
