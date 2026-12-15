@@ -766,9 +766,10 @@ static LLG_COLD LLG_OUTLYING void comb_release_hold(void* unused) {
     if (comb->pending_count) comb->ready = 1;
 }
 
-LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_fuse(const uint32_t* pairs, uint32_t count) {
+LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_fuse(const llg_comb_group_t* groups,
+                                                      uint32_t count) {
     llg_comb_t* comb = &g.comb;
-    if (!comb->members || !comb->hold || comb->fused_into || !pairs || !count ||
+    if (!comb->members || !comb->hold || comb->fused_into || !groups || !count ||
         count > comb->count) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member groups");
         abort();
@@ -776,17 +777,17 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_fuse(const uint32_t* pairs, uin
     comb->fused_into = (uint32_t*)llg_checked_calloc(comb->count, sizeof(*comb->fused_into),
                                                      "combinational member groups");
     for (uint32_t k = 0; k < count; k++) {
-        uint32_t absorbed = pairs[2u * k], root = pairs[2u * k + 1u];
+        uint32_t absorbed = groups[k].absorbed, root = groups[k].root;
         // Ascending absorbed rows; a root is absorbed by no group.
         if (absorbed >= comb->count || root >= comb->count || absorbed == root ||
-            (k && absorbed <= pairs[2u * k - 2u])) {
+            (k && absorbed <= groups[k - 1u].absorbed)) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member group %" PRIu32, k);
             abort();
         }
         comb->fused_into[absorbed] = root + 1u;
     }
     for (uint32_t k = 0; k < count; k++) {
-        if (comb->fused_into[pairs[2u * k + 1u]]) {
+        if (comb->fused_into[groups[k].root]) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member group %" PRIu32, k);
             abort();
         }

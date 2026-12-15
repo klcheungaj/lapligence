@@ -2830,14 +2830,19 @@ LLG_INTERNAL void llg_comb_register(const llg_comb_member_t* members, uint32_t c
 // The startup spawns of members `first` to `first + count - 1` (T0-D2): one
 // Active event at the position of their spawns starts them all.
 LLG_INTERNAL void llg_comb_start(uint32_t first, uint32_t count);
-// The member groups of the model (execution/fusion.rs), registered after
-// llg_comb_register: `pairs[2k]` is the row of a member absorbed into the
-// group whose root is the member at row `pairs[2k + 1]`, by ascending
-// absorbed row (`pairs` stays valid for the run). Until the first Active
-// queue of the run has emptied every member evaluates alone; from then on
-// what an absorbed member read marks its root instead, and a root's
-// evaluation computes the absorbed members' values itself (llg_comb_fused).
-LLG_INTERNAL void llg_comb_fuse(const uint32_t* pairs, uint32_t count);
+// A member absorbed into a group (execution/fusion.rs): its row and the row
+// of the group's root.
+typedef struct {
+    uint32_t absorbed;
+    uint32_t root;
+} llg_comb_group_t;
+// The `count` absorbed members of the model's groups, by ascending absorbed
+// row (`groups` stays valid for the run), registered after
+// llg_comb_register. Until the first Active queue of the run has emptied
+// every member evaluates alone; from then on what an absorbed member read
+// marks its root instead, and a root's evaluation computes the absorbed
+// members' values itself (llg_comb_fused).
+LLG_INTERNAL void llg_comb_fuse(const llg_comb_group_t* groups, uint32_t count);
 // Nonzero once the groups llg_comb_fuse registered evaluate as one: a root
 // computes its absorbed members' values in place of reading their outputs.
 LLG_INTERNAL extern uint8_t llg_comb_fused;

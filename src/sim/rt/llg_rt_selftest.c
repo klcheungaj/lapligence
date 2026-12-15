@@ -1773,7 +1773,7 @@ static void test_member_groups(void) {
     static llg_comb_member_t members[2];
     members[0] = (llg_comb_member_t){fg_mid_member, NULL, "fg-mid", 1};
     members[1] = (llg_comb_member_t){fg_out_member, NULL, "fg-out", 2};
-    static const uint32_t groups[2] = {0u, 1u};
+    static const llg_comb_group_t groups[1] = {{0u, 1u}};
     llg_comb_register(members, 2, 2);
     llg_comb_fuse(groups, 1);
     llg_comb_start(0, 2);

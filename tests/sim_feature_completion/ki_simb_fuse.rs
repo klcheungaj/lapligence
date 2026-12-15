@@ -55,7 +55,7 @@ fn groups(c: &str) -> (Vec<&str>, usize) {
         .split_once("llg_comb_groups[")
         .map(|(_, rest)| &rest[rest.find('{').map_or(0, |at| at + 1)..rest.find("};").unwrap_or(0)])
         .unwrap_or("")
-        .split(',')
+        .split([',', '{', '}'])
         .filter_map(|row| row.trim().strip_suffix('u')?.parse::<usize>().ok())
         .collect::<Vec<_>>();
     let mut absorbed = rows

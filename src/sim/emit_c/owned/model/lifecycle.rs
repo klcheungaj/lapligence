@@ -247,11 +247,11 @@ impl CombMembers {
         out.push_str("};\n");
         if !self.groups.is_empty() {
             out.push_str(&format!(
-                "static const uint32_t {COMB_GROUPS}[{}] = {{\n",
-                self.groups.len() * 2
+                "static const llg_comb_group_t {COMB_GROUPS}[{}] = {{\n",
+                self.groups.len()
             ));
             for (absorbed, root) in &self.groups {
-                out.push_str(&format!("    {absorbed}u, {root}u,\n"));
+                out.push_str(&format!("    {{ {absorbed}u, {root}u }},\n"));
             }
             out.push_str("};\n");
         }
