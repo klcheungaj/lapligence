@@ -198,6 +198,30 @@ fn t1_d16_clocked_processes_in_declaration_order() {
 }
 
 #[test]
+fn t1_d17_group_woken_at_its_input() {
+    run_decision(
+        "T1-D17_group_woken_at_its_input",
+        include_str!("fixtures/sim/lrm_decisions/T1-D17_group_woken_at_its_input.out"),
+    );
+}
+
+#[test]
+fn t1_d17_groups_in_input_order() {
+    run_decision(
+        "T1-D17_groups_in_input_order",
+        include_str!("fixtures/sim/lrm_decisions/T1-D17_groups_in_input_order.out"),
+    );
+}
+
+#[test]
+fn t1_d17_groups_settle_before_readers() {
+    run_decision(
+        "T1-D17_groups_settle_before_readers",
+        include_str!("fixtures/sim/lrm_decisions/T1-D17_groups_settle_before_readers.out"),
+    );
+}
+
+#[test]
 fn t1_d9_output_port_delay_merges() {
     run_decision(
         "T1-D9_output_port_delay_merges",

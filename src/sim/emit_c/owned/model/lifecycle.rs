@@ -151,14 +151,25 @@ pub(in crate::sim::emit_c) struct CombMembers {
     /// `ExecutionModel::processes`, and its process C name.
     rows: Vec<(usize, String)>,
     by_name: HashMap<String, usize>,
+    /// (absorbed member's row, its root's row) of each member absorbed into
+    /// a group (`execution::MemberFusion`), by absorbed row.
+    groups: Vec<(usize, usize)>,
 }
 
 /// The C name of the runtime's member table.
 pub(in crate::sim::emit_c) const COMB_MEMBERS: &str = "llg_comb_members";
+/// The C name of the model's member groups (`llg_comb_fuse`).
+const COMB_GROUPS: &str = "llg_comb_groups";
 
 impl CombMembers {
-    /// `members`: each member's process index and C name, in process order.
-    pub(in crate::sim::emit_c) fn new(model: &IrModel, members: &[(usize, String)]) -> Self {
+    /// `members`: each member's process index and C name, in process order;
+    /// `fusion` their groups.
+    pub(in crate::sim::emit_c) fn new(
+        execution: &ExecutionModel,
+        members: &[(usize, String)],
+        fusion: &crate::sim::execution::MemberFusion,
+    ) -> Self {
+        let model = execution.ir();
         let process_of = members
             .iter()
             .map(|(process, name)| (name.as_str(), *process))
@@ -174,6 +185,18 @@ impl CombMembers {
                 table.rows.push((process, name.to_owned()));
             }
         }
+        table.groups = table
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(row, (process, _))| {
+                let root = &execution.processes()[fusion.root_of(*process)?];
+                Some((
+                    row,
+                    table.row(model.processes[root.semantic_process].c_name())?,
+                ))
+            })
+            .collect();
         table
     }
 
@@ -192,14 +215,13 @@ impl CombMembers {
 
     /// The table: one row per member with its function and context (the
     /// shared body that replaced it and its instance record, from `shared`,
-    /// else its own function and NULL), label and rank, and for a member
-    /// absorbed into another (`fusion`) one more than that member's row. It
+    /// else its own function and NULL), label and rank, then the groups
+    /// (`llg_comb_fuse`): each absorbed member's row with its root's. It
     /// follows every member function and precedes the redrive tables, which
     /// name its rows.
     pub(in crate::sim::emit_c) fn render(
         &self,
         execution: &ExecutionModel,
-        fusion: &crate::sim::execution::MemberFusion,
         shared: &HashMap<String, (String, String)>,
         out: &mut String,
     ) {
@@ -216,20 +238,23 @@ impl CombMembers {
                 .map_or((name.as_str(), "NULL"), |(body, record)| {
                     (body.as_str(), record.as_str())
                 });
-            let relay = fusion
-                .absorbed_by(*process)
-                .and_then(|reader| {
-                    let reader = &execution.processes()[reader];
-                    self.row(model.processes[reader.semantic_process].c_name())
-                })
-                .map_or(String::new(), |row| format!(", {}u", row + 1));
             out.push_str(&format!(
-                "    {{ {function}, {context}, {}, {}u{relay} }},\n",
+                "    {{ {function}, {context}, {}, {}u }},\n",
                 c_string_literal(label),
                 execution.combinational().rank(executable)
             ));
         }
         out.push_str("};\n");
+        if !self.groups.is_empty() {
+            out.push_str(&format!(
+                "static const uint32_t {COMB_GROUPS}[{}] = {{\n",
+                self.groups.len() * 2
+            ));
+            for (absorbed, root) in &self.groups {
+                out.push_str(&format!("    {absorbed}u, {root}u,\n"));
+            }
+            out.push_str("};\n");
+        }
     }
 }
 
@@ -893,6 +918,12 @@ pub(in crate::sim::emit_c) fn main(
             members.len(),
             execution.combinational().highest_rank()
         ));
+        if !members.groups.is_empty() {
+            out.push_str(&format!(
+                "    llg_comb_fuse({COMB_GROUPS}, {}u);\n",
+                members.groups.len()
+            ));
+        }
     }
     tables.render(&spawns, &mut out);
     out.push_str(

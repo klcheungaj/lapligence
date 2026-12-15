@@ -1,11 +1,11 @@
-//! A combinational member whose only output one other member of its module
-//! instance reads, and nothing else observes, is absorbed into that reader
-//! (`execution::MemberFusion`): the reader computes the member's value
-//! itself, and the member only relays its mark once the reader has started.
-//! `pairs.out` and `observers.out` are the output of an industry-standard
-//! simulator on the same source; `order.out` is llg's order of waiters
-//! behind one level of the logic (decision T1-D15), which the fused model
-//! keeps. The fixture readme says what each source exercises.
+//! Combinational logic of one module instance whose intermediates nothing
+//! but that logic reads is evaluated in groups (`execution::MemberFusion`,
+//! decision T1-D17): a group's root computes its intermediates itself once
+//! the time-0 hold is over, and what they read marks the root. `pairs.out`,
+//! `groups.out` and `observers.out` are the output of an industry-standard
+//! simulator on the same source; `order.out` and `time_zero.out` are llg's
+//! (decisions T1-D17 and T1-D15). The fixture readme says what each source
+//! exercises.
 use super::sim_cli;
 use llg::core::compile::{compile_sources_checked, CompileOpts, OwnedSource};
 use llg::core::db::Db;
@@ -34,34 +34,52 @@ fn render(name: &str, options: CodegenOptions) -> String {
         .model_c
 }
 
-/// The labels of the member table rows of `c` that relay their mark, sorted.
-fn relayed(c: &str) -> Vec<&str> {
+/// The member table rows of `c` (`llg_comb_members`): each row's label.
+fn member_labels(c: &str) -> Vec<&str> {
     let table = c
         .split_once("llg_comb_members[")
         .map(|(_, rest)| &rest[..rest.find("};").unwrap_or(rest.len())])
         .unwrap_or("");
-    let mut labels = table
+    table
         .lines()
-        .filter(|row| row.trim_end().ends_with("u },") && row.matches("u, ").count() == 1)
+        .filter(|row| row.trim_end().ends_with("u },"))
         .filter_map(|row| row.split("\"").nth(1))
-        .collect::<Vec<_>>();
-    labels.sort_unstable();
-    labels
+        .collect()
 }
 
-/// Each intermediate that one assignment of its instance reads alone, and
-/// that is the only result of another assignment it reads, is absorbed: the
-/// intermediates of a module instantiated three times, of a generate block,
-/// of a 72-bit chain, three converting intermediates, a part-selected one,
-/// one an `always_comb` reads, the two same-level ones of `od` and a net.
-/// Kept: the intermediate with two readers, the one read by an assignment
-/// declared before it, and those whose reader also reads another
-/// assignment's result (`sh.sum`, `nt.v`).
+/// The groups of `c` (`llg_comb_groups`): the labels of the absorbed members,
+/// sorted, and the number of roots.
+fn groups(c: &str) -> (Vec<&str>, usize) {
+    let labels = member_labels(c);
+    let rows = c
+        .split_once("llg_comb_groups[")
+        .map(|(_, rest)| &rest[rest.find('{').map_or(0, |at| at + 1)..rest.find("};").unwrap_or(0)])
+        .unwrap_or("")
+        .split(',')
+        .filter_map(|row| row.trim().strip_suffix('u')?.parse::<usize>().ok())
+        .collect::<Vec<_>>();
+    let mut absorbed = rows
+        .chunks(2)
+        .map(|pair| labels[pair[0]])
+        .collect::<Vec<_>>();
+    absorbed.sort_unstable();
+    let mut roots = rows.chunks(2).map(|pair| pair[1]).collect::<Vec<_>>();
+    roots.sort_unstable();
+    roots.dedup();
+    (absorbed, roots.len())
+}
+
+/// The intermediates of chains of modules instantiated three times and of a
+/// generate block, three converting ones, two read by one assignment, a
+/// part-selected one, one an `always_comb` reads, the two same-level ones of
+/// `od`, one read by an assignment declared before it and three nets are
+/// absorbed. Kept: the intermediate with readers in two groups.
 #[test]
-fn single_reader_intermediates_are_absorbed_inside_their_instance() {
+fn intermediates_join_the_group_of_their_readers() {
     let c = render("pairs", CodegenOptions::default());
+    let (absorbed, roots) = groups(&c);
     assert_eq!(
-        relayed(&c),
+        absorbed,
         [
             "tb.c72.assign",
             "tb.c8a.assign",
@@ -72,16 +90,45 @@ fn single_reader_intermediates_are_absorbed_inside_their_instance() {
             "tb.g[0].assign",
             "tb.g[1].assign",
             "tb.g[2].assign",
+            "tb.lt.assign",
+            "tb.nt.assign",
+            "tb.nt.assign",
             "tb.nt.assign",
             "tb.od.assign",
             "tb.od.assign",
             "tb.sh.assign",
             "tb.sh.assign",
+            "tb.sh.assign",
+            "tb.sh.assign",
         ],
         "{c}"
     );
-    // Each reader absorbs one intermediate and starts with its own body.
-    assert_eq!(c.matches(", LLG_COMB_ABSORBS)) goto").count(), 14, "{c}");
+    assert_eq!(roots, 17, "{c}");
+    // Each root evaluates its group once the runtime has fused it.
+    assert_eq!(
+        c.matches("if (LLG_CO_LIKELY(llg_comb_fused)) {").count(),
+        17,
+        "{c}"
+    );
+    assert!(c.contains("llg_comb_fuse(llg_comb_groups, 19u);"), "{c}");
+}
+
+/// A tree with an intermediate read twice, a two-state and a signed
+/// intermediate, a chain longer than one group holds (two groups) and a wide
+/// intermediate of an `always_comb` root are absorbed; the shapes of `kp`
+/// keep theirs.
+#[test]
+fn chains_and_trees_become_groups() {
+    let c = render("groups", CodegenOptions::default());
+    let (absorbed, roots) = groups(&c);
+    let mut expected = vec!["tb.tr.assign"; 4];
+    expected.extend(["tb.tp.assign"; 2]);
+    expected.extend(["tb.lc.assign"; 18]);
+    expected.push("tb.wd.assign");
+    expected.sort_unstable();
+    assert_eq!(absorbed, expected, "{c}");
+    // tr, tp's two outputs, lc's two groups and wd.
+    assert_eq!(roots, 6, "{c}");
 }
 
 /// Only the intermediate of `ctl` is absorbed: the others are observed by
@@ -90,13 +137,13 @@ fn single_reader_intermediates_are_absorbed_inside_their_instance() {
 #[test]
 fn every_observer_keeps_the_intermediate() {
     let c = render("observers", CodegenOptions::default());
-    assert_eq!(relayed(&c), ["tb.ctl.assign"], "{c}");
+    assert_eq!(groups(&c), (vec!["tb.ctl.assign"], 1), "{c}");
 }
 
-/// A model with the VPI catalog or waveform support absorbs nothing.
+/// A model with the VPI catalog or waveform support has no groups.
 #[test]
 fn the_vpi_catalog_and_waveforms_keep_every_intermediate() {
-    for name in ["pairs", "observers", "order"] {
+    for name in ["pairs", "groups", "observers", "order", "time_zero"] {
         let catalog = render(
             name,
             CodegenOptions {
@@ -104,8 +151,8 @@ fn the_vpi_catalog_and_waveforms_keep_every_intermediate() {
                 ..Default::default()
             },
         );
-        assert!(relayed(&catalog).is_empty(), "{name}: {catalog}");
-        assert!(!catalog.contains("LLG_COMB_ABSORBS"), "{name}");
+        assert_eq!(groups(&catalog), (Vec::new(), 0), "{name}: {catalog}");
+        assert!(!catalog.contains("llg_comb_fused"), "{name}");
         let waves = render(
             name,
             CodegenOptions {
@@ -116,7 +163,7 @@ fn the_vpi_catalog_and_waveforms_keep_every_intermediate() {
                 ..Default::default()
             },
         );
-        assert!(relayed(&waves).is_empty(), "{name}: {waves}");
+        assert_eq!(groups(&waves), (Vec::new(), 0), "{name}: {waves}");
     }
 }
 
@@ -146,12 +193,13 @@ fn observed_intermediates_are_seen_as_before() {
     );
 }
 
-/// The waiters behind one level of the logic run in the order of before:
-/// an absorbed member's relay queues its reader where its store did.
+/// Two groups of one level are evaluated in the order of the first writes
+/// of their inputs (decision T1-D17), and so do the waiters on their outputs
+/// run.
 #[test]
-fn waiters_behind_one_level_keep_their_order() {
+fn groups_of_one_level_run_in_the_order_of_their_inputs() {
     let c = render("order", CodegenOptions::default());
-    assert_eq!(relayed(&c), ["tb.od.assign", "tb.od.assign"], "{c}");
+    assert_eq!(groups(&c), (vec!["tb.od.assign", "tb.od.assign"], 2), "{c}");
     sim_cli::run_case_with_args(
         SUITE,
         "order",
@@ -160,4 +208,36 @@ fn waiters_behind_one_level_keep_their_order() {
         &[],
         &[],
     );
+}
+
+#[test]
+fn groups_settle_as_their_members_did() {
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "groups",
+            include_str!("../fixtures/sim/feature_completion/ki_simb_fuse/groups.out"),
+            "INFO: groups.sv:147:5: [SIM-001] (tb @ 16 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
+/// Time 0 is that of the members evaluated one by one: the output with
+/// groups is the output of the model without them (`--vpi` has none).
+#[test]
+fn time_zero_is_that_of_the_members() {
+    let c = render("time_zero", CodegenOptions::default());
+    assert_eq!(groups(&c), (vec!["tb.lt.assign", "tb.tw.assign"], 2), "{c}");
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "time_zero",
+            include_str!("../fixtures/sim/feature_completion/ki_simb_fuse/time_zero.out"),
+            "INFO: time_zero.sv:49:8: [SIM-001] (tb @ 4 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
 }

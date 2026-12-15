@@ -68,15 +68,14 @@ typedef struct {
     void* context;
     const char* label;
     uint32_t outputs;  // its first entry of llg_comb_t.outputs
-    uint8_t flags;     // LLG_COMB_WAITS_FIRST, LLG_COMB_ABSORBS
+    uint8_t flags;     // LLG_COMB_WAITS_FIRST
 } llg_comb_slot_t;
 
 // What marking a member reads and writes, apart from the slot that only an
 // evaluation reads.
 typedef struct {
-    uint32_t rank;   // from 1
-    uint32_t next;   // the next member in its rank's queue
-    uint32_t relay;  // llg_comb_member_t.relay
+    uint32_t rank;  // from 1
+    uint32_t next;  // the next member in its rank's queue
 } llg_comb_link_t;
 
 // A member that reads a storage: bits [lsb, lsb + width), or every change
@@ -146,6 +145,9 @@ typedef struct {
     size_t token_capacity;
     // The waiter of every fanout's subscription (W_COMB).
     llg_wait_t sentinel;
+    // By member, from llg_comb_fuse until the hold ends: one more than the
+    // root of the group it is absorbed into, or 0. NULL without groups.
+    uint32_t* fused_into;
 } llg_comb_t;
 
 typedef struct {

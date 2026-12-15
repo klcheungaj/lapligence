@@ -75,10 +75,7 @@ fn member_rows(source: &str) -> Vec<(String, u32)> {
                 .and_then(|row| row.strip_suffix(" },"))
                 .expect("a member row");
             let (function, rest) = row.split_once(", ").expect("a function");
-            // The rank follows the label; an absorbed member's relay row
-            // follows the rank.
-            let (_, numbers) = rest.rsplit_once("\", ").expect("a label");
-            let rank = numbers.split(", ").next().expect("a rank");
+            let (_, rank) = rest.rsplit_once(", ").expect("a rank");
             (
                 function.to_owned(),
                 rank.trim_end_matches('u').parse().expect("a rank"),

@@ -1,54 +1,66 @@
-//! Combinational members absorbed into their one reader.
+//! Groups of combinational members evaluated as one.
 //!
-//! A member A whose only output is read by exactly one other member B of the same module
-//! instance, and by nothing else that could observe it, is absorbed into B: B's evaluation
-//! computes A's expression where it read A's output. A keeps its rank and its place in its
-//! rank's queue, and B reads nothing else a member stores into, so B is queued exactly where
-//! A's store would have queued it (or, when A's value did not change, evaluated to no change)
-//! and every evaluation and publication of the model keeps its place; once B has started,
-//! taking A from its queue only marks B (`llg_comb_member_t.relay`, scheduler/combinational.c),
-//! which saves A's call, store and reader walk. Until B has started, A evaluates as before, and
-//! B's start still reads the output, so time zero is unchanged. A starts before B, so B's later
-//! evaluations never see an output A has not yet computed.
+//! An intermediate is a member whose one output, written by it alone, only members of its own
+//! module instance read, and nothing else that could observe it: no other process, subroutine,
+//! assertion, coverage monitor, force, runtime consumer, VPI catalog or waveform. It joins the
+//! group of its readers when they all belong to one, so a group is a root member and the
+//! intermediates whose values flow only into it, at most [`LLG_FUSE_GROUP_MEMBERS`] members of
+//! one instance body. Every member of a group is one blocking assignment from an expression
+//! that only computes a value, outside every loop of the logic, and starts at time zero.
 //!
-//! Static facts decide every pair; a model with the VPI catalog or waveform support has no
-//! pair, since anything there may observe the output. The output keeps its storage (only A
-//! writes it, until B starts), and B's extra evaluations when A's value would not have
-//! changed leave B's outputs as they are.
+//! The root's evaluation computes the group: each intermediate's value in dependency order (an
+//! intermediate read once inline at the read, one read more often into a local) and then the
+//! root's assignment with those values in place of the intermediates' outputs. Only the root
+//! stores. The runtime (`llg_comb_fuse`, scheduler/combinational.c) evaluates every member alone
+//! until the first Active queue of the run has emptied, so time zero is that of the members;
+//! from then on what an intermediate read marks the root, which takes the root's rank and is
+//! queued where the write that changed its input wakes it (decision T1-D15), and an
+//! intermediate's output keeps the value of its last evaluation alone. A root evaluated where an
+//! intermediate's value would not have changed stores what the root already holds.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
 use super::{CombinationalOrder, ExecutionProcess};
 use crate::sim::ir::{IrExpr, IrExprKind, IrLhs, IrModel, IrStmt};
-use crate::sim::opt::{walk_stmts_mut, walk_storage_references, SignalNames, StorageRefs};
+use crate::sim::opt::{
+    walk_expr_mut, walk_stmts_mut, walk_storage_references, SignalNames, StorageRefs,
+};
 
-/// The members absorbed into their reader and the evaluation each reader takes instead.
+/// The most members one group holds, its root included. A change of any input of a group
+/// evaluates every member's expression, where alone only the members on the changed input's
+/// path were evaluated: the bound keeps that extra work, and the size of the root's function,
+/// to a few member evaluations, each of which costs about what one member's scheduling does.
+/// A group that reaches it leaves the next intermediate to start a group of its own, so the
+/// grouping, and with it the order the groups are queued in, follows the bound.
+pub const LLG_FUSE_GROUP_MEMBERS: usize = 16;
+
+/// The groups of a model's members and the evaluation each root takes.
 #[derive(Clone, Debug, Default)]
 pub struct MemberFusion {
-    /// By absorbed member (lowered process index): the member that absorbs it.
+    /// By absorbed member (index in the lowered processes): its group's root.
     absorbed: HashMap<usize, usize>,
-    /// By absorbing member (lowered process index): its evaluation with every read of an
-    /// absorbed output replaced by the absorbed member's expression.
+    /// By root (index in the lowered processes): its fused evaluation.
     fused: HashMap<usize, Vec<IrStmt>>,
 }
 
 impl MemberFusion {
-    /// The fusion of `processes`, the lowered processes of `ir` with their members `order`.
+    /// The groups of `processes`, the lowered processes of `ir` with their members `order`.
     pub fn of(ir: &IrModel, processes: &[ExecutionProcess], order: &CombinationalOrder) -> Self {
         analyze(ir, processes, order).0
     }
 
-    /// The member (by index in `processes`) that absorbs `process`, if any.
-    pub fn absorbed_by(&self, process: usize) -> Option<usize> {
+    /// The root (by index in `processes`) of the group `process` is absorbed into, if any.
+    pub fn root_of(&self, process: usize) -> Option<usize> {
         self.absorbed.get(&process).copied()
     }
 
-    /// The evaluation member `process` takes once it has started, when it absorbs others.
+    /// The evaluation of root `process` once its group is fused.
     pub fn fused_body(&self, process: usize) -> Option<&[IrStmt]> {
         self.fused.get(&process).map(Vec::as_slice)
     }
 
-    /// How many members are absorbed.
+    /// How many members are absorbed into a group.
     pub fn absorbed(&self) -> usize {
         self.absorbed.len()
     }
@@ -68,19 +80,19 @@ impl MemberFusion {
 pub struct MemberCensus {
     /// The member, by index in the lowered processes.
     pub process: usize,
-    /// Every output is read by members of the member's instance only, and by nothing else.
+    /// Its one output is read by members of the member's instance only, and by nothing else.
     pub internal: bool,
-    /// The members reading its outputs, when `internal`.
+    /// The members reading its output, when `internal`.
     pub readers: Vec<usize>,
-    /// Whether it is absorbed, absorbs another member, or why it is kept.
+    /// Whether it is absorbed, a group's root, or neither and why.
     pub outcome: Outcome,
 }
 
-/// Whether a member is absorbed, absorbs others, or neither and why.
+/// Whether a member is absorbed into a group, the root of one, or neither and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Absorbed { into: usize },
-    Absorbs,
+    Absorbed { root: usize },
+    Root,
     Kept(Kept),
 }
 
@@ -91,12 +103,8 @@ pub enum Kept {
     ModelObserved,
     /// A port connection, or a process of no module instance.
     NoInstance,
-    /// The member shares a loop of the logic with another member.
-    Loop,
     /// It stores into an array, or into no storage.
     NoSignalOutput,
-    /// It stores into more than one storage.
-    SeveralOutputs,
     /// Another process or an initializer stores into an output too.
     SharedOutput,
     /// A process that is no member, a subroutine, an assertion, a monitor or
@@ -109,20 +117,35 @@ pub enum Kept {
     OtherInstance,
     /// Nothing reads its output.
     Unread,
-    /// More than one member reads its output.
-    SeveralReaders,
+    /// The member shares a loop of the logic with another member.
+    Loop,
+    /// It stores into more than one storage.
+    SeveralOutputs,
+    /// It is not spawned at startup.
+    NoStart,
     /// It is not one blocking assignment of a whole output from an expression
     /// that computes a value and nothing else, or it waits before it evaluates.
     Shape,
-    /// Its reader is not such an assignment, waits first, or is in a loop.
+    /// A reader is not such an assignment (of any target), so it roots no group.
     ReaderShape,
-    /// Another member stores into something its reader reads: a relay could
-    /// queue the reader before that member's store would.
-    ReaderInputs,
-    /// Its reader starts before it.
-    StartOrder,
-    /// It absorbs another member, or its reader is absorbed itself.
-    Taken,
+    /// Its readers belong to different groups.
+    ReaderGroups,
+    /// A reader reads part of the output, or with another type.
+    PartialRead,
+    /// Its readers' group holds `LLG_FUSE_GROUP_MEMBERS` members.
+    GroupFull,
+}
+
+/// No group, in the analysis's tables by member position.
+const NONE: usize = usize::MAX;
+
+/// The storage a member's assignment reads: how often, and whether every read is a whole read
+/// of the storage's type.
+#[derive(Clone, Copy)]
+struct Read {
+    storage: u32,
+    count: u32,
+    whole: bool,
 }
 
 fn analyze(
@@ -152,102 +175,239 @@ fn analyze(
             .collect();
         return (fusion, census);
     }
-    // By semantic process: its index in `processes`, when it is a member.
+    // By semantic process: its index in `processes`, when it is a member. By process: its
+    // position in `members`.
     let mut member_of = vec![None; ir.processes.len()];
-    for &index in &members {
+    let mut position = vec![NONE; processes.len()];
+    for (at, &index) in members.iter().enumerate() {
         member_of[processes[index].semantic_process] = Some(index);
+        position[index] = at;
     }
     let uses = Uses::of(ir, processes);
-    let spawned = spawn_positions(ir);
+    let spawned = ir.spawns.iter().map(String::as_str).collect::<HashSet<_>>();
+    // By position: the census entry, the assignment a group may take, its reads, and the
+    // output and value of an intermediate.
     let mut census = Vec::with_capacity(members.len());
-    // (spawn position, absorbed, reader, output signal, its value) of every candidate pair.
-    let mut candidates = Vec::new();
+    let mut statements = Vec::with_capacity(members.len());
+    let mut reads = Vec::with_capacity(members.len());
+    let mut values = Vec::with_capacity(members.len());
     for &index in &members {
         let process = &processes[index];
-        let (internal, readers, kept) = classify(ir, processes, order, &uses, &member_of, index);
-        let kept = kept.or_else(|| {
-            let [reader] = readers.as_slice() else {
-                return Some(Kept::SeveralReaders);
-            };
+        let started = spawned.contains(ir.processes[process.semantic_process].c_name());
+        let statement = if started && !order.in_loop(process) {
+            fusable(ir, order, process)
+        } else {
+            None
+        };
+        let (internal, readers, mut kept) = classify(ir, order, &uses, &member_of, process);
+        let mut value = None;
+        if kept.is_none() {
             let output = uses.outputs(process.semantic_process)[0];
-            let Some(value) = absorbable(ir, order, &uses, process, output) else {
-                return Some(Kept::Shape);
-            };
-            let reader_process = &processes[*reader];
-            if order.in_loop(reader_process) || !reads_simply(ir, order, reader_process) {
-                return Some(Kept::ReaderShape);
-            }
-            if order.sole_feeder(reader_process) != Some(process.semantic_process) {
-                return Some(Kept::ReaderInputs);
-            }
-            let starts = |process: &ExecutionProcess| {
-                spawned.get(ir.processes[process.semantic_process].c_name())
-            };
-            match (starts(process), starts(reader_process)) {
-                (Some(own), Some(theirs)) if own < theirs => {
-                    candidates.push((*own, index, *reader, output, value));
-                    None
+            if !started {
+                kept = Some(Kept::NoStart);
+            } else {
+                value = statement
+                    .and_then(|statement| absorbable(ir, &uses, statement, output))
+                    .map(|value| (output, value));
+                if value.is_none() {
+                    kept = Some(Kept::Shape);
                 }
-                _ => Some(Kept::StartOrder),
             }
-        });
+        }
+        reads.push(statement.map_or_else(Vec::new, |statement| read_summary(ir, &uses, statement)));
+        statements.push(statement);
+        values.push(value);
+        // An intermediate's outcome is the grouping's, below.
         census.push(MemberCensus {
             process: index,
             internal,
             readers: if internal { readers } else { Vec::new() },
-            // A candidate that no pair takes stays `Taken`.
-            outcome: Outcome::Kept(kept.unwrap_or(Kept::Taken)),
+            outcome: Outcome::Kept(kept.unwrap_or(Kept::Unread)),
         });
     }
-    // Pairs in the order the absorbed members start; a member is either absorbed or
-    // absorbs, so no fused evaluation computes a fused output. A reader has one candidate:
-    // its sole feeder.
-    candidates.sort_unstable_by_key(|candidate| candidate.0);
-    let row_of = census
-        .iter()
-        .enumerate()
-        .map(|(row, entry)| (entry.process, row))
-        .collect::<HashMap<_, _>>();
-    for (_, absorbed, reader, output, value) in candidates {
-        if fusion.absorbed.contains_key(&reader)
-            || fusion.fused.contains_key(&absorbed)
-            || fusion.fused.contains_key(&reader)
-        {
-            continue;
+    // Highest rank first: an intermediate's readers have a higher rank, so their groups are
+    // known when it is taken.
+    let mut descending = (0..members.len()).collect::<Vec<_>>();
+    descending.sort_unstable_by_key(|&at| (Reverse(order.rank(&processes[members[at]])), at));
+    // By position: the position of its group's root, and a root's group size.
+    let mut root_of = vec![NONE; members.len()];
+    let mut size = vec![0usize; members.len()];
+    for &at in &descending {
+        if let Some((output, _)) = &values[at] {
+            let joined = join(&census[at].readers, *output, &position, &root_of, &reads);
+            match joined.and_then(|root| {
+                (size[root] < LLG_FUSE_GROUP_MEMBERS)
+                    .then_some(root)
+                    .ok_or(Kept::GroupFull)
+            }) {
+                Ok(root) => {
+                    root_of[at] = root;
+                    size[root] += 1;
+                    continue;
+                }
+                Err(kept) => census[at].outcome = Outcome::Kept(kept),
+            }
         }
-        let Some(body) = fused_body(ir, processes, order, &uses, reader, output, &value) else {
-            // A read the substitution cannot replace keeps the pair apart.
-            census[row_of[&absorbed]].outcome = Outcome::Kept(Kept::ReaderShape);
+        if statements[at].is_some() {
+            root_of[at] = at;
+            size[at] = 1;
+        }
+    }
+    // The members of each group, lowest rank first: an order of their dependencies.
+    let mut grouped = (0..members.len())
+        .filter(|&at| root_of[at] != NONE && size[root_of[at]] > 1)
+        .collect::<Vec<_>>();
+    grouped.sort_unstable_by_key(|&at| (root_of[at], order.rank(&processes[members[at]]), at));
+    for group in grouped.chunk_by(|left, right| root_of[*left] == root_of[*right]) {
+        let root = root_of[group[0]];
+        let Some(statement) = statements[root] else {
             continue;
         };
-        fusion.absorbed.insert(absorbed, reader);
-        fusion.fused.insert(reader, body);
-        census[row_of[&absorbed]].outcome = Outcome::Absorbed { into: reader };
-        census[row_of[&reader]].outcome = Outcome::Absorbs;
+        let intermediates = group
+            .iter()
+            .copied()
+            .filter(|&at| at != root)
+            .collect::<Vec<_>>();
+        let body = fused_evaluation(ir, &uses, statement, &intermediates, &values, &reads, group);
+        fusion.fused.insert(members[root], body);
+        census[root].outcome = Outcome::Root;
+        for &at in &intermediates {
+            fusion.absorbed.insert(members[at], members[root]);
+            census[at].outcome = Outcome::Absorbed {
+                root: members[root],
+            };
+        }
     }
     (fusion, census)
 }
 
-/// The first position of every spawned process name.
-fn spawn_positions(ir: &IrModel) -> HashMap<&str, usize> {
-    let mut positions = HashMap::with_capacity(ir.spawns.len());
-    for (position, name) in ir.spawns.iter().enumerate() {
-        positions.entry(name.as_str()).or_insert(position);
+/// The group (its root's position) every reader of an intermediate's `output` belongs to, or
+/// why the intermediate joins none.
+fn join(
+    readers: &[usize],
+    output: usize,
+    position: &[usize],
+    root_of: &[usize],
+    reads: &[Vec<Read>],
+) -> Result<usize, Kept> {
+    let mut group = NONE;
+    for &reader in readers {
+        let at = position[reader];
+        let root = root_of[at];
+        if root == NONE {
+            return Err(Kept::ReaderShape);
+        }
+        if group != NONE && group != root {
+            return Err(Kept::ReaderGroups);
+        }
+        group = root;
+        if reads[at]
+            .iter()
+            .any(|read| read.storage as usize == output && !read.whole)
+        {
+            return Err(Kept::PartialRead);
+        }
     }
-    positions
+    if group == NONE {
+        Err(Kept::Unread)
+    } else {
+        Ok(group)
+    }
 }
 
-/// Whether member `index` keeps its outputs to members of its own instance, the reader
-/// members of them, and the first reason it cannot be absorbed apart from its shape.
+/// The evaluation of a group's root: `intermediates` (positions, lowest rank first) computed
+/// into the reads of their outputs, then the root's assignment `statement`. `group` is every
+/// member's position.
+fn fused_evaluation(
+    ir: &IrModel,
+    uses: &Uses,
+    statement: &IrStmt,
+    intermediates: &[usize],
+    values: &[Option<(usize, IrExpr)>],
+    reads: &[Vec<Read>],
+    group: &[usize],
+) -> Vec<IrStmt> {
+    let outputs = intermediates
+        .iter()
+        .filter_map(|&at| values[at].as_ref().map(|(output, _)| *output as u32))
+        .collect::<HashSet<_>>();
+    let mut counts = HashMap::new();
+    for read in group.iter().flat_map(|&at| &reads[at]) {
+        if outputs.contains(&read.storage) {
+            *counts.entry(read.storage).or_insert(0u32) += read.count;
+        }
+    }
+    // By storage: what a read of an intermediate's output becomes.
+    let mut replacements = HashMap::<u32, IrExpr>::new();
+    let mut body = Vec::with_capacity(intermediates.len() + 1);
+    for (local, &at) in intermediates.iter().enumerate() {
+        let Some((output, value)) = &values[at] else {
+            continue;
+        };
+        let storage = *output as u32;
+        let count = counts.get(&storage).copied().unwrap_or(0);
+        if count == 0 {
+            continue;
+        }
+        let mut value = value.clone();
+        walk_expr_mut(&mut value, &mut |expression| {
+            substitute(uses, &replacements, expression)
+        });
+        if count == 1 {
+            replacements.insert(storage, value);
+            continue;
+        }
+        let ty = &ir.signals[*output].ty;
+        let name = format!("__llg_fuse_{local}");
+        replacements.insert(
+            storage,
+            IrExpr::new(
+                IrExprKind::LocalRead(name.clone()),
+                ty.width(),
+                ty.signed(),
+                None,
+            ),
+        );
+        body.push(IrStmt::DeclLocal {
+            name,
+            width: ty.width(),
+            signed: ty.signed(),
+            init: Some(Box::new(value)),
+            two_state: ty.two_state(),
+        });
+    }
+    let mut root = [statement.clone()];
+    walk_stmts_mut(&mut root, &mut |expression| {
+        substitute(uses, &replacements, expression)
+    });
+    let [root] = root;
+    body.push(root);
+    body
+}
+
+/// `expression` with a read of storage in `replacements` replaced by its value there.
+fn substitute(uses: &Uses, replacements: &HashMap<u32, IrExpr>, expression: &mut IrExpr) {
+    let IrExprKind::SigRead(signal) = expression.kind else {
+        return;
+    };
+    if let Some(value) = uses
+        .storage
+        .get(signal)
+        .and_then(|storage| replacements.get(storage))
+    {
+        *expression = value.clone();
+    }
+}
+
+/// Whether member `process` keeps its output to members of its own instance, the reader
+/// members of it, and the first reason it cannot be an intermediate apart from its shape.
 fn classify(
     ir: &IrModel,
-    processes: &[ExecutionProcess],
     order: &CombinationalOrder,
     uses: &Uses,
     member_of: &[Option<usize>],
-    index: usize,
+    process: &ExecutionProcess,
 ) -> (bool, Vec<usize>, Option<Kept>) {
-    let process = &processes[index];
     let semantic = &ir.processes[process.semantic_process];
     let Some(instance) = semantic.instance().filter(|_| !semantic.port_link()) else {
         return (false, Vec::new(), Some(Kept::NoInstance));
@@ -297,16 +457,14 @@ fn classify(
     (true, readers, kept)
 }
 
-/// The value member `process` gives its only output `output` when it is one blocking
-/// assignment of the whole output from an expression that computes a value and nothing else,
-/// as the reader sees the output: converted to the output's type.
-fn absorbable(
+/// The one statement of member `process` when it is one blocking assignment from an expression
+/// that computes a value and nothing else, evaluated without waiting first: an evaluation of it
+/// that finds its inputs as they were stores what its target holds and nothing else.
+fn fusable<'a>(
     ir: &IrModel,
     order: &CombinationalOrder,
-    uses: &Uses,
-    process: &ExecutionProcess,
-    output: usize,
-) -> Option<IrExpr> {
+    process: &'a ExecutionProcess,
+) -> Option<&'a IrStmt> {
     let evaluation = order.evaluation(ir, process)?;
     if evaluation.waits_first || !evaluation.leading.is_empty() {
         return None;
@@ -315,14 +473,34 @@ fn absorbable(
         return None;
     };
     let IrStmt::Assign {
-        lhs: IrLhs::Whole(target),
+        lhs,
         rhs,
         nba: false,
     } = statement.unlocated()
     else {
         return None;
     };
-    if uses.storage[*target] as usize != output || rhs.fill.is_some() || !computes_only(rhs) {
+    let simple = match lhs {
+        IrLhs::Whole(_) | IrLhs::Part(..) => true,
+        IrLhs::Bit(_, index, _) => computes_only(index),
+        IrLhs::IdxPart(_, base, width, ..) => computes_only(base) && computes_only(width),
+        _ => false,
+    };
+    (simple && computes_only(rhs)).then_some(statement)
+}
+
+/// The value assignment `statement` gives `output` when it assigns the whole output, as a
+/// reader sees the output: converted to the output's type.
+fn absorbable(ir: &IrModel, uses: &Uses, statement: &IrStmt, output: usize) -> Option<IrExpr> {
+    let IrStmt::Assign {
+        lhs: IrLhs::Whole(target),
+        rhs,
+        ..
+    } = statement.unlocated()
+    else {
+        return None;
+    };
+    if uses.storage[*target] as usize != output || rhs.fill.is_some() {
         return None;
     }
     let ty = &ir.signals[output].ty;
@@ -349,66 +527,40 @@ fn absorbable(
     Some(value)
 }
 
-/// Whether reader `process` is one blocking assignment from an expression that computes a
-/// value and nothing else, evaluated without waiting first: an evaluation of it that finds
-/// its inputs as they were stores what its targets hold and nothing else.
-fn reads_simply(ir: &IrModel, order: &CombinationalOrder, process: &ExecutionProcess) -> bool {
-    let Some(evaluation) = order.evaluation(ir, process) else {
-        return false;
-    };
-    if evaluation.waits_first || !evaluation.leading.is_empty() {
-        return false;
-    }
-    let [statement] = evaluation.body else {
-        return false;
-    };
-    let IrStmt::Assign {
-        lhs,
-        rhs,
-        nba: false,
-    } = statement.unlocated()
-    else {
-        return false;
-    };
-    computes_only(rhs)
-        && match lhs {
-            IrLhs::Whole(_) | IrLhs::Part(..) => true,
-            IrLhs::Bit(_, index, _) => computes_only(index),
-            IrLhs::IdxPart(_, base, width, ..) => computes_only(base) && computes_only(width),
-            _ => false,
-        }
-}
-
-/// The evaluation of `reader` with every read of `output` replaced by `value`, or `None`
-/// when a read is not a whole read of the output's type.
-fn fused_body(
-    ir: &IrModel,
-    processes: &[ExecutionProcess],
-    order: &CombinationalOrder,
-    uses: &Uses,
-    reader: usize,
-    output: usize,
-    value: &IrExpr,
-) -> Option<Vec<IrStmt>> {
-    let mut body = order.evaluation(ir, &processes[reader])?.body.to_vec();
-    let mut whole = true;
-    walk_stmts_mut(&mut body, &mut |expression| {
+/// The storage `statement` reads, by storage.
+fn read_summary(ir: &IrModel, uses: &Uses, statement: &IrStmt) -> Vec<Read> {
+    let mut found = Vec::new();
+    walk_stmts_mut(&mut [statement.clone()], &mut |expression| {
         let IrExprKind::SigRead(signal) = expression.kind else {
             return;
         };
-        if uses.storage.get(signal).map(|&storage| storage as usize) != Some(output) {
+        let Some(&storage) = uses.storage.get(signal) else {
             return;
-        }
-        if expression.width != value.width
-            || expression.signed != value.signed
-            || expression.fill.is_some()
-        {
-            whole = false;
-            return;
-        }
-        *expression = value.clone();
+        };
+        let ty = &ir.signals[storage as usize].ty;
+        found.push((
+            storage,
+            expression.width == ty.width()
+                && expression.signed == ty.signed()
+                && expression.fill.is_none(),
+        ));
     });
-    whole.then_some(body)
+    found.sort_unstable();
+    let mut reads: Vec<Read> = Vec::with_capacity(found.len());
+    for (storage, whole) in found {
+        match reads.last_mut() {
+            Some(read) if read.storage == storage => {
+                read.count += 1;
+                read.whole &= whole;
+            }
+            _ => reads.push(Read {
+                storage,
+                count: 1,
+                whole,
+            }),
+        }
+    }
+    reads
 }
 
 /// Whether `expression` only computes a packed value from storage and constants: no call,

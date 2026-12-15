@@ -1503,25 +1503,25 @@ static void test_combinational_members(void) {
     // then wv, wr and hr.
     enum { CM_MEMBERS = 14 + CM_MANY };
     static llg_comb_member_t members[CM_MEMBERS];
-    members[0] = (llg_comb_member_t){cm_y_member, NULL, "cm-y", 2, 0};
-    members[1] = (llg_comb_member_t){cm_x_member, NULL, "cm-x", 1, 0};
-    members[2] = (llg_comb_member_t){cm_z_member, NULL, "cm-z", 3, 0};
+    members[0] = (llg_comb_member_t){cm_y_member, NULL, "cm-y", 2};
+    members[1] = (llg_comb_member_t){cm_x_member, NULL, "cm-x", 1};
+    members[2] = (llg_comb_member_t){cm_z_member, NULL, "cm-z", 3};
     for (uint32_t i = 0; i < CM_MANY; i++) {
         cm_index[i] = i;
         members[3 + i] = (llg_comb_member_t){cm_many_member, &cm_index[i], "cm-member",
-                                             4 + (CM_MANY - 1 - i) / 2, 0};
+                                             4 + (CM_MANY - 1 - i) / 2};
     }
-    members[3 + CM_MANY] = (llg_comb_member_t){cm_self_member, NULL, "cm-self", 4 + CM_MANY / 2, 0};
-    members[4 + CM_MANY] = (llg_comb_member_t){cm_self2_member, NULL, "cm-self2", 1, 0};
-    members[5 + CM_MANY] = (llg_comb_member_t){cm_v_member, NULL, "cm-v", 1, 0};
-    members[6 + CM_MANY] = (llg_comb_member_t){cm_r_member, NULL, "cm-r", 2, 0};
-    members[7 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-d", 1, 0};
-    members[8 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-e", 1, 0};
-    members[9 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-unstarted-d", 1, 0};
-    members[10 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-unstarted-e", 1, 0};
-    members[11 + CM_MANY] = (llg_comb_member_t){cm_wv_member, NULL, "cm-wv", 1, 0};
-    members[12 + CM_MANY] = (llg_comb_member_t){cm_wr_member, NULL, "cm-wr", 2, 0};
-    members[13 + CM_MANY] = (llg_comb_member_t){cm_hr_member, NULL, "cm-hr", 1, 0};
+    members[3 + CM_MANY] = (llg_comb_member_t){cm_self_member, NULL, "cm-self", 4 + CM_MANY / 2};
+    members[4 + CM_MANY] = (llg_comb_member_t){cm_self2_member, NULL, "cm-self2", 1};
+    members[5 + CM_MANY] = (llg_comb_member_t){cm_v_member, NULL, "cm-v", 1};
+    members[6 + CM_MANY] = (llg_comb_member_t){cm_r_member, NULL, "cm-r", 2};
+    members[7 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-d", 1};
+    members[8 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-e", 1};
+    members[9 + CM_MANY] = (llg_comb_member_t){cm_d_member, NULL, "cm-unstarted-d", 1};
+    members[10 + CM_MANY] = (llg_comb_member_t){cm_e_member, NULL, "cm-unstarted-e", 1};
+    members[11 + CM_MANY] = (llg_comb_member_t){cm_wv_member, NULL, "cm-wv", 1};
+    members[12 + CM_MANY] = (llg_comb_member_t){cm_wr_member, NULL, "cm-wr", 2};
+    members[13 + CM_MANY] = (llg_comb_member_t){cm_hr_member, NULL, "cm-hr", 1};
     llg_comb_register(members, CM_MEMBERS, 4 + CM_MANY / 2);
     // Startup order: x, y, z start, the waiters and the writer spawn, then
     // the other members start; the last two never do, so marks skip them.
@@ -1685,11 +1685,11 @@ static void test_plain_groups(void) {
     sv4_replace(&pg_pub.resolved, SV4_X(4));
     pg_n = 0;
     static llg_comb_member_t members[5];
-    members[0] = (llg_comb_member_t){pg_low_member, NULL, "pg-low", 1, 0};
-    members[1] = (llg_comb_member_t){pg_high_member, NULL, "pg-high", 1, 0};
-    members[2] = (llg_comb_member_t){pg_pub_member, NULL, "pg-pub", 1, 0};
-    members[3] = (llg_comb_member_t){pg_low_reader, NULL, "pg-low-reader", 2, 0};
-    members[4] = (llg_comb_member_t){pg_high_reader, NULL, "pg-high-reader", 2, 0};
+    members[0] = (llg_comb_member_t){pg_low_member, NULL, "pg-low", 1};
+    members[1] = (llg_comb_member_t){pg_high_member, NULL, "pg-high", 1};
+    members[2] = (llg_comb_member_t){pg_pub_member, NULL, "pg-pub", 1};
+    members[3] = (llg_comb_member_t){pg_low_reader, NULL, "pg-low-reader", 2};
+    members[4] = (llg_comb_member_t){pg_high_reader, NULL, "pg-high-reader", 2};
     llg_comb_register(members, 5, 2);
     llg_spawn(&pg_waiter_desc, "pg-waiter");
     llg_comb_start(0, 5);
@@ -1711,6 +1711,87 @@ static void test_plain_groups(void) {
     sv4_destroy(&pg_pub.resolved);
     sv4_destroy(&pg_a);
     sv4_destroy(&pg_b);
+}
+
+// Member groups (llg_comb_fuse): fg_mid = ~fg_in is absorbed into the group
+// of fg_out = fg_mid. Through the time-0 hold both evaluate alone (m, o);
+// from then on a change of fg_in queues the root, which computes ~fg_in
+// itself (O), and fg_mid keeps its last value.
+static sv4_t fg_in, fg_mid, fg_out;
+static char fg_log[32];
+static int32_t fg_n;
+
+static void fg_note(char c) {
+    if (fg_n < (int32_t)sizeof(fg_log) - 1) fg_log[fg_n++] = c;
+}
+
+static void fg_mid_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &fg_in}}), 1,
+                ((sv4_t* const[]){&fg_mid}), 1);
+    fg_note('m');
+    llg_comb_store(&fg_mid, test_temp_at(sv4_bitneg(fg_in)), 0u);
+}
+
+static void fg_out_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
+    (void)context;
+    (void)temps;
+    CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &fg_mid}}), 1,
+                ((sv4_t* const[]){&fg_out}), 1);
+    if (llg_comb_fused) {
+        fg_note('O');
+        llg_comb_store(&fg_out, test_temp_at(sv4_bitneg(fg_in)), 0u);
+    } else {
+        fg_note('o');
+        llg_comb_store(&fg_out, &fg_mid, 0u);
+    }
+}
+
+LLG_SELFTEST_PROCESS(fg_writer, 3) {
+    LLG_SELFTEST_BEGIN(3);
+    // At time 0, behind the members' starts: still in the hold.
+    fg_note('|');
+    llg_ba(&fg_in, test_temp(SV4_C(3, 4)));
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    fg_note('|');
+    llg_ba(&fg_in, test_temp(SV4_C(5, 4)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    // No change: nothing evaluates.
+    fg_note('|');
+    llg_ba(&fg_in, test_temp(SV4_C(5, 4)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_member_groups(void) {
+    llg_rt_init();
+    sv4_replace(&fg_in, SV4_C(0, 4));
+    sv4_replace(&fg_mid, SV4_X(4));
+    sv4_replace(&fg_out, SV4_X(4));
+    fg_n = 0;
+    static llg_comb_member_t members[2];
+    members[0] = (llg_comb_member_t){fg_mid_member, NULL, "fg-mid", 1};
+    members[1] = (llg_comb_member_t){fg_out_member, NULL, "fg-out", 2};
+    static const uint32_t groups[2] = {0u, 1u};
+    llg_comb_register(members, 2, 2);
+    llg_comb_fuse(groups, 1);
+    llg_comb_start(0, 2);
+    llg_spawn(&fg_writer_desc, "fg-writer");
+    CHECK(!llg_comb_fused);
+    llg_rt_run();
+    fg_log[fg_n] = 0;
+    const char* expected = "mo|mo|O|";
+    CHECK(strcmp(fg_log, expected) == 0);
+    if (strcmp(fg_log, expected) != 0)
+        selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__, "member groups: %s", fg_log);
+    CHECK(sv4_same(fg_out, test_temp(SV4_C(0xa, 4))));
+    CHECK(sv4_same(fg_mid, test_temp(SV4_C(0xc, 4))));
+    llg_rt_cleanup();
+    CHECK(!llg_comb_fused);
+    sv4_destroy(&fg_in);
+    sv4_destroy(&fg_mid);
+    sv4_destroy(&fg_out);
 }
 
 // Clock domains (decision T1-D16): the members that arm one event list wait
@@ -4120,6 +4201,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_late_cells();
     test_combinational_members();
     test_plain_groups();
+    test_member_groups();
     test_clock_domains();
     test_ordered_dependency_waits();
     test_clear_temporaries();

@@ -1,0 +1,13 @@
+0 first: y xx w xx
+0 second: y xx w xx
+0 second after z: y xx w xx
+0 y 31
+0 w 6a
+0 second after #0: y 31 w 6a
+0 second after z again: y 31 w 6a
+0 w 69
+1 y 42
+1 w 5a
+2 later: y 42 w 5a
+3 y 41
+3 w 59

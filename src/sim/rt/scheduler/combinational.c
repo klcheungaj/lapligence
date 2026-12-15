@@ -41,11 +41,15 @@
 // turns did, and what those evaluations change waits behind the starts still
 // queued like any other change.
 //
-// An absorbed member (relay != 0, execution/fusion.rs) is one whose only
-// output just its relay member reads, and which that member computes itself
-// once started: taking it then only marks the relay member, at the place its
-// store would have marked it. Until the relay member has started, it is
-// evaluated as before, so the relay member's start reads its output.
+// Groups (llg_comb_fuse, execution/fusion.rs): logic of one instance whose
+// intermediate outputs nothing but the group reads. Through the hold every
+// member evaluates alone, so time 0 is that of the members. When the hold
+// ends, each fanout reader that names an absorbed member names its root
+// instead (comb_fuse_groups) and llg_comb_fused is set: a change of what an
+// absorbed member read queues the root, and the root's evaluation computes
+// the absorbed members' values itself in place of reading their outputs, which
+// nothing writes from then on. The settle pass is the same with and without
+// groups.
 
 // Position of the lowest set bit of a nonzero word. A de Bruijn product
 // needs no compiler builtin, so the runtime keeps one source for every
@@ -132,7 +136,7 @@ LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
     if (describe->start) return 0;
     uint32_t member = describe->member;
     if (member >= comb->count || describe->described || n < 0 || (n && !deps) ||
-        (n_outputs && !outputs) || (flags & ~(LLG_COMB_WAITS_FIRST | LLG_COMB_ABSORBS)) != 0) {
+        (n_outputs && !outputs) || (flags & ~LLG_COMB_WAITS_FIRST) != 0) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member description");
         abort();
     }
@@ -626,14 +630,6 @@ static void comb_settle(llg_proc_t* runner) {
             report_zero_delay_loop();
             break;
         }
-        // An absorbed member whose reader has started: the reader computes
-        // its value, so it only takes the mark its store would have made.
-        uint32_t relay = comb->links[member].relay;
-        if (relay && comb->states[relay - 1u] != LLG_COMB_UNSTARTED) {
-            comb->states[member] = LLG_COMB_IDLE;
-            comb_mark(relay - 1u);
-            continue;
-        }
         comb->states[member] = LLG_COMB_RUNNING;
         comb->output_base = slot->outputs;
         runner->budget_time = g.now;
@@ -673,17 +669,14 @@ LLG_CO_ROOT_FRAME_OK(llg_comb_token_frame_t);
 // Start the members of a token in order, as their processes' first turns:
 // one that evaluates first is evaluated, and one that waits first runs the
 // statements in front of its wait. Each is armed from its start on, so what
-// a later start changes marks it. A member that absorbs others still reads
-// their outputs here: until it has started they evaluate as before.
+// a later start changes marks it.
 static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t count) {
     llg_comb_t* comb = &g.comb;
     for (uint32_t member = first; member < first + count; member++) {
         llg_comb_slot_t* slot = &comb->members[member];
         if (comb->states[member] != LLG_COMB_UNSTARTED) continue;
         llg_comb_describe_t start = {member, 1, 0};
-        // A start request: an always @* member runs what precedes its wait,
-        // one that absorbs others the evaluation that reads their outputs.
-        int32_t request = (slot->flags & (LLG_COMB_WAITS_FIRST | LLG_COMB_ABSORBS)) != 0;
+        int32_t waits = (slot->flags & LLG_COMB_WAITS_FIRST) != 0;
         runner->name = slot->label;
         g.last_process_name = slot->label;
         runner->budget_time = g.now;
@@ -691,7 +684,7 @@ static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t coun
         comb->output_base = slot->outputs;
         comb->states[member] = LLG_COMB_RUNNING;
         comb->evaluating = member + 1u;
-        slot->fn(slot->context, comb->temps, request ? &start : NULL);
+        slot->fn(slot->context, comb->temps, waits ? &start : NULL);
         comb->evaluating = 0;
         comb->states[member] = LLG_COMB_IDLE;
         if (LLG_CO_UNLIKELY(runner->chain.exiting != LLG_EXIT_NONE || g.finish ||
@@ -731,6 +724,37 @@ static llg_proc_t* comb_runner(const llg_co_desc_t* desc) {
     return p;
 }
 
+LLG_INTERNAL uint8_t llg_comb_fused;
+
+// The hold is over: every reader entry of an absorbed member names its root
+// from now on, and roots compute what their absorbed members did. A member
+// queued now still evaluates once, alone.
+static LLG_COLD LLG_OUTLYING void comb_fuse_groups(void) {
+    llg_comb_t* comb = &g.comb;
+#ifdef LLG_CO_DEBUG
+    // Members start in the first Active queue (llg_comb_start).
+    for (uint32_t member = 0; member < comb->count; member++) {
+        uint32_t root = comb->fused_into[member];
+        if (root && (comb->states[member] == LLG_COMB_UNSTARTED ||
+                     comb->states[root - 1u] == LLG_COMB_UNSTARTED)) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "combinational member group fused before its start");
+            abort();
+        }
+    }
+#endif
+    for (uint32_t i = 0; i < comb->n_fanouts; i++) {
+        const llg_comb_fanout_t* fanout = &comb->fanouts[i];
+        llg_comb_reader_t* reader = &comb->readers[fanout->first];
+        for (const llg_comb_reader_t* end = reader + fanout->count; reader < end; reader++) {
+            uint32_t root = comb->fused_into[reader->member];
+            if (root) reader->member = root - 1u;
+        }
+    }
+    free(comb->fused_into);
+    comb->fused_into = NULL;
+    llg_comb_fused = 1;
+}
+
 // The region callback llg_comb_register scheduled: the first Active queue of
 // the run has emptied. From here a pending member runs before that queue.
 static LLG_COLD LLG_OUTLYING void comb_release_hold(void* unused) {
@@ -738,7 +762,35 @@ static LLG_COLD LLG_OUTLYING void comb_release_hold(void* unused) {
     llg_comb_t* comb = &g.comb;
     comb->hold = 0;
     if (comb->carrier->queued) remove_region_entry(comb->carrier);
+    if (comb->fused_into) comb_fuse_groups();
     if (comb->pending_count) comb->ready = 1;
+}
+
+LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_fuse(const uint32_t* pairs, uint32_t count) {
+    llg_comb_t* comb = &g.comb;
+    if (!comb->members || !comb->hold || comb->fused_into || !pairs || !count ||
+        count > comb->count) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member groups");
+        abort();
+    }
+    comb->fused_into = (uint32_t*)llg_checked_calloc(comb->count, sizeof(*comb->fused_into),
+                                                     "combinational member groups");
+    for (uint32_t k = 0; k < count; k++) {
+        uint32_t absorbed = pairs[2u * k], root = pairs[2u * k + 1u];
+        // Ascending absorbed rows; a root is absorbed by no group.
+        if (absorbed >= comb->count || root >= comb->count || absorbed == root ||
+            (k && absorbed <= pairs[2u * k - 2u])) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member group %" PRIu32, k);
+            abort();
+        }
+        comb->fused_into[absorbed] = root + 1u;
+    }
+    for (uint32_t k = 0; k < count; k++) {
+        if (comb->fused_into[pairs[2u * k + 1u]]) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member group %" PRIu32, k);
+            abort();
+        }
+    }
 }
 
 LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_t* members,
@@ -777,8 +829,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
     for (uint32_t member = 0; member < count; member++) {
         const llg_comb_member_t* row = &members[member];
         llg_comb_slot_t* slot = &comb->members[member];
-        if (!row->fn || !row->rank || row->rank > highest || row->relay > count ||
-            row->relay == member + 1u) {
+        if (!row->fn || !row->rank || row->rank > highest) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member %" PRIu32, member);
             abort();
         }
@@ -787,7 +838,6 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
         slot->label = row->label ? row->label : "combinational member";
         comb->links[member].rank = row->rank;
         comb->links[member].next = LLG_COMB_NONE;
-        comb->links[member].relay = row->relay;
         llg_comb_describe_t describe = {member, 0, 0};
         row->fn(slot->context, NULL, &describe);
         if (!describe.described) {
@@ -882,7 +932,9 @@ static LLG_COLD LLG_OUTLYING void comb_release(void) {
     free(comb->heads);
     free(comb->tails);
     free(comb->pending);
+    free(comb->fused_into);
     free(comb_entries.items);
     comb_entries = (llg_comb_entries_t){0};
     *comb = (llg_comb_t){0};
+    llg_comb_fused = 0;
 }

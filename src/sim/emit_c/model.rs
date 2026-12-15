@@ -1424,7 +1424,7 @@ fn render_model(
         threshold,
     )?;
     // Taken before any body is rendered: an owned model releases each body
-    // once it is rendered, and an absorbing member's body copies another's.
+    // once it is rendered, and a root's fused evaluation copies its group's.
     let fusion = crate::sim::execution::MemberFusion::of(
         execution.ir(),
         execution.processes(),
@@ -1523,11 +1523,12 @@ fn render_model(
     // Member functions share bodies like the evaluators: a body shared
     // between instances reads its record through `context`.
     let members = super::owned::model::CombMembers::new(
-        model,
+        execution,
         &member_functions
             .iter()
             .map(|member| (member.process, member.name.clone()))
             .collect::<Vec<_>>(),
+        &fusion,
     );
     let mut member_processes = vec![false; execution.processes().len()];
     for member in &mut member_functions {
@@ -2072,7 +2073,7 @@ fn render_model(
     ));
     out.push_str(&sharing.bodies);
     if !members.is_empty() {
-        members.render(execution, &fusion, &sharing.evaluators, &mut out);
+        members.render(execution, &sharing.evaluators, &mut out);
     }
     out.push_str(&super::owned::assertions::callbacks(&ctx)?);
     // The registrations read the finished record of sampled reads, so they

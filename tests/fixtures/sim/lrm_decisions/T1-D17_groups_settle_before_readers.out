@@ -1,0 +1,12 @@
+0 monitor y=d7 z=f3
+3 strobe y=d7 z=f3
+5 clocked y=d7 z=f3
+10 monitor y=f2 z=72
+10 strobe y=f2 z=72
+15 clocked y=f2 z=72
+20 monitor y=00 z=30
+20 strobe y=00 z=30
+25 clocked y=00 z=30
+30 strobe y=00 z=30
+35 clocked y=00 z=30
+40 seen 00

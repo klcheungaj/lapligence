@@ -64,28 +64,28 @@ the runtime wakes members from their real subscriptions and always takes the
 lowest pending rank, so a false or missing edge costs a repeated evaluation,
 never a result.
 
-`execution/fusion.rs` absorbs a member into its only reader
-(`MemberFusion`, emitted by `emit_c/model.rs`): member A whose one output,
-written by A alone, is read only by one member B of A's module instance
+`execution/fusion.rs` groups members (`MemberFusion`, decision T1-D17,
+emitted by `emit_c/model.rs`). An intermediate is a member whose one output,
+written by it alone, is read only by members of its module instance
 (`IrProcess::instance`; a port link belongs to none) and by nothing else the
 storage walk sees (no other process, sensitivity, assertion, function,
 coverage, force or runtime read), in a model without the VPI catalog and
-without waveform support; neither is in a loop, A is one blocking assignment
-of its whole output from an expression that only computes a value, B one
-blocking assignment from such expressions that reads nothing else a member
-stores into (`CombinationalOrder::sole_feeder`: else the relay could queue B
-before another member's store would), and A starts before B (T0-D2). A
-member is absorbed or absorbs, never both, so no fused body reads another
-fused output. B's pass evaluations run the fused body, A's right-hand side,
-converted to the output's type, in place of each read of the output; B's
-start runs its own body. A keeps its rank, its subscriptions and its place
-in the queues: until B has started it evaluates as before, and from then on
-taking it only marks B (the relay column of the member table), where its
-store would have marked B. So every evaluation and publication keeps the
-order of the unfused model. The output keeps its storage, written only until
-B starts. A relay can evaluate B where the output would not have changed:
-B's store then changes nothing, and the zero-delay limit counts that
-evaluation.
+without waveform support; it is one blocking assignment of its whole output
+from an expression that only computes a value, outside every loop of the
+logic and spawned at startup. Members are taken highest rank first, so an
+intermediate's readers are placed before it: it joins their group when they
+all belong to one that holds fewer than `LLG_FUSE_GROUP_MEMBERS` members and
+read its output whole; any other member of that shape roots a group of its
+own. A root's fused evaluation computes its intermediates lowest rank first,
+each read once in place at the read and each read more often into a
+`DeclLocal`, then the root's assignment with those values in place of the
+outputs. The model registers each absorbed member's row with its root's
+(`llg_comb_fuse`); the runtime evaluates every member alone through the
+time-0 hold, then points the fanout entries of absorbed members at their
+roots and sets `llg_comb_fused`, which switches the root's function from its
+own body to the fused one. An intermediate's output then keeps its last
+value, and a root evaluated where an intermediate's value would not have
+changed stores what it holds.
 
 `execution/domains.rs` marks the members of clock domains
 (`ExecutionModel::domains`, decision T1-D16), computed with the ranks and for

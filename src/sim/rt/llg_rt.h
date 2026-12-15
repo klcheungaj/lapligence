@@ -2804,23 +2804,15 @@ typedef struct llg_comb_describe llg_comb_describe_t;
 typedef void (*llg_comb_fn_t)(void* context, sv4_t* temps, llg_comb_describe_t* describe);
 // One member, in the order of the model's startup spawns: its function, its
 // context, its label (the process name messages use) and its rank, from 1 to
-// the highest rank: its level in the logic. `relay` is 0, or one more than
-// the row of the member this one is absorbed into (its one reader, which
-// computes this member's value itself): once that member has started, taking
-// this one from its rank's queue marks that member instead of evaluating
-// this one, which keeps every mark in its place.
+// the highest rank: its level in the logic.
 typedef struct {
     llg_comb_fn_t fn;
     const void* context;
     const char* label;
     uint32_t rank;
-    uint32_t relay;
 } llg_comb_member_t;
 // The member waits before its first evaluation (always @*).
 #define LLG_COMB_WAITS_FIRST 1u
-// The member absorbs others: its start is a call with a start request, which
-// runs the evaluation that reads the absorbed members' outputs.
-#define LLG_COMB_ABSORBS 2u
 // Report the member being described: its `n` dependencies (the list its
 // wait would arm, each with storage that stays put for the whole run), the
 // `n_outputs` packed signals it stores through llg_comb_store (output k is
@@ -2837,6 +2829,17 @@ LLG_INTERNAL void llg_comb_register(const llg_comb_member_t* members, uint32_t c
 // The startup spawns of members `first` to `first + count - 1` (T0-D2): one
 // Active event at the position of their spawns starts them all.
 LLG_INTERNAL void llg_comb_start(uint32_t first, uint32_t count);
+// The member groups of the model (execution/fusion.rs), registered after
+// llg_comb_register: `pairs[2k]` is the row of a member absorbed into the
+// group whose root is the member at row `pairs[2k + 1]`, by ascending
+// absorbed row (`pairs` stays valid for the run). Until the first Active
+// queue of the run has emptied every member evaluates alone; from then on
+// what an absorbed member read marks its root instead, and a root's
+// evaluation computes the absorbed members' values itself (llg_comb_fused).
+LLG_INTERNAL void llg_comb_fuse(const uint32_t* pairs, uint32_t count);
+// Nonzero once the groups llg_comb_fuse registered evaluate as one: a root
+// computes its absorbed members' values in place of reading their outputs.
+LLG_INTERNAL extern uint8_t llg_comb_fused;
 // A member's blocking store of `value` into its output `output` (`target`,
 // as described): a plain store with an inline change test when only members
 // observe the signal, else the ordinary write (llg_ba_from).

@@ -1419,10 +1419,10 @@ const MEMBER_DESCRIPTION: &str = "__llg_member_description__";
 /// (`llg_comb_fn_t`, scheduler/combinational.c): one evaluation of it, or,
 /// with `describe` set, its description (and an `always @*` member's start).
 /// Its temporaries are the runtime's `_llg_t`; a body shared between
-/// instances reads its instance record through `context`. A member that
-/// absorbs others (`execution::MemberFusion`) evaluates `fused`, and its
-/// start, a describe call (`LLG_COMB_ABSORBS`), evaluates `evaluation.body`,
-/// which reads the absorbed outputs as before.
+/// instances reads its instance record through `context`. The root of a
+/// group (`execution::MemberFusion`) evaluates `fused` once the runtime has
+/// fused its group (`llg_comb_fused`), and `evaluation.body`, which reads the
+/// absorbed members' outputs, before.
 pub(in crate::sim::emit_c) fn member_function<'a, 'm>(
     ctx: &'a RCtx<'m>,
     process: &IrProcess,
@@ -1466,13 +1466,18 @@ fn member_function_unlocated<'a, 'm>(
     frame.line("(void)_llg_t;");
     frame.line("if (LLG_CO_UNLIKELY(describe != NULL)) {");
     frame.line(MEMBER_DESCRIPTION);
-    if fused.is_some() {
-        frame.block(evaluation.body)?;
-    }
     frame.block(evaluation.leading)?;
     frame.line("goto _llg_return;");
     frame.line("}");
-    frame.block(fused.unwrap_or(evaluation.body))?;
+    if let Some(fused) = fused {
+        frame.line("if (LLG_CO_LIKELY(llg_comb_fused)) {");
+        frame.block(fused)?;
+        frame.line("} else {");
+        frame.block(evaluation.body)?;
+        frame.line("}");
+    } else {
+        frame.block(evaluation.body)?;
+    }
     frame.block(evaluation.leading)?;
     frame.line("goto _llg_return;");
     frame.line("_llg_return: ;");
@@ -1497,11 +1502,10 @@ fn member_function_unlocated<'a, 'm>(
         },
         outputs.len(),
         frame.temp_slots(),
-        match (evaluation.waits_first, fused.is_some()) {
-            (false, false) => "0u",
-            (true, false) => "LLG_COMB_WAITS_FIRST",
-            (false, true) => "LLG_COMB_ABSORBS",
-            (true, true) => "LLG_COMB_WAITS_FIRST | LLG_COMB_ABSORBS",
+        if evaluation.waits_first {
+            "LLG_COMB_WAITS_FIRST"
+        } else {
+            "0u"
         },
     );
     let body = frame.body().replacen(MEMBER_DESCRIPTION, &description, 1);
