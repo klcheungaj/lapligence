@@ -290,7 +290,7 @@ fn loop_budget_is_not_charged_for_the_final_false_condition() {
         })
         .unwrap();
     let source = frame.body();
-    assert!(source.find("break;").unwrap() < source.find("llg_budget_point(").unwrap());
+    assert!(source.find("break;").unwrap() < source.find("if (llg_budget_check(").unwrap());
 }
 
 #[test]

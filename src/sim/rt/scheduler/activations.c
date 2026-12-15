@@ -246,7 +246,7 @@ int32_t llg_index_lt(sv4_t index, int64_t key) {
 int32_t llg_budget_point(const char* location) {
     llg_proc_t* p = llg_current();
     llg_runtime_service_enter(p, "budget point");
-    if (!p || g.config_error) return 0;
+    if (!p || g.config_error || !llg_process_steps_limited) return 0;
     if (p->budget_time != g.now) {
         p->budget_time = g.now;
         p->budget_steps = 0;

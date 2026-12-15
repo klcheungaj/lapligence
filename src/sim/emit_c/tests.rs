@@ -107,8 +107,8 @@ fn executable_loop_blocks_have_cooperative_budget_points() {
 
     let rendered = render(&model).unwrap();
 
-    assert!(rendered
-        .contains("if (LLG_CO_UNLIKELY(llg_budget_point(\"top.loop\"))) return LLG_CO_EXIT;"));
+    assert!(rendered.contains("if (llg_budget_check(\"top.loop\")) return LLG_CO_EXIT;"));
+    assert!(!rendered.contains("llg_budget_point("));
 }
 
 #[test]

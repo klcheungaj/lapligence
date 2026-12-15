@@ -730,6 +730,9 @@ process-evaluated effectful helpers.
 
 Zero-time limits (`LLG_ZERO_LOOP_LIMIT`, `LLG_PROCESS_STEP_LIMIT`, alias,
 validation): `llg_rt.h` header comment. Explicitly setting the region limit also
-supplies an otherwise unset process limit; cooperative checks are source-located. Registries/queues grow with checked allocation, not historical fixed
+supplies an otherwise unset process limit; cooperative checks are source-located.
+A generated check tests one flag that initialization sets when the process limit
+is finite, so a run without a limit makes no call and counts no step
+([process ABI](../process_abi.md)). Registries/queues grow with checked allocation, not historical fixed
 ceilings; preserve stable identities across growth, reset grown event storage,
 and reject `INT_MAX`/memory exhaustion without stale row pointers. `LLG_MAX_PROCS`: `llg_rt.h` comment.

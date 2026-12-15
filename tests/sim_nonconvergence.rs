@@ -8,13 +8,19 @@ use std::time::Duration;
 use crate::sim_harness;
 
 fn invoke(fixture: &str, optimized: bool, env: &[(&str, &str)]) -> Output {
+    let directory = sim_harness::TempDir::new(fixture).expect("CLI test directory");
+    invoke_in(directory.path(), fixture, optimized, env)
+}
+
+/// [`invoke`] with `directory` as the working directory, which keeps the
+/// model `llg` builds below it.
+fn invoke_in(directory: &Path, fixture: &str, optimized: bool, env: &[(&str, &str)]) -> Output {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim/nonconvergence")
         .join(format!("{fixture}.sv"));
     assert!(source.is_file(), "missing fixture: {}", source.display());
-    let directory = sim_harness::TempDir::new(fixture).expect("CLI test directory");
     let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
-    command.current_dir(directory.path()).args(["--top", "tb"]);
+    command.current_dir(directory).args(["--top", "tb"]);
     if !optimized {
         command.arg("--no-opt");
     }
@@ -217,6 +223,124 @@ fn region_pass_budget_has_below_at_and_above_boundaries() {
                 assert!(output.stdout.is_empty(), "limit {limit}: {output:?}");
                 assert!(stderr.contains("scheduler pass limit 1"), "{stderr}");
             }
+        }
+    }
+}
+
+/// Where `step_limit_sources` stops under a process step limit: the limit,
+/// the lines it printed before, the process the diagnostic names and the
+/// time. A member turn charges eight loop steps and one for its end (six
+/// turns at 10 ns), an iteration of `spin` eight loop steps and one for its
+/// back-edge (eight at 20 ns), and the loops of `sum_to` and of the process
+/// 150 steps each at 30 ns. So 26 stops at the end of the third turn, 62 at
+/// the back-edge of the seventh iteration, 130 in `sum_to` and 200 in the
+/// process loop.
+const STEP_LIMIT_STOPS: [(&str, usize, &str, u32); 4] = [
+    ("26", 6, "tb.always", 10),
+    ("62", 26, "tb.always", 20),
+    ("130", 28, "tb.sum_to", 30),
+    ("200", 29, "tb", 30),
+];
+
+/// A limit far above every count of `step_limit_sources`.
+const UNREACHED_LIMIT: &str = "1000000";
+
+/// Each source of the process step limit, set to `limit`: the variable, its
+/// alias, the scheduler limit alone, and each pair where one of them wins.
+fn step_limit_sources(limit: &str) -> [Vec<(&'static str, &str)>; 6] {
+    [
+        vec![("LLG_PROCESS_STEP_LIMIT", limit)],
+        vec![("LLG_NONCONVERGENCE_LIMIT", limit)],
+        vec![("LLG_ZERO_LOOP_LIMIT", limit)],
+        vec![
+            ("LLG_PROCESS_STEP_LIMIT", limit),
+            ("LLG_ZERO_LOOP_LIMIT", UNREACHED_LIMIT),
+        ],
+        vec![
+            ("LLG_PROCESS_STEP_LIMIT", limit),
+            ("LLG_NONCONVERGENCE_LIMIT", UNREACHED_LIMIT),
+        ],
+        vec![
+            ("LLG_NONCONVERGENCE_LIMIT", limit),
+            ("LLG_ZERO_LOOP_LIMIT", UNREACHED_LIMIT),
+        ],
+    ]
+}
+
+#[test]
+fn every_step_limit_source_stops_the_same_process_at_the_same_step() {
+    assert!(
+        llg::sim::build::cmake_available(),
+        "CLI tests require CMake"
+    );
+    let expected = include_str!("fixtures/sim/nonconvergence/step_limit_sources.out");
+    let lines: Vec<&str> = expected.split_inclusive('\n').collect();
+    for &optimized in sim_harness::optimizer_modes() {
+        let directory =
+            sim_harness::TempDir::new("step_limit_sources").expect("CLI test directory");
+        let built = invoke_in(directory.path(), "step_limit_sources", optimized, &[]);
+        let label = format!("step_limit_sources, optimized={optimized}");
+        assert!(
+            built.status.success(),
+            "{label}: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&built.stdout), expected, "{label}");
+        let model = directory.path().join("build/sim/tb");
+        let source = std::fs::read_to_string(model.join("model.c")).expect("generated model");
+        assert!(
+            source.contains("llg_domain_join_"),
+            "{label}: the clocked process must be a clock domain member"
+        );
+        let executable = model
+            .join("build/bin")
+            .join(format!("sim{}", std::env::consts::EXE_SUFFIX));
+        let run = |env: &[(&str, &str)]| {
+            let mut command = Command::new(&executable);
+            command.current_dir(directory.path());
+            for name in [
+                "LLG_ZERO_LOOP_LIMIT",
+                "LLG_PROCESS_STEP_LIMIT",
+                "LLG_NONCONVERGENCE_LIMIT",
+            ] {
+                command.env_remove(name);
+            }
+            command.envs(env.iter().copied());
+            sim_harness::run_command(&mut command, Duration::from_secs(60))
+                .unwrap_or_else(|error| panic!("{label}, {env:?}: {error}"))
+        };
+        for (limit, printed, process, time) in STEP_LIMIT_STOPS {
+            for env in step_limit_sources(limit) {
+                let output = run(&env);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), Some(1), "{label}, {env:?}: {stderr}");
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout),
+                    lines[..printed].concat(),
+                    "{label}, {env:?}: {stderr}"
+                );
+                let diagnostic = format!(
+                    "nonconvergent zero-time execution in process `{process}` at time {time} (process step limit {limit})"
+                );
+                assert!(
+                    stderr.contains(&diagnostic),
+                    "{label}, {env:?}: missing `{diagnostic}`: {stderr}"
+                );
+            }
+            // The process variable wins over the scheduler limit, which then
+            // bounds only region passes.
+            let env = [
+                ("LLG_PROCESS_STEP_LIMIT", UNREACHED_LIMIT),
+                ("LLG_ZERO_LOOP_LIMIT", limit),
+            ];
+            let output = run(&env);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{label}, {env:?}: {stderr}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected,
+                "{label}, {env:?}"
+            );
         }
     }
 }

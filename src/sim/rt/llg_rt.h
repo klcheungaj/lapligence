@@ -19,8 +19,9 @@
 // terminating computation from one that never ends (decision SB-D3), and is
 // set with LLG_PROCESS_STEP_LIMIT (or the legacy-compatible
 // LLG_NONCONVERGENCE_LIMIT alias), or by LLG_ZERO_LOOP_LIMIT when neither is
-// set.  Limits must be positive decimal uint64 values; invalid or
-// overflowing values are diagnosed before simulation.
+// set; without a limit the generated checks count nothing.  Limits must be
+// positive decimal uint64 values; invalid or overflowing values are diagnosed
+// before simulation.
 //
 // Time is measured in integer ticks; 1 tick == the design precision (the
 // finest `timescale` precision across the design).  The runtime itself is
@@ -2973,11 +2974,25 @@ int32_t llg_semaphore_try_get(llg_semaphore_t* semaphore, sv4_t key_count);
 int32_t llg_index_eq(sv4_t index, int64_t key);
 int32_t llg_index_lt(sv4_t index, int64_t key);
 
-// Cooperative generated-loop interruption point. Zero means the loop may
-// continue. Nonzero means the process budget was exhausted: the diagnostic
-// and failure bookkeeping are complete and chain.exiting is ABANDON. A
-// coroutine returns EXIT; a plain function branches to its unwind label.
+// Nonzero when the run has a finite process step limit; set once by the
+// runtime's limit configuration at initialization, never by generated code.
+extern int32_t llg_process_steps_limited;
+// Cooperative generated-loop interruption point: counts one step of the
+// current process when the run has a process step limit. Zero means the loop
+// may continue. Nonzero means the process budget was exhausted: the
+// diagnostic and failure bookkeeping are complete and chain.exiting is
+// ABANDON. A coroutine returns EXIT; a plain function branches to its unwind
+// label.
 int32_t llg_budget_point(const char* location);
+// The check generated code makes at a loop back-edge: without a limit it
+// tests one global and makes no call. LLG_CO_DEBUG builds always call, so the
+// runtime-service check of an exiting process still runs at every point.
+static inline int32_t llg_budget_check(const char* location) {
+#ifndef LLG_CO_DEBUG
+    if (!LLG_CO_UNLIKELY(llg_process_steps_limited)) return 0;
+#endif
+    return LLG_CO_UNLIKELY(llg_budget_point(location)) ? 1 : 0;
+}
 // Report a SystemVerilog unique/unique0/priority branch check. `check` is
 // 1=unique, 2=unique0, 3=priority; `matched` counts matching case groups (or
 // is zero/one for a conditional); `has_default` suppresses no-match reports.

@@ -136,7 +136,7 @@ Entries not listed here keep their signatures and direct-call behavior.
 | `llg_disable_target(decl, instance)` | `llg_disable_target(self, decl, instance)` |
 | `llg_program_exit()` | `llg_program_exit(self)` |
 | `_Noreturn llg_rt_finish*` / `llg_rt_fatal_typed` | returning calls followed immediately by the applicable exit check |
-| `void llg_budget_point(location)` | `int llg_budget_point(location)`; nonzero is an already-recorded ABANDON exit |
+| `void llg_budget_point(location)` | `int llg_budget_check(location)`, which calls `llg_budget_point` only when the run has a process step limit; nonzero is an already-recorded ABANDON exit |
 | `llg_rt_init_with_args_precision_and_stack(...)` | `llg_rt_init_with_args_and_precision(argc, argv, precision_fs)` |
 | `LLG_MODEL_STACK_VALUES` | removed; explicit frames and the chain arena own coroutine storage |
 
@@ -361,9 +361,16 @@ Loop back-edges check the cooperative budget. Coroutine and plain-function
 forms are respectively:
 
 ```c
-if (LLG_CO_UNLIKELY(llg_budget_point(location))) return LLG_CO_EXIT;
-if (LLG_CO_UNLIKELY(llg_budget_point(location))) goto _llg_return;
+if (llg_budget_check(location)) return LLG_CO_EXIT;
+if (llg_budget_check(location)) goto _llg_return;
 ```
+
+`llg_budget_check` (in line, `llg_rt.h`) first tests `llg_process_steps_limited`,
+which the runtime sets once at initialization when the run has a finite
+process step limit; without one the check makes no call and counts no step.
+`LLG_CO_DEBUG` builds always call `llg_budget_point`, which then counts only
+under a limit, so its check of a process that is already exiting still runs
+at every point.
 
 Nonzero means the diagnostic, failure flag, scheduler finish request, and
 ABANDON exit are already recorded. Callers of a plain suspendable callee also

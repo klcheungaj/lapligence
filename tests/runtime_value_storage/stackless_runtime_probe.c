@@ -215,7 +215,7 @@ static int budget_points;
 LLG_PROBE_SIMPLE_PROCESS(budget_abort_process, 0) {
     LLG_PROBE_SIMPLE_BEGIN(0);
     for (;;) {
-        if (llg_budget_point("stackless-runtime-probe:budget"))
+        if (llg_budget_check("stackless-runtime-probe:budget"))
             LLG_PROBE_EXIT();
         budget_points++;
     }
@@ -223,7 +223,9 @@ LLG_PROBE_SIMPLE_PROCESS(budget_abort_process, 0) {
 
 static void check_budget_abort(void) {
     llg_rt_init();
+    // Both halves of what the limit configuration sets at initialization.
     g.process_step_limit = 3;
+    llg_process_steps_limited = 1;
     budget_points = 0;
     llg_spawn(&budget_abort_process_desc, "budget abort");
     llg_rt_run();

@@ -1,0 +1,31 @@
+10 turn start
+10 turn end
+10 turn start
+10 turn end
+10 turn start
+10 turn end
+10 turn start
+10 turn end
+10 turn start
+10 turn end
+10 turn start
+10 turn end
+20 spin start
+20 spin end 1
+20 spin start
+20 spin end 2
+20 spin start
+20 spin end 3
+20 spin start
+20 spin end 4
+20 spin start
+20 spin end 5
+20 spin start
+20 spin end 6
+20 spin start
+20 spin end 7
+20 spin start
+20 spin end 8
+30 function sum 11175
+30 loop sum 22350
+40 done acc=64 turn_acc=1

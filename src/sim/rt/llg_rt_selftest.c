@@ -3678,7 +3678,7 @@ static int32_t budget_finite_count;
 LLG_SELFTEST_PROCESS(budget_finite_proc, 0) {
     LLG_SELFTEST_BEGIN(0);
     for (F->index = 0; F->index < 4; F->index++) {
-        if (llg_budget_point("selftest.sv:1:1")) return LLG_CO_EXIT;
+        if (llg_budget_check("selftest.sv:1:1")) return LLG_CO_EXIT;
         budget_finite_count++;
     }
     LLG_SELFTEST_FINISH();
@@ -3687,7 +3687,7 @@ LLG_SELFTEST_PROCESS(budget_finite_proc, 0) {
 LLG_SELFTEST_PROCESS(budget_infinite_proc, 0) {
     LLG_SELFTEST_BEGIN(0);
     for (;;) {
-        if (llg_budget_point("selftest.sv:2:1")) return LLG_CO_EXIT;
+        if (llg_budget_check("selftest.sv:2:1")) return LLG_CO_EXIT;
     }
 }
 
@@ -3697,6 +3697,14 @@ static int32_t run_budget_finite_probe(void) {
     llg_spawn(&budget_finite_proc_desc, "budget-finite");
     llg_rt_run();
     return !llg_rt_failed() && budget_finite_count == 4 ? 0 : 1;
+}
+
+// Whether initialization found a process step limit: the flag every
+// generated check tests first.
+static int32_t run_budget_flag_probe(void) {
+    llg_rt_init();
+    printf("limited=%" PRId32 "\n", llg_process_steps_limited);
+    return llg_rt_failed() ? 1 : 0;
 }
 
 static int32_t run_budget_infinite_probe(void) {
@@ -4176,6 +4184,8 @@ static int32_t run_selftests(int32_t argc, char** argv) {
         return run_budget_finite_probe();
     if (argc == 2 && strcmp(argv[1], "--budget-infinite-probe") == 0)
         return run_budget_infinite_probe();
+    if (argc == 2 && strcmp(argv[1], "--budget-flag-probe") == 0)
+        return run_budget_flag_probe();
     if (argc == 2 && strcmp(argv[1], "--stop-resume-probe") == 0)
         return run_stop_resume_probe();
     if (argc == 2 && strcmp(argv[1], "--region-probe") == 0)

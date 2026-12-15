@@ -139,6 +139,6 @@ fn coroutine_branch_descriptors_and_unowned_functions_do_not_label_c_symbols() {
     let execution = ExecutionModel::lower(model).unwrap();
     let source = super::super::super::model::render(&execution).unwrap();
     assert!(source.contains("\"tb.initial.fork\""));
-    assert!(source.contains("llg_budget_point(\"unnamed function\")"));
+    assert!(source.contains("llg_budget_check(\"unnamed function\")"));
     assert!(!source.contains(&format!("\"{branch}\"")));
 }
