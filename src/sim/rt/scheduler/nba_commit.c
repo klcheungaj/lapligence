@@ -178,7 +178,9 @@ static void apply_nba(llg_nba_t* next) {
 // check settles them, in the same order. Each commit moves the base of kept
 // positions past its own, so that an update of a shadow holding nothing that
 // a callback of this commit issues is held as a new one, as it would have
-// been after the held shadow's commit.
+// been after the held shadow's commit. A shadow whose target nothing
+// observes but the consumers of every write opens no record: its commit is a
+// plain store (nba_shadow_plain).
 static void commit_nbas(llg_region_t region) {
     promote_delayed_nbas();
     llg_nba_queue_t* queue = &g.nba_queues[region];
@@ -198,8 +200,9 @@ static void commit_nbas(llg_region_t region) {
             }
             nba_shadow_take(shadow);
             if (shadow->sequence >= llg_nba_order.kept) llg_nba_order.kept = shadow->sequence + 1u;
-            sig_write_at(shadow->target, shadow->value, change_defer_active,
-                         nba_shadow_row(shadow));
+            llg_wait_source_t* row = nba_shadow_row(shadow);
+            if (!row && nba_shadow_plain(shadow)) nba_shadow_store(shadow);
+            else sig_write_at(shadow->target, shadow->value, change_defer_active, row);
             continue;
         }
         if (!next) break;

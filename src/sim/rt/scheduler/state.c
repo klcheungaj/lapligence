@@ -92,10 +92,8 @@ typedef struct {
     llg_wait_subscription_t node;  // first: comb_published finds the fanout from it
     uint32_t first;                // its readers in llg_comb_t.readers
     uint32_t count;
-    // Whether nothing but members observes the storage outside its row, as
-    // of observer epoch `epoch` (comb_fanout_quiet).
-    uint64_t epoch;
-    uint8_t quiet;
+    // The storage's plain-store fact (plain_store_learn).
+    uint64_t quiet;
 } llg_comb_fanout_t;
 
 // The combinational members and those waiting to run (combinational.c).

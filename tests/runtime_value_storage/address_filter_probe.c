@@ -208,6 +208,82 @@ static void exercise_shadow_rows(void) {
     llg_rt_cleanup();
 }
 
+/* Whether the commit of `shadow` is a plain store now (commit_nbas). */
+static int32_t shadow_plain(llg_nba_shadow_t* shadow) {
+    return nba_shadow_row(shadow) == NULL && nba_shadow_plain(shadow);
+}
+
+/* A shadow's plain-store fact: a target without a row that nothing observes
+ * outside one commits as a plain store, and the fact outlives the rows of
+ * other keys. Each registration of a consumer outside the row ends it for the
+ * target it names (clocking history, bound marker, sampled history, clock
+ * signal, sampled array cells), a value-scope cell never has it, and a row of
+ * the target, a force, a deferred trigger, a wide value or one of another
+ * width take the publishing commit. */
+static void exercise_shadow_plain_fact(void) {
+    enum { TARGETS = 6, CELLS = 4 };
+    llg_rt_init();
+    sv4_t signals[TARGETS], cells[CELLS], marker = SV4_EMPTY;
+    for (size_t i = 0; i < TARGETS; ++i) signals[i] = sv4_from_u64(0, 8, 0);
+    for (size_t i = 0; i < CELLS; ++i) cells[i] = sv4_from_u64(0, 8, 0);
+    llg_nba_shadow_t shadows[TARGETS + 1];
+    memset(shadows, 0, sizeof shadows);
+    for (size_t i = 0; i <= TARGETS; ++i) {
+        shadows[i].target = i < TARGETS ? &signals[i] : &cells[1];
+        shadows[i].value = sv4_from_u64(1, 8, 0);
+        CHECK(shadow_plain(&shadows[i]));
+        CHECK((shadows[i].row & 3u) == 3u);
+    }
+    llg_wait_subscription_t other = {0}, own = {0};
+    for (size_t wake = 0; wake < 3; ++wake) {
+        uint64_t fact = shadows[0].row;
+        other.source = wait_source_get(key(0));
+        wait_subscription_insert(&other, &other.source->head);
+        CHECK(shadow_plain(&shadows[0]) && shadows[0].row == fact);
+        wait_subscription_unlink(&other);
+    }
+    llg_rt_clocking_history_signal(&signals[1]);
+    CHECK(!shadow_plain(&shadows[1]) && shadow_plain(&shadows[0]));
+    llg_dependency_bind(&signals[2], &marker);
+    CHECK(!shadow_plain(&shadows[2]) && shadow_plain(&shadows[0]));
+    llg_sampled_register_history(&signals[3], 1);
+    CHECK(!shadow_plain(&shadows[3]) && shadow_plain(&shadows[0]));
+    (void)clock_signal_get(&signals[4]);
+    CHECK(!shadow_plain(&shadows[4]) && shadow_plain(&shadows[0]));
+    CHECK(llg_sampled_cells(cells, CELLS) != NULL);
+    CHECK(!shadow_plain(&shadows[TARGETS]) && shadow_plain(&shadows[0]));
+    llg_value_scope_t* scope = llg_value_scope_begin(1);
+    uint64_t fact = 0;
+    CHECK(!plain_store_learn(&fact, llg_value_scope_values(scope)) && (fact & 3u) == 1u);
+    llg_value_scope_end(scope);
+    /* The gates of every commit. */
+    g.force_count = 1;
+    CHECK(!shadow_plain(&shadows[5]));
+    g.force_count = 0;
+    llg_deferred_trigger_t trigger;
+    memset(&trigger, 0, sizeof trigger);
+    g.deferred_triggers = &trigger;
+    CHECK(!shadow_plain(&shadows[5]));
+    g.deferred_triggers = NULL;
+    sv4_replace(&shadows[5].value, sv4_from_u64(1, 9, 0));
+    CHECK(!shadow_plain(&shadows[5]));
+    sv4_replace(&signals[5], sv4_from_u64(0, 100, 0));
+    sv4_replace(&shadows[5].value, sv4_from_u64(1, 100, 0));
+    CHECK(!shadow_plain(&shadows[5]));
+    /* A row of the target publishes; once it is freed the fact is learnt
+     * again. */
+    own.source = wait_source_get(&signals[0]);
+    wait_subscription_insert(&own, &own.source->head);
+    CHECK(nba_shadow_row(&shadows[0]) == own.source);
+    wait_subscription_unlink(&own);
+    CHECK(shadow_plain(&shadows[0]));
+    llg_rt_cleanup();
+    for (size_t i = 0; i <= TARGETS; ++i) llg_nba_shadow_destroy(&shadows[i]);
+    for (size_t i = 0; i < TARGETS; ++i) sv4_destroy(&signals[i]);
+    for (size_t i = 0; i < CELLS; ++i) sv4_destroy(&cells[i]);
+    sv4_destroy(&marker);
+}
+
 /* The address index (clock signals, sampled values) finds every record
  * through each growth of the index and its filter. */
 typedef struct {
@@ -259,6 +335,7 @@ int main(void) {
     exercise_row_churn();
     exercise_shadow_absence();
     exercise_shadow_rows();
+    exercise_shadow_plain_fact();
     exercise_address_index();
     exercise_bindings();
     free(key_bytes);

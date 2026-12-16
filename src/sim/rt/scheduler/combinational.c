@@ -380,33 +380,66 @@ static void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* t
 // sets g.comb.ready, and region_pending(Active) then counts the pass, so the
 // scheduler returns to the Active region and runs it first (after an NBA
 // commit too). Waves, $monitor and asynchronous aborts see every write, so a
-// plain store runs them itself; they do not make a store publish.
+// plain store runs them itself (plain_store_consumers); they do not make a
+// store publish. A nonblocking commit of a shadow whose target has no row
+// takes the rule with no reader to mark (nba_shadow_plain, nonblocking.c).
 
-// Bumped by every registration of a consumer that observes a packed storage
-// at each write without a row (clocking history, bound markers, sampled
-// history, clock signals): a fanout's cached `quiet` holds for one epoch.
-// Declared with the other scheduler state (storage.c).
-
-// Whether nothing but members observes the storage of `fanout` at a write
-// outside its row: no clocking history, bound marker, sampled history or
-// clock signal of it.
-static LLG_NOINLINE int32_t comb_fanout_quiet(llg_comb_fanout_t* fanout, sv4_t* target) {
-    fanout->epoch = comb_observer_epoch;
-    fanout->quiet = (uint8_t)(!find_clocking_edge(target) &&
-                              !dependency_bound(target, LLG_DEPENDENCY_BINDING_PACKED) &&
-                              !find_sampled_value(target) && !clock_signal_find(target));
-    return fanout->quiet;
+// The plain-store fact of a storage: nothing observes it at a write outside
+// its row, that is no clocking history, bound marker, sampled history, clock
+// signal, marked array cell or value-scope cell. Every registration of one of
+// the former bumps comb_observer_epoch (storage.c), so a fact holds for one
+// epoch; a value scope keys only cells of frames and of its own, never
+// storage a fanout or a shadow names. Its holder keeps it as one word, the
+// epoch shifted left by two, the fact in bit 1 and bit 0 set (a shadow's
+// `row` word tells a row from the fact by that bit); a zeroed word is of no
+// epoch.
+static LLG_NOINLINE int32_t plain_store_learn(uint64_t* fact, sv4_t* target) {
+    int32_t quiet = !find_clocking_edge(target) &&
+                    !dependency_bound(target, LLG_DEPENDENCY_BINDING_PACKED) &&
+                    !find_sampled_value(target) && !clock_signal_find(target) &&
+                    !(fixed_marked_arrays && fixed_marked_written(target)) &&
+                    !value_scope_index_find(target);
+    *fact = comb_observer_epoch << 2 | (uint64_t)quiet << 1 | 1u;
+    return quiet;
 }
 
-// The plain-store rule: whether a store into `target`, the storage of
-// `fanout`, may be a plain store. Only members observe it: their
-// subscription is the row's only one, no record is open, no consumer of the
-// row runs at a write or a check (checks, write walkers, value watches such
-// as VPI callbacks and coverage, timing terminals), no consumer outside the
-// row observes the storage (comb_fanout_quiet), nothing is forced and no
-// deferred trigger collects writes. `fits` is the caller's test that the
-// value fits the target: the same width for a whole store (comb_plain), the
-// bits of a part store inside the target (comb_plain_part).
+// The plain-store rule: whether a store into `target` may be a plain store.
+// `alone` is the caller's test that only members observe the storage's row:
+// their subscription is the row's only one, or the storage has no row, so no
+// record is open and no consumer of the row runs at a write or a check
+// (checks, write walkers, value watches such as VPI callbacks and coverage,
+// timing terminals). `fits` is its test that the value fits the target. And
+// nothing is forced, no deferred trigger collects writes, and `fact`, the
+// plain-store fact of `target`, holds.
+static inline int32_t plain_store_rule(int32_t alone, int32_t fits, uint64_t* fact,
+                                       sv4_t* target) {
+    uint64_t seen = *fact;
+    int32_t plain =
+        LLG_CO_LIKELY(alone && !g.deferred_triggers && !g.force_count && fits) &&
+        LLG_CO_LIKELY(seen >> 2 == comb_observer_epoch ? (int32_t)(seen >> 1 & 1u)
+                                                        : plain_store_learn(fact, target));
+#ifdef LLG_CO_DEBUG
+    uint64_t now;
+    if (plain && !plain_store_learn(&now, target)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "plain store into storage a registration observes");
+        abort();
+    }
+#endif
+    return plain;
+}
+
+// The consumers a plain store runs itself: they see every write of any
+// storage.
+static inline void plain_store_consumers(sv4_t* target) {
+    if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+        assertion_abort_condition_changed();
+    if (LLG_CO_UNLIKELY(g.monitors != NULL)) llg_monitor_target_changed(target, LLG_FMT_PACKED);
+#ifdef LLG_WAVEFORM
+    llg_wave_changed_sv4(target);
+#endif
+}
+
+// The plain-store rule for a store into `target`, the storage of `fanout`.
 // Every other subscriber (waiter, record cursor, keep-alive, value watch,
 // retained membership) stands in front of the subscription and every consumer
 // the row counts holds one, so the subscription is alone exactly when its
@@ -422,9 +455,7 @@ static inline int32_t comb_plain_rule(llg_comb_fanout_t* fanout, sv4_t* target, 
         abort();
     }
 #endif
-    return LLG_CO_LIKELY(alone && !g.deferred_triggers && !g.force_count && fits) &&
-           LLG_CO_LIKELY(fanout->epoch == comb_observer_epoch ? fanout->quiet
-                                                              : comb_fanout_quiet(fanout, target));
+    return plain_store_rule(alone, fits, &fanout->quiet, target);
 }
 
 // The plain-store rule for a whole store of `value` into `target`.
@@ -447,12 +478,7 @@ static inline void comb_plain_store(llg_comb_fanout_t* fanout, sv4_t* target,
                                     const sv4_t* value) {
     comb_mark_readers(fanout, target, value, 0u);
     sv4_copy(target, value);
-    if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
-        assertion_abort_condition_changed();
-    if (LLG_CO_UNLIKELY(g.monitors != NULL)) llg_monitor_target_changed(target, LLG_FMT_PACKED);
-#ifdef LLG_WAVEFORM
-    llg_wave_changed_sv4(target);
-#endif
+    plain_store_consumers(target);
 }
 
 // A member's store into a signal something else observes, which is forced,
@@ -537,13 +563,7 @@ static void llg_net_store_part(llg_net_t* net, const sv4_t* value, uint32_t lsb,
         if (comb_plain_part(fanout, target, lsb, llg_sv4_width(*value))) {
             comb_mark_readers_part(fanout, target, lsb, value);
             llg_sv4_range_copy(target, lsb, *value);
-            if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
-                assertion_abort_condition_changed();
-            if (LLG_CO_UNLIKELY(g.monitors != NULL))
-                llg_monitor_target_changed(target, LLG_FMT_PACKED);
-#ifdef LLG_WAVEFORM
-            llg_wave_changed_sv4(target);
-#endif
+            plain_store_consumers(target);
         } else {
             // As comb_store_published: the record tells its check that every
             // write it covers marked the readers.

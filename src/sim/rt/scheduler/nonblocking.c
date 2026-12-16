@@ -644,26 +644,54 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
 // row has none until a row is created, or, when its filter bit was clear,
 // until the filter gains a bit (wait_source_new_bits). `row_epoch` is the
 // count the state was found at, shifted left, with the low bit set for the
-// filter's count.
+// filter's count. `row` holds the row, or, with its low bit set, none and the
+// target's plain-store fact (combinational.c), which holds whatever rows come
+// and go and so is kept while the target has none.
+#if LLG_SV4_USE_GMP && UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(llg_nba_shadow_t) == 64, "a shadow is one cache line");
+#endif
+_Static_assert(_Alignof(llg_wait_source_t) > 1, "a row's address has its low bit clear");
+
 static LLG_NOINLINE llg_wait_source_t* nba_shadow_find_row(llg_nba_shadow_t* shadow) {
     llg_wait_source_t* row = wait_source_find(shadow->target);
     uint64_t clear =
         !row && g.n_wait_sources && !address_filter_maybe(&g.wait_source_filter, shadow->target);
-    shadow->row = row;
+    if (row) shadow->row = (uint64_t)(uintptr_t)row;
+    else if (!(shadow->row & 1u)) shadow->row = 1u;
     shadow->row_epoch = (clear ? wait_source_new_bits : wait_source_inserts) << 1 | clear;
     return row;
 }
 
 LLG_CO_INLINE llg_wait_source_t* nba_shadow_row(llg_nba_shadow_t* shadow) {
-    llg_wait_source_t* row = shadow->row;
+    uint64_t word = shadow->row;
     uint64_t seen = shadow->row_epoch;
-    if (row) {
-        if (LLG_CO_LIKELY(seen >> 1 >= wait_source_lifetime && row->key == shadow->target))
+    if (!(word & 1u)) {
+        llg_wait_source_t* row = (llg_wait_source_t*)(uintptr_t)word;
+        if (LLG_CO_LIKELY(row && seen >> 1 >= wait_source_lifetime && row->key == shadow->target))
             return row;
     } else if (seen >> 1 == (seen & 1u ? wait_source_new_bits : wait_source_inserts)) {
         return NULL;
     }
     return nba_shadow_find_row(shadow);
+}
+
+// Whether the commit of `shadow`, whose target nba_shadow_row found without a
+// row, is a plain store: the plain-store rule with no reader, for a value of
+// the target's width of at most 64 bits. Wider values publish, as does every
+// commit into a target with a row.
+LLG_CO_INLINE int32_t nba_shadow_plain(llg_nba_shadow_t* shadow) {
+    uint32_t width = llg_sv4_width(*shadow->target);
+    return plain_store_rule(1, width <= 64 && width == llg_sv4_width(shadow->value),
+                            &shadow->row, shadow->target);
+}
+
+// The commit of `shadow` as a plain store: the compare, the copy and the
+// consumers of every write.
+LLG_CO_INLINE void nba_shadow_store(llg_nba_shadow_t* shadow) {
+    sv4_t* target = shadow->target;
+    if (llg_nv_same(target, &shadow->value)) return;
+    sv4_copy(target, &shadow->value);
+    plain_store_consumers(target);
 }
 
 // A cell's shadow is one of a table the model leaves zeroed: the update names

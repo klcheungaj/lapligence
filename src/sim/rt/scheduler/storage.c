@@ -948,9 +948,14 @@ static LLG_COLD LLG_OUTLYING void comb_redrive(const void* row);
 static LLG_COLD LLG_OUTLYING void comb_release(void);
 // Bumped by every registration of a consumer that observes a packed storage
 // at each write without a row (clocking history, bound markers, sampled
-// history, clock signals): a member's store caches their absence for one
-// epoch (comb_fanout_quiet).
+// history, clock signals, marked array cells), and never reset: a member's
+// store and a shadow's commit cache their absence for one epoch
+// (plain_store_learn).
 static uint64_t comb_observer_epoch = 1;
+// The plain-store rule (combinational.c), which nonblocking commits share.
+static inline int32_t plain_store_rule(int32_t alone, int32_t fits, uint64_t* fact,
+                                       sv4_t* target);
+static inline void plain_store_consumers(sv4_t* target);
 static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial);
 static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char* what);
 static LLG_OUTLYING void domains_release(void);
