@@ -333,6 +333,12 @@ pub(super) struct Frame<'a, 'm> {
     /// nothing can observe them, so a blocking whole write is a plain store
     /// (`store_unobserved`).
     unobserved_cells: BTreeSet<String>,
+    /// Addresses of the declared two-state locals of at most 64 bits among
+    /// `unobserved_cells`. Only their declaration and `store` write them,
+    /// and both convert the value to the local's type and to two states, so
+    /// they never hold X or Z or another shape: a narrow tree reads them
+    /// without testing their unknown plane.
+    two_state_cells: BTreeSet<String>,
     stack_cells: String,
     /// A cell on the C stack is registered in a value scope
     /// (`Frame::frame_cell`): the frame must end it before it returns.
@@ -708,6 +714,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             batch_owner: None,
             cell_eligibility: frame_cells::CellEligibility::default(),
             unobserved_cells: BTreeSet::new(),
+            two_state_cells: BTreeSet::new(),
             stack_cells: String::new(),
             stack_cell_owners: false,
             recursive_targets: BTreeSet::new(),
@@ -1244,9 +1251,20 @@ impl<'a, 'm> Frame<'a, 'm> {
     fn assign(&mut self, destination: &str, producer: &str) {
         self.line(super::destinations::assign(destination, producer));
     }
+    /// Whether a packed owner planned `width` bits wide holds its value in
+    /// its descriptor and owns nothing to free: the compact backend's form
+    /// for 1 to 64 bits (`value_gmp/backend.h`). Its destroy is not emitted;
+    /// the slot's next user overwrites it, and the frame's temporaries scope
+    /// destroys what is left at exit.
+    fn owns_nothing(&self, width: u32) -> bool {
+        self.ctx.value_backend == crate::sim::value_backend::ValueBackend::Compact
+            && (1..=u64::BITS).contains(&width)
+    }
     fn discard(&mut self, value: Value) {
         if let Some(slot) = value.slot {
-            self.line(format!("sv4_destroy(&{});", value.code));
+            if !self.owns_nothing(value.width) {
+                self.line(format!("sv4_destroy(&{});", value.code));
+            }
             self.slots[slot] = false;
         } else if value.width == 0 && !value.truth {
             self.line(format!("(void){};", value.code));
@@ -1290,7 +1308,9 @@ impl<'a, 'm> Frame<'a, 'm> {
                     self.discard(value);
                     return if two_state {
                         let code = format!("sv4_to_two_state({})", result.code);
-                        self.replace(result, code, width, signed)
+                        let mut result = self.replace(result, code, width, signed);
+                        result.two_state = true;
+                        result
                     } else {
                         result
                     };
@@ -1317,7 +1337,9 @@ impl<'a, 'm> Frame<'a, 'm> {
         };
         if width != 0 && two_state && !result.two_state {
             let code = format!("sv4_to_two_state({})", result.code);
-            self.replace(result, code, width, signed)
+            let mut result = self.replace(result, code, width, signed);
+            result.two_state = true;
+            result
         } else {
             result
         }
@@ -1511,12 +1533,19 @@ impl<'a, 'm> Frame<'a, 'm> {
             shortreal: false,
             automatic: true,
         };
+        // A known constant initializer cannot read the local: its converted
+        // word is the local's first store, and nothing else initializes it.
+        if let Some(word) = init.and_then(|init| narrow::known_initial(init, width)) {
+            self.line(format!(
+                "llg_nv_put({address}, {word}ULL, {width}, {});",
+                u8::from(signed)
+            ));
+            self.bindings.insert(name, binding);
+            return Ok(());
+        }
         // Make the default visible to self-referential initializers.
         if width != 0 {
-            self.assign(
-                &address,
-                &super::expressions::packed_default(width, signed, two_state),
-            );
+            self.default_into(&address, width, signed, two_state);
         }
         self.bindings.insert(name, binding.clone());
         if let Some(init) = init {
@@ -1533,6 +1562,27 @@ impl<'a, 'm> Frame<'a, 'm> {
             self.discard(value);
         }
         Ok(())
+    }
+    /// Store the default value of a packed variable (X, or 0 for a
+    /// two-state type) into the owner at `address`, which is empty or holds
+    /// a value of the variable's type; through 64 bits in line.
+    fn default_into(&mut self, address: &str, width: u32, signed: bool, two_state: bool) {
+        if !(1..=u64::BITS).contains(&width) {
+            self.assign(
+                address,
+                &super::expressions::packed_default(width, signed, two_state),
+            );
+        } else if two_state {
+            self.line(format!(
+                "llg_nv_put({address}, 0ULL, {width}, {});",
+                u8::from(signed)
+            ));
+        } else {
+            self.line(format!(
+                "llg_nv_put_x({address}, {width}, {});",
+                u8::from(signed)
+            ));
+        }
     }
     /// A local in a fresh one-slot activation frame owned by the current
     /// lexical scope; fork branches alias the slot and retain the frame.

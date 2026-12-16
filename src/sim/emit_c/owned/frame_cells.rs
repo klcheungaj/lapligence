@@ -538,9 +538,35 @@ impl Frame<'_, '_> {
     /// exposes its automatics, so its cells keep their nodes; the legacy descriptor always
     /// owns heap planes.
     pub(super) fn cell_owns_nothing(&self, width: u32) -> bool {
-        width <= 64
-            && !self.ctx.model.vpi_catalog
-            && self.ctx.value_backend == crate::sim::value_backend::ValueBackend::Compact
+        !self.ctx.model.vpi_catalog
+            && (self.owns_nothing(width)
+                || (width == 0
+                    && self.ctx.value_backend == crate::sim::value_backend::ValueBackend::Compact))
+    }
+
+    /// Record the declared two-state local `name` when it lives in a proven
+    /// frame cell (`Frame::two_state_cells`) of a model without the VPI
+    /// catalog, whose applications could write the cell.
+    pub(super) fn note_two_state_cell(&mut self, name: &str) {
+        if self.ctx.model.vpi_catalog {
+            return;
+        }
+        if let Some(binding) = self.lookup(name) {
+            if binding.two_state && self.unobserved_cells.contains(&binding.address) {
+                self.two_state_cells.insert(binding.address);
+            }
+        }
+    }
+
+    /// The proof of `two_state_cells`: a value stored at `address`, one of
+    /// them, has been converted to two states.
+    pub(super) fn check_two_state_store(&self, address: &str, value: &Value) -> Result<(), String> {
+        if value.two_state || !self.two_state_cells.contains(address) {
+            return Ok(());
+        }
+        Err(format!(
+            "two-state local cell {address} is stored a value not converted to two states"
+        ))
     }
 
     /// A proven cell that owns nothing (`cell_owns_nothing`): zeroed frame

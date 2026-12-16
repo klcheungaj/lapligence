@@ -405,7 +405,9 @@ impl Frame<'_, '_> {
             &mut |frame| match &kept {
                 Some(kept) => {
                     frame.merge_kept(&merge, result, kept, result);
-                    frame.line(format!("sv4_destroy(&{});", kept.code));
+                    if !frame.owns_nothing(kept.width) {
+                        frame.line(format!("sv4_destroy(&{});", kept.code));
+                    }
                 }
                 None => frame.line(format!("{} = 0.0;", result.code)),
             },

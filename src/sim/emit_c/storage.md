@@ -63,6 +63,36 @@ payloads and forgets R1 clock history before unregistering/reusing intrusive
 storage; intrusive end with an outstanding retain is a fatal contract violation.
 See the [runtime retainer inventory](../rt/scheduler/readme.md#frame-resident-cells).
 
+### Narrow owners
+
+A value of 1 to 64 bits costs its native operations and one descriptor store
+(`owned.rs`, `owned/stores.rs`, `owned/narrow.rs`):
+
+- On the compact descriptor a temporary or kept conditional value of at most
+  64 bits owns nothing, so its destroy is not emitted
+  (`Frame::owns_nothing`, the same test `cell_owns_nothing` makes for
+  cells); the slot's next user overwrites it and the frame's temporaries
+  scope destroys whatever is left at exit. The legacy descriptor owns heap
+  planes and keeps every destroy.
+- A whole packed element read as an operand (`Frame::borrowed_cell`) is the
+  cell's address, or while an index is invalid the address of the model
+  constant holding the element's default (SV 7.4.6), instead of a copy; an
+  index is converted from its operand in place. Constant in-range indices of
+  every packed array select the cell at generation time. A right-hand side is
+  borrowed past its target when rendering the target only reads values
+  (`cell_target_reads_only`: an element of a dense array with indices free of
+  effects); a sparse array's cell may be added on write, which can move the
+  others. Without a constant pool, or for a one-word element in an instance
+  body, the read stays an owned copy.
+- A local initialized from a known literal is one `llg_nv_put` of the word
+  the store's cast gives (`narrow::known_initial`); without an initializer it
+  is one in-line store of X or 0 (`Frame::default_into`, `llg_nv_put_x`).
+- A declared two-state local of at most 64 bits in a proven cell of a model
+  without the VPI catalog (`Frame::two_state_cells`) is read by narrow trees
+  without its unknown-plane test. Its declaration and `store` are its only
+  writers, and both convert to two states; `check_two_state_store` fails the
+  generation of any store that did not.
+
 In a VPI catalog model a subprogram with frame automatics (decision A19-D76)
 keeps an activation array of their cell addresses (`_llg_vpi_autos_<n>`, C
 stack or coroutine frame), stored where each formal or top-level local is

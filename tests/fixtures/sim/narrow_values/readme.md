@@ -111,3 +111,30 @@ does not accept an assignment pattern on the left-hand side, nor implement
   identifiers are assigned the corresponding member values in V)" (`case`).
   6.11.3 L5506: "The data types byte, shortint, int, integer, and longint
   default to signed." (`tagged`: the `byte` payload is -100.)
+
+`narrow_owners.sv` covers what a narrow value costs besides its operations
+(`src/sim/emit_c/storage.md`, "Narrow owners"): locals initialized with one
+store, two-state locals read without an unknown test, and whole element reads
+borrowed in place. `--vpi` and `--wave` builds print the same.
+
+- 10.5 L13275-13277: "The variable declaration assignment is a special case of
+  procedural assignment as it assigns a value to a variable." (`inits`: the
+  literal is cast as an assignment casts it, `8'shF0` into 16 bits is
+  `fff0`.) 6.8 L5307 and Table 6-7: a 4-state local without an initializer
+  is X, a 2-state one 0 (`x`, `loop`).
+- 6.11.2 L5489-5490 (lines above): `2s`, the X and Z bits stored into `int`
+  and `bit` locals and their selects read as 0.
+- 7.4.6 L8234-8237: "If an index expression is out of the address bounds or
+  if any bit in the address is X or Z, then the index shall be invalid. The
+  result of reading from an array with an invalid index shall return the
+  default uninitialized value for the array element type. Writing to an array
+  with an invalid index shall perform no operation." (`oor`, `r9`, `rx`,
+  `rxi`, `m`, `big`: an array of more than 4096 cells, `arr`: a function's
+  automatic array.)
+
+`narrow_wakeups.sv` counts the wakeups of narrow variables written with X, Z
+and known values by blocking, nonblocking and element writes.
+
+- 9.4.2 L11807-11809: "An implicit event shall be detected on any change in
+  the value of the expression." (`wakes 5 2 3 4 4`: a write of the value the
+  variable holds, X or Z included, is no change.)

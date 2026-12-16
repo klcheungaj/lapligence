@@ -203,7 +203,7 @@ impl<'a, 'm> Frame<'a, 'm> {
     }
 
     fn index(&mut self, expr: &IrExpr) -> Result<String, String> {
-        let value = self.expression(expr)?;
+        let value = self.operand(expr)?;
         let result = self.scalar("uint64_t", format!("sv4_to_index({})", value.code));
         self.discard(value);
         Ok(result)
@@ -242,9 +242,9 @@ impl<'a, 'm> Frame<'a, 'm> {
         if indices.len() != array.dims.len() {
             return Err("array index rank mismatch".to_owned());
         }
-        // A constant selection of a descriptor needs no run-time index: its
-        // cost is on every access, and it has nothing to validate.
-        if array.sparse() {
+        // A constant selection needs no run-time index: its cell and bounds
+        // are known here.
+        if !array.real {
             if let Some(offset) = self.constant_cell_offset(array_index, indices) {
                 let address =
                     self.fixed_cell_address(array_index, &format!("{offset}ULL"), writable)?;
@@ -300,7 +300,8 @@ impl<'a, 'm> Frame<'a, 'm> {
         // Capture indices in source order. Invalid arithmetic uses offset zero;
         // even forming an out-of-bounds C pointer is avoided below.
         for (expr, (left, right)) in indices.iter().zip(&array.dims) {
-            let value = self.expression(expr)?;
+            // Consumed by the conversion below, before the next index runs.
+            let value = self.operand(expr)?;
             let number = self.declare("int64_t", "index", "0".to_owned());
             let valid = self.scalar(
                 "int",
@@ -416,6 +417,26 @@ impl<'a, 'm> Frame<'a, 'm> {
         } else {
             self.expression(base)
         }
+    }
+
+    /// Whether rendering `lhs` as a target only reads values: an element of
+    /// a dense array whose indices and select have no effect. A right-hand
+    /// side borrowed before it (`operand`) is then the value it read when the
+    /// store consumes it. A sparse array's writable cell may be added to the
+    /// array, which can move the array's other cells.
+    pub(super) fn cell_target_reads_only(&self, lhs: &IrLhs) -> bool {
+        let IrLhs::ArrayElem {
+            arr,
+            indices,
+            elem_sel,
+        } = lhs
+        else {
+            return false;
+        };
+        let mut stable =
+            !self.ctx.model.array(*arr).sparse() && indices.iter().all(operands::stable_expression);
+        elem_sel.expressions(&mut |expr| stable &= operands::stable_expression(expr));
+        stable
     }
 
     pub(super) fn target(&mut self, lhs: &IrLhs) -> Result<Target, String> {
@@ -999,6 +1020,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 binding.two_state,
                 binding.shortreal,
             );
+            self.check_two_state_store(&binding.address, &value)?;
             let value = self.own(value);
             match (&target.selection, target.width) {
                 (None, 0) => self.line(format!(
@@ -1049,6 +1071,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             binding.two_state,
             binding.shortreal,
         );
+        self.check_two_state_store(&binding.address, &value)?;
         self.line(format!("if ({}) {{", target.valid));
         if nba {
             self.open_updates();
@@ -1339,6 +1362,55 @@ impl<'a, 'm> Frame<'a, 'm> {
                     outputs.len() - 1
                 }),
         )
+    }
+
+    /// A whole packed element read as a borrow (`operand`): the cell's
+    /// address while every index is known and in range, else the address of
+    /// a model constant holding the element's default (SV 7.4.6), so no
+    /// temporary copies the element. `None` (read an owned copy) for a real
+    /// array, or where the default would not be a model constant
+    /// (`constant_value`).
+    pub(super) fn borrowed_cell(
+        &mut self,
+        array: usize,
+        indices: &[IrExpr],
+    ) -> Result<Option<Value>, String> {
+        let info = self.ctx.model.array(array);
+        let (width, signed) = (info.elem_width, info.signed);
+        if info.real
+            || width == 0
+            || self.ctx.constants.is_none()
+            || (self.instance_payloads && width <= u64::BITS)
+        {
+            return Ok(None);
+        }
+        let default = info
+            .element_uninitialized
+            .as_ref()
+            .map(emit_const)
+            .unwrap_or_else(|| {
+                super::super::expressions::packed_default(width, signed, info.two_state)
+            });
+        let (binding, valid) = self.array_cell(array, indices, false)?;
+        let address = if valid == "1" {
+            binding.address
+        } else {
+            let default = self.constant_value(default, width, signed, true);
+            self.scalar(
+                "const sv4_t*",
+                format!("({valid}) ? {} : {}", binding.address, default.address()),
+            )
+        };
+        Ok(Some(Value {
+            code: format!("(*{address})"),
+            width,
+            signed,
+            fill: None,
+            slot: None,
+            borrowed_address: Some(address),
+            truth: false,
+            two_state: false,
+        }))
     }
 
     pub(super) fn array_read(

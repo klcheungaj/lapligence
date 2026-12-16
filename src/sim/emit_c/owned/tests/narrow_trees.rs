@@ -98,11 +98,9 @@ fn a_tree_is_one_native_expression_and_one_exact_rendering() {
          sv4_and_to(&_llg_t[0], &G_a, &G_b);\n    \
          llg_nv_put(&_llg_t[1], 3ULL, 8, 0);\n    \
          sv4_add_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    \
-         sv4_destroy(&_llg_t[1]);\n    \
          } else {\n    \
          llg_nv_put(&_llg_t[0], LLG_NV_ADD(LLG_NV_AND(LLG_NV_A(&G_a, 8, 0), LLG_NV_A(&G_b, 8, 0)), 3ULL, 8), 8, 0);\n    \
-         }\n    \
-         sv4_destroy(&_llg_t[0]);\n"
+         }\n"
     );
 }
 
