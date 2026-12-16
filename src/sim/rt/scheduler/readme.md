@@ -177,6 +177,14 @@ of shadows the model leaves zeroed: `llg_nba_element_shadow` and
 `llg_nba_element_shadow_selected` set the entry's target to its cell and
 continue as above, so a cell commits like a variable and an entry no update
 reached costs only its untouched bytes (`llg_nba_shadows_destroy` skips it).
+A shadow whose target has no row commits as a plain store when the
+plain-store rule below holds for it with no reader to mark
+(`nba_shadow_plain`, `nba_shadow_store` in `nonblocking.c`): a value of the
+target's width of at most 64 bits is compared and copied and the consumers of
+every write run, with no change record, row lookup or publication. Its
+plain-store fact shares the `row` word of the shadow (low bit set while the
+target has no row), so the shadow stays 64 bytes, and outlives the rows of
+other storage coming and going.
 Fork children are freed with their zombie groups; finals never retire.
 Creators release frame references after spawn; children release on completion,
 cancellation and teardown. Joined children may borrow live parent cells; cancel
@@ -233,11 +241,13 @@ of the storage's wait-source row whose waiter is the shared sentinel of kind
 whose bits changed; a member's own store (`llg_comb_store`) marks them at the
 store and is a plain store, with no change record or publication, while the
 row's only subscription is the sentinel and no per-write consumer (clocking
-edge, bound marker, sampled-value history, clock-signal record) names the
-target. Every other subscriber of a row stands in front of the sentinel's
-subscription, so it is alone when its back-link is the row's head; the rule
-reads no row. Those consumers bump `comb_observer_epoch` when they register, which
-invalidates the cached test per fanout. Any other store publishes
+edge, bound marker, sampled-value history, clock-signal record, marked or
+sampled array cell, value-scope cell) names the target. Every other
+subscriber of a row stands in front of the sentinel's subscription, so it is
+alone when its back-link is the row's head; the rule reads no row. Those
+consumers bump `comb_observer_epoch` when they register (a value scope keys
+only cells of frames and its own), which invalidates the plain-store fact
+cached per fanout and per shadow (`plain_store_learn`). Any other store publishes
 (`comb_store_published`) and sets `comb_marked` on its change record, which
 `sig_publish` clears for a write by anything else, so the check does not mark
 the readers twice. A record that a member's evaluation opened (a function it
@@ -257,11 +267,13 @@ P, 18.14.1), so the static processes created after it keep their seeds; until
 the first Active queue of the run has emptied (`g.comb.hold`, ended by an
 Inactive callback) a mark queues the carrier behind the starts still queued
 instead of running first. The plain-store rule lives in one place
-(`comb_plain` and `comb_plain_store`, "Stores" in `combinational.c`): a
-clocked domain body or an NBA commit that stores into storage only members
-read registers its targets as outputs and takes the same calls instead of a
-rule of its own, and `comb_plain_store` is then the dirty mark that triggers
-the settle pass from any region (`g.comb.ready` makes `region_pending(Active)`
+(`plain_store_rule`, `plain_store_learn` and `plain_store_consumers`, with
+`comb_plain` and `comb_plain_store` for members, "Stores" in
+`combinational.c`): the NBA commit of a shadow whose target has no row takes
+it with no reader to mark, and another writer that stores into storage only
+members read would register its targets as outputs and take the same calls
+instead of a rule of its own, `comb_plain_store` then being the dirty mark
+that triggers the settle pass from any region (`g.comb.ready` makes `region_pending(Active)`
 true, so the scheduler returns to the Active region and runs the pass first).
 A plain net group (every bit has one strong, undelayed driver, SB-D6) has no
 driver slot: its drivers store their bits into `resolved` through

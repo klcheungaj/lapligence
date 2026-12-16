@@ -1857,11 +1857,12 @@ processes or clock edges, at the cost of a few bytes per object.
   consumer names the target, is a plain copy: no change record, row lookup,
   publication, wake, queue or re-arm. Any other writer publishes, and the
   subscription marks the readers. That plain-store rule is one classifier
-  (`comb_plain`), so that other writers whose stores only merged code reads
-  take it instead of a rule of their own: a clocked domain body or a
-  nonblocking commit registers its targets as outputs and stores through
-  `comb_plain_store`, which is also the mark that brings the scheduler back
-  to the Active region for the pass. The ranks, the time-0 hold and the order of
+  (`plain_store_rule`), so that other writers take it instead of a rule of
+  their own: the nonblocking commit of a register without a row takes it with
+  no reader to mark (below, "Nonblocking commits of registers nothing
+  observes"), and a writer whose stores only merged code reads would register
+  its targets as outputs and store through `comb_plain_store`, which is also
+  the mark that brings the scheduler back to the Active region for the pass. The ranks, the time-0 hold and the order of
   marks within a rank keep decision T1-D15. Every eligibility rule is a
   compile-time fact per process; nothing falls back at run time, and the old
   process-member path is removed. In a model with the VPI catalog a
@@ -2603,6 +2604,62 @@ processes or clock edges, at the cost of a few bytes per object.
   never-run padding, aligning its functions to 32, 64 or 128 bytes or
   padding its global state as the change does moves it by at most 1%.
   Peak RSS of the rows is unchanged.
+
+### Nonblocking commits of registers nothing observes
+
+- **Trade-off:** with rows kept per shadow (above), the NBA commit of a static
+  shadow still wrote every register through the general publication
+  (`sig_write_at`): the region test, the compare, the value-scope pin, a copy
+  of the old value, the clocking-history lookup of `change_begin_at` and the
+  consumers of `sig_publish` (sampled records, asynchronous aborts, monitors,
+  waves, marked array cells, bound markers, timing terminals, watches), 21 to
+  23 ns per committed register. In the commit-heavy testbenches 61 to 72% of
+  the commits write a register with no row and none of those consumers, so
+  the publication finds nothing to do.
+- **Decision:** such a commit is a plain store under the rule combinational
+  members take for their own stores, one rule in `combinational.c`
+  (`plain_store_rule`, `plain_store_learn`, `plain_store_consumers`): a
+  target without a row (`nba_shadow_row`), no force (the force table is
+  empty), no event-controlled assignment collecting writes, a value of the
+  target's width of at most 64 bits, and the target's plain-store fact: no
+  clocking history, bound marker, sampled history, clock signal, marked or
+  sampled array cell or value-scope cell. The commit then compares, copies
+  and runs the consumers of every write (asynchronous aborts, `$monitor`,
+  waves) and opens no record (`nba_shadow_plain`, `nba_shadow_store` in
+  `nonblocking.c`). The fact is cached per fanout and per shadow under
+  `comb_observer_epoch`, which every registration of one of those consumers
+  bumps (registrations of marked and sampled arrays now too); a value scope
+  keys only cells of frames and its own, never storage a shadow or fanout
+  names. A shadow keeps the fact in its `row` word while its target has no
+  row (a row's address has its low bit clear; the fact sets it), so the
+  shadow stays one 64-byte line, and the fact outlives the rows of other
+  storage coming and going; a fanout keeps it in one word instead of an
+  epoch and a byte (56 to 48 bytes). A build with `LLG_CO_DEBUG` learns the
+  fact afresh at every plain store and stops on a stale one.
+  - Not taken: a byte of its own for the fact (the prototype): the shadow
+    grows to 72 bytes and `head_post`'s peak RSS by 1.9%.
+  - Not taken: values wider than 64 bits (2 to 5% of the commits) keep the
+    publication.
+  - Open: the commits into rows whose only subscriber is the members'
+    fanout (25 to 33% of the commits in the same testbenches) still open a
+    record that the commit's check settles by marking the readers; their
+    records take 61 to 77% of the cycles of that check.
+  - Kept as it was: the force gate tests the force table's size, which
+    never shrinks, so after the first `force` of a run every plain store,
+    of members and commits alike, publishes.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one path on one CPU, one exclusive timing hold per
+  round; outputs identical. Reduced workload 6 (1,024 registers, 100,000
+  cycles) runs 1.64 times as fast (20.9 to 12.8 ns per register turn),
+  `dense_engine` 1.13, `dense_slice` 1.08, `sfu_exp2` 1.06, `attn_engine`
+  1.05, a core-level testbench 1.01, `head_post` 1.16 (runs of 4.4 to
+  5.8 s); peak RSS unchanged within the 256 kB step. Perf rows, ten rounds
+  each: `v_assertions` -3.0%, `v_rtl_narrow` -2.2%, `v_scheduler_x10` -1.6%
+  (tip faster in 8 or 9 of 10). `d_prio_mux` takes 4.3% longer in every
+  round, yet 6.7% less, faster in every round, when both builds align
+  functions to 64 bytes: its commits take only the plain path and the row
+  path, which gains one bit test, so the move is code layout. The other
+  rows stay within the spread of their millisecond runs.
 
 ### Time steps that visit only regions with work
 

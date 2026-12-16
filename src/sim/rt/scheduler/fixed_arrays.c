@@ -195,6 +195,7 @@ static void fixed_dense_map_set(uintptr_t low, uintptr_t high) {
  * times. */
 static void fixed_marked_dense_add(uintptr_t low, uintptr_t high) {
     ++fixed_marked_arrays;
+    ++comb_observer_epoch;
     if (low < fixed_dense_low) fixed_dense_low = low;
     if (high > fixed_dense_high) fixed_dense_high = high;
     if (fixed_dense_map && low >= fixed_dense_map_low && high <= fixed_dense_map_high) {
@@ -470,6 +471,7 @@ void llg_fixed_array_init(llg_fixed_array_t* array, uint64_t total,
     array->initial = initial; /* Consumes the fresh default owner. */
     array->contents = contents;
     fixed_marked_arrays += contents != NULL;
+    comb_observer_epoch += contents != NULL;
 }
 
 void llg_fixed_array_unobserved(llg_fixed_array_t* array) {
@@ -504,6 +506,7 @@ void llg_fixed_array_sampled(llg_fixed_array_t* array) {
     if (!array || array->sampled) return;
     array->sampled = llg_checked_calloc(1, sizeof(*array->sampled), "fixed sampled values");
     ++fixed_marked_arrays;
+    ++comb_observer_epoch;
     for (struct llg_fixed_block* block = array->blocks; block; block = block->next) fixed_block_file(block);
 }
 

@@ -1,0 +1,18 @@
+13 next=1 total=0
+25 count changed to 3
+25 slow rose at an even count
+35 count changed to 4
+44 other=0
+45 count changed to 5
+48 other=1
+65 cells[2] changed to 6
+65 slow rose at an even count
+75 count reached 8
+78 other=2
+105 slow rose at an even count
+113 next=11 total=55
+115 count[2] rose at count 12
+145 slow rose at an even count
+185 slow rose at an even count
+213 count=21 quiet=41 mirror=20 next=21 div=5 slow=0 late=9 flag=1
+213 cells=20 17 18 19 lanes=60 45 50 55 total=210

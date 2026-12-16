@@ -3904,16 +3904,16 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
 // shadow keeps the position and links only when a later update of the batch
 // changes the target. `next` is NULL or a runtime sentinel while nothing is
 // held. Values and plans are borrowed as by llg_nba_after. `row` and
-// `row_epoch` are the runtime's: the wait-source row of `target` (or none)
-// and the runtime count it was found at, so that a commit finds it without a
-// lookup.
-struct llg_wait_source;
+// `row_epoch` are the runtime's: the wait-source row of `target`, or, with
+// the low bit set, none and the plain-store fact of `target`
+// (scheduler/nonblocking.c), and the runtime count it was found at, so that
+// a commit finds both without a lookup.
 typedef struct llg_nba_shadow {
     struct llg_nba_shadow* next;
     sv4_t* target;
     uint64_t sequence;
     sv4_t value;
-    struct llg_wait_source* row;
+    uint64_t row;
     uint64_t row_epoch;
 } llg_nba_shadow_t;
 // The runtime's numbering of nonblocking updates (scheduler/nonblocking.c):
