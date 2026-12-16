@@ -606,7 +606,10 @@ void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value) {
         }
         nba_shadow_hold(shadow);
     }
-    sv4_copy(&shadow->value, value);
+    if (llg_sv4_width(*value) <= 64 && llg_sv4_width(shadow->value) <= 64)
+        llg_nv_copy(&shadow->value, value);
+    else
+        sv4_copy(&shadow->value, value);
 }
 
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
@@ -935,8 +938,13 @@ void llg_ba_local(sv4_t* target, const sv4_t* value) {
         if (region_private_store("signal write")) sv4_copy(target, value);
         return;
     }
-    if (llg_sv4_width(*target) == llg_sv4_width(*value) && sv4_same(*target, *value)) return;
-    sv4_copy(target, value);
+    if (llg_sv4_width(*target) <= 64 && llg_sv4_width(*value) <= 64) {
+        if (llg_nv_same(target, value)) return;
+        llg_nv_copy(target, value);
+    } else {
+        if (llg_sv4_width(*target) == llg_sv4_width(*value) && sv4_same(*target, *value)) return;
+        sv4_copy(target, value);
+    }
     // Every changing write re-evaluates the asynchronous accept_on/reject_on
     // controls (sig_publish); nothing else observes this cell.
     if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))

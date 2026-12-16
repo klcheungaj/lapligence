@@ -88,16 +88,22 @@ static inline uint64_t llg_nv_any_b(const sv4_t* value, uint32_t width) {
 #define LLG_NV_SLICE_B(p, pw, low, count) llg_nv_slice_b((p), (pw), (uint32_t)(low), (count))
 
 /* Store the known value `a` (canonical for `width`) with the given shape into
- * `dst`, an empty descriptor (SV4_EMPTY, destroyed or moved from). */
+ * `dst`, an empty descriptor (SV4_EMPTY, destroyed or moved from) or one of
+ * at most 64 bits; llg_nv_put_x stores X of `width` (1..64) bits. */
 LLG_STRINGOP_OVERFLOW_BEGIN
 static inline void llg_nv_put(sv4_t* dst, uint64_t a, uint32_t width, int8_t is_signed) {
 #if LLG_SV4_USE_GMP
-    dst->data.small.a = a;
-    dst->data.small.b = 0;
-    dst->width = width;
-    dst->is_signed = is_signed;
+    llg_gmp_sv4_put(dst, a, 0, width, is_signed);
 #else
     sv4_from_u64_to(dst, a, width, is_signed);
+#endif
+}
+static inline void llg_nv_put_x(sv4_t* dst, uint32_t width, int8_t is_signed) {
+#if LLG_SV4_USE_GMP
+    uint64_t planes = UINT64_MAX >> (64u - width);
+    llg_gmp_sv4_put(dst, planes, planes, width, is_signed);
+#else
+    sv4_x_to(dst, width, is_signed);
 #endif
 }
 LLG_STRINGOP_OVERFLOW_END
@@ -105,14 +111,30 @@ LLG_STRINGOP_OVERFLOW_END
 /* Whether `a` and `b` have one width of at most 64 bits and the same bits, X
  * and Z included (sv4_same of narrow values of one width); 0 for wider
  * values, which the caller compares itself. Through pointers, so a caller in
- * generated code copies no descriptor. */
+ * generated code copies no descriptor; each word is read on its own
+ * (llg_compiler.h, "Access widths"), whatever stores wrote it. */
 static inline int32_t llg_nv_same(const sv4_t* a, const sv4_t* b) {
+    if (a->width != b->width || a->width > 64)
+        return 0;
 #if LLG_SV4_USE_GMP
-    return a->width == b->width && a->width <= 64 && a->data.small.a == b->data.small.a &&
-           a->data.small.b == b->data.small.b;
+    uint64_t aa = a->data.small.a, ab = a->data.small.b, ba = b->data.small.a, bb = b->data.small.b;
+    LLG_WORD_APART(aa);
+    LLG_WORD_APART(ab);
+    LLG_WORD_APART(ba);
+    LLG_WORD_APART(bb);
+    return aa == ba && ab == bb;
 #else
-    return a->width == b->width && a->width <= 64 && a->bits[0] == b->bits[0] &&
-           a->x[0] == b->x[0] && a->z[0] == b->z[0];
+    return a->bits[0] == b->bits[0] && a->x[0] == b->x[0] && a->z[0] == b->z[0];
+#endif
+}
+
+/* Copy `source` into `dst`, both of at most 64 bits: the words, width and
+ * sign, read and stored as llg_nv_same and llg_nv_put do. */
+static inline void llg_nv_copy(sv4_t* dst, const sv4_t* source) {
+#if LLG_SV4_USE_GMP
+    llg_gmp_sv4_put_copy(dst, source);
+#else
+    sv4_copy(dst, source);
 #endif
 }
 
