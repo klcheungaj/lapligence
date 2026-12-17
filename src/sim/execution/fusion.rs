@@ -108,7 +108,8 @@ pub enum Kept {
     /// Another process or an initializer stores into an output too.
     SharedOutput,
     /// A process that is no member, a subroutine, an assertion, a monitor or
-    /// another consumer outside the members reads an output.
+    /// another consumer outside the members reads an output, or an output is a
+    /// net-array cell, which readers also reach through its array.
     Observed,
     /// An output is a net with alias views, a real or packed storage no
     /// member function owns as one value.
@@ -645,7 +646,7 @@ struct Uses {
     /// By storage.
     writers: Vec<Who>,
     /// By storage: read outside every process (an assertion, a subroutine, a monitor
-    /// registration, a clocking block, the runtime).
+    /// registration, a clocking block, the runtime), or a stored net-array cell.
     observed: Vec<bool>,
     /// By semantic process: it stores into an array.
     array_writer: Vec<bool>,
@@ -673,6 +674,17 @@ impl Uses {
             array_writer: vec![false; ir.processes.len()],
         };
         walk_storage_references(ir, Some(processes), &mut uses);
+        // A net-array cell that stores a plain group's value is also read through its array
+        // (element reads, array dependencies, whole-array uses), which the walk does not
+        // attribute to the cell, so those readers are unknown here.
+        for (signal, _) in ir
+            .cell_stored_signals()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, stored)| *stored)
+        {
+            uses.observed[uses.storage[signal] as usize] = true;
+        }
         uses.reads.sort_unstable();
         uses.reads.dedup();
         uses.read_starts = starts(

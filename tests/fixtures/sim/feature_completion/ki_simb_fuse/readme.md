@@ -7,11 +7,11 @@ computes it once the time-0 hold is over (decision T1-D17,
 [execution](../../../../../src/sim/execution/readme.md)). These sources
 check which intermediates join a group, that every output stays that of the
 members evaluated one by one, and the order of waiters behind groups.
-`pairs.out`, `groups.out`, `nets.out` and `observers.out` are the output of
-an industry-standard simulator on the same source; `order.out` and
+`pairs.out`, `groups.out`, `nets.out`, `cells.out` and `observers.out` are
+the output of an industry-standard simulator on the same source; `order.out` and
 `time_zero.out` are llg's (see below). Positive sources run through the
-public CLI in both optimizer modes; `pairs.sv`, `groups.sv`, `nets.sv` and
-`time_zero.sv` also with `--vpi`, which has no groups
+public CLI in both optimizer modes; `pairs.sv`, `groups.sv`, `nets.sv`,
+`cells.sv` and `time_zero.sv` also with `--vpi`, which has no groups
 ([suite](../../../../sim_feature_completion/ki_simb_fuse.rs)). Line numbers
 refer to `docs/specification/SystemVerilog-1800-2009.txt`.
 
@@ -61,6 +61,20 @@ which only the resolving net types change.
   to a wire net with a continuous 1 value of pull strength driving it."
 - 6.6.3 L4803: "Wired nets are of type wor, wand, trior, and triand and are
   used to model wired logic configurations."
+
+## `cells.sv`: net-array cells
+
+A wire that is one cell of a net array keeps its value in the cell, and
+readers reach it through the array (element reads with constant indices) as
+well as by name (an output port connected to the cell that the child reads
+back). The storage walk does not attribute element reads to the cell, so a
+member that writes a cell is kept: a group would leave the cell at its
+last value alone while readers through the array still read it. The cells
+of a register cascade and of a cell read by name and through its array
+follow their inputs; only the plain wire `u` joins the group of the cell
+assignment that reads it.
+
+- 10.3.2 L12819-12821, as above.
 
 ## `time_zero.sv`: time 0
 

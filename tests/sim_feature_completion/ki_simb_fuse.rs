@@ -2,8 +2,8 @@
 //! but that logic reads is evaluated in groups (`execution::MemberFusion`,
 //! decision T1-D17): a group's root computes its intermediates itself once
 //! the time-0 hold is over, and what they read marks the root. `pairs.out`,
-//! `groups.out`, `nets.out` and `observers.out` are the output of an
-//! industry-standard simulator on the same source; `order.out` and
+//! `groups.out`, `nets.out`, `cells.out` and `observers.out` are the output
+//! of an industry-standard simulator on the same source; `order.out` and
 //! `time_zero.out` are llg's (decisions T1-D17 and T1-D15). The fixture
 //! readme says what each source exercises.
 use super::sim_cli;
@@ -143,7 +143,15 @@ fn every_observer_keeps_the_intermediate() {
 /// A model with the VPI catalog or waveform support has no groups.
 #[test]
 fn the_vpi_catalog_and_waveforms_keep_every_intermediate() {
-    for name in ["pairs", "groups", "nets", "observers", "order", "time_zero"] {
+    for name in [
+        "pairs",
+        "groups",
+        "nets",
+        "cells",
+        "observers",
+        "order",
+        "time_zero",
+    ] {
         let catalog = render(
             name,
             CodegenOptions {
@@ -237,6 +245,24 @@ fn resolved_nets_keep_their_evaluation() {
             "nets",
             include_str!("../fixtures/sim/feature_completion/ki_simb_fuse/nets.out"),
             "INFO: nets.sv:52:5: [SIM-001] (tb @ 6 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
+/// A member that writes a net-array cell keeps its evaluation: readers also
+/// reach the cell through its array. Only the plain wire `u` joins a group.
+#[test]
+fn net_array_cells_keep_their_evaluation() {
+    let c = render("cells", CodegenOptions::default());
+    assert_eq!(groups(&c), (vec!["tb.assign"], 1), "{c}");
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "cells",
+            include_str!("../fixtures/sim/feature_completion/ki_simb_fuse/cells.out"),
+            "INFO: cells.sv:61:5: [SIM-001] (tb @ 13 ns) $finish called\n",
             &[],
             args,
         );
