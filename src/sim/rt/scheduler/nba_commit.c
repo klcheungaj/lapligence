@@ -182,8 +182,9 @@ static inline int32_t nba_change_marks_members(const llg_change_t* change) {
 }
 
 // Whether a record from g.changes[*seen] on, which `*seen` passes, marks
-// members at the check (nba_change_marks_members).
-static inline int32_t nba_comb_marks_pending(size_t* seen) {
+// members at the check (nba_change_marks_members). Called after the commits
+// that open records, out of line like comb_commit_store.
+static LLG_OUTLYING int32_t nba_comb_marks_pending(size_t* seen) {
     for (; *seen < g.change_count; ++*seen)
         if (nba_change_marks_members(g.changes[*seen])) return 1;
     return 0;

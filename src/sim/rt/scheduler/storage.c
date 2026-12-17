@@ -960,8 +960,8 @@ static uint64_t comb_observer_epoch = 1;
 static inline int32_t plain_store_rule(int32_t alone, int32_t fits, uint64_t* fact,
                                        sv4_t* target);
 static inline void plain_store_consumers(sv4_t* target);
-static inline int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
-                                        const sv4_t* value);
+static LLG_OUTLYING int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
+                                              const sv4_t* value);
 static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial);
 static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char* what);
 static LLG_OUTLYING void domains_release(void);

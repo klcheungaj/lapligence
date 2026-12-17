@@ -520,9 +520,10 @@ static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* 
 // (marked in the check's second pass), a forced target, an unchanged value
 // and the time-0 hold, where a mark queues the carrier among the processes
 // the check wakes, keep the ordinary commit. Returns whether the commit is
-// done.
-static inline int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
-                                        const sv4_t* value) {
+// done. Out of line, so that the commit loop and the functions behind it keep
+// their layout.
+static LLG_OUTLYING int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
+                                              const sv4_t* value) {
     llg_wait_subscription_t* head = row->head;
     if (!head || head->wait != &g.comb.sentinel || row->late || g.comb.hold) return 0;
     uint32_t width = llg_sv4_width(*target);
