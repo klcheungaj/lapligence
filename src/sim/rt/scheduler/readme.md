@@ -188,8 +188,9 @@ other storage coming and going.
 A shadow whose target's row has only the members' subscription commits as a
 member's store (`comb_commit_store` in `combinational.c`), marking the readers
 at the commit: a plain store when the value fits 64 bits and the rule holds,
-the ordinary write otherwise, whose record then marks nobody
-(`comb_store_published`). A late cell, a forced target and the time-0 hold
+the ordinary write otherwise, whose record the commit marks the readers for
+as its check would, so that the check marks nobody (`comb_marked`). A late
+cell, a forced target and the time-0 hold
 keep the ordinary commit; the row flag `comb` marks a row with that
 subscription. Members of one level run in the order of their marks, so
 `commit_nbas` takes this path only until the batch opens a record whose check

@@ -174,7 +174,7 @@ static void apply_nba(llg_nba_t* next) {
 // Whether the check marks members for `change`, in the order of the records:
 // a packed or real record (both have rows) settles in the first pass, and
 // its walk reaches the members' subscription of a `comb` row unless a store
-// marked them already (comb_store_published). A late cell's record marks
+// or commit marked them already (comb_marked). A late cell's record marks
 // them in the second pass, after every commit of the batch.
 static inline int32_t nba_change_marks_members(const llg_change_t* change) {
     return change && (change->kind == LLG_CHANGE_PACKED || change->kind == LLG_CHANGE_REAL) &&
