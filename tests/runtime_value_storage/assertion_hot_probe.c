@@ -53,11 +53,18 @@ static void check_layout(size_t count) {
     CHECK(g.assertion_hot_capacity >= count);
     CHECK((uintptr_t)g.assertion_hot % LLG_ASSERTION_HOT_ALIGN == 0);
     size_t index = 0;
+    const llg_concurrent_assertion_t* previous = NULL;
     for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
          assertion = assertion->next, index++) {
         CHECK(index < count);
         CHECK(assertion->hot == &g.assertion_hot[index]);
         CHECK(assertion->hot->record == assertion);
+        /* Records sit on line boundaries; within a block, one stride after
+         * the record registered before. */
+        CHECK((uintptr_t)assertion % LLG_ASSERTION_HOT_ALIGN == 0);
+        if (previous && (uintptr_t)assertion > (uintptr_t)previous)
+            CHECK((uintptr_t)assertion - (uintptr_t)previous >= sizeof(*assertion));
+        previous = assertion;
     }
     CHECK(index == count);
     CHECK(count == 0 || g.assertion_tail->hot == &g.assertion_hot[count - 1u]);
@@ -121,7 +128,8 @@ static void check_clock_walk(sv4_t* clocks, sv4_t* disable, unsigned off, unsign
                 int extra = sequence_of(index) && clock == EXTRA_CLOCK && rising;
                 int expected = (leading || extra) && index != off;
                 const llg_concurrent_assertion_t* record = g.assertion_hot[index].record;
-                CHECK(record->edge_pending == (expected && !sequence_of(index)));
+                CHECK(record->hot->edge_pending == (expected && !sequence_of(index)));
+                CHECK(g.assertion_hot[index].events == sequence_of(index));
                 CHECK((record->clock_events != NULL) == (expected && sequence_of(index)));
                 CHECK(marked(index) == expected);
                 reached += (unsigned)expected;
@@ -156,7 +164,7 @@ static void check_clock_records(sv4_t* clocks, sv4_t* disable) {
     sv4_t zero = sv4_zero(1, 0);
     sv4_t one = sv4_from_u64(1, 1, 0);
     for (llg_concurrent_assertion_t* a = g.assertions; a; a = a->next) {
-        a->edge_pending = 0;
+        a->hot->edge_pending = 0;
         free_assertion_clock_events(a);
     }
     g.assertion_edges_pending = 0;
@@ -166,7 +174,7 @@ static void check_clock_records(sv4_t* clocks, sv4_t* disable) {
     CHECK(llg_assertion_event_order == order + 1);
     CHECK(g.assertion_edges_pending == 0);
     for (const llg_concurrent_assertion_t* a = g.assertions; a; a = a->next)
-        CHECK(!a->edge_pending && !a->clock_events);
+        CHECK(!a->hot->edge_pending && !a->clock_events);
     sv4_destroy(&zero);
     sv4_destroy(&one);
 }
@@ -234,21 +242,77 @@ static void exercise(void) {
     sv4_destroy(&disable);
 }
 
+static int many_predicate_true(void* data) {
+    (void)data;
+    return 1;
+}
+
+/* The fields an Observed visit of a predicate assertion reads lie in the
+ * record's first two lines. */
+static void check_record_fields(void) {
+    const size_t lines = 2u * LLG_ASSERTION_HOT_ALIGN;
+    CHECK(offsetof(llg_concurrent_assertion_t, hot) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, antecedent) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, consequent) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, data) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, pass_desc) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, fail_desc) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, attempts) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, acov) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, endpoint_event) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, future_clock) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, property) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, consequent_sequence) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, clock_events) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, procedural) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, single_attempt) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, lag_replaying) < lines);
+    CHECK(offsetof(llg_concurrent_assertion_t, fail_action_off) < lines);
+}
+
+/* `|=>` attempts that end, by their consequent or by a kill, are reused by
+ * the next ones; cleanup frees the reused ones too. */
+static int attempt_antecedent(void* data) {
+    (void)data;
+    return 1;
+}
+
+static void exercise_attempts(void) {
+    llg_rt_init();
+    sv4_t clock = sv4_zero(1, 0);
+    CHECK(llg_assertion_register(&clock, LLG_EV_POSEDGE, NULL, attempt_antecedent,
+                                 many_predicate_true, NULL, NULL, NULL, LLG_ASSERTION_ASSERT, 0,
+                                 1u, "a", "l", "s") == 1);
+    llg_concurrent_assertion_t* assertion = g.assertions;
+    CHECK(g.assertion_attempt_free == NULL);
+    assertion_attempt_enqueue(assertion);
+    assertion_attempt_enqueue(assertion);
+    llg_assertion_attempt_t* first = assertion->attempts;
+    llg_assertion_attempt_t* second = first->next;
+    CHECK(second && assertion->attempts_tail == second && !second->next);
+    free_assertion_attempts(assertion);
+    CHECK(assertion->attempts == NULL && assertion->attempts_tail == NULL);
+    CHECK(g.assertion_attempt_free == second && second->next == first);
+    assertion_attempt_enqueue(assertion);
+    CHECK(assertion->attempts == second && !second->next && second->due == 1);
+    CHECK(g.assertion_attempt_free == first);
+    llg_rt_cleanup();
+    CHECK(g.assertion_attempt_free == NULL && g.assertion_record_blocks == NULL);
+    CHECK(g.assertion_record_left == 0 && g.assertion_record_block_size == 0);
+    sv4_destroy(&clock);
+}
+
 /* The marks of many assertions: a walk finds exactly the marked positions in
  * ascending order across words and summary words, reaches a mark set ahead of
  * it during the walk and leaves one set behind it for the next walk. */
 #define MANY 10000u
 
-static int many_predicate(void* data) {
-    (void)data;
-    return 1;
-}
 
 static void exercise_marks(void) {
     llg_rt_init();
     sv4_t clock = sv4_zero(1, 0);
     for (unsigned index = 0; index < MANY; index++)
-        CHECK(llg_assertion_register(&clock, LLG_EV_POSEDGE, NULL, NULL, many_predicate, NULL,
+        CHECK(llg_assertion_register(&clock, LLG_EV_POSEDGE, NULL, NULL, many_predicate_true, NULL,
                                      NULL, NULL, LLG_ASSERTION_ASSERT, 1, index, "a", "l",
                                      "s") == 1);
     CHECK(assertion_mark_next(0) == SIZE_MAX);
@@ -299,6 +363,8 @@ static void exercise_marks(void) {
 int main(void) {
     /* A second run after cleanup starts from an empty array again. */
     for (int run = 0; run < 2; run++) exercise();
+    check_record_fields();
+    exercise_attempts();
     exercise_marks();
     CHECK(value_test_live() == 0);
     puts("assertion hot parts: OK");

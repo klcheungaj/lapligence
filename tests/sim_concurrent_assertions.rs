@@ -389,6 +389,51 @@ fn concurrent_assertions_visit_only_the_clocks_that_ticked() {
     );
 }
 
+/// Six ticks (5..55 ns). `bad` fails every tick it is on (off for 35 and 45 ns), `late` only its
+/// assert; the X constant fails, the constant with a known 1 bit holds; the disabled attempt of
+/// 5 ns reports nothing; the gated clock ticks from 15 ns. The constant asserts and assumes of
+/// `good`, which are never evaluated, report nothing either.
+#[test]
+fn concurrent_assertions_with_constant_properties_keep_their_results() {
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "constant_properties",
+        "good 0 0 bad 4 4 late 6 0\npass 6 cover 6 gated 5 x 6 half 0 dis 5\n",
+        "INFO: constant_properties.sv:49:9: [SIM-001] (tb @ 62 ns) $finish called\n",
+        &[],
+    );
+}
+
+/// 40 ticks (5..395 ns) of 1,200 generated assertions and four more on one clock. `rst`
+/// disables the ticks at 5 and 205 ns and the attempts pending at 201 ns; the kill at 142 ns ends
+/// `g[77].a_next`'s attempt of 135 ns, which would fail at 145 ns. Every `a_shown` attempt begun
+/// at n[2:0] == 6 fails a tick later.
+#[test]
+fn concurrent_assertions_reuse_predicate_records_and_attempts() {
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "predicate_records",
+        "75 a_shown fails\n155 a_shown fails\n235 a_shown fails\n315 a_shown fails\n\
+         395 a_shown fails\nnext 164 now 174 plain 40 seq 0 prop 5\n",
+        "INFO: predicate_records.sv:47:9: [SIM-001] (tb @ 400 ns) $finish called\n",
+        &[],
+    );
+}
+
+/// Control tasks reach assertions inside loop generate instances: the kill ends `g[1].a_gen`'s
+/// attempt of 35 ns but not `g[0].a_gen`'s, which fails at 45 ns, and `g[0].a_imm` stays off at
+/// 50 ns while `g[1].a_imm` fails.
+#[test]
+fn concurrent_assertions_controls_name_generate_instances() {
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "generate_selectors",
+        "top 0 gen 1 sub 0 imm 1\n",
+        "INFO: generate_selectors.sv:30:9: [SIM-001] (tb @ 69 ns) $finish called\n",
+        &[],
+    );
+}
+
 #[test]
 fn concurrent_assertions_resolve_abort_control_variants() {
     sim_cli::run_case(

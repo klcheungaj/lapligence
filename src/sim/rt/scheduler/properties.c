@@ -1139,6 +1139,7 @@ int32_t llg_assertion_register_property(
     assertion->location = location;
     assertion->scope = scope;
     assertion->property = program;
+    assertion->hot->events = 1;
     if (program->sequence_count) {
         assertion->property_ranks = llg_checked_calloc(
             program->sequence_count, sizeof(*assertion->property_ranks), "property ranks");

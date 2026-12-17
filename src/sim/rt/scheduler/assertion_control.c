@@ -568,7 +568,7 @@ static int32_t assertion_control_apply(int32_t kind, const sv4_t* args, int32_t 
                 assertion->hot->enabled = 0;
                 assertion_kill_actions(assertion);
                 end_assertion_attempts(assertion, 1);
-                assertion->edge_pending = 0;
+                assertion->hot->edge_pending = 0;
                 // Pending procedural instances are flushed (20.11); matured
                 // ones that have not begun are discarded with them (llg
                 // decision S99-D3).
@@ -648,7 +648,7 @@ int32_t llg_assertion_expect_start(uint64_t identity, int32_t has_fail_action) {
     assertion->expect_started = 0;
     assertion->expect_outcome = 0;
     assertion->expect_has_fail = has_fail_action ? 1 : 0;
-    assertion->edge_pending = 0;
+    assertion->hot->edge_pending = 0;
     assertion->sequence_cycle = 0;
     return 1;
 }
@@ -660,8 +660,8 @@ int32_t llg_assertion_expect_outcome(uint64_t identity) {
 }
 
 static void assertion_attempt_enqueue(llg_concurrent_assertion_t* assertion) {
-    llg_assertion_attempt_t* attempt = (llg_assertion_attempt_t*)llg_checked_calloc(
-        1, sizeof(*attempt), "concurrent assertion attempt");
+    llg_assertion_attempt_t* attempt = assertion_attempt_new();
+    attempt->next = NULL;
     attempt->due = 1;
     attempt->start = assertion_event_time();
     if (assertion->attempts_tail) {

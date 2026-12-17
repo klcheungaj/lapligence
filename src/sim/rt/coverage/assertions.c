@@ -279,7 +279,7 @@ static void llg_acov_flush_deferred(llg_acov_item_t* item) {
 // killed, and its pending procedural instances (39.5.3).
 static void llg_acov_discard_record(llg_concurrent_assertion_t* assertion) {
     end_assertion_attempts(assertion, 1);
-    assertion->edge_pending = 0;
+    assertion->hot->edge_pending = 0;
     if (assertion->procedural) {
         procedural_cancel_pending(assertion);
         assertion->procedural_matured = 0;

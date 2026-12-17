@@ -257,7 +257,7 @@ static void future_assertion_observed(llg_concurrent_assertion_t* assertion) {
         if (g.finish) return;
     }
     if (!assertion_clock_live(assertion->hot)) {
-        assertion->edge_pending = 0;
+        assertion->hot->edge_pending = 0;
         free_assertion_clock_events(assertion);
         return;
     }
@@ -322,6 +322,7 @@ int32_t llg_assertion_future(uint64_t identity, uint64_t global_clock, uint32_t 
         return 0;
     }
     assertion->future_clock = clock;
+    assertion->hot->events = 1;
     // Every Observed pass visits it: a global clock tick replays its
     // deferred attempts without an edge of its own clocks.
     assertion_mark((size_t)(assertion->hot - g.assertion_hot));

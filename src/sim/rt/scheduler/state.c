@@ -766,8 +766,8 @@ typedef struct {
  * as does the walk over the asynchronous accept_on/reject_on controls
  * (assertion_abort_condition_changed): one 64-byte line. The hot parts of
  * all assertions are one array in registration order (g.assertion_hot), so
- * the clock walk reads one line per assertion where the whole record took
- * 6-8. `record`
+ * the clock walk reads and writes one line per assertion where the whole
+ * record took 6-8. `record`
  * is the rest of the assertion, whose `hot` points back here. Narrow fields
  * hold the registration's validated values (kind, edge) and 0/1 flags. */
 typedef struct llg_assertion_hot {
@@ -788,36 +788,68 @@ typedef struct llg_assertion_hot {
     uint8_t enabled;
     uint8_t expect_active;
     uint8_t abort_sync;
+    /* The engine takes each clock edge as an event (a sequence, property or
+     * future-clock assertion); a predicate assertion notes its leading edge
+     * in `edge_pending` instead, for the Observed pass. */
+    uint8_t events;
+    uint8_t edge_pending;
 } llg_assertion_hot_t;
 
 // The cache-line size the hot parts are laid out for (assertion_record_new).
 #define LLG_ASSERTION_HOT_ALIGN 64u
+// Records per block of concurrent assertion records: the first block holds
+// the minimum, each later one twice the one before, up to the maximum
+// (assertion_record_alloc).
+#define LLG_ASSERTION_RECORD_BLOCK_MIN 8u
+#define LLG_ASSERTION_RECORD_BLOCK_MAX 1024u
 #if UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(llg_assertion_hot_t) == LLG_ASSERTION_HOT_ALIGN,
                "the hot part of a concurrent assertion fills one 64-byte line");
 #endif
 
 typedef struct llg_concurrent_assertion {
-    struct llg_concurrent_assertion* next;
+    /* What the Observed visit of a predicate assertion reads comes first: with
+     * the record on a line boundary (assertion_record_alloc) it touches two
+     * lines. */
     llg_assertion_hot_t* hot;
-    uint64_t gated_ticks;
     llg_concurrent_assertion_predicate_fn antecedent;
     llg_concurrent_assertion_predicate_fn consequent;
+    void* data;
     const llg_co_desc_t* pass_desc;
     const llg_co_desc_t* fail_desc;
-    void* data;
-    /* `cover sequence`: report every match, never a failure. */
-    int32_t cover_sequence;
+    llg_assertion_attempt_t* attempts;
+    /* Assertion coverage item bound at registration, or NULL. */
+    llg_acov_item_t* acov;
+    /* Set for a sequence endpoint (`endpoint_slot_count` below). */
+    llg_event_t* endpoint_event;
+    /* Global clock of an assertion with future sampled value functions
+     * (`future_capture` below), else NULL. */
+    struct llg_sampled_clock* future_clock;
+    /* Program of a property-engine assertion (`property_ranks` below). */
+    const llg_property_program_t* property;
+    const llg_sequence_graph_t* consequent_sequence;
+    llg_assertion_attempt_t* attempts_tail;
+    llg_assertion_clock_event_t* clock_events;
     int32_t overlapped;
-    int32_t abort_reject;
-    /* An armed expect starts exactly one attempt (IEEE 1800-2009 16.18). */
-    int32_t expect_started;
-    /* An initial-procedure assertion starts one attempt (16.15.6). */
-    int32_t single_attempt;
-    int32_t single_attempt_started;
     /* A procedural concurrent assertion (16.15.6): a leading clock event
      * begins one attempt per matured instance, never one on its own. */
     int32_t procedural;
+    /* An initial-procedure assertion starts one attempt (16.15.6). */
+    int32_t single_attempt;
+    uint8_t lag_replaying;
+    /* Action controls (SV 20.12). Zero, the registration default, executes
+     * the action; they gate actions only, never the result counters. */
+    uint8_t pass_action_off;
+    uint8_t vacuous_action_off;
+    uint8_t fail_action_off;
+    struct llg_concurrent_assertion* next;
+    uint64_t gated_ticks;
+    /* `cover sequence`: report every match, never a failure. */
+    int32_t cover_sequence;
+    int32_t abort_reject;
+    /* An armed expect starts exactly one attempt (IEEE 1800-2009 16.18). */
+    int32_t expect_started;
+    int32_t single_attempt_started;
     /* Matured instances that begin at the next leading clock event. */
     uint64_t procedural_matured;
     /* g.now + 1 of the time step whose leading clock event the assertion
@@ -834,30 +866,18 @@ typedef struct llg_concurrent_assertion {
     int32_t expect_outcome;
     /* The caller's expect has an else arm, so no default failure report. */
     int32_t expect_has_fail;
-    /* Action controls (SV 20.12). Zero, the registration default, executes
-     * the action; they gate actions only, never the result counters. */
-    uint8_t pass_action_off;
-    uint8_t vacuous_action_off;
-    uint8_t fail_action_off;
     /* A sequence endpoint (SV 16.9.11, 16.14.5-16.14.6, 9.4.2.4) is a hidden
      * cover of every match of a sequence instance. It is no assertion: it
      * has no counters or actions and assertion controls skip it. Each match
      * triggers `endpoint_event` in Observed (`.triggered`, `@(seq)`) and
      * latches the `.matched` slots. */
-    llg_event_t* endpoint_event;
     uint32_t endpoint_slot_count;
     llg_matched_slot_t* endpoint_slots;
     uint64_t identity;
-    /* Assertion coverage item bound at registration, or NULL. */
-    llg_acov_item_t* acov;
     const char* label;
     const char* location;
     const char* scope;
-    int32_t edge_pending;
-    llg_assertion_attempt_t* attempts;
-    llg_assertion_attempt_t* attempts_tail;
     const llg_sequence_graph_t* antecedent_sequence;
-    const llg_sequence_graph_t* consequent_sequence;
     /* Per-state processing rank of each graph (zero-delay topological
      * order), so every path into a state is merged before it expands. */
     uint32_t* antecedent_rank;
@@ -866,29 +886,24 @@ typedef struct llg_concurrent_assertion {
     llg_sequence_attempt_t* sequence_antecedents_tail;
     llg_sequence_attempt_t* sequence_consequents;
     llg_sequence_attempt_t* sequence_consequents_tail;
-    llg_assertion_clock_event_t* clock_events;
     llg_assertion_clock_event_t* clock_events_tail;
     /* Retain this slot's edges, even when delivered before the source edge. */
     llg_assertion_clock_event_t* clock_history;
     llg_assertion_clock_event_t* clock_history_tail;
     uint64_t sequence_cycle;
-    /* Property-engine assertion: its program, the per-sequence ranks, and
-     * the live attempts in start order. */
-    const llg_property_program_t* property;
+    /* Property-engine assertion: besides its `property` program, the
+     * per-sequence ranks and the live attempts in start order. */
     uint32_t** property_ranks;
     llg_property_inst_t* property_attempts;
     llg_property_inst_t* property_attempts_tail;
     /* The program has an asynchronous accept_on/reject_on. */
     int32_t property_async;
-    /* Global clocking future sampled value functions (16.9.4): the global
-     * clock, the capture callback and slot count, the deferred evaluation
-     * queue with its recycled entries, and the replay state (the entry's
-     * attempt starts while its events are evaluated). NULL `future_clock`
-     * for every other assertion. */
-    struct llg_sampled_clock* future_clock;
+    /* Global clocking future sampled value functions (16.9.4): besides the
+     * global clock (`future_clock`), the capture callback and slot count, the
+     * deferred evaluation queue with its recycled entries, and the replay
+     * state (the entry's attempt starts while its events are evaluated). */
     llg_assertion_capture_fn future_capture;
     uint32_t future_slots;
-    uint8_t lag_replaying;
     uint64_t lag_starts;
     llg_assertion_lag_t* lag_head;
     llg_assertion_lag_t* lag_tail;
@@ -1144,6 +1159,15 @@ typedef struct {
     void* assertion_hot_block;
     size_t assertion_count;
     size_t assertion_hot_capacity;
+    // The records of `assertions`, in registration order and on line
+    // boundaries, from blocks that only cleanup frees (assertion_record_alloc):
+    // the newest block, its unused records and the next block's size.
+    void* assertion_record_blocks;
+    uint8_t* assertion_record_next;
+    size_t assertion_record_left;
+    size_t assertion_record_block_size;
+    // Ended attempts of predicate assertions, for reuse (linked by `next`).
+    llg_assertion_attempt_t* assertion_attempt_free;
     // The assertions the next Observed pass visits: one bit per position in
     // g.assertion_hot, and one bit per nonzero word of those
     // (assertion_mark). A clock edge marks the assertions it reaches, so a
