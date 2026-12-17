@@ -9,6 +9,9 @@ static unsigned handles_destroyed;
 static unsigned evaluations;
 static unsigned mode;
 static sv4_t watched = SV4_EMPTY;
+/* The change marker of the containers and the string: one bit, as a
+ * model's marker is. */
+static sv4_t marker = SV4_EMPTY;
 static sv4_t payload = SV4_EMPTY;
 static llg_queue_t queue;
 static llg_queue_value_array_t value_queue;
@@ -57,6 +60,9 @@ static void root_scopes(void) {
         CHECK(value_test_live() == 0);
     }
 }
+/* Modes 0 to 3 write the packed target, the others publish through the
+ * marker. */
+static sv4_t* watched_value(void) { return mode < 4 ? &watched : &marker; }
 static void evaluator(sv4_t* result, void* context) {
     (void)context;
     ++evaluations;
@@ -64,10 +70,10 @@ static void evaluator(sv4_t* result, void* context) {
         llg_rt_finish();
         if (llg_rt_exiting()) return;
     }
-    sv4_copy(result, &watched);
+    sv4_copy(result, watched_value());
 }
 static llg_co_arm_t arm_waiter(llg_proc_t* self) {
-    sv4_t* reads[] = {&watched};
+    sv4_t* reads[] = {watched_value()};
     llg_expr_event_spec_t spec = {0};
     spec.eval = evaluator;
     spec.reads = reads;
@@ -151,23 +157,24 @@ static void nonlocal_scopes(void) {
             unsigned before_strings = strings_destroyed;
             unsigned before_handles = handles_destroyed;
             sv4_replace(&watched, sv4_zero(129, 0));
+            sv4_replace(&marker, sv4_zero(1, 0));
             sv4_replace(&payload, sv4_from_u64(1, 129, 0));
             llg_queue_init(&queue, 129, 0, 0, UINT64_MAX);
             llg_queue_push_back(&queue, payload);
             sv4_replace(&index_value, sv4_zero(32, 0));
             llg_queue_value_init(&value_queue, &packed_desc, UINT64_MAX);
             llg_queue_value_push_back(&value_queue, watched);
-            value_queue.contents_dependency = &watched;
+            value_queue.contents_dependency = &marker;
             value_queue.notify = llg_dependency_notify;
             llg_assoc_value_init_integral(&value_assoc, &packed_desc, 32, 0, 0);
             (void)llg_assoc_value_set_integral(&value_assoc, index_value, watched);
-            value_assoc.contents_dependency = &watched;
+            value_assoc.contents_dependency = &marker;
             value_assoc.notify = llg_dependency_notify;
-            queue.contents_dependency = &watched;
+            queue.contents_dependency = &marker;
             queue.notify = llg_dependency_notify;
             output_string = (llg_string_t){0};
             output_string.notify = llg_dependency_changed;
-            output_string.dependency = &watched;
+            output_string.dependency = &marker;
             llg_spawn(&waiter_desc, "native-owner-waiter");
             llg_spawn(&writer_desc, "native-owner-writer");
             llg_rt_run();
@@ -178,7 +185,7 @@ static void nonlocal_scopes(void) {
             llg_assoc_value_destroy(&value_assoc);
             sv4_destroy(&index_value);
             llg_string_destroy(&output_string);
-            sv4_destroy(&watched); sv4_destroy(&payload);
+            sv4_destroy(&watched); sv4_destroy(&marker); sv4_destroy(&payload);
             CHECK(strings_destroyed == before_strings + 1);
             CHECK(handles_destroyed == before_handles + 1);
             if (value_test_live() != 0) fprintf(stderr, "mode=%u repeat=%u\n", mode, repeat);
