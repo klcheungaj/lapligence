@@ -424,6 +424,8 @@ mod ki_continuous_dynamic_reads;
 
 #[path = "sim_feature_completion/ki_simb_cells.rs"]
 mod ki_simb_cells;
+#[path = "sim_feature_completion/ki_simb_class_values.rs"]
+mod ki_simb_class_values;
 #[path = "sim_feature_completion/ki_simb_commit.rs"]
 mod ki_simb_commit;
 #[path = "sim_feature_completion/ki_simb_defects.rs"]

@@ -10,8 +10,12 @@
  * was planned with, never reach a native formula: the word the test reads
  * must be nonzero exactly then, and a run-time select index passes the test
  * exactly when the exact select is fully known. The narrow stores, copies and
- * compares keep every plane and the shape. Only llg_value.h names are used, so
- * the same source checks the legacy and the compact backend. */
+ * compares keep every plane and the shape. The value-class kernels
+ * (value/class.h) give the words of a value with X and Z as the VPI words of
+ * the exact routines, store words back into a descriptor of the type's shape,
+ * and convert words to an index as the exact index conversions do. Only
+ * llg_value.h names are used, so the same source checks the legacy and the
+ * compact backend. */
 #include "llg_value.h"
 
 #include <inttypes.h>
@@ -281,11 +285,11 @@ static void unknown_operands(uint32_t w, int32_t s) {
             fail("guard", w, s, bits, w, s, 0, "value plane of a known leaf");
         if ((llg_nv_any_b(&value, w) != 0) != unknown || !llg_nv_any_b(&value, w + 1u))
             fail("guard", w, s, bits, w, s, x | z, "whole-value unknown test");
-        /* A descriptor of another width or sign than planned fails the test
+        /* A temporary of another width or sign than planned fails its test
          * whatever it holds: only the exact routines read its own shape. */
         ++checks;
-        if (!LLG_NV_B(&value, w, !s) || !LLG_NV_B(&value, w == 64 ? 63u : w + 1u, s) ||
-            !llg_nv_slice_b(&value, w + 1u, 0, 1))
+        if ((LLG_NV_TB(&value, w, s) != 0) != unknown || !LLG_NV_TB(&value, w, !s) ||
+            !LLG_NV_TB(&value, w == 64 ? 63u : w + 1u, s) || !llg_nv_slice_b(&value, w + 1u, 0, 1))
             fail("guard", w, s, bits, w, s, x | z, "shape other than planned");
         for (uint32_t low = 0; low < w; low += 1 + low / 3) {
             uint32_t count = 1 + (uint32_t)(next_random() % (w - low));
@@ -390,6 +394,50 @@ static void stores(uint32_t w, int32_t s) {
     }
 }
 
+/* The value-class kernels on words with X and Z: the words of a value are
+ * its VPI words; storing words into a descriptor of the type's shape, or
+ * building one from them, gives the value back with that shape; an index
+ * conversion of words agrees with the exact one. */
+static void class_kernels(uint32_t w, int32_t s) {
+    uint64_t m = width_mask(w);
+    for (uint32_t round = 0; round < 8; ++round) {
+        uint64_t bits = round == 4 ? m : round == 5 ? UINT64_C(1) << (w - 1u) : next_random() & m;
+        uint64_t x = 0, z = 0;
+        if (round & 1u)
+            x = next_random() & m;
+        if (round & 2u)
+            z = next_random() & m & ~x;
+        sv4_t value = sv4_from_masks(bits, x, z, w, (int8_t)s);
+        llg_sv4_vpi_word_t word = llg_sv4_vpi_word(value, 0);
+        uint64_t a = LLG_NV_A(&value, w, s), b = LLG_NV_B(&value, w, s);
+        ++checks;
+        if (a != word.aval || b != word.bval)
+            fail("words", w, s, bits, w, s, x | z, "words of a value");
+        /* A store keeps the destination's shape and replaces every plane. */
+        sv4_t stored = sv4_from_masks(next_random(), next_random() & m, 0, w, (int8_t)s);
+        llg_nv_store_words(&stored, a, b, w, (int8_t)s);
+        sv4_t put = sv4_from_u64(next_random(), 1u + (uint32_t)(next_random() % 64u), 1);
+        llg_nv_put4(&put, a, b, w, (int8_t)s);
+        sv4_t built = llg_nv_descriptor(a, b, w, (int8_t)s);
+        ++checks;
+        if (!holds(stored, w, s, bits, x, z) || !holds(put, w, s, bits, x, z) ||
+            !holds(built, w, s, bits, x, z))
+            fail("store words", w, s, bits, w, s, x | z, "stored value");
+        llg_nv_descriptor_end(&built);
+        /* Index conversions. */
+        int64_t exact = 0, native = 0;
+        int32_t exact_ok = sv4_to_index_i64(value, &exact) != 0;
+        int32_t native_ok = llg_nv_index_i64(a, b, w, (int8_t)s, &native) != 0;
+        ++checks;
+        if (exact_ok != native_ok || (exact_ok && exact != native) ||
+            sv4_to_index(value) != llg_nv_index(a, b, w, (int8_t)s))
+            fail("index", w, s, bits, w, s, x | z, "index of words");
+        sv4_destroy(&stored);
+        sv4_destroy(&put);
+        sv4_destroy(&value);
+    }
+}
+
 /* Slices of 1 to 64 bits of values wider than a word, across word seams. */
 static void wide_slices(void) {
     static const uint32_t widths[] = {65, 66, 127, 128, 129, 200, 320, 512};
@@ -434,6 +482,7 @@ int main(void) {
                 unary_operators(w, s, operand(w, i));
             unknown_operands(w, s);
             stores(w, s);
+            class_kernels(w, s);
         }
     }
     /* Every pair of operand widths and signs: edge values against edge

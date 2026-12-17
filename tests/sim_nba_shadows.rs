@@ -62,11 +62,19 @@ fn census(stem: &str, vpi: bool) -> Census {
     })
     .expect("nba_shadows fixture compiles");
     let db = Db::from_slang(&compiled.snapshot).expect("owned nba_shadows database");
+    // A narrow tree's assignment calls its store from both of its branches;
+    // the call that ends the exact branch (the line before `} else {`) is the
+    // same site as the native one.
     let count = |source: &str, needles: &[&str]| {
-        needles
+        let lines: Vec<&str> = source.lines().collect();
+        lines
             .iter()
-            .map(|needle| source.matches(needle).count())
-            .sum::<usize>()
+            .enumerate()
+            .filter(|(index, line)| {
+                needles.iter().any(|needle| line.contains(needle))
+                    && lines.get(index + 1).map(|next| next.trim()) != Some("} else {")
+            })
+            .count()
     };
     let [optimized, unoptimized] = [OptConfig::default(), OptConfig::none()].map(|optimization| {
         let source = generate_from_db_with_codegen_options(
@@ -89,12 +97,20 @@ fn census(stem: &str, vpi: bool) -> Census {
         };
         Census {
             shadows: declarations(false),
-            shadow_sites: count(&source, &["llg_nba_shadow(", "llg_nba_shadow_selected("]),
+            shadow_sites: count(
+                &source,
+                &[
+                    "llg_nba_shadow(",
+                    "llg_nba_shadow_v(",
+                    "llg_nba_shadow_selected(",
+                ],
+            ),
             element_tables: declarations(true),
             element_sites: count(
                 &source,
                 &[
                     "llg_nba_element_shadow(",
+                    "llg_nba_element_shadow_v(",
                     "llg_nba_element_shadow_selected(",
                 ],
             ),

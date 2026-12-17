@@ -10,9 +10,11 @@
 //! first, which both branches read; such a leaf is taken only where the exact path
 //! evaluates it unconditionally, so no diagnostic moves. A node with an operand that
 //! can call, mutate or suspend is never part of a tree, so evaluation order is
-//! unchanged. A native node's shape must equal the IR's, and the test also compares
-//! each leaf's width and sign with the planned shape (`LLG_NV_B`), because a descriptor
-//! may differ from the emitter's record.
+//! unchanged. A native node's shape must equal the IR's. Storage, locals, formals,
+//! cells and constants keep their type's width and sign (`rt/value/class.h`), so the
+//! test reads only their unknown plane (`LLG_NV_B`); a temporary holds its exact
+//! routine's shape, so its test also compares that with the planned one (`LLG_NV_TB`).
+//! A store that takes a narrow value by its words is called from both branches.
 
 use super::*;
 
@@ -219,6 +221,24 @@ pub(super) struct NarrowLeaf {
     signed: bool,
 }
 
+/// A consumer of a narrow value by its words (`rt/value/class.h`): the C
+/// statement `prefix` A-word `, ` B-word `suffix`, for a value of the
+/// consumer's static shape.
+#[derive(Clone)]
+pub(super) struct WordsConsumer {
+    prefix: String,
+    suffix: String,
+}
+
+impl WordsConsumer {
+    pub(super) fn new(prefix: String, suffix: String) -> Self {
+        Self { prefix, suffix }
+    }
+    pub(super) fn call(&self, a: &str, b: &str) -> String {
+        format!("{}{a}, {b}{}", self.prefix, self.suffix)
+    }
+}
+
 /// What rendering one tree collected.
 #[derive(Default)]
 struct Tree {
@@ -316,7 +336,7 @@ pub(super) fn known_initial(init: &IrExpr, width: u32) -> Option<u64> {
 
 /// Whether `expr` only reads storage and combines values: evaluating it has
 /// no effect, so it may be evaluated before the operands around it.
-fn pure(expr: &IrExpr, depth: u32) -> bool {
+pub(super) fn pure(expr: &IrExpr, depth: u32) -> bool {
     // Deeper than any expression worth a temporary of its own: the bound
     // keeps this walk off the native stack's end.
     if depth > PURE_MAX_DEPTH {
@@ -948,6 +968,141 @@ impl<'m> Frame<'_, 'm> {
         Ok(Some(value))
     }
 
+    /// Hand `expr`, converted for a whole packed target of the given shape as
+    /// a store converts it, to `consumer` by its words, when the value and
+    /// the conversion are a narrow tree: each branch of the tree calls the
+    /// consumer, the native one with the native expression and no unknown
+    /// bits, the exact one with the words of the exact result, so no
+    /// temporary holds the value on the native path. `Ok(false)`: not such a
+    /// tree (a constant, or a leaf with the target's shape and nothing to
+    /// convert, which the caller reads in place).
+    pub(super) fn narrow_consume_assigned(
+        &mut self,
+        expr: &IrExpr,
+        width: u32,
+        signed: bool,
+        two_state: bool,
+        consumer: &WordsConsumer,
+    ) -> Result<bool, String> {
+        let target = Shape::new(width, signed);
+        if self.narrow_exact != 0 || !target.narrow() || !Shape::of(expr).narrow() {
+            return Ok(false);
+        }
+        let Some(plan) = self.narrow_plan(expr, Position::ROOT) else {
+            return Ok(false);
+        };
+        let source = plan.shape();
+        if matches!(plan, Plan::Const { .. })
+            || (matches!(plan, Plan::Leaf { .. }) && source == target && !two_state)
+        {
+            return Ok(false);
+        }
+        let plan = if source == target {
+            plan
+        } else {
+            let nodes = plan.nodes();
+            self.narrow_bounded(Plan::node(
+                Op::Convert {
+                    a: Box::new(plan),
+                    sign: source.signed,
+                },
+                target,
+                expr,
+                nodes,
+            ))
+        };
+        self.narrow_consume(expr, &plan, Some((target, two_state)), consumer)?;
+        Ok(true)
+    }
+
+    /// Whether [`Self::narrow_consume_assigned`] takes `expr` for a target of
+    /// the given shape, decided without rendering anything.
+    pub(super) fn narrow_assignable(
+        &self,
+        expr: &IrExpr,
+        width: u32,
+        signed: bool,
+        two_state: bool,
+    ) -> bool {
+        let target = Shape::new(width, signed);
+        if self.narrow_exact != 0 || !target.narrow() || !Shape::of(expr).narrow() {
+            return false;
+        }
+        match self.narrow_plan(expr, Position::ROOT) {
+            None | Some(Plan::Const { .. }) => false,
+            Some(plan @ Plan::Leaf { .. }) => plan.shape() != target || two_state,
+            Some(Plan::Node { .. }) => true,
+        }
+    }
+
+    /// Hand the narrow tree rooted at `expr`, of its own shape, to `consumer`
+    /// by its words, as [`Self::narrow_consume_assigned`] does; `Ok(false)`
+    /// when `expr` is not such a tree.
+    pub(super) fn narrow_consume_expression(
+        &mut self,
+        expr: &IrExpr,
+        consumer: &WordsConsumer,
+    ) -> Result<bool, String> {
+        let Some(plan) = self.narrow_root(expr) else {
+            return Ok(false);
+        };
+        self.narrow_consume(expr, &plan, None, consumer)?;
+        Ok(true)
+    }
+
+    fn narrow_consume(
+        &mut self,
+        expr: &IrExpr,
+        plan: &Plan<'_>,
+        converted: Option<(Shape, bool)>,
+        consumer: &WordsConsumer,
+    ) -> Result<(), String> {
+        let mut tree = Tree::default();
+        let native = self.narrow_render(plan, &mut tree)?;
+        let shape = plan.shape();
+        let condition = tree.exact_condition();
+        // A two-state conversion leaves no X or Z on either path.
+        let known = converted.is_some_and(|(_, two_state)| two_state);
+        if native.is_none() || condition.is_some() {
+            if let (Some(_), Some(condition)) = (&native, &condition) {
+                self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
+            }
+            let value = self.narrow_exact_value(expr, &mut tree, converted)?;
+            if value.width != shape.width || value.signed != shape.signed {
+                return Err(format!(
+                    "native expression shape {}/{} differs from the exact result {}/{}",
+                    shape.width, shape.signed, value.width, value.signed
+                ));
+            }
+            let arguments = format!(
+                "{}, {}, {}",
+                value.address(),
+                shape.width,
+                u8::from(shape.signed)
+            );
+            let b = if known {
+                "0ULL".to_owned()
+            } else {
+                format!("LLG_NV_B({arguments})")
+            };
+            self.line(consumer.call(&format!("LLG_NV_A({arguments})"), &b));
+            self.discard(value);
+            if native.is_some() {
+                self.line("} else {");
+            }
+        }
+        if let Some(native) = &native {
+            self.line(consumer.call(native, "0ULL"));
+            if condition.is_some() {
+                self.line("}");
+            }
+        }
+        for leaf in tree.owned {
+            self.discard(leaf);
+        }
+        Ok(())
+    }
+
     /// Render `expr` with the exact routines into an owned temporary, reading
     /// the tree's general leaves from their temporaries. `converted`: the
     /// target shape and two-state conversion of a store.
@@ -971,19 +1126,21 @@ impl<'m> Frame<'_, 'm> {
         Ok(self.own(value))
     }
 
-    /// Evaluate the leaf `expr` and return its descriptor address, or `None`
-    /// when its value does not have the planned shape.
+    /// Evaluate the leaf `expr` and return its descriptor address and whether
+    /// it is a temporary (an exact routine's result, whose shape is the
+    /// routine's), or `None` when its value does not have the planned shape.
     fn narrow_leaf_address(
         &mut self,
         expr: &IrExpr,
         shape: Shape,
         tree: &mut Tree,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<(String, bool)>, String> {
         // A leaf that is itself a tree is evaluated natively.
         let value = self.operand(expr)?;
         let planned =
             value.width == shape.width && value.signed == shape.signed && value.fill.is_none();
         let address = value.address();
+        let temporary = value.slot.is_some() && value.borrowed_address.is_none();
         // A borrowed element read is no plain leaf: the exact branch reads
         // its cell through the same pointer instead of indexing again.
         if value.slot.is_some() || self.narrow_plain_leaf(expr).is_none() {
@@ -999,7 +1156,7 @@ impl<'m> Frame<'_, 'm> {
         } else {
             self.discard(value);
         }
-        Ok(planned.then_some(address))
+        Ok(planned.then_some((address, temporary)))
     }
 
     /// The value word of a select's base from bit `low` on, `count` bits:
@@ -1024,7 +1181,7 @@ impl<'m> Frame<'_, 'm> {
                     IrExprKind::Const(constant) => Shape::new(constant.width, constant.signed),
                     _ => self.narrow_plain_leaf(expr).unwrap_or(Shape::of(expr)),
                 };
-                let Some(address) = self.narrow_leaf_address(expr, shape, tree)? else {
+                let Some((address, _)) = self.narrow_leaf_address(expr, shape, tree)? else {
                     return Ok(None);
                 };
                 if *known {
@@ -1058,11 +1215,14 @@ impl<'m> Frame<'_, 'm> {
         let (op, shape) = match plan {
             Plan::Const { value, .. } => return Ok(Some(format!("{value}ULL"))),
             Plan::Leaf { expr, shape } => {
-                let Some(address) = self.narrow_leaf_address(expr, *shape, tree)? else {
+                let Some((address, temporary)) = self.narrow_leaf_address(expr, *shape, tree)?
+                else {
                     return Ok(None);
                 };
                 let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
-                if !self.two_state_cells.contains(&address) {
+                if temporary {
+                    tree.unknown(format!("LLG_NV_TB({arguments})"));
+                } else if !self.two_state_cells.contains(&address) {
                     tree.unknown(format!("LLG_NV_B({arguments})"));
                 }
                 return Ok(Some(format!("LLG_NV_A({arguments})")));

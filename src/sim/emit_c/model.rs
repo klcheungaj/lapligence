@@ -1618,6 +1618,7 @@ fn render_model(
     out.push_str("#include \"llg_vpi.h\"\n");
     out.push_str("_Static_assert(LLG_MODEL_VALUE_ABI == LLG_VALUE_ABI_VERSION, \"regenerate model: incompatible value ownership ABI\");\n");
     out.push_str(&format!("#if UINTPTR_MAX == UINT64_MAX\n_Static_assert(sizeof(sv4_t) == {} && _Alignof(sv4_t) == 8, \"selected packed descriptor layout mismatch\");\n#endif\n", config.backend.descriptor_bytes()));
+    out.push_str(&super::owned::value_class::layout_asserts());
     // Fixed-array sorting shares the container sort workspace, so every model
     // declares the always-linked container runtime.
     out.push_str("#include \"llg_container.h\"\n");

@@ -142,7 +142,7 @@ operands after a cancelled call stay skipped.
 Narrow trees (`owned/narrow.rs`, module docs): a maximal subtree of pure
 operators whose operands and results are 1 to 64 bits is rendered twice inside
 `if (LLG_NV_EXACT(...)) { exact calls } else { llg_nv_put(&slot, one C
-expression, width, sign); }`. The test reads the unknown plane and the shape of every leaf
+expression, width, sign); }`. The test reads the unknown plane of every leaf
 (and the range of every run-time select index), so the native expression runs
 only for known operands, where it is the exact routine's value; the exact
 branch is rendered with the lowering off and reads the temporaries of the
@@ -154,16 +154,28 @@ whole packed target and a local's initializer pass the target's shape
 (`narrow_assigned`): the cast by the source's sign and the two-state
 conversion join the native expression (for known operands the latter is
 nothing), the exact branch converts as a store does, and the value is marked
-so that `convert` adds no second conversion. The expression is made
+so that `convert` adds no second conversion. Where the store takes a narrow
+value by its words (`Frame::words_consumer`: a shadow's or an array cell
+shadow's update, a combinational member's store, an unobserved local's
+store, a plain net's store; `Frame::assign_words` finds a whole target, or a
+cell from pure indices, first), each branch calls the store instead
+(`narrow_consume_assigned`): the native one with the native expression and
+no unknown bits, the exact one with the words of its result, so no temporary
+holds the value on the native path. A narrow run-time index is converted from
+its words the same way (`Frame::dimension_index`, `llg_nv_index_i64`). Each
+branch holds one call, so the form adds no C local. The expression is made
 of `LLG_NV_*` macros that use each operand once (no declaration, no helper
 call returning into a C temporary, so an unoptimized frame does not grow with
 the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and
 an operand past a bound is evaluated as a tree of its own. A node is native
-only when the shape derived with the runtime's rule equals the IR's. A leaf's
-descriptor may differ from the shape the emitter recorded for it, and the
-exact routines read the descriptor, so the test also compares each leaf's
-width and sign with the planned ones: the native expression runs only on
-leaves of exactly the planned shapes. Widths, signs and bounds are plain integers; constant
+only when the shape derived with the runtime's rule equals the IR's. Storage,
+locals, formals, array cells and pooled constants keep the width and sign of
+their type once the model's defaults ran (the static shape, `rt/value/class.h`;
+`LLG_CO_DEBUG` checks every read by words and every storage store), so their
+leaves test only the unknown plane (`LLG_NV_B`). A temporary holds whatever
+shape its exact routine returned, so a leaf read from one also compares its
+width and sign with the planned ones (`LLG_NV_TB`): the native expression
+runs only on leaves of exactly the planned shapes. Widths, signs and bounds are plain integers; constant
 values, low bits and shift counts are `ULL` literals, which instance sharing
 turns into record operands of generated bodies. Add an operator there
 together with its macro and a case in

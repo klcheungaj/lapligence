@@ -1733,6 +1733,7 @@ static int32_t clocking_sample_publication;
 // `row` is the target's row (or NULL for none) when the caller knows it,
 // else wait_source_unknown.
 static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_source_t* row) {
+    LLG_NV_KEEPS_SHAPE(target, &value);
     if (region_is_read_only_now(g.current_region) && !clocking_sample_publication) {
         if (region_private_store("signal write")) {
             sv4_copy(target, &value);

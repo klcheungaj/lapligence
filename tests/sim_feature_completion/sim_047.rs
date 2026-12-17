@@ -1470,10 +1470,23 @@ fn nba_updates_of(dir: &Path, target: &str) -> usize {
     }
     let model = find(dir).unwrap_or_else(|| panic!("no model.c under {}", dir.display()));
     let text = std::fs::read_to_string(&model).expect("read model.c");
-    text.matches(&format!("llg_nba_after(&{target},")).count()
-        + text
-            .matches(&format!("llg_nba_shadow(&llg_shadow_{target},"))
-            .count()
+    let needles = [
+        format!("llg_nba_after(&{target},"),
+        format!("llg_nba_shadow(&llg_shadow_{target},"),
+        format!("llg_nba_shadow_v(&llg_shadow_{target},"),
+    ];
+    // A narrow tree's assignment calls its store from both of its branches;
+    // the call that ends the exact branch (the line before `} else {`) is the
+    // same update as the native one.
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(index, line)| {
+            needles.iter().any(|needle| line.contains(needle.as_str()))
+                && lines.get(index + 1).map(|next| next.trim()) != Some("} else {")
+        })
+        .count()
 }
 
 /// `restored.sv` with the default dump (fixture readme): a value that ends

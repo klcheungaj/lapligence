@@ -3,8 +3,8 @@
 /* Native evaluation of narrow packed expressions.
  *
  * A tree of 1- to 64-bit operands is evaluated by the exact 4-state routines
- * (sv4_*), which define every operation, unless no operand has X or Z and the
- * descriptors match the planned shape; then the LLG_NV_* macros evaluate it as one
+ * (sv4_*), which define every operation, unless no operand has X or Z (and
+ * every temporary has the planned shape); then the LLG_NV_* macros evaluate it as one
  * C expression. Each macro takes and yields a value's A-plane word, canonical for
  * its static width (zero above), as a `uint64_t` rvalue; widths, signs and constant
  * shifts are literals the compiler folds. The macros use each value argument once
@@ -18,26 +18,11 @@
 #define LLG_NV_EXACT(condition) LLG_UNLIKELY(condition)
 
 /* A leaf is a descriptor the emitter planned as `w` bits wide (1..64) with
- * sign `s`. The exact routines read a value's shape from its descriptor, and
- * a descriptor can differ from what the emitter recorded for it (a cell not
- * yet written keeps its default's sign, a select yields an unsigned value),
- * so the test of a tree compares both: `LLG_NV_B` is nonzero when the leaf
- * has an X or Z bit or is not of the planned shape, and only when it is zero
- * for every leaf does `LLG_NV_A` read the value word. */
-#if LLG_SV4_USE_GMP
-#define LLG_NV_A(p, w, s) ((p)->data.small.a)
-#define LLG_NV_B(p, w, s)                                                                          \
-    ((p)->data.small.b | (uint64_t)((p)->width ^ (uint32_t)(w)) |                                  \
-     (uint64_t)(uint8_t)((p)->is_signed ^ (s)))
-#else
-#define LLG_NV_A(p, w, s) ((p)->bits[0])
-static inline uint64_t llg_nv_leaf_b(const sv4_t* value, uint32_t width, int32_t is_signed) {
-    if (value->width != width || (value->is_signed != 0) != (is_signed != 0))
-        return 1;
-    return value->x[0] | value->z[0];
-}
-#define LLG_NV_B(p, w, s) llg_nv_leaf_b((p), (w), (s))
-#endif
+ * sign `s`. Storage, locals, formals and pooled constants keep the shape of
+ * their type (class.h), so the test of a tree reads only a leaf's unknown
+ * plane, `LLG_NV_B`, and `LLG_NV_A` its value word (both in class.h). A
+ * temporary has the shape its exact routine gave it: its test is `LLG_NV_TB`,
+ * nonzero as well when that shape is not the planned one. */
 
 /* Bits `low .. low + count - 1` (count 1..64, inside the value) of the A plane
  * of a known value of any width, and of its unknown plane; the latter is

@@ -2850,6 +2850,10 @@ LLG_INTERNAL extern uint8_t llg_comb_fused;
 // as described): a plain store with an inline change test when only members
 // observe the signal, else the ordinary write (llg_ba_from).
 LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output);
+// The same for a narrow value: its words `a`, `b`, of the target's static
+// shape (`width` bits, sign `is_signed`; value/class.h).
+LLG_INTERNAL void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t width,
+                                   int8_t is_signed, uint32_t output);
 // The writer of a plain-group store that is no member: it publishes.
 #define LLG_COMB_PUBLISH UINT32_MAX
 // A driver's store into a plain net group (codegen IrNetGroup::plain: every
@@ -2859,6 +2863,10 @@ LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t out
 // `output` is a member's output index of `&net->resolved`, whose store takes
 // the plain-store rule as llg_comb_store does, or LLG_COMB_PUBLISH.
 LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output);
+// The same for a narrow value of `width` bits with sign `is_signed`, passed
+// as its words `a`, `b` (value/class.h).
+LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32_t width,
+                                  int8_t is_signed, uint32_t output);
 LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, sv4_select_plan_t plan,
                                         int32_t reverse, uint32_t output);
 // Current process while the scheduler is inside one llg_co_run call or a
@@ -3926,18 +3934,27 @@ typedef struct llg_nba_order {
 } llg_nba_order_t;
 LLG_INTERNAL extern llg_nba_order_t llg_nba_order;
 LLG_INTERNAL extern llg_nba_shadow_t llg_nba_shadow_unheld;
-// An update llg_nba_shadow does not finish in line: the shadow holds a value,
-// the update changes the target, or the values are wider than 64 bits.
-LLG_INTERNAL void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value);
-// A narrow update that leaves the target as it is costs the compare and, as
-// the batch's first update of the shadow, its position (IEEE 1800-2009 4.3: no
-// update event); the region checks of llg_nba_shadow_update hold for every
-// shadow site, an always procedure's statement in its Active-region turn.
-// `value` is read during the call only: the model passes the address of the
-// value it computed, so no descriptor is copied.
-static inline void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) {
+// An update of a value wider than 64 bits (a narrow one takes
+// llg_nba_shadow_v). `value` is read during the call only: the model passes
+// the address of the value it computed, so no descriptor is copied.
+LLG_INTERNAL void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value);
+// An update llg_nba_shadow_v does not finish in line: the shadow holds a
+// value or the update changes the target.
+LLG_INTERNAL void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b,
+                                          uint32_t width, int8_t is_signed);
+// The update of a narrow value: the words `a`, `b` of a value of the
+// target's static shape (`width` bits, sign `is_signed`; value/class.h),
+// passed in registers. An update that leaves the target as it is costs the
+// compare and, as the batch's first update of the shadow, its position (IEEE
+// 1800-2009 4.3: no update event); the region checks of
+// llg_nba_shadow_update_v hold for every shadow site, an always procedure's
+// statement in its Active-region turn.
+static inline void llg_nba_shadow_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b,
+                                    uint32_t width, int8_t is_signed) {
     llg_nba_shadow_t* next = shadow->next;
-    if ((next == NULL || next == &llg_nba_shadow_unheld) && llg_nv_same(shadow->target, value)) {
+    const sv4_t* target = shadow->target;
+    if ((next == NULL || next == &llg_nba_shadow_unheld) &&
+        LLG_NV_A(target, width, is_signed) == a && LLG_NV_B(target, width, is_signed) == b) {
         if (next != NULL && shadow->sequence >= llg_nba_order.kept) return;
         if (llg_nba_order.sequence != UINT64_MAX) {
             shadow->sequence = llg_nba_order.sequence++;
@@ -3945,7 +3962,7 @@ static inline void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) 
             return;
         }
     }
-    llg_nba_shadow_update(shadow, value);
+    llg_nba_shadow_update_v(shadow, a, b, width, is_signed);
 }
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
                              sv4_select_plan_t plan, int32_t reverse);
@@ -3959,6 +3976,11 @@ static inline void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell,
                                           const sv4_t* value) {
     shadow->target = cell;
     llg_nba_shadow(shadow, value);
+}
+static inline void llg_nba_element_shadow_v(llg_nba_shadow_t* shadow, sv4_t* cell, uint64_t a,
+                                            uint64_t b, uint32_t width, int8_t is_signed) {
+    shadow->target = cell;
+    llg_nba_shadow_v(shadow, a, b, width, is_signed);
 }
 void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
                                      sv4_select_plan_t plan, int32_t reverse);
@@ -3998,7 +4020,11 @@ void llg_ba_from(sv4_t* target, const sv4_t* value);
 // proved unobservable: no wait, reference, fork capture, monitor, force,
 // foreign code or VPI application can name it (emit_c frame_cells.rs). It
 // stores the value under the region rules of llg_ba and publishes nothing.
+// llg_ba_local takes a descriptor (a value wider than 64 bits, or the whole
+// updated value of a selected store), llg_ba_local_v the words of a narrow
+// whole value of the local's static shape (value/class.h).
 void llg_ba_local(sv4_t* target, const sv4_t* value);
+void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t width, int8_t is_signed);
 // Commit a write through a canonical `ref` descriptor immediately. Selected
 // aliases update the original storage once, preserving normal wakeups and
 // force/continuous-assignment checks.

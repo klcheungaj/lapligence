@@ -534,7 +534,7 @@ impl Frame<'_, '_> {
     /// scope must release, so it needs no scope node: a compact descriptor of at most 64
     /// bits keeps its value in the descriptor and a real is a `double`. The proof excludes
     /// every retainer of the cell's address, and without the VPI catalog a packed cell is
-    /// written only by `llg_ba_local`, which neither publishes nor pins. A catalog model
+    /// written only by `llg_ba_local`/`llg_ba_local_v`, which neither publish nor pin. A catalog model
     /// exposes its automatics, so its cells keep their nodes; the legacy descriptor always
     /// owns heap planes.
     pub(super) fn cell_owns_nothing(&self, width: u32) -> bool {
