@@ -185,6 +185,19 @@ every write run, with no change record, row lookup or publication. Its
 plain-store fact shares the `row` word of the shadow (low bit set while the
 target has no row), so the shadow stays 64 bytes, and outlives the rows of
 other storage coming and going.
+A shadow whose target's row has only the members' subscription commits as a
+member's store (`comb_commit_store` in `combinational.c`), marking the readers
+at the commit: a plain store when the value fits 64 bits and the rule holds,
+the ordinary write otherwise, whose record the commit marks the readers for
+as its check would, so that the check marks nobody (`comb_marked`). A late
+cell, a forced target and the time-0 hold
+keep the ordinary commit; the row flag `comb` marks a row with that
+subscription. Members of one level run in the order of their marks, so
+`commit_nbas` takes this path only until the batch opens a record whose check
+marks members (`nba_change_marks_members`: a packed or real record of a `comb`
+row that is no late cell and that no store marked for), and writes from then
+on: all marks of a batch follow the order of its first writes either way. A
+matured batch's check ends that state.
 Fork children are freed with their zombie groups; finals never retire.
 Creators release frame references after spawn; children release on completion,
 cancellation and teardown. Joined children may borrow live parent cells; cancel
@@ -270,7 +283,8 @@ instead of running first. The plain-store rule lives in one place
 (`plain_store_rule`, `plain_store_learn` and `plain_store_consumers`, with
 `comb_plain` and `comb_plain_store` for members, "Stores" in
 `combinational.c`): the NBA commit of a shadow whose target has no row takes
-it with no reader to mark, and another writer that stores into storage only
+it with no reader to mark, one whose row has only the members' subscription
+with its readers (`comb_commit_store`), and another writer that stores into storage only
 members read would register its targets as outputs and take the same calls
 instead of a rule of its own, `comb_plain_store` then being the dirty mark
 that triggers the settle pass from any region (`g.comb.ready` makes `region_pending(Active)`

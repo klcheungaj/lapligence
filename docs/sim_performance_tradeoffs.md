@@ -1860,7 +1860,9 @@ processes or clock edges, at the cost of a few bytes per object.
   (`plain_store_rule`), so that other writers take it instead of a rule of
   their own: the nonblocking commit of a register without a row takes it with
   no reader to mark (below, "Nonblocking commits of registers nothing
-  observes"), and a writer whose stores only merged code reads would register
+  observes"), one whose row has only the members' subscription as a member's
+  store (below, "Nonblocking commits of registers only combinational members
+  read"), and a writer whose stores only merged code reads would register
   its targets as outputs and store through `comb_plain_store`, which is also
   the mark that brings the scheduler back to the Active region for the pass. The ranks, the time-0 hold and the order of
   marks within a rank keep decision T1-D15. Every eligibility rule is a
@@ -2672,10 +2674,9 @@ processes or clock edges, at the cost of a few bytes per object.
     grows to 72 bytes and `head_post`'s peak RSS by 1.9%.
   - Not taken: values wider than 64 bits (2 to 5% of the commits) keep the
     publication.
-  - Open: the commits into rows whose only subscriber is the members'
-    fanout (25 to 33% of the commits in the same testbenches) still open a
-    record that the commit's check settles by marking the readers; their
-    records take 61 to 77% of the cycles of that check.
+  - The commits into rows whose only subscriber is the members' fanout
+    (25 to 33% of the commits in the same testbenches) mark the readers
+    themselves: next section.
   - Kept as it was: the force gate tests the force table's size, which
     never shrinks, so after the first `force` of a run every plain store,
     of members and commits alike, publishes.
@@ -2692,6 +2693,72 @@ processes or clock edges, at the cost of a few bytes per object.
   functions to 64 bytes: its commits take only the plain path and the row
   path, which gains one bit test, so the move is code layout. The other
   rows stay within the spread of their millisecond runs.
+
+### Nonblocking commits of registers only combinational members read
+
+- **Trade-off:** after the plain stores above, the commit of a register
+  whose row has only the members' subscription still opened a change record
+  that the commit's check settled by walking the row and marking the
+  readers: 25 to 33% of the commits in the commit-heavy testbenches, their
+  records 61 to 77% of the cycles of that check. A member's own store marks
+  the readers at the store instead. The members one level of the logic
+  queues run in the order of their marks (decisions T1-D15, T1-D17), and the
+  check marks them in the order of its records, so marking at the commit
+  must not move a mark ahead of one that an earlier record's check makes.
+- **Decision:** such a commit is a member's store (`comb_commit_store` in
+  `combinational.c`): a plain store of at most 64 bits under the plain-store
+  rule, otherwise the ordinary write, whose record the commit marks the
+  readers for at once, as its check would (`comb_published`), so that the
+  check marks nobody (`comb_marked`). Wide values keep that full
+  publication; only the mark moves. The readers still run in the settle
+  pass after the commit, on final values (T1-D11). The order holds by
+  construction: `commit_nbas` takes this path only until the batch opens a
+  record whose check marks members
+  (`nba_change_marks_members`: a packed or real record of a row with the
+  members' subscription, the row flag `comb`, that is no late cell and that
+  no store marked for), and writes from then on, so every mark of a batch
+  follows the order of its first writes either way. The scan reads each
+  record once per batch. A shadow's target has one writer, so it is
+  written once per batch and no reader is marked twice. A late cell, a
+  forced target and the time-0 hold keep the ordinary commit. A build with
+  `LLG_CO_DEBUG` checks at the end of every batch that no record opened
+  before such a commit marks members at the check. The decision case
+  `T1-D15_nonblocking_updates_wake_in_order` writes registers of each kind
+  before a register only members read; without the stop it prints another
+  order than a trusted commercial simulator, with it the same.
+  - Not taken: only plain stores at the commit (the first version). One
+    register wider than 64 bits early in the batch then held most
+    candidates back: in five of the testbenches 69 to 97% of them.
+  - Not taken: the member store and the batch's scan inlined into
+    `commit_nbas`, which grew from 1,490 to 2,849 bytes (gcc -O2) and moved
+    every function behind it: perf rows without a nonblocking assignment
+    took up to 1.9% longer. Both are `LLG_OUTLYING`; the loop grows by 298
+    bytes.
+  - Not taken: deciding the mark by comparing the value once more before
+    the ordinary write (`comb_store_published`): 75% of the commits of
+    `v_rtl_wide` take that path, which took 2.7% longer. The write opens a
+    record only for a change, and the record holds the old value.
+  - Open: late cells (dense arrays whose waiters are named one by one) mark
+    their readers in the check's second pass, after every other record, so
+    their commits keep records: 9 to 54% of these commits in the six
+    testbenches (`head_post` the most).
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one path on one CPU, one exclusive timing hold per
+  round, base the branch it merges into; outputs identical. `sfu_exp2` runs
+  1.13 times as fast (1.14 with functions aligned to 64 bytes),
+  `attn_engine` 1.10 (1.07), `dense_slice` 1.09 (1.11), `head_post` 1.09
+  (1.06), `dense_engine` 1.08 (1.13), reduced workload 6, which has almost
+  no such commits, 1.02 (1.01), and a core-level testbench 0.99 (1.01),
+  within its spread. Peak RSS is unchanged within the 256 kB step. Perf
+  rows, ten rounds each: `v_rtl_narrow` -27.8% (-28.2% aligned) and
+  `d_prio_mux` -10.1% (-17.6%), tip faster in every round. `v_rtl_wide`,
+  whose eligible commits are all wider than 64 bits, takes 0.7% longer
+  (1.3% aligned, tip faster in 2 and 4 of 10): those commits pay the call
+  and the tests, and there is no plain commit behind them to set free.
+  `c_wide_values`, which has no nonblocking assignment, moves by +0.8% and
+  +1.9% with a negative aligned minimum. `c_tasks` gains 0.7% (1.0%). Six
+  rows change sign with alignment; the others stay within the spread of
+  their millisecond runs.
 
 ### Time steps that visit only regions with work
 

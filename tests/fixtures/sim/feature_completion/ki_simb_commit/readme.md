@@ -8,11 +8,15 @@ use for their stores: the compare, the copy and the consumers of every write
 (asynchronous aborts, `$monitor`, waves), without a change record, row lookup
 or publication. A force anywhere, a pending event-controlled assignment, a
 value wider than 64 bits and a target with a row take the publishing commit
-([suite](../../../../sim_feature_completion/ki_simb_commit.rs)). Line numbers
-refer to `docs/specification/SystemVerilog-1800-2009.txt`.
+([suite](../../../../sim_feature_completion/ki_simb_commit.rs)). The commit
+of a register whose row has only the combinational members' subscription is
+a member's store, which marks the readers at the commit, while the batch has
+opened no record whose check marks members. Line numbers refer to
+`docs/specification/SystemVerilog-1800-2009.txt`.
 
-`consumers.out` is the output of a trusted commercial simulator on the same
-source, and llg prints the same lines before and after the change.
+`consumers.out` and `readers.out` are the output of a trusted commercial
+simulator on the same sources, and llg prints the same lines before and after
+the changes.
 
 - 4.3 L3039-3040: "Every change in state of a net or variable in the system
   description being simulated is considered an update event."
@@ -56,3 +60,19 @@ commit publishes; `flag` is forced at 191 ns, after which every commit
 publishes. The suite also dumps the run: the default dump records
 each committed value of `div`, a plain store, at its edge. With `--vpi` the
 model keeps every queued record and prints the same.
+
+## `readers.sv`: combinational readers of shadowed registers
+
+One clocked procedure updates four registers and a cell of an array by
+nonblocking assignments at every rising edge. Continuous assignments and
+`always_comb` procedures read them, one of them two registers, one a
+continuous assignment's result, two the halves of `r4`; another continuous
+assignment reads the cell `arr[2]`. Their commits mark the readers at the
+commit while nothing else subscribes to the registers. Waiters attach to
+`r1`, its bit 3 and the cell during the run, a `$monitor` of `r4` runs for
+three edges, an event-controlled nonblocking assignment waits two edges, and
+`r3` is forced for one edge; during these the commits take the record path
+or the published store. The negative edge prints every reader, and the end
+prints how often the halves of `r4` changed. Time 0 is left out: the
+trusted simulator evaluates `always @*` and a negative edge of `clk` at time
+0 for the declaration initializers, which llg does not (T0-D1).

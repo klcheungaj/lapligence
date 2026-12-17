@@ -1,0 +1,26 @@
+10 n1=02 n2=41 n3=004 n4=03 lo=5 hi=0 a2=02
+20 n1=03 n2=22 n3=006 n4=07 lo=a hi=0 a2=02
+25 r1 changed to 03
+30 n1=04 n2=13 n3=008 n4=09 lo=f hi=0 a2=04
+35 r1 changed to 04
+40 n1=05 n2=0c n3=00a n4=0d lo=4 hi=1 a2=04
+50 n1=06 n2=01 n3=00c n4=0f lo=9 hi=1 a2=04
+60 n1=07 n2=04 n3=00e n4=13 lo=e hi=1 a2=04
+65 r1 reached 07
+65 arr[2] changed to 06
+66 monitor r4=23
+70 n1=08 n2=06 n3=010 n4=15 lo=3 hi=2 a2=08
+75 r1[3] rose at 08
+75 monitor r4=28
+80 n1=09 n2=88 n3=012 n4=19 lo=8 hi=2 a2=08
+85 monitor r4=2d
+90 n1=0a n2=49 n3=014 n4=1b lo=d hi=2 a2=08
+95 monitor r4=32
+100 n1=0b n2=2a n3=016 n4=1f lo=2 hi=3 a2=08
+110 n1=0c n2=1b n3=018 n4=21 lo=7 hi=3 a2=0c
+120 n1=0d n2=04 n3=01a n4=25 lo=c hi=3 a2=0c
+130 n1=0e n2=09 n3=01c n4=27 lo=1 hi=4 a2=0c
+140 n1=0f n2=0c n3=01e n4=2b lo=6 hi=4 a2=0c
+150 n1=10 n2=0e n3=020 n4=41 lo=b hi=4 a2=10
+160 n1=11 n2=90 n3=022 n4=43 lo=0 hi=5 a2=10
+163 late=07 lo_changes=16 hi_changes=5
