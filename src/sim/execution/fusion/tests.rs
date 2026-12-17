@@ -308,6 +308,34 @@ fn a_model_with_the_vpi_catalog_or_waveforms_keeps_every_member() {
 }
 
 #[test]
+fn a_net_array_cell_is_read_through_its_array() {
+    // x is cell 0 of net array `arr`: y reads it by name, and any reader of the array reaches
+    // it by element, which the storage walk does not attribute to the cell.
+    let model = model_with(vec![copy("px", X, A), copy("py", Y, X)], &[], |ir| {
+        let mut array =
+            crate::sim::ir::IrArray::new("G_arr".to_owned(), String::new(), 8, false, vec![(0, 0)])
+                .unwrap();
+        array.net = Some(crate::sim::ir::IrNetArray {
+            stored: vec![(0, X)],
+            ..Default::default()
+        });
+        ir.arrays.push(array);
+        ir.signals[X].c_name = "G_arr[0]".to_owned();
+        ir.processes[1].shape = IrShape::SensLoop {
+            reads: vec![IrDependency::scalar("G_arr[0]")],
+        };
+    });
+    assert_eq!(
+        outcomes(&model),
+        [
+            Some(Outcome::Kept(Kept::Observed)),
+            Some(Outcome::Kept(Kept::Unread)),
+        ]
+    );
+    assert_eq!(fusion(&model).absorbed(), 0);
+}
+
+#[test]
 fn the_absorbed_value_takes_the_output_type() {
     // x is 4-bit two-state: y reads x = a converted to 4 bits with X and Z as 0.
     let mut two_state = IrType::packed(4, false).unwrap();

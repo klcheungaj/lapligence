@@ -69,7 +69,9 @@ emitted by `emit_c/model.rs`). An intermediate is a member whose one output,
 written by it alone, is read only by members of its module instance
 (`IrProcess::instance`; a port link belongs to none) and by nothing else the
 storage walk sees (no other process, sensitivity, assertion, function,
-coverage, force or runtime read), in a model without the VPI catalog and
+coverage, force or runtime read; a net-array cell storing a plain group's
+value is never one, since readers also reach it through its array, which the
+walk does not attribute to the cell), in a model without the VPI catalog and
 without waveform support; it is one blocking assignment of its whole output
 from an expression that only computes a value, outside every loop of the
 logic and spawned at startup. Members are taken highest rank first, so an
