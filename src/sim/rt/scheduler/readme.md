@@ -314,14 +314,17 @@ the Active region; its turn (`domain_run`) runs the turn of each member it
 woke as `run_region_queue` runs a process turn: current process, last process
 name, one pass of the zero-delay limit per member (the carrier's counts for
 the first), the check that ends the turn, and retirement of a member that
-ended. A member arms only once, joining; each turn resumes it at that arm,
-and it ends the turn at the end of its statement with `LLG_CO_SUSPEND_AT`
-of the arm's resume point, so a turn is one call of its body: no arm, no
-status change (a member stays in the Active region and waiting from its
-join on; only a process handle reads the status, and a member has none
-another process could hold) and no waiter. The carrier takes the snapshots
-again and arms once every member has run. A member that
-ends leaves its domain in that turn, before it is released (`unregister_proc`
+ended. The member list holds each member's name beside its record, and
+while a member runs, the turn requests the first line of the root frame of
+the member `LLG_DOMAIN_PREFETCH_DISTANCE` places ahead (`LLG_PREFETCH`, a
+hint that changes nothing the turn does). A member arms only once, joining;
+each turn resumes it at that arm, and it ends the turn at the end of its
+statement with `LLG_CO_SUSPEND_AT` of the arm's resume point, so a turn is
+one call of its body: no arm, no status change (a member stays in the
+Active region and waiting from its join on; only a process handle reads the
+status, and a member has none another process could hold) and no waiter.
+The carrier takes the snapshots again and arms once every member has run. A
+member that ends leaves its domain in that turn, before it is released (`unregister_proc`
 stops with an internal error otherwise). With `LLG_CO_DEBUG` a member registers no wait of its own
 (`register_wait`; the qualification admits no statement that waits, so the
 check stays out of release builds), and a member's turn must wake no process
