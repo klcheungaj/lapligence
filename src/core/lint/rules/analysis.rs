@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::db::Operation;
 use crate::core::db::{
-    AggregateKind, AlwaysKind, Db, Direction, ExprKind, IntraControl, NodeId, NodeKind,
-    ProductionKind, StmtKind, TypeShape, COMPILATION_UNIT_NAME,
+    AggregateKind, AlwaysKind, ArrayKind, Db, Direction, ExprKind, IntraControl, NodeId, NodeKind,
+    ProductionKind, StmtKind, TypeDescriptor, TypeShape, COMPILATION_UNIT_NAME,
 };
 use crate::core::value::ValueData;
 
@@ -255,6 +255,43 @@ fn selects_unpacked(db: &Db, id: NodeId) -> bool {
         })
     };
     unpacked(id) || base.is_some_and(unpacked)
+}
+
+/// One unpacked dimension of a type: the bounds of a fixed dimension, or the
+/// kind of a dynamic, associative or queue dimension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnpackedDim<'a> {
+    Fixed(i32, i32),
+    Container(&'a ArrayKind),
+}
+
+/// The unpacked dimensions of `descriptor`, outermost first, in any mix of
+/// fixed and container dimensions (each index of an array select consumes
+/// one), and the element type below them all.
+pub fn unpacked_dimensions(
+    mut descriptor: &TypeDescriptor,
+) -> (Vec<UnpackedDim<'_>>, &TypeDescriptor) {
+    let mut dims = Vec::new();
+    loop {
+        match &descriptor.shape {
+            TypeShape::FixedArray {
+                dimensions,
+                element,
+            } => {
+                dims.extend(
+                    dimensions
+                        .iter()
+                        .map(|(left, right)| UnpackedDim::Fixed(*left, *right)),
+                );
+                descriptor = element;
+            }
+            TypeShape::Container { array, element, .. } => {
+                dims.push(UnpackedDim::Container(array));
+                descriptor = element;
+            }
+            _ => return (dims, descriptor),
+        }
+    }
 }
 
 /// The width of a select's elaborated type. A select of a dimension above
