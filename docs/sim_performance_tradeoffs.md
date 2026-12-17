@@ -2912,6 +2912,72 @@ processes or clock edges, at the cost of a few bytes per object.
   unchanged, so the difference is the position of the runtime's code, which
   moved by 64 bytes.
 
+### Narrow values by their words
+
+- **Trade-off:** after narrow trees and narrow owners, the native result of
+  a tree of at most 64 bits was still put into a temporary descriptor, which
+  its store (a nonblocking shadow, a frame cell, a combinational member's
+  output, a net) read back to compare and copy; a run-time index was
+  converted from a descriptor; and every leaf test compared the leaf's width
+  and sign with the planned shape besides reading its unknown plane. Values
+  with X or Z must stay exact, the order of shadow holds, commits and change
+  records must not move (T1-D11, T1-D15, T1-D17), and a frame cell's store
+  keeps its region rules (read-only regions, Postponed private evaluation,
+  asynchronous aborts).
+- **Decision:** storage, locals, formals, array cells and pooled constants
+  keep the width and sign of their type once the model's defaults ran (the
+  static shape), so a leaf of those tests only its unknown plane
+  (`LLG_NV_B`); a temporary keeps the shape compare (`LLG_NV_TB`). A build
+  with `LLG_CO_DEBUG` checks the shape at every storage store and every
+  read by words. A whole store of 1 to 64 bits into a shadowed variable or
+  cell, a member's output, an unobserved frame cell or a plain net takes the
+  value's two VPI words from the tree's native branch (`llg_nba_shadow_v`,
+  `llg_nba_element_shadow_v`, `llg_comb_store_v`, `llg_ba_local_v`,
+  `llg_net_store_v`; [storage](../src/sim/emit_c/storage.md#narrow-owners),
+  [evaluation](../src/sim/emit_c/evaluation.md)); the exact branch, which
+  runs only for X or Z, keeps the descriptor entry with its result, and a
+  narrow run-time index converts from the words on the native path
+  (`llg_nv_index_i64`). Each branch is one call, so no C local is added and
+  unoptimized frames keep their size. The out-of-line word entries take the
+  shape from their target. The class of a value (`emit_c::owned::value_class`,
+  `rt/value/class.h`) names its C type for the stages that follow; a frame
+  cell stays a descriptor that the hot stores read and write by words.
+  - Not taken: the exact branch calling the word entry with its result's
+    words. Every site then held a second in-line copy of the shadow entry
+    and of the index conversion: executable text grew by 0.5% on `sfu` and
+    0.8% on `vpu` against the base, while this form shrinks it.
+  - Not taken: arguments and returns of functions and tasks by words. The
+    callee copies each formal into its frame cell, so the caller's
+    temporary stays unless every call site gets word locals, which grow
+    unoptimized frames with the body.
+  - The rejected in-lining of `llg_ba_local` (below) stays rejected; the
+    word entry is out of line like the descriptor one.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one path on one CPU, one exclusive timing hold per
+  round; outputs identical, and the 38 design testbenches give the same
+  output with the tip's models built with `LLG_CO_DEBUG` (shape checks on).
+  The host carried other load (load average 2 to 20). `vpu` runs 1.24 times
+  as fast (3/3), `attn_units` 1.24 (one pair, 596 s to 482 s), reduced
+  workload 6 1.21 (3/3), `sfu` 1.20 (2/2), workload 1 1.17 (1.25 in a pass
+  of the first form at lower load), `attn_block` 1.16, `head_post` 1.09,
+  workload 3 1.09, workload 2 1.07 (2/3), `core` 1.05 (2/2), `seq_top`
+  1.03, `axi_rd_dma` 1.01 (2/3). Peak RSS is unchanged within the 256 kB
+  step. Executable text is 0.0% to 1.6% smaller on the seven design models
+  (`seq_top` 3.50 to 3.45 MB, `core` 5.50 to 5.45 MB) while their C grows
+  by -0.3% to 1.9% in bytes; single clean C builds took -15% to +11%.
+  Perf rows, ten rounds each, plain build (and with
+  `-falign-functions=64` on both sides): `prio_mux` -8.1% (-10.6%),
+  `rtl_datapath.sv` narrow -3.7% (-1.7%), `scheduler.sv` -1.9% (-1.1%) and
+  -2.4% in the ten-times row (-2.1%), the 2,000-register corpus row -1.1%
+  (-1.3%), `zero_delay_churn` -0.6% (-1.0%), `wide_values` -0.5%
+  (-0.6%). `containers.sv` takes 0.8% longer (0.9% aligned, tip faster in
+  1 and 2 of 10): its model is the same but for two shape tests of
+  temporaries, and the link-time optimizer inlines the runtime's queue code
+  differently (`llg_q_read_integer` is no longer inlined into
+  `llg_q_full_to`). `mul65.sv` moves by +1.4%
+  (tip spread 15%) and -1.1% aligned, `gen64_proto.sv` by +0.6% and +0.2%
+  aligned; the other rows stay within 0.5%.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
