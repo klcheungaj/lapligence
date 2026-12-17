@@ -40,3 +40,22 @@ strict_c(facade_compare_narrow_${mode})
 add_dependencies(facade_compare_all facade_compare_narrow_legacy facade_compare_narrow_${mode})
 add_test(NAME facade_compare_narrow_${mode} COMMAND facade_compare_narrow_${mode})
 set_tests_properties(facade_compare_narrow_${mode} PROPERTIES TIMEOUT 300)
+
+# The wide-value word kernels of value/words.h against the exact routines of
+# each backend (wide_differential_probe.c).
+if(NOT TARGET facade_compare_wide_legacy)
+  add_executable(facade_compare_wide_legacy wide_differential_probe.c)
+  target_link_libraries(facade_compare_wide_legacy PRIVATE compact_legacy)
+  strict_c(facade_compare_wide_legacy)
+  add_test(NAME facade_compare_wide_legacy COMMAND facade_compare_wide_legacy)
+  set_tests_properties(facade_compare_wide_legacy PROPERTIES TIMEOUT 300)
+endif()
+add_executable(facade_compare_wide_${mode} wide_differential_probe.c)
+target_compile_definitions(facade_compare_wide_${mode} PRIVATE
+  LLG_SV4_USE_GMP=1 LLG_SV4_GMP_KERNELS=${facade_compare_kernels})
+target_include_directories(facade_compare_wide_${mode} PRIVATE "${LLG_RT}")
+target_link_libraries(facade_compare_wide_${mode} PRIVATE compact_${mode})
+strict_c(facade_compare_wide_${mode})
+add_dependencies(facade_compare_all facade_compare_wide_legacy facade_compare_wide_${mode})
+add_test(NAME facade_compare_wide_${mode} COMMAND facade_compare_wide_${mode})
+set_tests_properties(facade_compare_wide_${mode} PROPERTIES TIMEOUT 300)

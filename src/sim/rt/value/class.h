@@ -20,6 +20,8 @@
  * shape test. LLG_CO_DEBUG builds check the shape at every such access
  * (llg_nv_shaped). */
 
+#include "words.h"
+
 /* The narrow classes. `l1` holds both planes in one byte, A | B << 1. */
 typedef uint8_t llg_b1_t;
 typedef uint8_t llg_l1_t;
@@ -169,5 +171,104 @@ static inline int32_t llg_nv_index_i64(uint64_t a, uint64_t b, uint32_t w, int32
 static inline uint64_t llg_nv_index(uint64_t a, uint64_t b, uint32_t w, int32_t s) {
     return b || (s && ((a >> (w - 1u)) & 1u)) ? UINT64_MAX : a;
 }
+
+/* A wide descriptor of `w` bits (65 to LLG_CLASS_WIDE_MAX_BITS) with sign
+ * `s`, read in place as narrow descriptors are: LLG_WV_A is its A plane,
+ * which is its value while LLG_WV_U is zero (no X or Z bit); LLG_WV_TU is the
+ * test of a temporary, nonzero also when its shape is not the planned one. */
+#if LLG_SV4_USE_GMP
+#define LLG_WV_A(p, w, s) ((const uint64_t*)LLG_NV_SHAPED((p), (w), (s))->data.wide.a)
+#define LLG_WV_U(p, w, s) ((uint64_t)(uintptr_t)LLG_NV_SHAPED((p), (w), (s))->data.wide.b)
+#else
+static inline uint64_t llg_wv_planes_unknown(const sv4_t* value) {
+    uint64_t unknown = 0;
+    for (size_t i = 0; i < LLG_CW_WORDS(value->width); ++i)
+        unknown |= value->x[i] | value->z[i];
+    return unknown;
+}
+#define LLG_WV_A(p, w, s) ((const uint64_t*)LLG_NV_SHAPED((p), (w), (s))->bits)
+#define LLG_WV_U(p, w, s) llg_wv_planes_unknown(LLG_NV_SHAPED((p), (w), (s)))
+#endif
+static inline uint64_t llg_wv_temporary_u(const sv4_t* value, uint32_t w, int32_t s) {
+    if (llg_sv4_width(*value) != w || (llg_sv4_signed(*value) != 0) != (s != 0))
+        return 1;
+    return LLG_WV_U(value, w, s);
+}
+#define LLG_WV_TU(p, w, s) llg_wv_temporary_u((p), (uint32_t)(w), (int32_t)(s))
+
+/* A descriptor of the wide value whose planes are `a` and `b` (NULL: no X
+ * or Z bit), `w` bits with sign `s`, that borrows them, as a by-value
+ * operand does; llg_wv_descriptor is that of a known value. The plane
+ * accessors read a descriptor's planes in place: B is NULL for a wide value
+ * without X or Z, and a narrow value's B word is read through its pointer. */
+#if LLG_SV4_USE_GMP
+static inline sv4_t llg_wv_descriptor_planes(const uint64_t* a, const uint64_t* b, uint32_t w,
+                                             int8_t s) {
+    sv4_t value = SV4_EMPTY;
+    value.data.wide.a = (uint64_t*)(uintptr_t)a;
+    value.data.wide.b = (uint64_t*)(uintptr_t)b;
+    value.width = w;
+    value.is_signed = s != 0;
+    return value;
+}
+static inline sv4_t llg_wv_descriptor(const uint64_t* a, uint32_t w, int8_t s) {
+    return llg_wv_descriptor_planes(a, NULL, w, s);
+}
+static inline const uint64_t* llg_wv_plane_a(const sv4_t* value) {
+    return value->width <= 64u ? &value->data.small.a : value->data.wide.a;
+}
+static inline const uint64_t* llg_wv_plane_b(const sv4_t* value) {
+    return value->width <= 64u ? &value->data.small.b : value->data.wide.b;
+}
+#endif
+
+/* Bind `view`, a descriptor the emitter declares, to the known wide value
+ * whose A plane is `a` for a store that reads a descriptor: on the compact
+ * backend it borrows `a`; the legacy one copies it into `slot`, a temporary
+ * the emitter destroys after the store, and borrows that. */
+#if LLG_SV4_USE_GMP
+#define LLG_WV_BIND(view, slot, a, w, s) ((void)(slot), *(view) = llg_wv_descriptor((a), (w), (s)))
+#else
+#define LLG_WV_BIND(view, slot, a, w, s)                                                    \
+    (sv4_replace((slot), sv4_from_limbs((a), NULL, NULL, (w), (s))), *(view) = *(slot))
+#endif
+
+/* Scratch words of the known branch of a wide tree (emit_c/owned/wide.rs):
+ * each operator writes its result into its own words of one tree's at most
+ * LLG_CLASS_TREE_WORDS, and the tree's consumer reads them before it runs
+ * anything else, so no two trees ever use them at once. */
+#define LLG_CLASS_TREE_WORDS 256u
+extern uint64_t llg_class_words[LLG_CLASS_TREE_WORDS];
+/* The descriptor a whole store reads a wide tree's value through, bound
+ * by LLG_WV_BIND or to the exact result, under the same rule. */
+extern sv4_t llg_class_view;
+
+#if LLG_SV4_USE_GMP
+/* The words a snapshot of `value` takes (llg_wv_snapshot): none for a value
+ * of at most 64 bits, which lives in its descriptor. */
+static inline size_t llg_wv_snapshot_words(const sv4_t* value) {
+    uint32_t width = llg_sv4_width(*value);
+    if (width <= 64u)
+        return 0;
+    return LLG_CW_WORDS(width) * (value->data.wide.b ? 2u : 1u);
+}
+/* `*out` becomes a descriptor of `value` that borrows `words` for the planes
+ * of a value wider than 64 bits (as a by-value operand borrows); returns the
+ * words it took. `out` may be `value`. */
+static inline size_t llg_wv_snapshot(sv4_t* out, const sv4_t* value, uint64_t* words) {
+    *out = *value;
+    uint32_t width = llg_sv4_width(*value);
+    if (width <= 64u)
+        return 0;
+    size_t n = LLG_CW_WORDS(width);
+    llg_cw_copy(words, value->data.wide.a, n);
+    out->data.wide.a = words;
+    if (!value->data.wide.b)
+        return n;
+    llg_cw_copy(words + n, value->data.wide.b, n);
+    out->data.wide.b = words + n;
+    return 2 * n;
+}
+#endif
 
 #endif

@@ -404,6 +404,70 @@ static int32_t llg_net_alias_part_fits(const llg_net_alias_t* alias,
            (uint64_t)part->group_bit + part->bit_count <= part->net->width;
 }
 
+static int32_t llg_net_bits_same(const sv4_t* a, uint32_t a_low, const sv4_t* b,
+                             uint32_t b_low, uint32_t count);
+
+/* Whether `count` parts of an alias already hold their nets' bits in its
+ * visible value, and its publication target equals that value: the rewrite
+ * would then store and publish nothing (outside a read-only region, where
+ * sig_write reports even an unchanged write), and a net change leaves the
+ * parts of the other aliases of the net as they are. */
+static int32_t llg_net_alias_parts_current(const llg_net_alias_t* alias,
+                                           const llg_net_alias_ref_t* refs, int32_t count) {
+    if (region_is_read_only_now(g.current_region) && !clocking_sample_publication) return 0;
+    for (int32_t i = 0; i < count; i++) {
+        const llg_net_alias_part_t* part = &alias->parts[refs[i].part];
+        if (!llg_net_alias_part_fits(alias, part) ||
+            !llg_net_bits_same(&part->net->resolved, part->group_bit, &alias->visible,
+                               part->signal_bit, part->bit_count))
+            return 0;
+    }
+    const sv4_t* published = alias->publication_target;
+    return !published || (llg_sv4_width(*published) == llg_sv4_width(alias->visible) &&
+                          sv4_same(*published, alias->visible));
+}
+
+#if LLG_SV4_USE_GMP
+/* llg_net_alias_refresh_parts of an alias wider than 64 bits whose parts
+ * all fit, in the alias and in their nets' resolved values: the rewritten
+ * value is composed from the visible one in pooled words, each part's
+ * planes copied from its net, and written as that function writes it. Zero
+ * when a part does not fit. */
+static int32_t llg_net_alias_compose_parts(llg_net_alias_t* alias,
+                                           const llg_net_alias_ref_t* refs, int32_t count) {
+    for (int32_t i = 0; i < count; i++) {
+        const llg_net_alias_part_t* part = &alias->parts[refs[i].part];
+        if (!llg_net_alias_part_fits(alias, part) ||
+            (uint64_t)part->group_bit + part->bit_count > llg_sv4_width(part->net->resolved))
+            return 0;
+    }
+    uint32_t width = llg_sv4_width(alias->visible);
+    size_t n = LLG_CW_WORDS(width);
+    llg_words_buffer_t* buffer = words_take(2u * n);
+    uint64_t* a = buffer->words;
+    uint64_t* b = a + n;
+    const uint64_t* visible_b = llg_wv_plane_b(&alias->visible);
+    llg_cw_copy(a, llg_wv_plane_a(&alias->visible), n);
+    if (visible_b) llg_cw_copy(b, visible_b, n);
+    else llg_cw_zero(b, n);
+    for (int32_t i = 0; i < count; i++) {
+        const llg_net_alias_part_t* part = &alias->parts[refs[i].part];
+        const sv4_t* resolved = &part->net->resolved;
+        const uint64_t* part_b = llg_wv_plane_b(resolved);
+        llg_cw_copy_bits(a, part->signal_bit, llg_wv_plane_a(resolved), part->group_bit,
+                         part->bit_count);
+        if (part_b) llg_cw_copy_bits(b, part->signal_bit, part_b, part->group_bit, part->bit_count);
+        else llg_cw_clear_bits(b, part->signal_bit, part->bit_count);
+    }
+    sv4_t value = llg_wv_descriptor_planes(a, llg_cw_any(b, n) ? b : NULL, width,
+                                           llg_sv4_signed(alias->visible));
+    sig_write(&alias->visible, value);
+    if (alias->publication_target) sig_write(alias->publication_target, value);
+    words_give(buffer);
+    return 1;
+}
+#endif
+
 /* Rewrite `count` parts of an alias whose parts cover its whole width from
  * their nets. Every other bit of the visible value already holds its net's
  * last published value: llg_net_alias_bind built it whole, and every later
@@ -414,6 +478,11 @@ static void llg_net_alias_refresh_parts(llg_net_alias_t* alias,
         llg_net_alias_refresh(alias);
         return;
     }
+    if (llg_net_alias_parts_current(alias, refs, count)) return;
+#if LLG_SV4_USE_GMP
+    if (llg_sv4_width(alias->visible) > 64u && llg_net_alias_compose_parts(alias, refs, count))
+        return;
+#endif
     llg_value_scope_t* scope = value_scope_begin_private(1);
     sv4_t* owned = llg_value_scope_values(scope);
     sv4_copy(&owned[0], &alias->visible);
@@ -441,6 +510,21 @@ static void llg_net_alias_refresh_parts(llg_net_alias_t* alias,
  * `b_low`; both ranges fit. */
 static int32_t llg_net_bits_same(const sv4_t* a, uint32_t a_low, const sv4_t* b,
                              uint32_t b_low, uint32_t count) {
+#if LLG_SV4_USE_GMP
+    // The A planes, then the B planes, where a missing one is zero; the
+    // slices below read a range past a value's width as zero.
+    if ((uint64_t)a_low + count <= llg_sv4_width(*a) &&
+        (uint64_t)b_low + count <= llg_sv4_width(*b)) {
+        if (!llg_cw_same_bits(llg_wv_plane_a(a), a_low, llg_wv_plane_a(b), b_low, count))
+            return 0;
+        const uint64_t* ab = llg_wv_plane_b(a);
+        const uint64_t* bb = llg_wv_plane_b(b);
+        if (ab && bb) return llg_cw_same_bits(ab, a_low, bb, b_low, count);
+        if (ab) return !llg_cw_any_bits(ab, a_low, count);
+        if (bb) return !llg_cw_any_bits(bb, b_low, count);
+        return 1;
+    }
+#endif
     for (uint32_t bit = 0; bit < count;) {
         uint32_t chunk = count - bit < 64u ? count - bit : 64u;
         for (uint32_t plane = LLG_SV4_BITS; plane <= LLG_SV4_Z; ++plane)

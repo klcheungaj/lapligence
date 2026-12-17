@@ -4017,6 +4017,13 @@ void llg_ba(sv4_t* target, sv4_t value);
 // unoptimized AArch64 (and other ABIs passing large structs through a
 // caller-owned copy) do not reserve a separate stack copy per call site.
 void llg_ba_from(sv4_t* target, const sv4_t* value);
+// The blocking store of `value` into the bits of `target` that `plan`
+// selects (`reverse`: from the value's other end, as the NBA entries take
+// it), with the effects of llg_ba of the whole updated value. A published
+// target wider than 64 bits is updated in place: no temporary holds the
+// whole value.
+void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+                     int32_t reverse);
 // A blocking whole write to a packed local in a frame cell that the emitter
 // proved unobservable: no wait, reference, fork capture, monitor, force,
 // foreign code or VPI application can name it (emit_c frame_cells.rs). It
@@ -4027,6 +4034,9 @@ void llg_ba_from(sv4_t* target, const sv4_t* value);
 // shape (value/class.h).
 void llg_ba_local(sv4_t* target, const sv4_t* value);
 void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b);
+// llg_ba_selected for such a local: the selected bits are stored in place.
+void llg_ba_local_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+                           int32_t reverse);
 // Commit a write through a canonical `ref` descriptor immediately. Selected
 // aliases update the original storage once, preserving normal wakeups and
 // force/continuous-assignment checks.

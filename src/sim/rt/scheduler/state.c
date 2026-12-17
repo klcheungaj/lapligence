@@ -1126,6 +1126,13 @@ typedef struct {
     size_t change_unrowed;
     uint64_t change_serial; // Last serial given to a change record.
     llg_change_t* change_free; // Recycled records, linked by cursor.next.
+    // Recycled records whose `before` holds the limbs of a wide value of the
+    // index's word count (dependencies.c, change_free_list).
+    llg_change_t* change_free_wide[LLG_CLASS_WIDE_MAX_BITS / 64u + 1u];
+    // Word buffers of wide snapshots by size class, and every buffer for
+    // llg_rt_cleanup (dependencies.c, words_take).
+    struct llg_words_buffer* words_free[64];
+    struct llg_words_buffer* words_all;
     // The first NBA sequence number of this time slot: an older one matured
     // from an earlier slot, and those commit as their own batch.
     uint64_t nba_slot_sequence;
@@ -1294,6 +1301,10 @@ typedef struct {
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;
+
+// The scratch and the view of wide trees in generated code (value/class.h).
+uint64_t llg_class_words[LLG_CLASS_TREE_WORDS];
+sv4_t llg_class_view;
 
 // A check (T1-D11): changes since the last one reach their consumers.
 static void change_flush(void);

@@ -200,10 +200,16 @@ typedef struct llg_nba_hold {
     struct llg_nba_hold* next;
 } llg_nba_hold_t;
 
+// Nonblocking records nba_destroy pooled, linked by queue_next; new_nba takes
+// them, and llg_rt_cleanup frees them (nba_pool_release).
+static llg_nba_t* nba_pool;
+
 static void nba_destroy(llg_nba_t* nba) {
     if (!nba) return;
     nba_locator_destroy(nba->locator);
-    sv4_destroy(&nba->value);
+    // A packed value keeps its words for the pool's next record; only a
+    // value wider than 64 bits owns any.
+    if (nba->kind != LLG_NBA_KIND_PACKED) sv4_destroy(&nba->value);
     switch (nba->kind) {
     case LLG_NBA_KIND_PACKED:
         if (nba->mask) {
@@ -231,7 +237,18 @@ static void nba_destroy(llg_nba_t* nba) {
     default: break;
     }
     value_scope_release(nba->target_scope);
-    free(nba);
+    nba->queue_next = nba_pool;
+    nba_pool = nba;
+}
+
+// Frees the pooled records nba_destroy kept, with their values.
+static void nba_pool_release(void) {
+    while (nba_pool) {
+        llg_nba_t* next = nba_pool->queue_next;
+        sv4_destroy(&nba_pool->value);
+        free(nba_pool);
+        nba_pool = next;
+    }
 }
 
 // Further scheduled transitions of a module path destination bit after the

@@ -937,9 +937,22 @@ static int32_t dependency_bindings_waited(const void* target, uint8_t kind) {
     return 0;
 }
 
-static llg_change_t* change_take(llg_change_kind_t kind) {
-    llg_change_t* change = g.change_free;
-    if (change) g.change_free = (llg_change_t*)change->cursor.next;
+// The free list of records whose `before` is `width` bits wide: one per word
+// count of a wide class (value/class.h), so that the record a write of a wide
+// value takes already holds limbs of its size; every other record goes to
+// `change_free`.
+static llg_change_t** change_free_list(uint32_t width) {
+    size_t words = LLG_CW_WORDS(width);
+    return width > 64u && words <= LLG_CLASS_WIDE_MAX_BITS / 64u ? &g.change_free_wide[words]
+                                                                   : &g.change_free;
+}
+
+// A record for a value of `width` bits (0: no packed value).
+static llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
+    llg_change_t** list = change_free_list(width);
+    llg_change_t* change = *list;
+    if (!change && list != &g.change_free) change = *(list = &g.change_free);
+    if (change) *list = (llg_change_t*)change->cursor.next;
     else change = llg_checked_calloc(1, sizeof(*change), "value change");
     if (g.change_count == g.change_capacity) {
         size_t capacity = g.change_capacity ? g.change_capacity * 2 : 16;
@@ -979,8 +992,9 @@ static inline uint64_t change_cursor_serial(const llg_wait_subscription_t* curso
     return ((const llg_change_t*)(const void*)cursor)->serial;
 }
 
-static llg_change_t* change_open(llg_wait_source_t* source, llg_change_kind_t kind) {
-    llg_change_t* change = change_take(kind);
+static llg_change_t* change_open(llg_wait_source_t* source, llg_change_kind_t kind,
+                                 uint32_t width) {
+    llg_change_t* change = change_take(kind, width);
     change_attach(change, source);
     return change;
 }
@@ -999,8 +1013,9 @@ static void change_close(llg_change_t* change) {
     // A cleared serial invalidates the references marker records and
     // storage records keep to this one (`owner`, `fires`).
     change->serial = 0;
-    change->cursor.next = (llg_wait_subscription_t*)g.change_free;
-    g.change_free = change;
+    llg_change_t** list = change_free_list(llg_sv4_width(change->before));
+    change->cursor.next = (llg_wait_subscription_t*)*list;
+    *list = change;
 }
 
 // The rowless record that opened `marker`, while it is open.
@@ -1071,7 +1086,7 @@ static llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
         moved->kind = LLG_CHANGE_PACKED;
         change_attach(moved, source);
     } else {
-        change_save_before(change_open(source, LLG_CHANGE_PACKED), before);
+        change_save_before(change_open(source, LLG_CHANGE_PACKED, llg_sv4_width(*before)), before);
     }
     return source;
 }
@@ -1093,7 +1108,7 @@ static llg_wait_source_t* change_begin_at(sv4_t* target, const sv4_t* before, in
         return change_open_packed(source, target, before);
     llg_clocking_edge_t* edge = find_clocking_edge(target);
     if (edge && !edge->change) {
-        llg_change_t* change = change_take(LLG_CHANGE_ROWLESS);
+        llg_change_t* change = change_take(LLG_CHANGE_ROWLESS, llg_sv4_width(*before));
         change->key = target;
         change->edge = edge;
         edge->change = change;
@@ -1122,7 +1137,7 @@ static llg_change_t* change_marker_defer(sv4_t* marker, int32_t* rowless, int32_
         change_marker_is_reference(marker))
         return NULL;
     if (!source) source = wait_source_get(marker);
-    llg_change_t* change = change_open(source, LLG_CHANGE_MARKER);
+    llg_change_t* change = change_open(source, LLG_CHANGE_MARKER, 0);
     change->slot = NULL;
     change->fire = 0;
     if (opened) *opened = 1;
@@ -1210,7 +1225,7 @@ static llg_wait_source_t* change_begin_real(double* target, double before) {
     if (wait_source_observed(source) || g.deferred_triggers ||
         dependency_bindings_waited(target, LLG_DEPENDENCY_BINDING_REAL)) {
         if (!source) source = wait_source_get(target);
-        change_open(source, LLG_CHANGE_REAL)->before_real = before;
+        change_open(source, LLG_CHANGE_REAL, 0)->before_real = before;
     }
     return source;
 }
@@ -1250,11 +1265,14 @@ static void changes_release(void) {
     free(g.changes);
     g.changes = NULL;
     g.change_capacity = 0;
-    while (g.change_free) {
-        llg_change_t* next = (llg_change_t*)g.change_free->cursor.next;
-        sv4_destroy(&g.change_free->before);
-        free(g.change_free);
-        g.change_free = next;
+    for (size_t words = 0; words <= LLG_CLASS_WIDE_MAX_BITS / 64u; ++words) {
+        llg_change_t** list = words ? &g.change_free_wide[words] : &g.change_free;
+        while (*list) {
+            llg_change_t* next = (llg_change_t*)(*list)->cursor.next;
+            sv4_destroy(&(*list)->before);
+            free(*list);
+            *list = next;
+        }
     }
 }
 
@@ -1604,7 +1622,7 @@ static LLG_NOINLINE int32_t change_route_markers(sv4_t* target, const sv4_t* bef
         // The history record change_begin opened.
         storage = edge->change;
     } else if (!row && route.n_opened) {
-        storage = change_take(LLG_CHANGE_ROWLESS);
+        storage = change_take(LLG_CHANGE_ROWLESS, llg_sv4_width(*before));
         storage->key = target;
         ++g.change_unrowed;
         change_save_before(storage, before);
@@ -1730,6 +1748,51 @@ static void sig_publish_changed(sv4_t* target, sv4_t old, sv4_t value) {
 // otherwise read-only, and `@(cb.x)` waiters must still see the change.
 static int32_t clocking_sample_publication;
 
+// Words of the snapshots of a write of a value wider than 64 bits, pooled by
+// power-of-two size class, so that such a write allocates nothing once its
+// class holds a buffer. A buffer is taken for one write and given back after
+// it; a callback that never returns (a DPI guard's jump) leaves it out of the
+// pool, and llg_rt_cleanup frees every buffer through `all`.
+typedef struct llg_words_buffer {
+    struct llg_words_buffer* next;
+    struct llg_words_buffer* all;
+    uint32_t size_class;
+    uint64_t words[];
+} llg_words_buffer_t;
+
+#if LLG_SV4_USE_GMP
+static llg_words_buffer_t* words_take(size_t count) {
+    uint32_t size_class = 0;
+    while (((size_t)1 << size_class) < count) ++size_class;
+    llg_words_buffer_t* buffer = g.words_free[size_class];
+    if (LLG_CO_LIKELY(buffer != NULL)) {
+        g.words_free[size_class] = buffer->next;
+        return buffer;
+    }
+    buffer = (llg_words_buffer_t*)llg_checked_malloc(
+        1, sizeof(*buffer) + ((size_t)1 << size_class) * sizeof(uint64_t), "value snapshot");
+    buffer->size_class = size_class;
+    buffer->all = g.words_all;
+    g.words_all = buffer;
+    return buffer;
+}
+
+static void words_give(llg_words_buffer_t* buffer) {
+    buffer->next = g.words_free[buffer->size_class];
+    g.words_free[buffer->size_class] = buffer;
+}
+#endif
+
+static void words_release(void) {
+    while (g.words_all) {
+        llg_words_buffer_t* next = g.words_all->all;
+        free(g.words_all);
+        g.words_all = next;
+    }
+    memset(g.words_free, 0, sizeof(g.words_free));
+}
+
+
 // `row` is the target's row (or NULL for none) when the caller knows it,
 // else wait_source_unknown.
 static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_source_t* row) {
@@ -1761,7 +1824,23 @@ static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_
         if (target_pin) llg_value_scope_end(target_pin);
         return;
     }
-#endif
+    // A wider value: the publication reads snapshots of the new and the old
+    // value, which callbacks cannot change, in pooled words. A callback that
+    // abandons the writer leaves only the buffer out of the pool.
+    llg_value_scope_t* target_pin = value_target_pin(target);
+    llg_words_buffer_t* buffer = words_take(llg_wv_snapshot_words(&value) + llg_wv_snapshot_words(target));
+    sv4_t old;
+    size_t used = llg_wv_snapshot(&value, &value, buffer->words);
+    (void)llg_wv_snapshot(&old, target, buffer->words + used);
+    sv4_copy(target, &value);
+    llg_wait_source_t* source =
+        deferred ? change_begin_at(target, &old, 0,
+                                   row == &wait_source_unknown ? wait_source_find(target) : row)
+                 : NULL;
+    sig_publish(target, old, value, source, deferred, &old, NULL);
+    words_give(buffer);
+    if (target_pin) llg_value_scope_end(target_pin);
+#else
     // Callbacks can finish/disable the writer without returning through here.
     // Heap-backed registered owners survive both suspension and stack discard.
     llg_value_scope_t* target_pin = value_target_pin(target);
@@ -1779,7 +1858,31 @@ static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_
     sig_publish(target, old, value, source, deferred, &old, NULL);
     llg_value_scope_end(snapshots);
     if (target_pin) llg_value_scope_end(target_pin);
+#endif
 }
+
+#if LLG_SV4_USE_GMP
+// The write of `slice` into bits [lsb, lsb + width of `slice`) of `target`,
+// a value wider than 64 bits outside a read-only region, with the effects of
+// sig_write_at of the whole updated value: the bits are stored in place and
+// the publication reads pooled snapshots of the old and the new value, so no
+// temporary holds the updated value.
+static void sig_write_selected(sv4_t* target, uint32_t lsb, sv4_t slice, int32_t deferred) {
+    if (llg_sv4_range_same(*target, lsb, slice)) return;
+    llg_value_scope_t* target_pin = value_target_pin(target);
+    size_t old_words = llg_wv_snapshot_words(target);
+    llg_words_buffer_t* buffer =
+        words_take(old_words + 2u * LLG_CW_WORDS(llg_sv4_width(*target)));
+    sv4_t old, value;
+    (void)llg_wv_snapshot(&old, target, buffer->words);
+    llg_sv4_range_copy(target, lsb, slice);
+    (void)llg_wv_snapshot(&value, target, buffer->words + old_words);
+    llg_wait_source_t* source = deferred ? change_begin_at(target, &old, 0, wait_source_find(target)) : NULL;
+    sig_publish(target, old, value, source, deferred, &old, NULL);
+    words_give(buffer);
+    if (target_pin) llg_value_scope_end(target_pin);
+}
+#endif
 
 static void sig_write_as(sv4_t* target, sv4_t value, int32_t deferred) {
     sig_write_at(target, value, deferred, &wait_source_unknown);

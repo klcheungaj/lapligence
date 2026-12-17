@@ -18,8 +18,18 @@ static llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
     // do (decision S01-D2).
     if (ticks > UINT64_MAX - g.now) ticks = 0;
     // Zeroed: a packed update with no target yet, mask, range or checks;
-    // the caller sets another kind before its payload.
-    llg_nba_t* n = (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
+    // the caller sets another kind before its payload. A record from the pool
+    // keeps the value it last held, whose words a value of the same width
+    // takes without an allocation (nba_destroy).
+    llg_nba_t* n = nba_pool;
+    if (LLG_CO_LIKELY(n != NULL)) {
+        nba_pool = n->queue_next;
+        sv4_t kept = n->value;
+        memset(n, 0, sizeof(*n));
+        n->value = kept;
+    } else {
+        n = (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
+    }
     n->locator = g.nba_locator;
     g.nba_locator = NULL;
     n->time = g.now + ticks;
@@ -188,8 +198,8 @@ static sv4_t nba_range_slice(uint32_t target_width, sv4_t value,
 static void nba_capture_range(llg_nba_t* n, uint32_t target_width,
                               sv4_t value, sv4_select_plan_t plan,
                               int32_t reverse) {
-    n->value = nba_range_slice(target_width, value, plan, reverse,
-                               &n->range_offset, &n->range_width);
+    sv4_replace(&n->value, nba_range_slice(target_width, value, plan, reverse,
+                                           &n->range_offset, &n->range_width));
     n->has_range = 1;
 }
 
@@ -236,7 +246,7 @@ static void nba_capture_masked(llg_nba_t* n, uint32_t target_width,
         sv4_select_plan_t plan = {
             target_width, llg_sv4_width(value), offset, offset, width,
         };
-        n->value = sv4_select_plan_slice(value, &plan, 0);
+        sv4_replace(&n->value, sv4_select_plan_slice(value, &plan, 0));
         return;
     }
     sv4_copy(&n->value, &value);
@@ -940,7 +950,7 @@ void llg_dyn_value_nba_after(llg_dyn_value_array_t* target, sv4_t dst_start,
         llg_dyn_value_copy_range(payload, zero, src, src_start, count);
         sv4_destroy(&zero);
         sv4_destroy(&size);
-        n->value = sv4_clone(&dst_start);
+        sv4_copy(&n->value, &dst_start);
     }
     n->kind = LLG_NBA_KIND_VALUES;
     n->native.values.target = target;
@@ -962,6 +972,46 @@ void llg_ba(sv4_t* target, sv4_t value) {
 
 void llg_ba_from(sv4_t* target, const sv4_t* value) {
     llg_ba(target, *value);
+}
+
+// The bits of `value` a selected store of `plan` writes, in `*slice`: the
+// value itself when they are all of it in order (the common store of a part
+// with the value's width), else a slice the returned scope owns.
+static llg_value_scope_t* selected_slice(const sv4_t* target, const sv4_t* value,
+                                         const sv4_select_plan_t* plan, int32_t reverse,
+                                         sv4_t* slice) {
+    if (plan->storage_width != llg_sv4_width(*target)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "invalid selected store");
+        abort();
+    }
+    *slice = *value;
+    if (!reverse && plan->value_lsb == 0 && plan->count == llg_sv4_width(*value)) return NULL;
+    llg_value_scope_t* scope = value_scope_begin_private(1);
+    sv4_t* owned = llg_value_scope_values(scope);
+    sv4_replace(owned, sv4_select_plan_slice(*value, plan, reverse));
+    *slice = *owned;
+    return scope;
+}
+
+void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+                     int32_t reverse) {
+    sv4_t slice;
+    llg_value_scope_t* scope = selected_slice(target, value, &plan, reverse, &slice);
+#if LLG_SV4_USE_GMP
+    if (plan.count && llg_sv4_width(*target) > 64 && !llg_is_forced(target) &&
+        (!region_is_read_only_now(g.current_region) || clocking_sample_publication)) {
+        sig_write_selected(target, plan.storage_lsb, slice, change_defer_active);
+        if (scope) llg_value_scope_end(scope);
+        return;
+    }
+#endif
+    llg_value_scope_t* whole = value_scope_begin_private(1);
+    sv4_t* updated = llg_value_scope_values(whole);
+    sv4_copy(updated, target);
+    if (plan.count) llg_sv4_range_copy(updated, plan.storage_lsb, slice);
+    llg_ba(target, *updated);
+    llg_value_scope_end(whole);
+    if (scope) llg_value_scope_end(scope);
 }
 
 void llg_ba_local(sv4_t* target, const sv4_t* value) {
@@ -986,6 +1036,23 @@ void llg_ba_local(sv4_t* target, const sv4_t* value) {
     // controls (sig_publish); nothing else observes this cell.
     if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
         assertion_abort_condition_changed();
+}
+
+void llg_ba_local_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+                           int32_t reverse) {
+    sv4_t slice;
+    llg_value_scope_t* scope = selected_slice(target, value, &plan, reverse, &slice);
+    // The region rules and effects of llg_ba_local of the updated value.
+    if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
+        !clocking_sample_publication) {
+        if (region_private_store("signal write") && plan.count)
+            llg_sv4_range_copy(target, plan.storage_lsb, slice);
+    } else if (plan.count && !llg_sv4_range_same(*target, plan.storage_lsb, slice)) {
+        llg_sv4_range_copy(target, plan.storage_lsb, slice);
+        if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+            assertion_abort_condition_changed();
+    }
+    if (scope) llg_value_scope_end(scope);
 }
 
 void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b) {

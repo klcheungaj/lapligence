@@ -13,6 +13,20 @@ a packed value of 1 to 64 bits moves through the hot stores as its two VPI
 words (`llg_nba_shadow_v`, `llg_nba_element_shadow_v`, `llg_ba_local_v`,
 `llg_comb_store_v`, `llg_net_store_v`); wider values, and a narrow tree's
 exact result (X or Z possible), take the descriptor entries.
+A wide value (65 to `LLG_CLASS_WIDE_MAX_BITS` bits) stays a descriptor in
+storage: the A plane out of line, the B plane only while it holds X or Z.
+Generated code computes a wide tree on the A words with the kernels of
+`value/words.h` into the scratch `llg_class_words` and hands the result to
+a store through `llg_class_view` (`LLG_WV_BIND`, a borrow); every runtime
+store reads or copies its value before it runs a callback, so no two trees
+use the scratch at once. The publication of a wide write reads pooled
+snapshot words (`sig_write_at`, `sig_write_selected`), a selected store of a
+wide variable updates its bits in place (`llg_ba_selected`,
+`llg_ba_local_selected`), change records and nonblocking update records
+are pooled (change records by word count, keeping their old-value words),
+and an alias view of nets compares its parts with its visible value and
+composes a wide rewritten value on plane words (`nets.c`,
+`llg_net_alias_compose_parts`).
 Storage and locals keep their type's width and sign after
 `llg_model_storage_defaults()` (the static shape): those entries store words
 without touching it, and `LLG_CO_DEBUG` aborts on a store or a read by words
