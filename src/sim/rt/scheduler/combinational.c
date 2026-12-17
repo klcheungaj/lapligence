@@ -232,6 +232,7 @@ static LLG_COLD LLG_OUTLYING void comb_build_fanouts(void) {
         fanout->node.source = row;
         fanout->node.wait = &comb->sentinel;
         wait_subscription_insert(&fanout->node, tail);
+        row->comb = 1;
     }
     free(list->items);
     *list = (llg_comb_entries_t){0};
@@ -507,6 +508,32 @@ static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* 
     // The fanout's subscription keeps the row, so the write needs no lookup.
     sig_write_at(target, value, change_defer_active, row);
     if (row->change) row->change->comb_marked = marked;
+}
+
+// A nonblocking commit of `value` into `target`, whose row is `row`
+// (commit_nbas, which calls it only while no record whose check marks members
+// is open): when the members' subscription is the row's only one, the commit
+// is a member's store, which marks the readers now instead of at the check:
+// a plain store of at most 64 bits under the plain-store rule, the ordinary
+// write otherwise, whose record then marks nobody (comb_store_published).
+// The readers still run after the commit, in the settle pass. A late cell
+// (marked in the check's second pass), a forced target, an unchanged value
+// and the time-0 hold, where a mark queues the carrier among the processes
+// the check wakes, keep the ordinary commit. Returns whether the commit is
+// done.
+static inline int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
+                                        const sv4_t* value) {
+    llg_wait_subscription_t* head = row->head;
+    if (!head || head->wait != &g.comb.sentinel || row->late || g.comb.hold) return 0;
+    uint32_t width = llg_sv4_width(*target);
+    if (width != llg_sv4_width(*value) || (g.force_count && llg_is_forced(target)) ||
+        (width <= 64u ? llg_nv_same(target, value) : sv4_same(*target, *value)))
+        return 0;
+    // The subscription is the fanout's first member.
+    llg_comb_fanout_t* fanout = (llg_comb_fanout_t*)(void*)head;
+    if (width <= 64u && comb_plain(fanout, target, value)) comb_plain_store(fanout, target, value);
+    else comb_store_published(fanout, target, *value);
+    return 1;
 }
 
 LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output) {

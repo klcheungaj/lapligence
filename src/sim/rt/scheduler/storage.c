@@ -495,6 +495,10 @@ struct llg_wait_source {
     // A cell of llg_cells_settle_late: its record settles in two parts, the
     // second with the marker records (change_flush).
     uint8_t late;
+    // The last subscriber is the subscription of combinational members that
+    // read the storage (comb_build_fanouts), which stays for the run: its
+    // record's check marks them (commit_nbas keeps that order).
+    uint8_t comb;
 };
 
 // One limb covers scalar clocks and packed values through 64 bits. Larger
@@ -956,6 +960,8 @@ static uint64_t comb_observer_epoch = 1;
 static inline int32_t plain_store_rule(int32_t alone, int32_t fits, uint64_t* fact,
                                        sv4_t* target);
 static inline void plain_store_consumers(sv4_t* target);
+static inline int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
+                                        const sv4_t* value);
 static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial);
 static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char* what);
 static LLG_OUTLYING void domains_release(void);

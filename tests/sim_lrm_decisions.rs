@@ -188,6 +188,14 @@ fn t1_d15_gates_woken_by_one_write() {
 }
 
 #[test]
+fn t1_d15_nonblocking_updates_wake_in_order() {
+    run_decision(
+        "T1-D15_nonblocking_updates_wake_in_order",
+        include_str!("fixtures/sim/lrm_decisions/T1-D15_nonblocking_updates_wake_in_order.out"),
+    );
+}
+
+#[test]
 fn t1_d16_clocked_processes_in_declaration_order() {
     run_decision(
         "T1-D16_clocked_processes_in_declaration_order",

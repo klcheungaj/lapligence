@@ -171,6 +171,24 @@ static void apply_nba(llg_nba_t* next) {
     else apply_nba_target(next);
 }
 
+// Whether the check marks members for `change`, in the order of the records:
+// a packed or real record (both have rows) settles in the first pass, and
+// its walk reaches the members' subscription of a `comb` row unless a store
+// marked them already (comb_store_published). A late cell's record marks
+// them in the second pass, after every commit of the batch.
+static inline int32_t nba_change_marks_members(const llg_change_t* change) {
+    return change && (change->kind == LLG_CHANGE_PACKED || change->kind == LLG_CHANGE_REAL) &&
+           !change->comb_marked && change->cursor.source->comb && !change->cursor.source->late;
+}
+
+// Whether a record from g.changes[*seen] on, which `*seen` passes, marks
+// members at the check (nba_change_marks_members).
+static inline int32_t nba_comb_marks_pending(size_t* seen) {
+    for (; *seen < g.change_count; ++*seen)
+        if (nba_change_marks_members(g.changes[*seen])) return 1;
+    return 0;
+}
+
 // Queued updates and held shadows commit in issue order: a shadow at the
 // sequence of the batch's first update of its target, with the value of the
 // last. So every storage is first written where the first record of the
@@ -180,7 +198,13 @@ static void apply_nba(llg_nba_t* next) {
 // a callback of this commit issues is held as a new one, as it would have
 // been after the held shadow's commit. A shadow whose target nothing
 // observes but the consumers of every write opens no record: its commit is a
-// plain store (nba_shadow_plain).
+// plain store (nba_shadow_plain). One whose target only members read is a
+// member's store, which marks them (comb_commit_store). The members one level
+// of the logic queues run in the order of their marks (T1-D15, T1-D17), which
+// the check gives in the order of the records: so a commit marks readers
+// itself only until the batch opens a record whose check marks members
+// (`pending`), and the members are marked in the order of the first writes
+// either way.
 static void commit_nbas(llg_region_t region) {
     promote_delayed_nbas();
     llg_nba_queue_t* queue = &g.nba_queues[region];
@@ -190,6 +214,12 @@ static void commit_nbas(llg_region_t region) {
     // Shadows hold updates of this slot only.
     int32_t matured = queue->head && queue->head->sequence < g.nba_slot_sequence;
     change_defer_active = 1;
+    size_t seen = 0;
+    int32_t pending = nba_comb_marks_pending(&seen);
+#ifdef LLG_CO_DEBUG
+    // The records open at the last commit that marked members.
+    size_t marked_ahead = 0;
+#endif
     for (;;) {
         llg_nba_t* next = queue->head;
         llg_nba_shadow_t* shadow = shadows ? nba_shadow_first() : NULL;
@@ -197,25 +227,52 @@ static void commit_nbas(llg_region_t region) {
             if (matured) {
                 matured = 0;
                 change_check();
+                seen = 0;
+                pending = 0;
             }
             nba_shadow_take(shadow);
             if (shadow->sequence >= llg_nba_order.kept) llg_nba_order.kept = shadow->sequence + 1u;
             llg_wait_source_t* row = nba_shadow_row(shadow);
-            if (!row && nba_shadow_plain(shadow)) nba_shadow_store(shadow);
-            else sig_write_at(shadow->target, shadow->value, change_defer_active, row);
+            if (!row) {
+                if (nba_shadow_plain(shadow)) {
+                    nba_shadow_store(shadow);
+                    continue;
+                }
+            } else if (!pending && comb_commit_store(row, shadow->target, &shadow->value)) {
+#ifdef LLG_CO_DEBUG
+                marked_ahead = g.change_count;
+#endif
+                continue;
+            }
+            sig_write_at(shadow->target, shadow->value, change_defer_active, row);
+            pending = pending || nba_comb_marks_pending(&seen);
             continue;
         }
         if (!next) break;
         if (matured && next->sequence >= g.nba_slot_sequence) {
             matured = 0;
             change_check();
+            seen = 0;
+            pending = 0;
         }
         nba_queue_remove(queue, next);
         if (shadows && next->sequence >= llg_nba_order.kept)
             llg_nba_order.kept = next->sequence + 1u;
         apply_nba(next);
         nba_destroy(next);
+        pending = pending || nba_comb_marks_pending(&seen);
     }
+#ifdef LLG_CO_DEBUG
+    // No record opened before a commit that marked members may mark them at
+    // the check, which would come first.
+    for (size_t i = 0; i < marked_ahead; i++) {
+        if (nba_change_marks_members(g.changes[i])) {
+            llg_msg(LLG_MSG_INTERNAL, NULL,
+                    "nonblocking commit marked members ahead of a record's check");
+            abort();
+        }
+    }
+#endif
     if (shadows) nba_shadow_batch_end();
     change_defer_active = 0;
     change_check();
