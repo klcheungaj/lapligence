@@ -126,3 +126,20 @@ pass visits only the assertions an edge reached (marked per clock edge).
   property results in disabled." The reset pulse at 24-26 ns disables the
   slow attempts begun at 15 and 21 ns, so `g[49].a_s` (whose attempt of 21 ns
   would fail at 33 ns) reports nothing.
+
+`generate_selectors.sv` (expected output: the reference run of the same file)
+names assertions in loop generate instances and a named conditional generate
+block in `$assertkill`, `$assertoff` and `$asserton`. A concurrent
+assertion's registered scope is its `%m` scope, and a selector names a loop
+generate instance as `g[1]` with no level for the loop construct, so both
+spell `tb.g[1].a_gen`. Lines of `SystemVerilog-1800-2009.txt`:
+- 27.4 L46317-46320: "For each block instance created by the generate loop,
+  the generate block identifier for the loop is indexed by adding the
+  “[genvar value]” to the end of the generate block identifier. These names
+  can be used in hierarchical path names (see 23.6)."
+- 20.11 L35054-35055: "$assertkill shall abort execution of any currently
+  executing specified assertions and then stop the checking of all
+  specified assertions until a subsequent $asserton." The kill at 37 ns
+  ends the attempt `g[1].a_gen` began at 35 ns; `g[0].a_gen`'s fails at
+  45 ns (`gen 1`), and `g[0].a_imm`, turned off, does not fail at 50 ns
+  (`imm 1`).

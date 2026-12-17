@@ -698,11 +698,11 @@ impl<'a> Codegen<'a> {
         let mut current = self.node(id).parent;
         while let Some(scope_id) = current {
             let scope = self.node(scope_id);
-            if !named_blocks && matches!(scope.kind, NodeKind::GenScopeArray) {
+            if matches!(scope.kind, NodeKind::GenScopeArray) {
                 // A loop generate block's instances are scopes `g[0]`,
                 // `g[1]` of the enclosing scope (IEEE 1800-2009 27.4), as
                 // `%m` prints them; the loop construct itself adds no level
-                // to waveform names (S47-D10).
+                // to waveform names (S47-D10) or assertion selectors.
                 current = scope.parent;
                 continue;
             }

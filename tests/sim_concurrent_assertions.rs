@@ -389,6 +389,20 @@ fn concurrent_assertions_visit_only_the_clocks_that_ticked() {
     );
 }
 
+/// Control tasks reach assertions inside loop generate instances: the kill ends `g[1].a_gen`'s
+/// attempt of 35 ns but not `g[0].a_gen`'s, which fails at 45 ns, and `g[0].a_imm` stays off at
+/// 50 ns while `g[1].a_imm` fails.
+#[test]
+fn concurrent_assertions_controls_name_generate_instances() {
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "generate_selectors",
+        "top 0 gen 1 sub 0 imm 1\n",
+        "INFO: generate_selectors.sv:30:9: [SIM-001] (tb @ 69 ns) $finish called\n",
+        &[],
+    );
+}
+
 #[test]
 fn concurrent_assertions_resolve_abort_control_variants() {
     sim_cli::run_case(
