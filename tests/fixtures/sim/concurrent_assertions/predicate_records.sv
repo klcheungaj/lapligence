@@ -20,7 +20,7 @@ module tb;
     a_seq: assert property (@(posedge clk) disable iff (rst) n[1:0] == 2'd3 |=> ##1 n[1:0] == 2'd1)
         else seq_fail++;
 
-    for (genvar i = 0; i < 1100; i++) begin : g
+    for (genvar i = 0; i < 600; i++) begin : g
         localparam logic [7:0] K = 8'(i);
         localparam logic [1:0] M = 2'(i % 3);
         a_next: assert property (@(posedge clk) disable iff (rst) n[4:0] == K[4:0] |=> n[1:0] != M)

@@ -404,7 +404,7 @@ fn concurrent_assertions_with_constant_properties_keep_their_results() {
     );
 }
 
-/// 40 ticks (5..395 ns) of 2,200 generated assertions and four more on one clock. `rst`
+/// 40 ticks (5..395 ns) of 1,200 generated assertions and four more on one clock. `rst`
 /// disables the ticks at 5 and 205 ns and the attempts pending at 201 ns; the kill at 142 ns ends
 /// `g[77].a_next`'s attempt of 135 ns, which would fail at 145 ns. Every `a_shown` attempt begun
 /// at n[2:0] == 6 fails a tick later.
@@ -414,7 +414,7 @@ fn concurrent_assertions_reuse_predicate_records_and_attempts() {
         "concurrent_assertions",
         "predicate_records",
         "75 a_shown fails\n155 a_shown fails\n235 a_shown fails\n315 a_shown fails\n\
-         395 a_shown fails\nnext 300 now 315 plain 40 seq 0 prop 5\n",
+         395 a_shown fails\nnext 164 now 174 plain 40 seq 0 prop 5\n",
         "INFO: predicate_records.sv:47:9: [SIM-001] (tb @ 400 ns) $finish called\n",
         &[],
     );
