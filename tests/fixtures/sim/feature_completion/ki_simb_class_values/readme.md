@@ -55,3 +55,22 @@ the attempt that started at `a == 2`, and the attempt of `a == 5` fails.
   evaluation the disable condition becomes true, then the overall evaluation
   of the property results in disabled"; the values in the disable condition
   "are those in the current simulation cycle, i.e., not sampled."
+
+## `nested_invalid_defaults.sv`: invalid nested reads keep the element type
+
+A defect found by the shape checks: a read through an invalid outer index of
+a queue or associative array of queues (`qq[7][0]`, `aq[2][0]` with no entry
+2) returned a 1-bit unsigned 0 instead of the element type's default, and
+storing it changed the target variable's width and sign (`int n` then
+printed `0` without its padding and `n - 1` as 4294967295; a `logic [7:0]`
+target got 0 instead of all X). Dynamic arrays already returned the default.
+Unlike the files above, this `.out` is not the output before the change.
+The trusted simulator stops on such an out-of-bounds reference (decision
+S06-D1 follows the clause text instead), so the expected lines are its
+output for the same source with each nested read replaced by a read of the
+same element type through an invalid index of a one-level queue (`t[7]`,
+`lt[7]`).
+
+- 7.4.6 L8235-8237 (quoted above): an invalid index reads "the default
+  uninitialized value for the array element type".
+

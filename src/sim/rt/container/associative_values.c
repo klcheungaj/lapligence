@@ -329,7 +329,7 @@ sv4_t llg_assoc_value_get_nested_integral(
     llg_value_t* value = llg_assoc_value_nested_at_integral(array, indices, count);
     return value && value->desc->kind == LLG_VALUE_PACKED
         ? sv4_clone(&value->value.packed)
-        : sv4_from_u64(0, 1, 0);
+        : llg_value_nested_packed_default(array->element, count);
 }
 
 double llg_assoc_value_get_nested_integral_real(

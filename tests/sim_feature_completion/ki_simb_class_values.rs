@@ -28,6 +28,27 @@ fn every_class_width_stores_its_words() {
     );
 }
 
+/// Reads through an invalid index of a queue, dynamic array or associative
+/// array of queues return the element type's default with its width and
+/// sign, so the variable that stores it keeps its type (built with
+/// `LLG_CO_DEBUG`, which stops a store that would change it).
+#[test]
+fn nested_invalid_reads_keep_the_element_type() {
+    let flags = match std::env::var("LLG_CFLAGS") {
+        Ok(flags) if !flags.trim().is_empty() => format!("{flags} -DLLG_CO_DEBUG"),
+        _ => "-DLLG_CO_DEBUG".to_owned(),
+    };
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "nested_invalid_defaults",
+        include_str!(
+            "../fixtures/sim/feature_completion/ki_simb_class_values/nested_invalid_defaults.out"
+        ),
+        &[],
+        &[("LLG_CFLAGS", flags.as_str())],
+    );
+}
+
 /// Loops with an int index into arrays of narrow cells, out-of-range and
 /// unknown indices, and functions with narrow arguments called from one
 /// body shared by three instances.
