@@ -126,3 +126,68 @@ pass visits only the assertions an edge reached (marked per clock edge).
   property results in disabled." The reset pulse at 24-26 ns disables the
   slow attempts begun at 15 and 21 ns, so `g[49].a_s` (whose attempt of 21 ns
   would fail at 33 ns) reports nothing.
+
+`constant_properties.sv` (expected output: the reference run of the same
+file) holds parameter checks written as concurrent assertions: an `assert`
+or `assume` of a constant that holds, with no pass action, is not evaluated
+(`IrModel::assertion_evaluated`), and every other constant keeps its
+results. Lines of `SystemVerilog-1800-2009.txt`:
+- 16.15.5 L26683-26684: "a new evaluation attempt of the underlying
+  property_spec begins at every occurrence of its leading clock event." Six
+  ticks (5 to 55 ns) give `pass 6` and `cover 6`, and `late`'s assert, whose
+  `LAT` is 3, fails six times.
+- 16.15.1 L26430-26433: "When the property for the assert statement is
+  evaluated to be true, the pass statements of the action block are
+  executed. When the property for the assert statement is evaluated to be
+  false, the fail statements of the action_block are executed. When the
+  property for the assert statement is evaluated to be disabled, no
+  action_block statement is executed." `good` reports nothing; `a_dis` fails
+  from 15 ns only, its attempt of 5 ns being disabled (`dis 5`).
+- 16.6 L21538-21540: "if the expression evaluates to X, Z, or 0, then it is
+  interpreted as being false. Otherwise, it is true." `1'bx` fails at each
+  tick (`x 6`); `2'b1x` holds (`half 0`).
+- 9.4.2.3 L11987-11988 and decision AA-D2: the `iff` of the leading clock
+  keeps the edge of 5 ns, where `rst` holds, from being a tick (`gated 5`).
+- 20.11 L35048: "$assertoff shall stop the checking of all specified
+  assertions until a subsequent $asserton"; L35058: "$asserton shall reenable
+  the execution of all specified assertions." `$assertoff(0, bad)` at 32 ns
+  stops the attempts of 35 and 45 ns, `$asserton` at 52 ns resumes them
+  (`bad 4 4`).
+
+`predicate_records.sv` (expected output: the reference run of the same file)
+registers 1,200 predicate assertions in a generate loop beside a sequence
+and a property assertion, all on one clock: records in eight blocks, the
+last of the largest size, `|=>` attempts that live one clock and are reused
+after they end, and attempts ended by a disable pulse and by `$assertkill`.
+Lines of `SystemVerilog-1800-2009.txt`:
+- 16.13.6 L24623-24625: "For nonoverlapped implication, the start point of
+  the evaluation of the consequent property_expr is the clock tick after the
+  end point of the match." Each `a_next` attempt tests its consequent one
+  tick after its antecedent matched and stays pending in between
+  (`next 164`).
+- 16.13 L24455-24456: "If prior to the completion of that evaluation the
+  disable condition becomes true, then the overall evaluation of the
+  property results in disabled." The pulse at 201-209 ns discards the
+  attempts begun at 195 ns and disables the tick at 205 ns.
+- 20.11 L35054-35055: "$assertkill shall abort execution of any currently
+  executing specified assertions and then stop the checking of all
+  specified assertions until a subsequent $asserton." The kill at 142 ns
+  ends the attempt `g[77].a_next` began at 135 ns, which would fail at
+  145 ns; without the kill the count is 165.
+
+`generate_selectors.sv` (expected output: the reference run of the same file)
+names assertions in loop generate instances and a named conditional generate
+block in `$assertkill`, `$assertoff` and `$asserton`. A concurrent
+assertion's registered scope is its `%m` scope, and a selector names a loop
+generate instance as `g[1]` with no level for the loop construct, so both
+spell `tb.g[1].a_gen`. Lines of `SystemVerilog-1800-2009.txt`:
+- 27.4 L46317-46320: "For each block instance created by the generate loop,
+  the generate block identifier for the loop is indexed by adding the
+  “[genvar value]” to the end of the generate block identifier. These names
+  can be used in hierarchical path names (see 23.6)."
+- 20.11 L35054-35055: "$assertkill shall abort execution of any currently
+  executing specified assertions and then stop the checking of all
+  specified assertions until a subsequent $asserton." The kill at 37 ns
+  ends the attempt `g[1].a_gen` began at 35 ns; `g[0].a_gen`'s fails at
+  45 ns (`gen 1`), and `g[0].a_imm`, turned off, does not fail at 50 ns
+  (`imm 1`).

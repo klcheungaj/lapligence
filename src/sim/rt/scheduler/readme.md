@@ -475,11 +475,16 @@ under `LLG_CO_DEBUG`). Sampled records are found the same way
 assertion walk reads
 before it acts form a 64-byte hot part per assertion (`llg_assertion_hot_t`:
 leading clock and edge, `disable iff` signal, clock gate, extra clocks, kind,
-enable and expect state, accept/reject control), and the hot parts of all
-assertions are one cache-line-aligned array in registration order
+enable and expect state, accept/reject control, whether its engine takes
+clock events, and a predicate assertion's pending edge), and the hot parts of
+all assertions are one cache-line-aligned array in registration order
 (`g.assertion_hot`) that only registration grows; the record keeps the rest
 and points at its hot part, so code that holds a record reads a moved field
-through `assertion->hot`. A
+through `assertion->hot`. So the clock walk reads and writes no record. The
+records are laid out in registration order on line boundaries in blocks that
+only cleanup frees, with the fields an Observed visit of a predicate
+assertion reads in their first two lines, and the attempts of predicate
+assertions are reused through a free list. A
 write evaluates asynchronous `accept_on`/`reject_on` controls
 (`assertion_abort_condition_changed`) only of the assertions linked into
 `g.async_aborts` at registration, and the Observed set enters the assertion

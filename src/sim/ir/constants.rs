@@ -126,6 +126,25 @@ impl IrConst {
     pub fn fill(&self) -> Option<u8> {
         self.fill
     }
+
+    /// The runtime truth of the constant as a condition: a real is true when
+    /// nonzero (NaN included, as `llg_real_to_bool`); a packed value when one
+    /// of its bits is a known 1, whatever its other bits are (`sv4_to_bool`).
+    pub(in crate::sim) fn truthy(&self) -> bool {
+        if let Some(real) = self.real {
+            return real != 0.0;
+        }
+        let limbs = self.width.div_ceil(64) as usize;
+        (0..limbs).any(|index| {
+            let mut known_one = self.bits.get(index).copied().unwrap_or(0)
+                & !self.x.get(index).copied().unwrap_or(0)
+                & !self.z.get(index).copied().unwrap_or(0);
+            if index + 1 == limbs && !self.width.is_multiple_of(64) {
+                known_one &= (1u64 << (self.width % 64)) - 1;
+            }
+            known_one != 0
+        })
+    }
 }
 
 impl PartialEq for IrConst {

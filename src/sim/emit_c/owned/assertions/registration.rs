@@ -92,6 +92,9 @@ pub(in crate::sim::emit_c) fn render(
         ));
     }
     for (index, assertion) in model.assertions().iter().enumerate() {
+        if !model.assertion_evaluated(index) {
+            continue;
+        }
         let clock = signal_name(model, assertion.clock_signal());
         let disable = assertion
             .disable_signal()

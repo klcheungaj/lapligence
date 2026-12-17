@@ -2912,6 +2912,71 @@ processes or clock edges, at the cost of a few bytes per object.
   unchanged, so the difference is the position of the runtime's code, which
   moved by 64 bytes.
 
+### Constant assertions and the predicate assertion visit
+
+- **Trade-off:** on clocked testbenches with many concurrent assertions the
+  assertion path took 12-19% of the samples (`run_concurrent_assertions`
+  13.1% of `core`, 19.1% of `seq_top`), although no assertion failed and
+  none had a pass or fail action that ran: per clock edge `core` visits 791
+  predicate assertions, 406 of them without an antecedent, 355 with a false
+  one and 12 `|=>` attempts that live one clock. The predicates themselves
+  were 7.2% and 10.0%, most of it at their entry: 446 small functions spread
+  over 3.2 MB of text, reached through pointers. 273 of `core`'s 791 and 67
+  of `seq_top`'s 226 assertions were parameter checks whose property is a
+  constant that holds (`assert property (@(posedge clk) DEPTH >= 2)`), each
+  tick a call of one shared `return 1` that nothing could observe. The
+  machinery's own samples were mostly cache-line misses on record fields
+  spread over its lines (the predicate pointers, `future_clock`, `property`,
+  `consequent_sequence`), some of them in the clock walk, and a
+  `calloc`/`free` per `|=>` attempt.
+- **Decision:**
+  - A model does not register or render an `assert` or `assume` whose
+    whole property is a constant that is true as a condition (a known 1
+    bit, a nonzero real) after optimization and that has no pass action,
+    antecedent, sequence or property form, accept/reject control or
+    procedural, single-attempt, future or end-point role
+    (`IrModel::assertion_evaluated`); its fail action's descriptor, which
+    nothing references, is marked maybe-unused. Every attempt of it
+    passes nonvacuously at its first tick: no vacuity is counted, no fail
+    action can run and a disabled attempt runs no action (IEEE 1800-2009
+    16.15.1), so without assertion coverage tables nothing shows it was
+    evaluated. A model with coverage tables (VPI, `$coverage_*`, which count
+    and call back every attempt) and an assume that a free checker variable
+    set names keep every assertion. The check is static and per assertion;
+    an X or Z constant, a cover and an expect stay registered.
+  - The hot part carries whether the assertion's engine takes clock events
+    and the predicate engine's pending edge, so the clock walk reads and
+    writes only the hot array. The record's fields an Observed visit of a
+    predicate assertion reads come first, in two lines; records are laid
+    out in registration order on line boundaries, in blocks of
+    `LLG_ASSERTION_RECORD_BLOCK_MIN` (8) records doubling up to
+    `LLG_ASSERTION_RECORD_BLOCK_MAX` (1024) that only cleanup frees, so a
+    pass over marked assertions reads records in address order. Ended
+    predicate attempts go to a free list (`g.assertion_attempt_free`) that
+    new attempts take from; it holds at most the largest number of attempts
+    that were alive together.
+  - Results, actions, messages and their order are unchanged. Memory: the
+    unused part of the last block (fewer records than that block holds, at
+    most 1,024 records of 512 bytes) against one allocation per record.
+- **Evidence:** CPU time of alternating base (dev) and tip runs of the same
+  executables from one fixed path on CPU 30; other work on the host put the
+  load at 7 to 20. Outputs identical on every run. `seq_top` 1.106 (5.17 s
+  to 4.76 s, 5/5), `core` 1.28 (3/3, spreads 15-30%; at load 5 to 11 the
+  prototype of the constant assertions alone gave 1.081, 2/2), `top` 1.126
+  (95.5 s to 85.2 s, 2/2). The layout and attempt changes alone: `seq_top`
+  1.000 (best runs 1.037, 2/5), `core` 0.99 (1/3), 4,000 predicate
+  assertions on one clock (synthetic, 50,000 cycles) 1.042 (4/5). Text
+  shrinks by 1.8% (`seq_top`), 2.7% (`core`) and 3.0% (`top`); peak RSS is
+  unchanged on `seq_top` and 0.45 MB lower on the other two. Of the perf
+  rows (10 pairs), `v_assertions` is 1.2% faster (6/10); seven rows were
+  above +0.5% and were re-run with both sides built with
+  `-falign-functions=64`: all but two settle at +0.24% or below. `d_fifo`
+  stays at +0.9% (spreads 12-14%) and `d_comb` at +1.0% (1/10); timed again
+  against the tip without the layout change, whose executables are
+  byte-identical to the base's, `d_comb` is +0.3% (2/10) and `d_fifo`
+  +0.2%. Neither row has an assertion: they run 2.2 ms, mostly startup, and
+  move with the position of the runtime's code.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |

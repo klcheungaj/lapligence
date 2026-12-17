@@ -474,15 +474,7 @@ impl Codegen<'_> {
         ) {
             return Ok(());
         }
-        // The frontend wraps a labeled assertion in a named block (SV 16.15
-        // names it by label), which the suffix includes; an unlabeled
-        // assertion reports its enclosing scope, the LRM leaving the
-        // tool-assigned name unspecified.
-        let display = format!(
-            "{}{}",
-            self.display_path(path),
-            self.named_scope_suffix(path, assertion)
-        );
+        let display = self.concurrent_assertion_scope(path, assertion);
         let previous = self.assertion_display_scope.replace(display);
         // Property operands are sampled by the assertion itself; only its
         // action blocks read checker formals as procedural code.
@@ -491,6 +483,21 @@ impl Codegen<'_> {
         self.checker_sampling = previous_sampling;
         self.assertion_display_scope = previous;
         result
+    }
+
+    /// The `%m` scope of a concurrent assertion's actions, which control-task
+    /// selectors also name (SV 20.11): a loop generate instance is `g[1]`,
+    /// and the named blocks and subroutines around a procedural assertion
+    /// extend it. The frontend wraps a labeled assertion in a named block
+    /// (SV 16.15 names it by label), which the suffix includes; an unlabeled
+    /// assertion reports its enclosing scope, the LRM leaving the
+    /// tool-assigned name unspecified.
+    fn concurrent_assertion_scope(&self, path: &str, assertion: NodeId) -> String {
+        format!(
+            "{}{}",
+            self.display_path(path),
+            self.named_scope_suffix(path, assertion)
+        )
     }
 
     fn emit_concurrent_assertion_scoped(
@@ -579,9 +586,7 @@ impl Codegen<'_> {
             other => return Err(format!("node is not a concurrent assertion: {other:?}")),
         };
         let location = self.source_location(assertion);
-        // Control-task selectors name the assertion through the named blocks
-        // and subroutines around a procedural assertion (SV 20.11).
-        let scope = format!("{path}{}", self.named_scope_suffix(path, assertion));
+        let scope = self.concurrent_assertion_scope(path, assertion);
         let ir_kind = match kind {
             ConcurrentAssertionKind::Assert => IrConcurrentAssertionKind::Assert,
             ConcurrentAssertionKind::Assume => IrConcurrentAssertionKind::Assume,
