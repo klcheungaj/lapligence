@@ -63,6 +63,19 @@
 #define LLG_UNLIKELY(x) (x)
 #endif
 
+// A hint that the line holding `addr` is read soon: the load is requested
+// without waiting for it. A hint never faults, so any address may be named,
+// one past an allocation's end or NULL included. MSVC on x64 uses its SSE
+// intrinsic (emmintrin.h, included below, declares it); Windows on ARM builds
+// no models (docs/cross_platform.md), and other compilers take no hint.
+#if defined(__GNUC__) || defined(__clang__)
+#define LLG_PREFETCH(addr) __builtin_prefetch((const void*)(addr))
+#elif LLG_COMPILER_MSVC && defined(_M_X64)
+#define LLG_PREFETCH(addr) _mm_prefetch((const char*)(const void*)(addr), _MM_HINT_T0)
+#else
+#define LLG_PREFETCH(addr) ((void)0)
+#endif
+
 // A function that runs rarely: optimized for size and, on GCC, left out of
 // the unit size its inliner budgets from, so adding one to a unit that sits
 // at that budget does not change what is inlined elsewhere in the unit.

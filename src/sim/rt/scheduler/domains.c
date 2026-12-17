@@ -14,6 +14,13 @@
 // designs with members reach this code, so every function here is LLG_OUTLYING
 // and other processes keep their code and layout.
 
+// A member of a domain and its name, which never changes, so that a turn reads
+// the name it records from one sequential array, not from the member's record.
+typedef struct {
+    llg_proc_t* proc;
+    const char* name;
+} llg_domain_member_t;
+
 typedef struct llg_domain {
     // Every domain, newest first (domains_release).
     struct llg_domain* next;
@@ -31,7 +38,7 @@ typedef struct llg_domain {
     uint32_t capacity;
     uint32_t woken;
     uint32_t current;
-    llg_proc_t** members;
+    llg_domain_member_t* members;
     llg_proc_t* carrier;
     // The serial of the newest change record when the carrier armed.
     uint64_t armed_at;
@@ -193,14 +200,14 @@ static LLG_COLD LLG_OUTLYING llg_co_arm_t domain_join(llg_proc_t* self,
     if (d->count == d->capacity) {
         if (d->capacity > UINT32_MAX / 2u) llg_fatal_allocation("clock domain members", d->capacity, 2);
         uint32_t capacity = d->capacity ? d->capacity * 2u : 8u;
-        llg_proc_t** members = (llg_proc_t**)llg_checked_malloc(capacity, sizeof(*members),
-                                                                "clock domain members");
+        llg_domain_member_t* members = (llg_domain_member_t*)llg_checked_malloc(
+            capacity, sizeof(*members), "clock domain members");
         if (d->count) memcpy(members, d->members, d->count * sizeof(*members));
         free(d->members);
         d->members = members;
         d->capacity = capacity;
     }
-    d->members[d->count++] = self;
+    d->members[d->count++] = (llg_domain_member_t){self, self->name};
     self->domain_member = 1;
     process_status_set(self, LLG_PROCESS_WAITING);
     return LLG_CO_ARM_SUSPEND;
@@ -244,12 +251,33 @@ static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial) {
 
 // Member `index` ended: it leaves the domain.
 LLG_CO_INLINE void domain_leave(llg_domain_t* d, uint32_t index) {
-    llg_proc_t* p = d->members[index];
+    llg_proc_t* p = d->members[index].proc;
     memmove(&d->members[index], &d->members[index + 1],
             (size_t)(d->count - index - 1u) * sizeof(*d->members));
     d->count--;
     if (index < d->woken) d->woken--;
     p->domain_member = 0;
+}
+
+// Members of a turn are a fixed list, so the line a member's turn reads first
+// is known before it: the line its resume pointer shares with its root
+// frame's header (llg_co.h). A member's turn requests the first
+// LLG_DOMAIN_PREFETCH_FRAME_LINES lines of the root frame of the member
+// LLG_DOMAIN_PREFETCH_DISTANCE places ahead. A hint changes nothing a turn
+// does; a member that leaves or ends only makes a hint useless. A second frame
+// line and hints at the body's code cost more than they saved where the lines
+// stay cached (docs/sim_performance_tradeoffs.md, Clock domains).
+enum {
+    LLG_DOMAIN_PREFETCH_DISTANCE = 2u,
+    LLG_DOMAIN_PREFETCH_FRAME_LINES = 1u,
+    LLG_DOMAIN_PREFETCH_LINE_BYTES = 64u,
+};
+
+LLG_CO_INLINE void domain_prefetch(llg_proc_t* p) {
+    // An address, not a pointer: a small frame ends before its second line.
+    uintptr_t root = (uintptr_t)LLG_CO_ROOT(&p->chain);
+    for (uint32_t i = 0; i < LLG_DOMAIN_PREFETCH_FRAME_LINES; i++)
+        LLG_PREFETCH(root + (uintptr_t)i * LLG_DOMAIN_PREFETCH_LINE_BYTES);
 }
 
 // The turn of the carrier: the turn of each woken member, as
@@ -262,14 +290,19 @@ LLG_CO_INLINE void domain_leave(llg_domain_t* d, uint32_t index) {
 LLG_CO_INLINE void domain_run(llg_domain_t* d) {
     g.domains.running = d;
     d->current = 0;
+    for (uint32_t k = 1; k < LLG_DOMAIN_PREFETCH_DISTANCE && k < d->woken; k++)
+        domain_prefetch(d->members[k].proc);
     while (d->current < d->woken && !g.finish) {
-        llg_proc_t* p = d->members[d->current];
+        llg_proc_t* p = d->members[d->current].proc;
+        const char* name = d->members[d->current].name;
+        if (d->current + LLG_DOMAIN_PREFETCH_DISTANCE < d->woken)
+            domain_prefetch(d->members[d->current + LLG_DOMAIN_PREFETCH_DISTANCE].proc);
         // The carrier's pass of the zero-delay limit counts for the first.
         if (d->current && !consume_limit(&g.region_passes, g.zero_loop_limit)) {
             report_zero_delay_loop();
             break;
         }
-        g.last_process_name = p->name;
+        g.last_process_name = name;
 #ifdef LLG_CO_DEBUG
         if (p->queued || p->deferred_flush || p->vpi_enter || p->suspended ||
             p->wait.kind != W_NONE || p->status != LLG_PROCESS_WAITING)
