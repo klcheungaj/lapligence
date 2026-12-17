@@ -786,6 +786,30 @@ fn signed_pattern_bindings_stay_signed() {
     );
 }
 
+/// Locals initialized from literals, two-state locals fed X and Z, and whole
+/// element reads at in-range, out-of-range, unknown and run-time indices,
+/// alone and in `--vpi` and wave builds, which keep frame cells' owners.
+#[test]
+fn narrow_owners_keep_values_and_defaults() {
+    let expected = include_str!("fixtures/sim/narrow_values/narrow_owners.out");
+    for extra in [&[][..], &["--vpi"], &["--wave", "owners.vcd"]] {
+        sim_cli::run_case_backend_parity(SUITE, "narrow_owners", expected, extra, &[]);
+    }
+}
+
+/// A write of the value a narrow variable holds, X or Z included, wakes no
+/// waiter; any other write does.
+#[test]
+fn narrow_writes_wake_on_changes_only() {
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "narrow_wakeups",
+        include_str!("fixtures/sim/narrow_values/narrow_wakeups.out"),
+        &[],
+        &[],
+    );
+}
+
 /// A store into a temporary is inline (`llg_nv_put`). After a move out of
 /// the first temporary into a model global, GCC's optimizer threads the
 /// infeasible path on which the temporary array is that global and reported

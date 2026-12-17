@@ -581,6 +581,9 @@ impl Frame<'_, '_> {
                 two_state,
             } => {
                 self.local(name, *width, *signed, *two_state, init.as_deref())?;
+                if *two_state && (1..=u64::BITS).contains(width) {
+                    self.note_two_state_cell(name);
+                }
                 self.vpi_auto_bind(VpiAutoKey::Name(name.clone()));
             }
             IrStmt::SharedLocal {
@@ -651,7 +654,9 @@ impl Frame<'_, '_> {
                 };
                 let value = if let Some(value) = converted {
                     value
-                } else if matches!(lhs, IrLhs::Whole(_) | IrLhs::WholeRef { .. }) {
+                } else if matches!(lhs, IrLhs::Whole(_) | IrLhs::WholeRef { .. })
+                    || self.cell_target_reads_only(lhs)
+                {
                     self.operand(rhs)?
                 } else {
                     self.expression(rhs)?

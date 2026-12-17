@@ -9,8 +9,9 @@
  * generator. Operands with X or Z, or of another width or sign than the tree
  * was planned with, never reach a native formula: the word the test reads
  * must be nonzero exactly then, and a run-time select index passes the test
- * exactly when the exact select is fully known. Only llg_value.h names are used, so the
- * same source checks the legacy and the compact backend. */
+ * exactly when the exact select is fully known. The narrow stores, copies and
+ * compares keep every plane and the shape. Only llg_value.h names are used, so
+ * the same source checks the legacy and the compact backend. */
 #include "llg_value.h"
 
 #include <inttypes.h>
@@ -301,6 +302,94 @@ static void unknown_operands(uint32_t w, int32_t s) {
     }
 }
 
+/* Whether `value` has width `w`, sign `s` and the planes `bits`, `x`, `z`. */
+static int32_t holds(sv4_t value, uint32_t w, int32_t s, uint64_t bits, uint64_t x, uint64_t z) {
+    sv4_t expected = sv4_from_masks(bits, x, z, w, (int8_t)s);
+    llg_sv4_vpi_word_t got = llg_sv4_vpi_word(value, 0), want = llg_sv4_vpi_word(expected, 0);
+    int32_t same = llg_sv4_width(value) == w && (llg_sv4_signed(value) != 0) == (s != 0) &&
+                   got.aval == want.aval && got.bval == want.bval;
+    sv4_destroy(&expected);
+    return same;
+}
+
+/* The narrow writers and readers (llg_nv_put, llg_nv_put_x, llg_nv_copy,
+ * llg_nv_same, and the moves, destroys and replacements every destination
+ * form stores its narrow result with)
+ * keep every bit, X and Z included, and the shape, whatever the destination
+ * held before: a known value, an unknown one, another shape or nothing. */
+static void stores(uint32_t w, int32_t s) {
+    uint64_t m = width_mask(w);
+    for (uint32_t round = 0; round < 8; ++round) {
+        uint64_t bits = next_random() & m, x = 0, z = 0;
+        if (round & 1u)
+            x = next_random() & m;
+        if (round & 2u)
+            z = next_random() & m & ~x;
+        uint32_t other_w = 1u + (uint32_t)(next_random() % 64u);
+        sv4_t earlier[3] = {SV4_EMPTY, sv4_from_masks(next_random(), next_random(), 0, other_w, 1),
+                            sv4_from_u64(next_random(), other_w, 0)};
+        sv4_t source = sv4_from_masks(bits, x, z, w, (int8_t)s);
+        for (size_t k = 0; k < 3; ++k) {
+            ++checks;
+            sv4_t copy = sv4_clone(&earlier[k]);
+            llg_nv_copy(&copy, &source);
+            if (!holds(copy, w, s, bits, x, z) || !llg_nv_same(&copy, &source) ||
+                !holds(source, w, s, bits, x, z))
+                fail("copy", w, s, bits, other_w, (int32_t)k, x | z, "copied value");
+            sv4_t moved = sv4_clone(&earlier[k]), from = sv4_clone(&source);
+            sv4_move(&moved, &from);
+            if (!holds(moved, w, s, bits, x, z) || llg_sv4_width(from) != 0)
+                fail("move", w, s, bits, other_w, (int32_t)k, x | z, "moved value");
+            sv4_t unknown = sv4_clone(&earlier[k]), put_x = sv4_clone(&earlier[k]);
+            sv4_replace(&unknown, sv4_x(w, (int8_t)s));
+            llg_nv_put_x(&put_x, w, (int8_t)s);
+            if (!holds(unknown, w, s, m, m, 0) || !holds(put_x, w, s, m, m, 0))
+                fail("x", w, s, 0, other_w, (int32_t)k, 0, "X initialization");
+            sv4_t cast = sv4_clone(&earlier[k]);
+            sv4_replace(&cast, sv4_cast(source, w, (int8_t)s));
+            if (!holds(cast, w, s, bits, x, z))
+                fail("cast", w, s, bits, other_w, (int32_t)k, x | z, "destination form");
+            sv4_destroy(&copy);
+            sv4_destroy(&moved);
+            sv4_destroy(&unknown);
+            sv4_destroy(&put_x);
+            sv4_destroy(&cast);
+            sv4_destroy(&from);
+        }
+        if (!x && !z) {
+            ++checks;
+            sv4_t put = SV4_EMPTY;
+            llg_nv_put(&put, bits, w, (int8_t)s);
+            if (!holds(put, w, s, bits, 0, 0) || !llg_nv_same(&put, &source))
+                fail("put", w, s, bits, w, s, 0, "stored value");
+            sv4_destroy(&put);
+            if (llg_sv4_width(put) != 0)
+                fail("destroy", w, s, bits, w, s, 0, "destroyed value is not empty");
+        }
+        /* A compare sees each plane, and never equates two widths. */
+        ++checks;
+        uint64_t flip = UINT64_C(1) << (next_random() % w);
+        sv4_t other_bits = sv4_from_masks(bits ^ flip, x, z, w, (int8_t)s);
+        sv4_t other_x = sv4_from_masks(bits, x ^ flip, z & ~flip, w, (int8_t)s);
+        sv4_t other_sign = sv4_from_masks(bits, x, z, w, (int8_t)!s);
+        /* Flipping a known bit's value, or any bit's unknown plane, changes
+         * the value; under an X or Z only the legacy planes keep the flip. */
+        if (llg_nv_same(&source, &other_bits) != (sv4_same(source, other_bits) != 0) ||
+            ((flip & ~(x | z)) && llg_nv_same(&source, &other_bits)) ||
+            llg_nv_same(&source, &other_x) || !llg_nv_same(&source, &other_sign) ||
+            llg_nv_same(&source, &earlier[1]) !=
+                (other_w == w && sv4_same(source, earlier[1]) != 0) ||
+            llg_nv_same(&earlier[2], &earlier[1]) != (sv4_same(earlier[2], earlier[1]) != 0))
+            fail("same", w, s, bits, other_w, s, x | z, "compare");
+        sv4_destroy(&other_bits);
+        sv4_destroy(&other_x);
+        sv4_destroy(&other_sign);
+        sv4_destroy(&source);
+        for (size_t k = 0; k < 3; ++k)
+            sv4_destroy(&earlier[k]);
+    }
+}
+
 /* Slices of 1 to 64 bits of values wider than a word, across word seams. */
 static void wide_slices(void) {
     static const uint32_t widths[] = {65, 66, 127, 128, 129, 200, 320, 512};
@@ -344,6 +433,7 @@ int main(void) {
             for (uint32_t i = 0; i < VALUES; ++i)
                 unary_operators(w, s, operand(w, i));
             unknown_operands(w, s);
+            stores(w, s);
         }
     }
     /* Every pair of operand widths and signs: edge values against edge

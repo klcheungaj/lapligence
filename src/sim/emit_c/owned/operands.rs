@@ -310,6 +310,14 @@ impl Frame<'_, '_> {
             {
                 self.operand(a)
             }
+            IrExprKind::ArrayRead {
+                arr,
+                indices,
+                elem_sel: IrElemSel::Whole,
+            } if expr.width != 0 => match self.borrowed_cell(*arr, indices)? {
+                Some(value) => Ok(value),
+                None => self.expression(expr),
+            },
             _ => self.expression(expr),
         }
     }

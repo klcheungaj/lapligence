@@ -443,7 +443,7 @@ fn output_temporary_uses_its_declared_formal_after_c_argument_reordering() {
     assert!(
         process
             .lines()
-            .any(|line| line.contains("sv4_x_to(_llg_local_") && line.contains(", 16, 1);")),
+            .any(|line| line.contains("llg_nv_put_x(_llg_local_") && line.contains(", 16, 1);")),
         "{process}"
     );
     assert!(process.contains("mixed("));

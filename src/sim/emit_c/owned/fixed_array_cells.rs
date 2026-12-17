@@ -28,7 +28,7 @@ impl Frame<'_, '_> {
         let mut conditions = Vec::new();
         let mut linear = "0ULL".to_owned();
         for (expr, (left, right)) in cells.prefix.iter().zip(&dims) {
-            let value = self.expression(expr)?;
+            let value = self.operand(expr)?;
             let number = self.declare("int64_t", "index", "0".to_owned());
             let valid = self.scalar(
                 "int",

@@ -89,6 +89,20 @@ compact kernels. They are value-layer code, not operations of the facade
 list: `facade_comparisons.tsv` compares the exact routines between the
 backends, and the probe ties each macro to them.
 
+On the compact descriptor every writer of a value of at most 64 bits
+(`llg_nv_put`, `llg_nv_put_x`, `llg_nv_copy`, the move, replace and destroy
+behind every destination form) stores it through `llg_gmp_sv4_put`
+(`value_gmp/backend.h`): the two words as one 16-byte store and width plus
+sign as one 8-byte store (`LLG_STORE_WORDS`, `LLG_LITTLE_ENDIAN` in
+`llg_compiler.h`). The hot readers (`llg_nv_same`, `llg_nv_copy`) load each
+word on its own (`LLG_WORD_APART`). A load is then always contained in one
+earlier store, so the processor forwards it instead of waiting for several
+younger stores to retire (a store-forwarding stall): a 16-byte copy of words
+written by two 8-byte stores, or an 8-byte read of a shape written as a
+4-byte and a 1-byte field. The probe checks every
+writer and the compare at widths 1 to 64, signed, with X and Z, over
+destinations that held a known, unknown, other-shaped or no value.
+
 ## Width, sign and language behavior
 
 The frontend and IR determine context widths and signedness. A value records

@@ -4,7 +4,8 @@
 // This header and llg_platform.h/llg_platform_native.h are the only runtime
 // files that test compiler or operating-system macros; other runtime sources
 // and generated code use the neutral names defined here. It includes no
-// system header, so public runtime headers and generated models may include it.
+// system header (only MSVC's SSE2 intrinsics header on x64), so public runtime
+// headers and generated models may include it.
 // llg_co.h stays self-contained (it ships as a standalone two-file library)
 // and keeps its own LLG_CO_* equivalents.
 #ifndef LLG_COMPILER_H
@@ -125,6 +126,43 @@
 #else
 #define LLG_MAYBE_UNINIT_BEGIN
 #define LLG_MAYBE_UNINIT_END
+#endif
+
+// Access widths of a packed value's descriptor. A load is forwarded from one
+// younger store that contains it; a load that spans two younger stores waits
+// until both reach the cache. So a writer stores the two value words with one
+// 16-byte store (LLG_STORE_WORDS, at `dst` of any alignment) and the shape
+// with one 8-byte store, and a reader of words other code wrote loads each
+// word on its own: LLG_WORD_APART keeps the compiler from merging two
+// adjacent 8-byte loads into one 16-byte load. LLG_LITTLE_ENDIAN is 1 where
+// the compiler reports little-endian byte order (every MSVC target is), else 0.
+#if defined(__GNUC__) || defined(__clang__)
+typedef __UINT64_TYPE__ llg_words2_t __attribute__((vector_size(16)));
+#define LLG_STORE_WORDS(dst, lo, hi)                                                               \
+    do {                                                                                           \
+        llg_words2_t llg_words_ = {(lo), (hi)};                                                    \
+        __builtin_memcpy((dst), &llg_words_, 16);                                                  \
+    } while (0)
+#define LLG_WORD_APART(word) __asm__("" : "+r"(word))
+#elif LLG_COMPILER_MSVC && defined(_M_X64)
+#include <emmintrin.h>
+#define LLG_STORE_WORDS(dst, lo, hi)                                                               \
+    _mm_storeu_si128((__m128i*)(void*)(dst), _mm_set_epi64x((int64_t)(hi), (int64_t)(lo)))
+#define LLG_WORD_APART(word) ((void)0)
+#else
+#define LLG_STORE_WORDS(dst, lo, hi)                                                               \
+    do {                                                                                           \
+        uint64_t llg_words_[2] = {(lo), (hi)};                                                     \
+        memcpy((dst), llg_words_, 16);                                                             \
+    } while (0)
+#define LLG_WORD_APART(word) ((void)0)
+#endif
+#if LLG_COMPILER_MSVC ||                                                                           \
+    (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&                                \
+     __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+#define LLG_LITTLE_ENDIAN 1
+#else
+#define LLG_LITTLE_ENDIAN 0
 #endif
 
 // Silence GCC's -Wstringop-overflow over an inline store into an element of

@@ -274,6 +274,46 @@ pub(super) fn known_constant(constant: &IrConst) -> Option<u64> {
     (word(&constant.x) | word(&constant.z) == 0).then(|| word(&constant.bits))
 }
 
+/// The word a variable of `width` (1 to 64) bits holds once initialized
+/// from `init`, when `init` is a known constant: a literal without X or Z,
+/// cast to the variable as a store casts it (extension by the literal's own
+/// sign; a known value is its own two-state form), or an unsized `'0`/`'1`.
+pub(super) fn known_initial(init: &IrExpr, width: u32) -> Option<u64> {
+    if !(1..=NARROW_MAX_BITS).contains(&width) {
+        return None;
+    }
+    let init = match &init.kind {
+        IrExprKind::ToTwoState { a } => a,
+        _ => init,
+    };
+    let fill = match &init.kind {
+        IrExprKind::Fill(fill) => Some(*fill),
+        IrExprKind::Const(constant) => init.fill.or(constant.fill),
+        _ => return None,
+    };
+    if let Some(fill) = fill {
+        return match fill {
+            0 => Some(0),
+            1 => Some(mask(width)),
+            _ => None,
+        };
+    }
+    let IrExprKind::Const(constant) = &init.kind else {
+        return None;
+    };
+    let word = known_constant(constant)?;
+    if init.width != constant.width || init.signed != constant.signed {
+        return None;
+    }
+    let from = constant.width;
+    let negative = constant.signed && word >> (from - 1) & 1 == 1;
+    Some(if width > from && negative {
+        (word | !mask(from)) & mask(width)
+    } else {
+        word & mask(width)
+    })
+}
+
 /// Whether `expr` only reads storage and combines values: evaluating it has
 /// no effect, so it may be evaluated before the operands around it.
 fn pure(expr: &IrExpr, depth: u32) -> bool {
@@ -944,13 +984,17 @@ impl<'m> Frame<'_, 'm> {
         let planned =
             value.width == shape.width && value.signed == shape.signed && value.fill.is_none();
         let address = value.address();
-        if value.slot.is_some() {
+        // A borrowed element read is no plain leaf: the exact branch reads
+        // its cell through the same pointer instead of indexing again.
+        if value.slot.is_some() || self.narrow_plain_leaf(expr).is_none() {
             tree.leaves.push(NarrowLeaf {
                 key: key(expr),
                 code: value.code.clone(),
                 width: value.width,
                 signed: value.signed,
             });
+        }
+        if value.slot.is_some() {
             tree.owned.push(value);
         } else {
             self.discard(value);
@@ -1018,7 +1062,9 @@ impl<'m> Frame<'_, 'm> {
                     return Ok(None);
                 };
                 let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
-                tree.unknown(format!("LLG_NV_B({arguments})"));
+                if !self.two_state_cells.contains(&address) {
+                    tree.unknown(format!("LLG_NV_B({arguments})"));
+                }
                 return Ok(Some(format!("LLG_NV_A({arguments})")));
             }
             Plan::Node { op, shape, .. } => (op, *shape),

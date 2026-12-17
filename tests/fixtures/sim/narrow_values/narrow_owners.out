@@ -1,0 +1,23 @@
+inits fff0 00f0 1111 xxxxxx -1 -128 10000101 zzzz -3 fedcba9876543210 1 180000001 a=05
+after fff1 4 xxxxxx 10001010 0101
+inits fff0 00f0 1111 xxxxxx -1 -128 10000101 zzzz -3 fedcba9876543210 1 180000001 a=xx
+after fff1 0 xxxxxx 00000000 xxxx
+static 1 6b
+static 2 7c
+2s 73 01000000 -231 0000000000000048
+2s 131 01000010 -173 0000000000000082
+loop 0 10 xxxxx
+loop 1 12 xxxxx
+c 1000 1015 x0z100001111xxxx
+oor xxxx xxxx 0000
+r3 1009
+r9 xxxx 0000
+rx xxxx 0000
+rxi xxxx
+m 1006 1009 100d x0z100001111xxxx xxxxxxxxxxxxxxxx 1000
+m2 10f0 0000
+eq 1
+nested 1000 1000
+down 23 22 23 20
+big abc xxx 578 abc xxx
+arr 126 67

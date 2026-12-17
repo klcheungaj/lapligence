@@ -512,7 +512,10 @@ mismatch; items name an x86_64 reproduction where one exists.
   job (`-fsanitize=undefined`) reports misaligned dereferences.
 - `__int128` exists in GCC and Clang on both ISAs, never in MSVC; the runtime
   does without it (`value/operations.c` divides with `uint64_t` estimates). The
-  runtime uses no x86 or NEON intrinsics; the bundled GMP subset is generic C,
+  runtime uses no x86 or NEON intrinsics beyond `llg_compiler.h`'s 16-byte
+  store, which is a vector type under GCC and Clang and SSE2
+  `_mm_storeu_si128` under MSVC on x64 (two plain stores elsewhere); the
+  bundled GMP subset is generic C,
   with `longlong.h` inline assembly per ISA under GCC/Clang. Put any new
   compiler-specific code behind `llg_compiler.h`.
 

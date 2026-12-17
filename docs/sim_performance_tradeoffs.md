@@ -2114,6 +2114,59 @@ processes or clock edges, at the cost of a few bytes per object.
   are 1.9% and 1.1% smaller (record fields merged, no model constants in
   generate bodies).
 
+### Narrow owners and descriptor store widths
+
+- **Trade-off:** after narrow expressions became native, a value of at most
+  64 bits still cost more than its operations. Its descriptor was written as
+  two 8-byte words, a 4-byte width and a 1-byte sign, and read back with
+  16-byte copies and 8-byte loads: a load spanning several younger stores
+  waits for them to retire instead of being forwarded. Every temporary was
+  destroyed (a test and three stores), an element read for one consumer was
+  copied into a temporary first, a local's initializer was built in a
+  temporary, converted, moved and destroyed, and a two-state local was tested
+  for unknown bits it cannot hold. Any change must keep every value, X and Z
+  included, and the descriptor ABI.
+- **Decision:** on the compact descriptor every writer of a narrow value
+  stores the words as one 16-byte unit and width plus sign as one 8-byte unit
+  (`llg_gmp_sv4_put`, `LLG_STORE_WORDS` in `llg_compiler.h`), and the hot
+  readers load each word on its own; the emitter drops the destroys of narrow
+  temporaries, borrows whole element reads and indices in place
+  (`Frame::borrowed_cell`), stores a known initializer or a default with one
+  in-line store, and reads declared two-state locals in proven frame cells
+  without their unknown test ([storage](../src/sim/emit_c/storage.md#narrow-owners),
+  [facade](../src/sim/rt/value/facade.md)). Each is a static fact of one site
+  (planned width, backend, cell proof); the legacy descriptor and models with
+  the VPI catalog keep the forms that need them. The alternative of keeping
+  replace and the move copy on the
+  old field stores (only `llg_nv_put` and the zeroing through the helper)
+  measured within noise of this one (`fp_add` 1.016x, `fp_conv` 1.010x,
+  `sfu_exp2` 0.988x, `head_post` ambiguous) and leaves the destination forms'
+  stores split, so every writer uses the helper.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one fixed path on one CPU; outputs identical on every
+  timed testbench at every step. The host carried other projects' load (load
+  average 5 to 22) throughout, so single pairs moved by up to 10%. All steps
+  against the base: `attn_block` 1.256 (3/3), `core` 1.253 (2/2),
+  `sfu` 1.220 (2/2), `sfu_exp2` 1.136 (3/3), `dense_engine` 1.132 (2/2),
+  `vpu` 1.117 (3/3), `fp_add` 1.114 (3/3), `fp_conv` 1.053 (3/3),
+  `seq_top` 1.051 (3/3), `head_post` 1.041 (3/3, minimum-sample ratio
+  1.122). Step by step (median against the step before): store widths
+  `sfu` 1.082, `dense_engine` 1.084, `core` 1.053; dropped destroys
+  `attn_block` 1.134, `dense_engine` 1.077, `head_post` 1.064, `fp_conv`
+  1.044; borrowed elements and indices `sfu` 1.041, `core` 1.033;
+  one-store initializers `core` 1.076, `fp_conv` 1.035; two-state
+  locals `core` 1.048, `fp_conv` 1.040. Executable text shrinks by 4%
+  to 18% (`core` 6.71 to 5.50 MB, `head_post` 4.60 to 4.12 MB,
+  `dense_engine` 4.05 to 3.56 MB) and peak RSS is unchanged or up to 1.3 MB
+  lower. Perf rows (median of 10 batched rounds, CPU time): `scheduler.sv`
+  8.2% less (8.5% in the ten-times row), `containers.sv` 6.7%,
+  `rtl_datapath.sv` 2.8% (narrow) and 3.4% (wide), `testbench_tasks.sv` 2.8%,
+  each faster in 10 of 10 rounds but `scheduler_x10` (8 of 10); the rows of
+  1.4 to 6 ms move by -2.5% to +1.8% inside their spreads. Built with
+  `-falign-functions=64` on both sides they move by -4.6% to +1.3%, and the
+  rows slower there (`cpu.sv` +1.2%, `fifo.sv` +1.3%) are faster in the plain
+  build, and the reverse (`comb.sv`, `uart.sv`): code position, not work.
+
 ### Queue front pops without moving the elements
 
 - **Trade-off:** a packed queue kept its elements at the start of its block,

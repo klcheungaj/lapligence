@@ -1740,7 +1740,9 @@ static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_
         }
         return;
     }
-    if (llg_sv4_width(*target) == llg_sv4_width(value) && sv4_same(*target, value)) return;
+    if (llg_sv4_width(*target) == llg_sv4_width(value) &&
+        (llg_sv4_width(value) <= 64 ? llg_nv_same(target, &value) : sv4_same(*target, value)))
+        return;
 #if LLG_SV4_USE_GMP
     // On the compact backend a value of at most 64 bits lives in its
     // descriptor: a copy owns no allocation, so a callback that abandons the

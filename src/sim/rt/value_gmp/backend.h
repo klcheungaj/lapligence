@@ -6,6 +6,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "../llg_compiler.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -176,6 +178,33 @@ static inline g4_t g4_small(uint64_t a, uint64_t b, uint32_t w, int8_t s) {
     v.data.small.b = b & g4_mask(w);
     return v;
 }
+/* Writes a descriptor of at most 64 bits in two stores (llg_compiler.h,
+ * "Access widths"): the words `a`, `b` as one unit and width plus sign as one,
+ * so a later 16-byte copy of the words or 8-byte read of the shape is
+ * forwarded from one store. `dst` owns no limbs (narrow, empty or moved from). */
+_Static_assert(offsetof(g4_t, is_signed) == offsetof(g4_t, width) + 4u &&
+                   sizeof(g4_t) == offsetof(g4_t, width) + 8u,
+               "descriptor shape is one 8-byte unit");
+static inline void llg_gmp_sv4_put(g4_t* dst, uint64_t a, uint64_t b, uint32_t w, int8_t s) {
+    uint8_t* bytes = (uint8_t*)dst;
+    LLG_STORE_WORDS(bytes + offsetof(g4_t, data), a, b);
+#if LLG_LITTLE_ENDIAN
+    uint64_t shape = (uint64_t)w | (uint64_t)(uint8_t)s << 32;
+    memcpy(bytes + offsetof(g4_t, width), &shape, sizeof shape);
+#else
+    dst->width = w;
+    dst->is_signed = s;
+#endif
+}
+/* Copies `source`, at most 64 bits wide, into `dst` as llg_gmp_sv4_put does,
+ * reading each word with a load of its own: a 16-byte load of words two
+ * younger 8-byte stores wrote would wait for both. */
+static inline void llg_gmp_sv4_put_copy(g4_t* dst, const g4_t* source) {
+    uint64_t a = source->data.small.a, b = source->data.small.b;
+    LLG_WORD_APART(a);
+    LLG_WORD_APART(b);
+    llg_gmp_sv4_put(dst, a, b, source->width, source->is_signed);
+}
 static inline g4_t llg_gmp_sv4_zero(uint32_t w, int8_t s) {
     return w <= 64 ? g4_small(0, 0, w, s) : llg_gmp_sv4_zero_wide(w, s);
 }
@@ -215,7 +244,7 @@ static inline void llg_gmp_sv4_destroy(g4_t* v) {
         return;
     if (v->width > 64)
         llg_gmp_sv4_destroy_wide(v);
-    *v = g4_small(0, 0, 0, 0);
+    llg_gmp_sv4_put(v, 0, 0, 0, 0);
 }
 static inline void llg_gmp_sv4_destroy_array(g4_t* v, size_t count) {
     for (size_t i = 0; i < count; ++i)
@@ -223,13 +252,21 @@ static inline void llg_gmp_sv4_destroy_array(g4_t* v, size_t count) {
 }
 static inline void llg_gmp_sv4_replace(g4_t* v, g4_t owned) {
     llg_gmp_sv4_destroy(v);
-    *v = owned;
+    if (owned.width <= 64)
+        llg_gmp_sv4_put(v, owned.data.small.a, owned.data.small.b, owned.width, owned.is_signed);
+    else
+        *v = owned;
 }
 static inline void llg_gmp_sv4_move(g4_t* v, g4_t* source) {
     if (v == source)
         return;
-    llg_gmp_sv4_replace(v, *source);
-    *source = g4_small(0, 0, 0, 0);
+    if (v->width > 64)
+        llg_gmp_sv4_destroy_wide(v);
+    if (source->width <= 64)
+        llg_gmp_sv4_put_copy(v, source);
+    else
+        *v = *source;
+    llg_gmp_sv4_put(source, 0, 0, 0, 0);
 }
 // Self-copy needs no inline test: exact-overlap struct assignment is a no-op
 // and llg_gmp_sv4_copy_wide keeps an aliased wide value. An inline
