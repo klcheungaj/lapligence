@@ -165,8 +165,9 @@ no assertion result, counter or control.
 A model registers every concurrent assertion but an `assert` or `assume`
 whose whole property is a constant that holds and that has no pass action,
 unless it keeps assertion coverage tables or a free checker variable set
-names the assume (`IrModel::assertion_evaluated`): such an attempt passes
-at its first tick and shows nothing, so no clock edge visits it.
+names the assume (`IrModel::assertion_evaluated`, on the optimized model;
+its fail action is rendered but nothing references it): such an attempt
+passes at its first tick and shows nothing, so no clock edge visits it.
 
 Assertion control rules (`assertion_control.c`) carry a field: checking, pass,
 vacuous pass or fail. The newest matching rule wins; the six SV 20.12 tasks

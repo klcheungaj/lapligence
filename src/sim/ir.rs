@@ -1063,7 +1063,9 @@ impl IrModel {
     /// its clock. One whose attempts all pass unseen
     /// ([`IrAssertion::attempts_pass_unseen`]) is not, unless the model keeps
     /// assertion coverage tables (VPI or `$coverage_*`, which count and call
-    /// back every attempt) or a free checker variable set names it.
+    /// back every attempt) or a free checker variable set names it. Its
+    /// actions are still rendered, but nothing references them. Decided on
+    /// the optimized model, whose folding makes parameter checks constant.
     pub fn assertion_evaluated(&self, index: usize) -> bool {
         let assertion = &self.assertions[index];
         !assertion.attempts_pass_unseen()
