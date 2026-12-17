@@ -1321,6 +1321,21 @@ impl<'a, 'm> Frame<'a, 'm> {
                         value.code,
                         u8::from(reverse)
                     ));
+                } else if binding.width > u64::BITS && !self.comb_output_target(&binding.address) {
+                    // A wide target takes the selected bits in place, without
+                    // a temporary of its whole value.
+                    let (plan, reverse) = self.selection_plan(selection, binding.width);
+                    let entry = if self.local_store(&binding.address) {
+                        "llg_ba_local_selected"
+                    } else {
+                        "llg_ba_selected"
+                    };
+                    self.line(format!(
+                        "{entry}({}, {}, {plan}, {});",
+                        binding.address,
+                        value.address(),
+                        u8::from(reverse)
+                    ));
                 } else {
                     let updated = self.value(
                         format!("sv4_clone({})", binding.address),
@@ -1567,11 +1582,32 @@ impl<'a, 'm> Frame<'a, 'm> {
         if let Some(output) = self.comb_output(target) {
             return format!("llg_comb_store({target}, {value}, {output}u);");
         }
-        if self.unobserved_cells.contains(target) && !self.ctx.model.vpi_catalog {
+        if self.local_store(target) {
             format!("llg_ba_local({target}, {value});")
         } else {
             format!("llg_ba_from({target}, {value});")
         }
+    }
+
+    /// Whether a blocking store into `target`, no combinational output,
+    /// only stores (`llg_ba_local`) instead of publishing.
+    fn local_store(&self, target: &str) -> bool {
+        self.unobserved_cells.contains(target) && !self.ctx.model.vpi_catalog
+    }
+
+    /// Whether `target` is an output of a combinational member's function:
+    /// the address of a model signal with packed storage of its own.
+    fn comb_output_target(&self, target: &str) -> bool {
+        self.comb_outputs.is_some()
+            && target
+                .strip_prefix('&')
+                .and_then(|name| self.storage_names?.signal_named(name))
+                .map(|index| self.ctx.model.signal(index))
+                .is_some_and(|signal| {
+                    signal.ty.width() != 0
+                        && signal.net_driver.is_none()
+                        && signal.net_alias.is_empty()
+                })
     }
 
     /// How a store into plain group `net` names its writer
@@ -1592,15 +1628,10 @@ impl<'a, 'm> Frame<'a, 'm> {
         format!("{index}u")
     }
 
-    /// The output index of `target` in a combinational member's function:
-    /// the address of a model signal with packed storage of its own.
+    /// The output index of `target` in a combinational member's function
+    /// ([`Self::comb_output_target`]).
     fn comb_output(&mut self, target: &str) -> Option<usize> {
-        self.comb_outputs.as_ref()?;
-        let signal = self
-            .storage_names?
-            .signal_named(target.strip_prefix('&')?)
-            .map(|index| self.ctx.model.signal(index))?;
-        if signal.ty.width() == 0 || signal.net_driver.is_some() || !signal.net_alias.is_empty() {
+        if !self.comb_output_target(target) {
             return None;
         }
         let outputs = self.comb_outputs.as_mut()?;

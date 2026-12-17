@@ -22,6 +22,7 @@ mod outline;
 mod repeated_values;
 mod sampled_reads;
 mod sequential_predicates;
+mod wide_trees;
 use crate::sim::execution::ExecutionModel;
 
 #[test]

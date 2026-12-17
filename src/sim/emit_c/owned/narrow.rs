@@ -16,6 +16,7 @@
 //! routine's shape, so its test also compares that with the planned one (`LLG_NV_TB`).
 //! A store that takes a narrow value by its words is called from both branches.
 
+use super::wide::{wide_width, Wide};
 use super::*;
 
 /// Most operator nodes of one native expression. A tree is one C expression,
@@ -41,32 +42,32 @@ const TRUNCATION_PARENS: u32 = 2;
 /// Operator levels planned below a tree's root. The nesting bound cuts a
 /// tree long before; deeper operands are evaluated separately, so planning
 /// recurses a bounded number of native frames whatever the expression.
-const NARROW_PLAN_MAX_DEPTH: u32 = 24;
+pub(super) const NARROW_PLAN_MAX_DEPTH: u32 = 24;
 /// Levels [`pure`] descends before it gives up.
 const PURE_MAX_DEPTH: u32 = 512;
 
 /// Where an operand stands in the tree being planned.
 #[derive(Clone, Copy)]
-struct Position {
+pub(super) struct Position {
     /// The exact path evaluates the operand only on some paths (an
     /// alternative of a conditional, the right side of `&&`, `||`, `->`).
-    lazy: bool,
+    pub(super) lazy: bool,
     /// Operator levels below the root.
-    depth: u32,
+    pub(super) depth: u32,
 }
 
 impl Position {
-    const ROOT: Self = Self {
+    pub(super) const ROOT: Self = Self {
         lazy: false,
         depth: 0,
     };
-    fn below(self) -> Self {
+    pub(super) fn below(self) -> Self {
         Self {
             depth: self.depth + 1,
             ..self
         }
     }
-    fn lazily(self) -> Self {
+    pub(super) fn lazily(self) -> Self {
         Self { lazy: true, ..self }
     }
 }
@@ -76,19 +77,19 @@ impl Position {
 const NARROW_MAX_BITS: u32 = u64::BITS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Shape {
-    width: u32,
-    signed: bool,
+pub(super) struct Shape {
+    pub(super) width: u32,
+    pub(super) signed: bool,
 }
 
 impl Shape {
-    fn new(width: u32, signed: bool) -> Self {
+    pub(super) fn new(width: u32, signed: bool) -> Self {
         Self { width, signed }
     }
     fn bit() -> Self {
         Self::new(1, false)
     }
-    fn of(expr: &IrExpr) -> Self {
+    pub(super) fn of(expr: &IrExpr) -> Self {
         Self::new(expr.width, expr.signed)
     }
     fn narrow(self) -> bool {
@@ -97,7 +98,7 @@ impl Shape {
 }
 
 /// One operand of a native operator.
-enum Plan<'e> {
+pub(super) enum Plan<'e> {
     /// A constant without X or Z; `fill` marks an unsized fill literal, which
     /// a conversion expands to its target width.
     Const {
@@ -119,7 +120,7 @@ enum Plan<'e> {
 }
 
 /// The source of a select: a native operand, or a descriptor of any width.
-enum Base<'e> {
+pub(super) enum Base<'e> {
     Narrow(Box<Plan<'e>>),
     /// `known`: a constant without X or Z, which needs no test.
     Wide {
@@ -129,8 +130,13 @@ enum Base<'e> {
     },
 }
 
-enum Op<'e> {
+pub(super) enum Op<'e> {
     Unary(IrUnOp, Box<Plan<'e>>),
+    /// A comparison of wide operands, extended to their common shape
+    /// (`wide.rs`).
+    WideCompare(IrBinOp, Box<Wide<'e>>, Box<Wide<'e>>),
+    /// A reduction or logical negation of a wide operand.
+    WideReduce(IrUnOp, Box<Wide<'e>>),
     Binary(IrBinOp, Box<Plan<'e>>, Box<Plan<'e>>),
     Mux(Box<Plan<'e>>, Box<Plan<'e>>, Box<Plan<'e>>),
     Concat(Vec<Plan<'e>>),
@@ -171,21 +177,21 @@ impl<'e> Base<'e> {
 }
 
 impl<'e> Plan<'e> {
-    fn shape(&self) -> Shape {
+    pub(super) fn shape(&self) -> Shape {
         match self {
             Plan::Const { shape, .. } | Plan::Leaf { shape, .. } | Plan::Node { shape, .. } => {
                 *shape
             }
         }
     }
-    fn nodes(&self) -> usize {
+    pub(super) fn nodes(&self) -> usize {
         match self {
             Plan::Node { nodes, .. } => *nodes,
             _ => 0,
         }
     }
     /// Evaluate this native operand separately and read its temporary.
-    fn cut(&mut self) {
+    pub(super) fn cut(&mut self) {
         if let Plan::Node { expr, shape, .. } = self {
             *self = Plan::Leaf {
                 expr,
@@ -193,7 +199,7 @@ impl<'e> Plan<'e> {
             };
         }
     }
-    fn parens(&self) -> u32 {
+    pub(super) fn parens(&self) -> u32 {
         match self {
             Plan::Const { .. } => 0,
             Plan::Leaf { .. } => LEAF_PARENS,
@@ -252,27 +258,40 @@ impl WordsConsumer {
 
 /// What rendering one tree collected.
 #[derive(Default)]
-struct Tree {
+pub(super) struct Tree {
     /// Unknown-plane reads of the leaves, each once.
     unknown: Vec<String>,
     /// Conditions under which every native operator is defined.
     defined: Vec<String>,
     /// Temporaries of general leaves, released after the tree.
-    owned: Vec<Value>,
+    pub(super) owned: Vec<Value>,
     leaves: Vec<NarrowLeaf>,
     /// Whole-value unknown tests of wide leaves selected at run time.
     whole: Vec<String>,
+    /// Scratch words the tree's wide operators took (`wide.rs`).
+    scratch: u32,
 }
 
 impl Tree {
-    fn unknown(&mut self, term: String) {
+    /// Words of their own for one wide operator's result, in the scratch
+    /// of wide trees; `None` past its end.
+    pub(super) fn scratch(&mut self, words: u32) -> Option<String> {
+        let start = self.scratch;
+        let end = start.checked_add(words)?;
+        if end > super::wide::WIDE_TREE_MAX_WORDS {
+            return None;
+        }
+        self.scratch = end;
+        Some(format!("(llg_class_words + {start})"))
+    }
+    pub(super) fn unknown(&mut self, term: String) {
         if !self.unknown.contains(&term) {
             self.unknown.push(term);
         }
     }
     /// The C condition under which the exact branch runs, if any leaf can
     /// be unknown or any operator undefined.
-    fn exact_condition(&self) -> Option<String> {
+    pub(super) fn exact_condition(&self) -> Option<String> {
         let mut terms = Vec::new();
         let unknown = self
             .unknown
@@ -385,7 +404,7 @@ pub(super) fn pure(expr: &IrExpr, depth: u32) -> bool {
 impl<'m> Frame<'_, 'm> {
     /// Whether `expr` is storage this frame reads in place, with nothing to
     /// evaluate, and the shape of that storage.
-    fn narrow_plain_leaf(&self, expr: &IrExpr) -> Option<Shape> {
+    pub(super) fn narrow_plain_leaf(&self, expr: &IrExpr) -> Option<Shape> {
         if expr.width == 0 {
             return None;
         }
@@ -438,7 +457,7 @@ impl<'m> Frame<'_, 'm> {
     /// `expr` as an operand of a tree: a native operator when it and its
     /// operands qualify, otherwise a leaf. `at.lazy` marks an operand the exact
     /// path evaluates only on some paths.
-    fn narrow_plan<'e>(&self, expr: &'e IrExpr, at: Position) -> Option<Plan<'e>> {
+    pub(super) fn narrow_plan<'e>(&self, expr: &'e IrExpr, at: Position) -> Option<Plan<'e>> {
         if at.depth >= NARROW_PLAN_MAX_DEPTH {
             return self.narrow_leaf(expr, at, false);
         }
@@ -507,6 +526,24 @@ impl<'m> Frame<'_, 'm> {
                 shape: own,
                 fill: Some(*fill),
             },
+            // A reduction of a wide operand reads its words (`wide.rs`).
+            IrExprKind::Un { op, a } if a.width > NARROW_MAX_BITS => {
+                if !matches!(
+                    op,
+                    IrUnOp::LogNot
+                        | IrUnOp::RedOr
+                        | IrUnOp::RedNor
+                        | IrUnOp::RedAnd
+                        | IrUnOp::RedNand
+                        | IrUnOp::RedXor
+                        | IrUnOp::RedXNor
+                ) {
+                    return None;
+                }
+                let a = self.wide_plan(a, at)?;
+                let nodes = a.nodes();
+                Plan::node(Op::WideReduce(*op, Box::new(a)), Shape::bit(), expr, nodes)
+            }
             IrExprKind::Un { op, a } => {
                 let a = self.narrow_plan(a, at)?;
                 let shape = match op {
@@ -712,6 +749,37 @@ impl<'m> Frame<'_, 'm> {
         if matches!(op, IrBinOp::Pow | IrBinOp::IndexEq | IrBinOp::IndexLt) {
             return None;
         }
+        if left.width > NARROW_MAX_BITS || right.width > NARROW_MAX_BITS {
+            // A comparison of wide operands reads their words (`wide.rs`).
+            if !matches!(
+                op,
+                IrBinOp::Eq
+                    | IrBinOp::Neq
+                    | IrBinOp::CaseEq
+                    | IrBinOp::CaseNeq
+                    | IrBinOp::WildEq
+                    | IrBinOp::WildNeq
+                    | IrBinOp::Lt
+                    | IrBinOp::Le
+                    | IrBinOp::Gt
+                    | IrBinOp::Ge
+            ) {
+                return None;
+            }
+            let common = Shape::new(left.width.max(right.width), left.signed && right.signed);
+            if !wide_width(common.width) {
+                return None;
+            }
+            let a = self.wide_operand(left, common, common.signed, at)?;
+            let b = self.wide_operand(right, common, common.signed, at)?;
+            let nodes = a.nodes() + b.nodes();
+            return Some(Plan::node(
+                Op::WideCompare(op, Box::new(a), Box::new(b)),
+                Shape::bit(),
+                expr,
+                nodes,
+            ));
+        }
         let a = self.narrow_plan(left, at)?;
         let mut b = self.narrow_plan(right, if short_circuit { at.lazily() } else { at })?;
         let (sa, sb) = (a.shape(), b.shape());
@@ -764,13 +832,19 @@ impl<'m> Frame<'_, 'm> {
         else {
             return plan;
         };
+        let wide = match op {
+            Op::WideCompare(_, a, b) => OPERATOR_PARENS + a.parens().max(b.parens()),
+            Op::WideReduce(_, a) => OPERATOR_PARENS + a.parens(),
+            _ => 0,
+        };
         loop {
             let mut operands = operands_mut(op, *shape);
             let deepest = operands
                 .iter()
                 .map(|(operand, edge)| operand.parens() + edge)
                 .max()
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .max(wide);
             let cut = if *nodes > NARROW_TREE_MAX_NODES {
                 operands
                     .iter_mut()
@@ -1104,7 +1178,7 @@ impl<'m> Frame<'_, 'm> {
     /// Render `expr` with the exact routines into an owned temporary, reading
     /// the tree's general leaves from their temporaries. `converted`: the
     /// target shape and two-state conversion of a store.
-    fn narrow_exact_value(
+    pub(super) fn narrow_exact_value(
         &mut self,
         expr: &IrExpr,
         tree: &mut Tree,
@@ -1127,7 +1201,7 @@ impl<'m> Frame<'_, 'm> {
     /// Evaluate the leaf `expr` and return its descriptor address and whether
     /// it is a temporary (an exact routine's result, whose shape is the
     /// routine's), or `None` when its value does not have the planned shape.
-    fn narrow_leaf_address(
+    pub(super) fn narrow_leaf_address(
         &mut self,
         expr: &IrExpr,
         shape: Shape,
@@ -1204,7 +1278,7 @@ impl<'m> Frame<'_, 'm> {
 
     /// Render `plan` as a C expression on value words, evaluating its
     /// general leaves first. `None`: a leaf's shape is not the planned one.
-    fn narrow_render(
+    pub(super) fn narrow_render(
         &mut self,
         plan: &Plan<'_>,
         tree: &mut Tree,
@@ -1237,6 +1311,58 @@ impl<'m> Frame<'_, 'm> {
             };
         }
         let code = match op {
+            Op::WideCompare(op, a, b) => {
+                let shape = a.shape();
+                let n = super::wide::words_of(shape.width);
+                let w = shape.width;
+                let (Some(a), Some(b)) = (self.wide_render(a, tree)?, self.wide_render(b, tree)?)
+                else {
+                    return Ok(None);
+                };
+                let order = |relation: &str| {
+                    if shape.signed {
+                        format!(
+                            "((uint64_t)(llg_cw_signed_order({a}, {b}, {n}u, {w}u) {relation} 0))"
+                        )
+                    } else {
+                        format!("((uint64_t)(llg_cw_order({a}, {b}, {n}u) {relation} 0))")
+                    }
+                };
+                match op {
+                    IrBinOp::Eq | IrBinOp::CaseEq | IrBinOp::WildEq => {
+                        format!("((uint64_t)llg_cw_same({a}, {b}, {n}u))")
+                    }
+                    IrBinOp::Neq | IrBinOp::CaseNeq | IrBinOp::WildNeq => {
+                        format!("((uint64_t)!llg_cw_same({a}, {b}, {n}u))")
+                    }
+                    IrBinOp::Lt => order("<"),
+                    IrBinOp::Le => order("<="),
+                    IrBinOp::Gt => order(">"),
+                    IrBinOp::Ge => order(">="),
+                    _ => return Err("a comparison outside the wide set was planned".to_owned()),
+                }
+            }
+            Op::WideReduce(op, a) => {
+                let shape = a.shape();
+                let n = super::wide::words_of(shape.width);
+                let w = shape.width;
+                let Some(a) = self.wide_render(a, tree)? else {
+                    return Ok(None);
+                };
+                match op {
+                    IrUnOp::RedOr => format!("((uint64_t)llg_cw_any({a}, {n}u))"),
+                    IrUnOp::LogNot | IrUnOp::RedNor => {
+                        format!("((uint64_t)!llg_cw_any({a}, {n}u))")
+                    }
+                    IrUnOp::RedAnd => format!("((uint64_t)llg_cw_all({a}, {n}u, {w}u))"),
+                    IrUnOp::RedNand => format!("((uint64_t)!llg_cw_all({a}, {n}u, {w}u))"),
+                    IrUnOp::RedXor => format!("((uint64_t)llg_cw_parity({a}, {n}u))"),
+                    IrUnOp::RedXNor => format!("((uint64_t)!llg_cw_parity({a}, {n}u))"),
+                    IrUnOp::Neg | IrUnOp::BitNeg => {
+                        return Err("a wide operator was planned as narrow".to_owned())
+                    }
+                }
+            }
             Op::Unary(op, a) => {
                 let aw = a.shape().width;
                 let a = operand!(a);
@@ -1429,6 +1555,8 @@ fn operands_mut<'a, 'e>(op: &'a mut Op<'e>, shape: Shape) -> Vec<(&'a mut Plan<'
         _ => 0,
     };
     match op {
+        // Wide operands bound their own nesting (`wide.rs`).
+        Op::WideCompare(..) | Op::WideReduce(..) => Vec::new(),
         Op::Unary(_, a) => vec![(a.as_mut(), OPERATOR_PARENS)],
         Op::Convert { a, sign } => {
             let edge = resize(a.shape(), shape, *sign);

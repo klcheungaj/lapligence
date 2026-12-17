@@ -79,6 +79,7 @@ mod system;
 pub(super) mod udp;
 mod updates;
 pub(crate) mod value_class;
+mod wide;
 
 #[must_use]
 struct Value {

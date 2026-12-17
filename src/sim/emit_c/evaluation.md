@@ -183,6 +183,24 @@ turns into record operands of generated bodies. Add an operator there
 together with its macro and a case in
 `tests/runtime_value_storage/narrow_differential_probe.c`.
 
+Wide trees (`owned/wide.rs`, module docs) extend the same form to values of
+65 to `CLASS_WIDE_MAX_BITS` bits: bitwise, `+`, `-`, constant shifts,
+constant part selects, concatenations, conversions and conditionals are
+calls of the `rt/value/words.h` kernels, each writing its result into words
+of its own of the scratch `llg_class_words` (`Tree::scratch`, at most
+`WIDE_TREE_MAX_WORDS`) and returning them, so the tree is one C expression of
+type `const uint64_t*`. Leaves are read in place (`LLG_WV_A`), and the test
+adds their unknown tests (`LLG_WV_U`: the B plane exists only while a value
+holds X or Z). A narrow comparison or reduction of wide operands is a
+narrow node over wide trees (`Op::WideCompare`, `Op::WideReduce`). A whole
+store of a wide tree (`wide_assigned`) binds the descriptor
+`llg_class_view` to the tree's words on the known branch (`LLG_WV_BIND`, a
+borrow; the legacy backend copies into the exact branch's temporary) and to
+the exact result on the other, and the store reads it like any value: every
+runtime store reads or copies its value before running anything that could
+evaluate another tree. Add a kernel together with a case in
+`tests/runtime_value_storage/wide_differential_probe.c`.
+
 `Value` carries code, width/sign/fill metadata and an optional owning descriptor slot.
 `expression` returns an owner; `operand` may return a synchronous packed borrow
 with its original registered address for later ownership materialization.

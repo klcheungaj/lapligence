@@ -80,6 +80,11 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   type (the static shape). A narrow tree calls the word entry from its
   native branch and the descriptor entry from its exact one (evaluation.md,
   "Narrow trees").
+- A selected blocking store into a variable wider than 64 bits that is not
+  a combinational output calls `llg_ba_selected` (or `llg_ba_local_selected`
+  for a proven local) with the selection plan: the runtime writes the bits in
+  place instead of the emitter cloning the whole value, setting the bits and
+  storing the clone.
 
 - On the compact descriptor a temporary or kept conditional value of at most
   64 bits owns nothing, so its destroy is not emitted

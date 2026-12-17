@@ -639,12 +639,12 @@ impl Frame<'_, '_> {
                 if !self.assign_words(lhs, rhs, *nba)? {
                     // A whole packed target's shape is known before its value:
                     // the conversion to it joins the value's native expression.
-                    let converted = match lhs {
+                    let shape = match lhs {
                         IrLhs::Whole(index)
                             if self.callback_results.last() != Some(&Some(*index)) =>
                         {
                             let ty = &self.ctx.model.signal(*index).ty;
-                            self.narrow_assigned(rhs, ty.width(), ty.signed(), ty.two_state())?
+                            Some((ty.width(), ty.signed(), ty.two_state()))
                         }
                         IrLhs::WholeRef {
                             width,
@@ -652,8 +652,24 @@ impl Frame<'_, '_> {
                             two_state,
                             shortreal: false,
                             ..
-                        } => self.narrow_assigned(rhs, *width, *signed, *two_state)?,
+                        } => Some((*width, *signed, *two_state)),
                         _ => None,
+                    };
+                    // A wide tree's exact temporary, discarded after the store.
+                    let mut wide_exact = None;
+                    let converted = match shape {
+                        Some((width, signed, two_state)) => {
+                            match self.narrow_assigned(rhs, width, signed, two_state)? {
+                                Some(value) => Some(value),
+                                None => self.wide_assigned(rhs, width, signed, two_state)?.map(
+                                    |(view, exact)| {
+                                        wide_exact = Some(exact);
+                                        view
+                                    },
+                                ),
+                            }
+                        }
+                        None => None,
                     };
                     let value = if let Some(value) = converted {
                         value
@@ -670,6 +686,9 @@ impl Frame<'_, '_> {
                             self.store(&target, value, *nba, "0")?;
                             self.release_target(target);
                         }
+                    }
+                    if let Some(exact) = wide_exact {
+                        self.discard(exact);
                     }
                 }
             }

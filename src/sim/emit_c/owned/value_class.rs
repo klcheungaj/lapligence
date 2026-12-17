@@ -106,7 +106,9 @@ fn narrow_classes() -> impl Iterator<Item = ValueClass> {
 /// The model prelude's checks that `class.h` has the layouts of this table.
 pub(crate) fn layout_asserts() -> String {
     let mut text = format!(
-        "_Static_assert(LLG_CLASS_WIDE_MAX_BITS == {CLASS_WIDE_MAX_BITS}u, \"value class bound mismatch\");\n"
+        "_Static_assert(LLG_CLASS_WIDE_MAX_BITS == {CLASS_WIDE_MAX_BITS}u, \"value class bound mismatch\");\n\
+         _Static_assert(LLG_CLASS_TREE_WORDS == {}u, \"wide tree scratch mismatch\");\n",
+        super::wide::WIDE_TREE_MAX_WORDS
     );
     for class in narrow_classes() {
         text.push_str(&format!(
