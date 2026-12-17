@@ -416,7 +416,7 @@ static inline int32_t plain_store_rule(int32_t alone, int32_t fits, uint64_t* fa
                                        sv4_t* target) {
     uint64_t seen = *fact;
     int32_t plain =
-        LLG_CO_LIKELY(alone && !g.deferred_triggers && !g.force_count && fits) &&
+        LLG_CO_LIKELY(alone && !g.deferred_triggers && !g.forces_active && fits) &&
         LLG_CO_LIKELY(seen >> 2 == comb_observer_epoch ? (int32_t)(seen >> 1 & 1u)
                                                         : plain_store_learn(fact, target));
 #ifdef LLG_CO_DEBUG
@@ -497,7 +497,7 @@ static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* 
         abort();
     }
 #endif
-    if ((g.force_count && llg_is_forced(target)) ||
+    if ((g.forces_active && llg_is_forced(target)) ||
         llg_sv4_width(*target) != llg_sv4_width(value)) {
         llg_ba(target, value);
         return;
@@ -527,7 +527,7 @@ static LLG_OUTLYING int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* tar
     llg_wait_subscription_t* head = row->head;
     if (!head || head->wait != &g.comb.sentinel || row->late || g.comb.hold) return 0;
     uint32_t width = llg_sv4_width(*target);
-    if (width != llg_sv4_width(*value) || (g.force_count && llg_is_forced(target))) return 0;
+    if (width != llg_sv4_width(*value) || (g.forces_active && llg_is_forced(target))) return 0;
     // The subscription is the fanout's first member.
     llg_comb_fanout_t* fanout = (llg_comb_fanout_t*)(void*)head;
     if (width <= 64u && comb_plain(fanout, target, value)) {

@@ -496,7 +496,8 @@ bits of their cell: an NBA commit and `llg_store_unpublished` write only the
 unforced bits (`force_write_unforced`), and whole-array publication of a
 sparse array merges them back into the new value
 (`fixed_publication_keep_forced`). These helpers are `LLG_OUTLYING`; a write
-pays only the `g.force_count` test unless something is forced.
+pays only the `g.forces_active` test (the count of active force entries,
+zero again once every force is released) unless something is forced.
 
 A release of a variable ends in `redrive`: the model's const
 `llg_redrive_table_t` (`llg_redrives_register`) names each continuous

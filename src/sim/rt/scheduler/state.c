@@ -1250,8 +1250,10 @@ typedef struct {
     // Active procedural forces. Entries own copied target/source descriptors;
     // no pre-force value is retained because release is object-specific.
     llg_force_entry_t* force_table;   // checked-growable live-entry table
-    int32_t force_count;
+    int32_t force_count;              // slots in use, a high-water mark
     int32_t force_capacity;
+    // Active entries: the write gates test it, so they reopen after release.
+    int32_t forces_active;
     llg_rng_state_t rng_root;
     // Runtime-owned processes spawned so far: the ordinal that derives each
     // one's random stream from the root without drawing from it.

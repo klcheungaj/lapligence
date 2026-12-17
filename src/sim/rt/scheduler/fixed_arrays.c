@@ -752,7 +752,7 @@ struct fixed_transaction { size_t count; struct fixed_publication* cells; llg_fi
 /* A whole-array write leaves the forced bits of a forced cell (an element
  * force, SV 10.6.2); a forced cell is always materialized. */
 static inline void fixed_publication_keep_forced(struct fixed_publication* entry) {
-    if (g.force_count && llg_is_forced(entry->target))
+    if (g.forces_active && llg_is_forced(entry->target))
         force_keep_forced_bits(entry->target, &entry->value);
 }
 
