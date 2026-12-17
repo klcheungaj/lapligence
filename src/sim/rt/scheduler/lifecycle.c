@@ -170,11 +170,28 @@ static void free_property_attempts(llg_concurrent_assertion_t* assertion);
 static void property_inst_free(llg_property_inst_t* inst);
 static void future_assertion_free(llg_concurrent_assertion_t* assertion);
 
+/* An attempt of a predicate assertion, from those that ended or a new one;
+ * the caller sets every field. A `|=>` attempt lives one clock, so an
+ * assertion that keeps starting them reuses the same few. */
+static llg_assertion_attempt_t* assertion_attempt_new(void) {
+    llg_assertion_attempt_t* attempt = g.assertion_attempt_free;
+    if (LLG_CO_UNLIKELY(!attempt))
+        return (llg_assertion_attempt_t*)llg_checked_malloc(1, sizeof(*attempt),
+                                                            "concurrent assertion attempt");
+    g.assertion_attempt_free = attempt->next;
+    return attempt;
+}
+
+static void assertion_attempt_recycle(llg_assertion_attempt_t* attempt) {
+    attempt->next = g.assertion_attempt_free;
+    g.assertion_attempt_free = attempt;
+}
+
 static void free_assertion_attempts(llg_concurrent_assertion_t* assertion) {
     free_assertion_clock_events(assertion);
     while (assertion->attempts) {
         llg_assertion_attempt_t* next = assertion->attempts->next;
-        free(assertion->attempts);
+        assertion_attempt_recycle(assertion->attempts);
         assertion->attempts = next;
     }
     assertion->attempts_tail = NULL;
@@ -267,7 +284,7 @@ static void assertion_kill_attempts_at(llg_concurrent_assertion_t* assertion, ui
             continue;
         }
         *simple = attempt->next;
-        free(attempt);
+        assertion_attempt_recycle(attempt);
     }
     llg_sequence_attempt_t** lists[] = {&assertion->sequence_antecedents,
                                         &assertion->sequence_consequents};
@@ -319,10 +336,22 @@ static void free_assertions(void) {
         queued_values_clear(g.assertions);
         free(g.assertions->queued_values);
         llg_frame_release(g.assertions->expect_values);
-        free(g.assertions);
         g.assertions = next;
     }
     g.assertion_tail = NULL;
+    while (g.assertion_record_blocks) {
+        void* next = *(void**)g.assertion_record_blocks;
+        free(g.assertion_record_blocks);
+        g.assertion_record_blocks = next;
+    }
+    g.assertion_record_next = NULL;
+    g.assertion_record_left = 0;
+    g.assertion_record_block_size = 0;
+    while (g.assertion_attempt_free) {
+        llg_assertion_attempt_t* next = g.assertion_attempt_free->next;
+        free(g.assertion_attempt_free);
+        g.assertion_attempt_free = next;
+    }
     free(g.assertion_hot_block);
     g.assertion_hot_block = NULL;
     g.assertion_hot = NULL;

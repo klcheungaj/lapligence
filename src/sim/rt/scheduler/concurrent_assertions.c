@@ -389,7 +389,7 @@ static void assertion_abort_attempts(llg_concurrent_assertion_t* assertion) {
         assertion->attempts = attempt->next;
         if (!assertion->attempts) assertion->attempts_tail = NULL;
         uint64_t start = attempt->start;
-        free(attempt);
+        assertion_attempt_recycle(attempt);
         assertion_result(assertion, success, vacuous, start);
         if (g.finish) return;
     }
@@ -555,7 +555,7 @@ static void assertion_marks_reserve(size_t capacity) {
 static void assertion_marks_preponed(void) {
     for (size_t at = assertion_mark_next(0); at != SIZE_MAX; at = assertion_mark_next(at + 1)) {
         llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
-        assertion->edge_pending = 0;
+        assertion->hot->edge_pending = 0;
         free_assertion_clock_events(assertion);
         if (!assertion->future_clock) assertion_unmark(at);
     }
@@ -633,12 +633,10 @@ static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_
             // pending threads alike: transitions on this edge are the
             // leading clocking event (lowering rejects other forms).
             if (hot->clock_gate && !hot->clock_gate(NULL)) continue;
-            llg_concurrent_assertion_t* assertion = hot->record;
-            if (assertion->consequent_sequence || assertion->property ||
-                assertion->future_clock)
-                assertion_clock_event_append(assertion, signal, hot->edge, order);
+            if (hot->events)
+                assertion_clock_event_append(hot->record, signal, hot->edge, order);
             else
-                assertion->edge_pending = 1;
+                hot->edge_pending = 1;
             assertion_mark(position);
             g.assertion_edges_pending = 1;
             continue;
@@ -904,7 +902,7 @@ static void simple_assertion_edge(llg_concurrent_assertion_t* assertion) {
         if (!assertion->attempts) assertion->attempts_tail = NULL;
         int32_t success = assertion->consequent(assertion->data) != 0;
         uint64_t start = attempt->start;
-        free(attempt);
+        assertion_attempt_recycle(attempt);
         assertion_result(assertion, success, 0, start);
         if (g.finish) return;
     }
@@ -922,19 +920,19 @@ static void run_concurrent_assertion(llg_concurrent_assertion_t* assertion) {
     // predicate reads the immutable Preponed snapshot from this time slot.
     if (!assertion_clock_live(assertion->hot) ||
         (assertion->hot->kind == LLG_ASSERTION_EXPECT && !assertion->hot->expect_active)) {
-        assertion->edge_pending = 0;
+        assertion->hot->edge_pending = 0;
         free_assertion_clock_events(assertion);
         return;
     }
     if (assertion->hot->disable && sv4_to_bool(*assertion->hot->disable)) {
         // A leading-clock event recorded before disable iff became true
         // starts an attempt that is disabled at once (40.5.3).
-        int32_t root_event = assertion->edge_pending;
+        int32_t root_event = assertion->hot->edge_pending;
         for (const llg_assertion_clock_event_t* event = assertion->clock_events;
              event && !root_event; event = event->next)
             root_event = event->signal == assertion->hot->clock &&
                          event->edge == assertion->hot->edge;
-        assertion->edge_pending = 0;
+        assertion->hot->edge_pending = 0;
         end_assertion_attempts(assertion, 0);
         if (root_event && assertion_would_start(assertion))
             llg_acov_disabled_attempt(assertion->acov, g.now);
@@ -975,8 +973,8 @@ static void run_concurrent_assertion(llg_concurrent_assertion_t* assertion) {
         return;
     }
 
-    int32_t edge = assertion->edge_pending;
-    assertion->edge_pending = 0;
+    int32_t edge = assertion->hot->edge_pending;
+    assertion->hot->edge_pending = 0;
     if (!edge) return;
     procedural_note_tick(assertion, NULL, 0);
     simple_assertion_edge(assertion);
@@ -985,7 +983,7 @@ static void run_concurrent_assertion(llg_concurrent_assertion_t* assertion) {
 /* Whether a leading-clock event of `assertion` waits for this Observed
  * pass (the event list or the predicate engine's pending edge). */
 static int32_t assertion_root_event_pending(const llg_concurrent_assertion_t* assertion) {
-    if (assertion->edge_pending) return 1;
+    if (assertion->hot->edge_pending) return 1;
     for (const llg_assertion_clock_event_t* event = assertion->clock_events; event;
          event = event->next)
         if (event->signal == assertion->hot->clock && event->edge == assertion->hot->edge)
@@ -1100,7 +1098,7 @@ static void assertion_marks_check(void) {
         if (g.assertion_marks[at >> 6] & (1ULL << (at & 63u))) continue;
         const llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
         const sv4_t* disable = g.assertion_hot[at].disable;
-        if (assertion->edge_pending || assertion->clock_events ||
+        if (assertion->hot->edge_pending || assertion->clock_events ||
             (disable && sv4_to_bool(*disable) && assertion_has_attempts(assertion))) {
             llg_msg(LLG_MSG_RUNTIME_ERROR, NULL,
                     "concurrent assertion %" PRIu64 " has Observed work but no mark",
@@ -1128,7 +1126,7 @@ static int32_t run_concurrent_assertions_pass(void) {
         llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
         if (!assertion->future_clock) assertion_unmark(at);
         run_concurrent_assertion(assertion);
-        if (assertion->edge_pending || assertion->clock_events) assertion_mark(at);
+        if (assertion->hot->edge_pending || assertion->clock_events) assertion_mark(at);
         if (g.finish) return 0;
     }
     return 1;
@@ -1151,6 +1149,33 @@ static void flush_assertion_attempts(void) {
         if (assertion->future_clock) future_assertion_drop(assertion);
         free_assertion_attempts(assertion);
     }
+}
+
+/* A zeroed record from the current block, on a line boundary. Blocks hold
+ * the records in registration order, so an Observed pass reads them in
+ * address order; the first pointer of a block links it to the one before,
+ * and the records start at the first line boundary after it, within one
+ * record's slack (aligned_alloc is not in the MSVC C library). */
+static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_alloc(const char* what) {
+    const size_t stride = (sizeof(llg_concurrent_assertion_t) + LLG_ASSERTION_HOT_ALIGN - 1u) &
+                          ~(size_t)(LLG_ASSERTION_HOT_ALIGN - 1u);
+    if (!g.assertion_record_left) {
+        size_t count = g.assertion_record_block_size ? g.assertion_record_block_size
+                                                     : LLG_ASSERTION_RECORD_BLOCK_MIN;
+        uint8_t* block = (uint8_t*)llg_checked_calloc(count + 1u, stride, what);
+        *(void**)block = g.assertion_record_blocks;
+        g.assertion_record_blocks = block;
+        uintptr_t first = ((uintptr_t)block + sizeof(void*) + LLG_ASSERTION_HOT_ALIGN - 1u) &
+                          ~(uintptr_t)(LLG_ASSERTION_HOT_ALIGN - 1u);
+        g.assertion_record_next = block + (first - (uintptr_t)block);
+        g.assertion_record_left = count;
+        g.assertion_record_block_size =
+            count < LLG_ASSERTION_RECORD_BLOCK_MAX / 2u ? count * 2u : LLG_ASSERTION_RECORD_BLOCK_MAX;
+    }
+    llg_concurrent_assertion_t* assertion = (llg_concurrent_assertion_t*)g.assertion_record_next;
+    g.assertion_record_next += stride;
+    g.assertion_record_left--;
+    return assertion;
 }
 
 /* A new enabled assertion of `kind` on the leading clock edge, its record
@@ -1180,8 +1205,7 @@ static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_new(sv4_t* cloc
         g.assertion_hot_capacity = capacity;
         assertion_marks_reserve(capacity);
     }
-    llg_concurrent_assertion_t* assertion =
-        (llg_concurrent_assertion_t*)llg_checked_calloc(1, sizeof(*assertion), what);
+    llg_concurrent_assertion_t* assertion = assertion_record_alloc(what);
     llg_assertion_hot_t* hot = &g.assertion_hot[g.assertion_count++];
     memset(hot, 0, sizeof(*hot));
     hot->record = assertion;
@@ -1365,6 +1389,7 @@ int32_t llg_assertion_register_sequence_control(
     assertion->scope = scope;
     assertion->antecedent_sequence = antecedent;
     assertion->consequent_sequence = consequent;
+    assertion->hot->events = 1;
     assertion->antecedent_rank = antecedent ? sequence_graph_rank(antecedent) : NULL;
     assertion->consequent_rank = sequence_graph_rank(consequent);
     /* Registration precedes execution. Only sequence consumers need ticks

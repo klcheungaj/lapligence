@@ -154,6 +154,27 @@ results. Lines of `SystemVerilog-1800-2009.txt`:
   stops the attempts of 35 and 45 ns, `$asserton` at 52 ns resumes them
   (`bad 4 4`).
 
+`predicate_records.sv` (expected output: the reference run of the same file)
+registers 2,200 predicate assertions in a generate loop beside a sequence
+and a property assertion, all on one clock: more records than one block
+holds, `|=>` attempts that live one clock and are reused after they end, and
+attempts ended by a disable pulse and by `$assertkill`. Lines of
+`SystemVerilog-1800-2009.txt`:
+- 16.13.6 L24623-24625: "For nonoverlapped implication, the start point of
+  the evaluation of the consequent property_expr is the clock tick after the
+  end point of the match." Each `a_next` attempt tests its consequent one
+  tick after its antecedent matched and stays pending in between
+  (`next 300`).
+- 16.13 L24455-24457: "If prior to the completion of that evaluation the
+  disable condition becomes true, then the overall evaluation of the
+  property results in disabled." The pulse at 201-209 ns discards the
+  attempts begun at 195 ns and disables the tick at 205 ns.
+- 20.11 L35054-35055: "$assertkill shall abort execution of any currently
+  executing specified assertions and then stop the checking of all
+  specified assertions until a subsequent $asserton." The kill at 142 ns
+  ends the attempt `g[77].a_next` began at 135 ns, which would fail at
+  145 ns; without the kill the count is 301.
+
 `generate_selectors.sv` (expected output: the reference run of the same file)
 names assertions in loop generate instances and a named conditional generate
 block in `$assertkill`, `$assertoff` and `$asserton`. A concurrent
