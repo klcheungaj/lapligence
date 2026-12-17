@@ -5,16 +5,11 @@ use crate::sim::ir::IrJumpStateOp;
 
 // ── Pass: prune_branches ──────────────────────────────────────────────────────
 
-/// The runtime truthiness of a constant condition (an ambiguous logical value
-/// is false; a known one bit still makes a wider value true). Real constants
-/// follow the C `llg_real_to_bool` exactly: `v != 0.0`, so NaN is truthy.
-/// Returns `None` when the condition is not a constant.
+/// The runtime truthiness of a constant condition ([`IrConst::truthy`]), or
+/// `None` when the condition is not a constant.
 pub(super) fn truthy_const(e: &IrExpr) -> Option<bool> {
     match &e.kind {
-        IrExprKind::Const(c) => match c.real {
-            Some(r) => Some(r != 0.0),
-            None => as_packed_const(e).map(|v| v.bits.contains(&Bit::One)),
-        },
+        IrExprKind::Const(c) => Some(c.truthy()),
         _ => None,
     }
 }

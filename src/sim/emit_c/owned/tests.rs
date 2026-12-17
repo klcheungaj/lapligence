@@ -9,6 +9,7 @@ mod case_dispatch;
 mod compact_names;
 mod conditional_chains;
 mod conditional_records;
+mod constant_assertions;
 mod debug_poison;
 mod event_captures;
 mod fixed_array_reductions;

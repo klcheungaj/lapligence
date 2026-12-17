@@ -127,6 +127,33 @@ pass visits only the assertions an edge reached (marked per clock edge).
   slow attempts begun at 15 and 21 ns, so `g[49].a_s` (whose attempt of 21 ns
   would fail at 33 ns) reports nothing.
 
+`constant_properties.sv` (expected output: the reference run of the same
+file) holds parameter checks written as concurrent assertions: an `assert`
+or `assume` of a constant that holds, with no pass action, is not evaluated
+(`IrModel::assertion_evaluated`), and every other constant keeps its
+results. Lines of `SystemVerilog-1800-2009.txt`:
+- 16.15.5 L26683-26684: "a new evaluation attempt of the underlying
+  property_spec begins at every occurrence of its leading clock event." Six
+  ticks (5 to 55 ns) give `pass 6` and `cover 6`, and `late`'s assert, whose
+  `LAT` is 3, fails six times.
+- 16.15.1 L26430-26433: "When the property for the assert statement is
+  evaluated to be true, the pass statements of the action block are
+  executed. When the property for the assert statement is evaluated to be
+  false, the fail statements of the action_block are executed. When the
+  property for the assert statement is evaluated to be disabled, no
+  action_block statement is executed." `good` reports nothing; `a_dis` fails
+  from 15 ns only, its attempt of 5 ns being disabled (`dis 5`).
+- 16.6 L21538-21540: "if the expression evaluates to X, Z, or 0, then it is
+  interpreted as being false. Otherwise, it is true." `1'bx` fails at each
+  tick (`x 6`); `2'b1x` holds (`half 0`).
+- 9.4.2.3 L11987-11988 and decision AA-D2: the `iff` of the leading clock
+  keeps the edge of 5 ns, where `rst` holds, from being a tick (`gated 5`).
+- 20.11 L35048: "$assertoff shall stop the checking of all specified
+  assertions until a subsequent $asserton"; L35058: "$asserton shall reenable
+  the execution of all specified assertions." `$assertoff(0, bad)` at 32 ns
+  stops the attempts of 35 and 45 ns, `$asserton` at 52 ns resumes them
+  (`bad 4 4`).
+
 `generate_selectors.sv` (expected output: the reference run of the same file)
 names assertions in loop generate instances and a named conditional generate
 block in `$assertkill`, `$assertoff` and `$asserton`. A concurrent

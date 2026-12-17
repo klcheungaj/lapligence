@@ -389,6 +389,21 @@ fn concurrent_assertions_visit_only_the_clocks_that_ticked() {
     );
 }
 
+/// Six ticks (5..55 ns). `bad` fails every tick it is on (off for 35 and 45 ns), `late` only its
+/// assert; the X constant fails, the constant with a known 1 bit holds; the disabled attempt of
+/// 5 ns reports nothing; the gated clock ticks from 15 ns. The constant asserts and assumes of
+/// `good`, which are never evaluated, report nothing either.
+#[test]
+fn concurrent_assertions_with_constant_properties_keep_their_results() {
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "constant_properties",
+        "good 0 0 bad 4 4 late 6 0\npass 6 cover 6 gated 5 x 6 half 0 dis 5\n",
+        "INFO: constant_properties.sv:49:9: [SIM-001] (tb @ 62 ns) $finish called\n",
+        &[],
+    );
+}
+
 /// Control tasks reach assertions inside loop generate instances: the kill ends `g[1].a_gen`'s
 /// attempt of 35 ns but not `g[0].a_gen`'s, which fails at 45 ns, and `g[0].a_imm` stays off at
 /// 50 ns while `g[1].a_imm` fails.

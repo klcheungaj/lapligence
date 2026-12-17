@@ -201,6 +201,9 @@ pub(in crate::sim::emit_c) fn callbacks(base: &RCtx<'_>) -> Result<String, Strin
         )?);
     }
     for (index, assertion) in model.assertions().iter().enumerate() {
+        if !model.assertion_evaluated(index) {
+            continue;
+        }
         assertion_callbacks(base, index, assertion, &mut out)
             .map_err(|error| crate::sim::located::locate_at(assertion.location(), error))?;
     }

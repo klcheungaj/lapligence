@@ -1059,6 +1059,21 @@ impl IrModel {
     pub fn assertions(&self) -> &[IrAssertion] {
         &self.assertions
     }
+    /// Whether concurrent assertion `index` is registered and evaluated at
+    /// its clock. One whose attempts all pass unseen
+    /// ([`IrAssertion::attempts_pass_unseen`]) is not, unless the model keeps
+    /// assertion coverage tables (VPI or `$coverage_*`, which count and call
+    /// back every attempt) or a free checker variable set names it.
+    pub fn assertion_evaluated(&self, index: usize) -> bool {
+        let assertion = &self.assertions[index];
+        !assertion.attempts_pass_unseen()
+            || self.assertion_coverage.is_some()
+            || (assertion.kind() == IrConcurrentAssertionKind::Assume
+                && self
+                    .free_sets
+                    .iter()
+                    .any(|set| set.assumes().contains(&assertion.identity())))
+    }
     pub fn sampled_domains(&self) -> &[IrSampledDomain] {
         &self.sampled_domains
     }

@@ -1189,6 +1189,33 @@ impl IrAssertion {
         self.future.as_ref()
     }
 
+    /// Whether every evaluation attempt passes at its first tick with
+    /// nothing but result counters and callbacks to show for it: an `assert`
+    /// or `assume` whose whole property is a constant that is true, with no
+    /// pass action. Its attempts succeed nonvacuously, so no vacuity is
+    /// counted and no fail action runs; a disabled attempt runs no action
+    /// (IEEE 1800-2009 16.15.1). An accept/reject control, a procedural,
+    /// single-attempt, future or end-point role keeps it evaluated.
+    pub(in crate::sim) fn attempts_pass_unseen(&self) -> bool {
+        matches!(
+            self.kind,
+            IrConcurrentAssertionKind::Assert | IrConcurrentAssertionKind::Assume
+        ) && self.antecedent.is_none()
+            && self.antecedent_sequence.is_none()
+            && self.consequent_sequence.is_none()
+            && self.property.is_none()
+            && self.pass_action.is_none()
+            && self.abort_condition.is_none()
+            && !self.single_attempt
+            && self.procedural.is_none()
+            && self.endpoint.is_none()
+            && self.future.is_none()
+            && matches!(
+                self.consequent.as_ref().map(|expression| &expression.kind),
+                Some(IrExprKind::Const(constant)) if constant.truthy()
+            )
+    }
+
     /// Every expression the assertion evaluates at its clock events, in a
     /// fixed order: the abort condition, the predicates, then each
     /// sequence's atoms, match items and initializers, then the property
