@@ -2054,6 +2054,38 @@ processes or clock edges, at the cost of a few bytes per object.
   so the in-line form by pointer is the one taken. Rows without a member or
   a shadow site compile to the same model code. Peak RSS is within 520 kB
   on every testbench and row.
+- **Member entry hints (simb-turn):** profiles of the large testbenches put
+  4-9% of all samples on the first instruction of member bodies, entered
+  through the turn's indirect resume call, and 43% of the carrier's own
+  samples in `sfu` right after the load of the member's name: each member's
+  turn waited for its record, root frame and code. Members of a turn are a
+  fixed list, so the turn requests the first line of the root frame (which
+  also holds the chain's resume pointer) of the member two places ahead
+  (`LLG_DOMAIN_PREFETCH_DISTANCE`, `LLG_DOMAIN_PREFETCH_FRAME_LINES` in
+  `domains.c`; `LLG_PREFETCH` in `llg_compiler.h`), and the member list keeps
+  each member's name, so the turn records it without reading the record.
+  Against the base (CPU seconds, alternating runs from one path on one CPU,
+  load 1.2-1.9, outputs identical, peak RSS within 260 kB): `head_post`
+  1.044x (7 of 7), `dense_engine` 1.053x and `attn_engine` 1.063x (3 of 3),
+  `vpu` 1.052x, `core` 1.057x and `sfu` 1.011x (2 of 2), a workload
+  of 1,024 registers in one domain 1.019x (3 of 5); a second pass gave
+  `sfu` 1.002x and the workload 1.014x, and with `-falign-functions=64`
+  `sfu` 0.993x (minimum 1.000x) and the workload 1.021x. Forms measured
+  the same way and left out: a hint at the next member's code (a data
+  prefetch of its first line) cost `sfu` 3% (0.970x with it alone, 1.022x
+  without it) and gained nothing on `head_post`; the record's name line
+  instead of the list's copy cost the workload 4.6% (0.942x against the
+  base); a second frame line gained about 1% more on `dense_engine`,
+  `attn_engine` and `core` but cost `sfu` 1.2% against the same build
+  with its hints disabled (0.979x against the base, aligned). `sfu` runs one
+  domain of a few dozen members whose lines stay cached, so there every hint
+  is instructions with nothing to gain; the default is the form without a
+  measured loss. Perf rows: `many_processes` registers -1.3% (10 of 10;
+  -0.6% aligned); the rows with no member, whose domain code never runs,
+  moved with the placement of their functions (only cold functions changed
+  size, about 1,960 moved): `prio_mux` +2.0%
+  and +1.6% aligned, `scheduler` at ten times its size +1.1% and +0.7%,
+  `wide_values` +0.9% and +0.3%, `scheduler` -0.9% and +0.7%.
 
 ### Narrow expressions evaluated natively
 
