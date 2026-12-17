@@ -211,6 +211,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 WordsConsumer::new(
                     format!("{result} = llg_nv_index("),
                     format!(", {width}, {});", u8::from(signed)),
+                    (format!("{result} = sv4_to_index(*("), "));".to_owned()),
                 )
             })?;
             return Ok(result);
@@ -234,12 +235,14 @@ impl<'a, 'm> Frame<'a, 'm> {
         let (low, high) = (left.min(right), left.max(right));
         if ValueClass::of(expr.width, true).narrow() {
             let valid = self.scalar("int32_t", "0".to_owned());
+            let bounds = format!("&{number}) && {number} >= {low}LL && {number} <= {high}LL);");
             self.consume_words(expr, |width, signed| {
                 WordsConsumer::new(
                     format!("{valid} = (llg_nv_index_i64("),
-                    format!(
-                        ", {width}, {}, &{number}) && {number} >= {low}LL && {number} <= {high}LL);",
-                        u8::from(signed)
+                    format!(", {width}, {}, {bounds}", u8::from(signed)),
+                    (
+                        format!("{valid} = (sv4_to_index_i64(*("),
+                        format!("), {bounds}"),
                     ),
                 )
             })?;
@@ -1392,15 +1395,15 @@ impl<'a, 'm> Frame<'a, 'm> {
             return None;
         }
         let shape = format!(", {}, {})", target.width, u8::from(target.signed));
-        let (prefix, suffix) = match (&target.net, nba, &target.shadow) {
+        let (prefix, suffix, descriptor) = match (&target.net, nba, &target.shadow) {
             (Some((name, _)), false, None) if target.plain_net => {
                 let output = self.comb_net_output(name);
                 (
                     format!("llg_net_store_v(&{name}, "),
-                    format!(
-                        ", {}, {}, {output});",
-                        target.width,
-                        u8::from(target.signed)
+                    format!(", {output});"),
+                    (
+                        format!("llg_net_store(&{name}, *("),
+                        format!("), {output});"),
                     ),
                 )
             }
@@ -1409,28 +1412,40 @@ impl<'a, 'm> Frame<'a, 'm> {
                 if let Some(output) = self.comb_output(address) {
                     (
                         format!("llg_comb_store_v({address}, "),
-                        format!(
-                            ", {}, {}, {output}u);",
-                            target.width,
-                            u8::from(target.signed)
+                        format!(", {output}u);"),
+                        (
+                            format!("llg_comb_store({address}, "),
+                            format!(", {output}u);"),
                         ),
                     )
                 } else if self.unobserved_cells.contains(address) && !self.ctx.model.vpi_catalog {
-                    (format!("llg_ba_local_v({address}, "), format!("{shape};"))
+                    (
+                        format!("llg_ba_local_v({address}, "),
+                        ");".to_owned(),
+                        (format!("llg_ba_local({address}, "), ");".to_owned()),
+                    )
                 } else {
                     return None;
                 }
             }
             (None, true, Some(ShadowTarget { address, cell })) => match cell {
-                None => (format!("llg_nba_shadow_v({address}, "), format!("{shape};")),
+                None => (
+                    format!("llg_nba_shadow_v({address}, "),
+                    format!("{shape};"),
+                    (format!("llg_nba_shadow({address}, "), ");".to_owned()),
+                ),
                 Some(cell) => (
                     format!("llg_nba_element_shadow_v({address}, {cell}, "),
                     format!("{shape};"),
+                    (
+                        format!("llg_nba_element_shadow({address}, {cell}, "),
+                        ");".to_owned(),
+                    ),
                 ),
             },
             _ => return None,
         };
-        Some(WordsConsumer::new(prefix, suffix))
+        Some(WordsConsumer::new(prefix, suffix, descriptor))
     }
 
     /// The words of `value`, a packed value of the static shape `width`,

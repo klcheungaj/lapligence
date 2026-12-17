@@ -1300,7 +1300,7 @@ static void cm_y_member(void* context, sv4_t* temps, llg_comb_describe_t* descri
                 ((sv4_t* const[]){&cm_y}), 1);
     // A narrow member stores by its words, as generated members do.
     sv4_t value = sv4_xor(cm_x, cm_b);
-    llg_comb_store_v(&cm_y, LLG_NV_A(&value, 1, 0), LLG_NV_B(&value, 1, 0), 1, 0, 0);
+    llg_comb_store_v(&cm_y, LLG_NV_A(&value, 1, 0), LLG_NV_B(&value, 1, 0), 0);
     sv4_destroy(&value);
     cm_note('y');
 }
@@ -1374,7 +1374,7 @@ static void cm_v_member(void* context, sv4_t* temps, llg_comb_describe_t* descri
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_u}}), 1,
                 ((sv4_t* const[]){&cm_v}), 1);
-    llg_comb_store_v(&cm_v, LLG_NV_A(&cm_u, 4, 0), LLG_NV_B(&cm_u, 4, 0), 4, 0, 0);
+    llg_comb_store_v(&cm_v, LLG_NV_A(&cm_u, 4, 0), LLG_NV_B(&cm_u, 4, 0), 0);
 }
 
 static void cm_r_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
@@ -1663,7 +1663,7 @@ LLG_SELFTEST_PROCESS(pg_writer, 6) {
     // A whole store from outside the members (a constant driver) of the
     // bits pg_net holds already: no change, no reader.
     pg_note('|');
-    llg_net_store_v(&pg_net, 0xa5, 0, 8, 0, LLG_COMB_PUBLISH);
+    llg_net_store_v(&pg_net, 0xa5, 0, LLG_COMB_PUBLISH);
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     pg_note('|');
     llg_ba(&pg_a, test_temp(SV4_X(4)));
@@ -3187,11 +3187,11 @@ static void test_local_words(void) {
     llg_rt_init();
     sv4_t local = SV4_EMPTY;
     sv4_replace(&local, sv4_x(8, 1));
-    llg_ba_local_v(&local, 0x85, 0, 8, 1);
+    llg_ba_local_v(&local, 0x85, 0);
     llg_sv4_vpi_word_t word = llg_sv4_vpi_word(local, 0);
     CHECK(llg_sv4_width(local) == 8 && llg_sv4_signed(local) && word.aval == 0x85 &&
           word.bval == 0);
-    llg_ba_local_v(&local, 0xf1, 0x30, 8, 1);
+    llg_ba_local_v(&local, 0xf1, 0x30);
     word = llg_sv4_vpi_word(local, 0);
     CHECK(llg_sv4_width(local) == 8 && llg_sv4_signed(local) && word.aval == 0xf1 &&
           word.bval == 0x30);

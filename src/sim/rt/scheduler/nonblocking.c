@@ -592,7 +592,8 @@ static void nba_shadow_hold(llg_nba_shadow_t* shadow) {
     g.nba_shadow_tail = shadow;
 }
 
-// The update of a value wider than 64 bits: compared here.
+// An update by descriptor (a value wider than 64 bits or a narrow tree's
+// exact result): compared here.
 void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) {
     LLG_NV_KEEPS_SHAPE(shadow->target, value);
     if (!region_can_mutate("nonblocking scheduling")) return;
@@ -609,11 +610,11 @@ void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) {
 
 // llg_nba_shadow_v has kept the narrow updates that leave the target as it
 // is, except at the last sequence number, whose hold reports the overflow.
-void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b, uint32_t width,
-                             int8_t is_signed) {
+void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b) {
     if (!region_can_mutate("nonblocking scheduling")) return;
     if (!nba_shadow_held(shadow)) nba_shadow_hold(shadow);
-    llg_nv_put4(&shadow->value, a, b, width, is_signed);
+    const sv4_t* target = shadow->target;
+    llg_nv_put4(&shadow->value, a, b, llg_sv4_width(*target), llg_sv4_signed(*target));
 }
 
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
@@ -972,8 +973,8 @@ void llg_ba_local(sv4_t* target, const sv4_t* value) {
         if (region_private_store("signal write")) sv4_copy(target, value);
         return;
     }
-    // A selected store of a narrow local still comes here with the whole
-    // updated value.
+    // A narrow tree's exact result and a selected store of a narrow local
+    // (the whole updated value) come here too.
     if (llg_sv4_width(*target) <= 64 && llg_sv4_width(*value) <= 64) {
         if (llg_nv_same(target, value)) return;
         llg_nv_copy(target, value);
@@ -987,7 +988,9 @@ void llg_ba_local(sv4_t* target, const sv4_t* value) {
         assertion_abort_condition_changed();
 }
 
-void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t width, int8_t is_signed) {
+void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b) {
+    uint32_t width = llg_sv4_width(*target);
+    int8_t is_signed = llg_sv4_signed(*target);
     if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
         !clocking_sample_publication) {
         if (region_private_store("signal write")) llg_nv_store_words(target, a, b, width, is_signed);

@@ -159,11 +159,13 @@ value by its words (`Frame::words_consumer`: a shadow's or an array cell
 shadow's update, a combinational member's store, an unobserved local's
 store, a plain net's store; `Frame::assign_words` finds a whole target, or a
 cell from pure indices, first), each branch calls the store instead
-(`narrow_consume_assigned`): the native one with the native expression and
-no unknown bits, the exact one with the words of its result, so no temporary
-holds the value on the native path. A narrow run-time index is converted from
-its words the same way (`Frame::dimension_index`, `llg_nv_index_i64`). Each
-branch holds one call, so the form adds no C local. The expression is made
+(`narrow_consume_assigned`): the native one by words with the native
+expression and no unknown bits, the exact one through the store's descriptor
+entry with its result (one call, not a second in-line copy of the word
+entry), so no temporary holds the value on the native path. A narrow run-time
+index is converted the same way (`Frame::dimension_index`: `llg_nv_index_i64`
+on the native path, `sv4_to_index_i64` on the exact one). Each branch holds
+one call, so the form adds no C local. The expression is made
 of `LLG_NV_*` macros that use each operand once (no declaration, no helper
 call returning into a C temporary, so an unoptimized frame does not grow with
 the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and

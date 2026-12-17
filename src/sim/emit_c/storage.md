@@ -20,7 +20,8 @@ declared with one `llg_nba_shadow_t` named after it
 (`model/storage.rs`, `nba_shadow_name`), released by
 `llg_model_storage_destroy` after the runtime cleanup unlinked it. Its
 untimed nonblocking updates are `llg_nba_shadow_v` (a value of 1 to 64 bits,
-by its words), `llg_nba_shadow` (a wider one) and
+by its words), `llg_nba_shadow` (a wider one, or the exact result of a narrow
+tree) and
 `llg_nba_shadow_selected` (`owned/stores.rs`, `Target::shadow`); any other
 store into it fails generation, because lowering gives a variable a shadow
 only when every write of it is such an update. An array whose cells keep
@@ -76,8 +77,9 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   by its two words (`Frame::words_consumer`, `rt/value/class.h`): the
   shadow, member and local entries compare the words with the target's and
   store them without touching its width and sign, which stay those of the
-  type (the static shape). A narrow tree calls the store from both of its
-  branches (evaluation.md, "Narrow trees").
+  type (the static shape). A narrow tree calls the word entry from its
+  native branch and the descriptor entry from its exact one (evaluation.md,
+  "Narrow trees").
 
 - On the compact descriptor a temporary or kept conditional value of at most
   64 bits owns nothing, so its destroy is not emitted

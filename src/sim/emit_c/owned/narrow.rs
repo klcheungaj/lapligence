@@ -223,19 +223,30 @@ pub(super) struct NarrowLeaf {
 
 /// A consumer of a narrow value by its words (`rt/value/class.h`): the C
 /// statement `prefix` A-word `, ` B-word `suffix`, for a value of the
-/// consumer's static shape.
+/// consumer's static shape; and the same consumer's descriptor entry, the
+/// statement `descriptor.0` address `descriptor.1`, which the exact branch
+/// of a narrow tree calls with its result (one call, not a second in-line
+/// copy of the word entry).
 #[derive(Clone)]
 pub(super) struct WordsConsumer {
     prefix: String,
     suffix: String,
+    descriptor: (String, String),
 }
 
 impl WordsConsumer {
-    pub(super) fn new(prefix: String, suffix: String) -> Self {
-        Self { prefix, suffix }
+    pub(super) fn new(prefix: String, suffix: String, descriptor: (String, String)) -> Self {
+        Self {
+            prefix,
+            suffix,
+            descriptor,
+        }
     }
     pub(super) fn call(&self, a: &str, b: &str) -> String {
         format!("{}{a}, {b}{}", self.prefix, self.suffix)
+    }
+    pub(super) fn descriptor_call(&self, address: &str) -> String {
+        format!("{}{address}{}", self.descriptor.0, self.descriptor.1)
     }
 }
 
@@ -969,10 +980,10 @@ impl<'m> Frame<'_, 'm> {
     }
 
     /// Hand `expr`, converted for a whole packed target of the given shape as
-    /// a store converts it, to `consumer` by its words, when the value and
-    /// the conversion are a narrow tree: each branch of the tree calls the
-    /// consumer, the native one with the native expression and no unknown
-    /// bits, the exact one with the words of the exact result, so no
+    /// a store converts it, to `consumer`, when the value and the conversion
+    /// are a narrow tree: each branch of the tree calls the consumer, the
+    /// native one by words with the native expression and no unknown bits,
+    /// the exact one by its descriptor entry with the exact result, so no
     /// temporary holds the value on the native path. `Ok(false)`: not such a
     /// tree (a constant, or a leaf with the target's shape and nothing to
     /// convert, which the caller reads in place).
@@ -1061,8 +1072,6 @@ impl<'m> Frame<'_, 'm> {
         let native = self.narrow_render(plan, &mut tree)?;
         let shape = plan.shape();
         let condition = tree.exact_condition();
-        // A two-state conversion leaves no X or Z on either path.
-        let known = converted.is_some_and(|(_, two_state)| two_state);
         if native.is_none() || condition.is_some() {
             if let (Some(_), Some(condition)) = (&native, &condition) {
                 self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
@@ -1074,18 +1083,7 @@ impl<'m> Frame<'_, 'm> {
                     shape.width, shape.signed, value.width, value.signed
                 ));
             }
-            let arguments = format!(
-                "{}, {}, {}",
-                value.address(),
-                shape.width,
-                u8::from(shape.signed)
-            );
-            let b = if known {
-                "0ULL".to_owned()
-            } else {
-                format!("LLG_NV_B({arguments})")
-            };
-            self.line(consumer.call(&format!("LLG_NV_A({arguments})"), &b));
+            self.line(consumer.descriptor_call(&value.address()));
             self.discard(value);
             if native.is_some() {
                 self.line("} else {");

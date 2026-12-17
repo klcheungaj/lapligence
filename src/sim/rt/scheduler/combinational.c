@@ -561,8 +561,9 @@ LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t out
     comb_store_changed(target, value, output);
 }
 
-LLG_INTERNAL void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t width,
-                                   int8_t is_signed, uint32_t output) {
+LLG_INTERNAL void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t output) {
+    uint32_t width = llg_sv4_width(*target);
+    int8_t is_signed = llg_sv4_signed(*target);
     if (LLG_NV_A(target, width, is_signed) == a && LLG_NV_B(target, width, is_signed) == b) return;
     sv4_t value = llg_nv_descriptor(a, b, width, is_signed);
     comb_store_changed(target, &value, output);
@@ -640,9 +641,8 @@ LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output) {
     llg_value_scope_end(scope);
 }
 
-LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32_t width,
-                                  int8_t is_signed, uint32_t output) {
-    sv4_t value = llg_nv_descriptor(a, b, width, is_signed);
+LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32_t output) {
+    sv4_t value = llg_nv_descriptor(a, b, llg_sv4_width(net->resolved), llg_sv4_signed(net->resolved));
     llg_net_store(net, value, output);
     llg_nv_descriptor_end(&value);
 }

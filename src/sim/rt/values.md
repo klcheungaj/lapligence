@@ -11,7 +11,8 @@ as long as queued/ref users require them.
 Value classes (`value/class.h`, chosen by `emit_c::owned::value_class`):
 a packed value of 1 to 64 bits moves through the hot stores as its two VPI
 words (`llg_nba_shadow_v`, `llg_nba_element_shadow_v`, `llg_ba_local_v`,
-`llg_comb_store_v`, `llg_net_store_v`); wider values keep descriptor entries.
+`llg_comb_store_v`, `llg_net_store_v`); wider values, and a narrow tree's
+exact result (X or Z possible), take the descriptor entries.
 Storage and locals keep their type's width and sign after
 `llg_model_storage_defaults()` (the static shape): those entries store words
 without touching it, and `LLG_CO_DEBUG` aborts on a store or a read by words
