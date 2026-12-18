@@ -3086,32 +3086,39 @@ processes or clock edges, at the cost of a few bytes per object.
     row -3.3%) and showed no peak RSS difference on two design models, but
     it never returns records to the allocator: one burst of updates (an
     array cleared at time zero) would keep all its records for the whole
-    run. A pool bounded by a named limit is left for a later change.
+    run, and a bounded pool already cost peak RSS on the register corpus
+    (rejected below).
   - Not taken: out-of-line kernels for large word counts. The kernels are
     small loops, and executable text grew by at most 0.5% on the measured
     models (evidence below).
 - **Evidence:** CPU time of alternating base and tip runs of the same
   executables from one path on one CPU, one exclusive timing hold per
-  round, three pairs each at load 1.4 to 4; outputs identical.
-  `axi_wr_dma` runs 1.35 times as fast, `axi_rd_dma` 1.18, `tmac_engine`
-  1.11, `seq_top` 1.10, `dense_engine` 1.05, `head_post` 1.03 (2/3), and
-  `tmac_engine_real` 1.07 in one pair (257 s to 240 s). Peak RSS stays in
-  the allocator's 256 kB steps: real runs of `head_post` span 33.3 to 33.8
-  MB for base and tip over six runs each, `dense_engine` 32.5 to 32.8 MB
-  over four. Executable text of the seven design models moves by -0.4% to
-  +0.5% (+0.2% in all); single clean C builds of the same model sources
-  measured -25% to +24% in two passes, noise. Perf rows, ten rounds each
-  (aligned in parentheses for rows moving more than 0.5%): `mul65.sv`
-  -56.1% (-55.7%), `rtl_datapath.sv` wide -41.3% (-41.2%),
-  `zero_delay_churn` -19.4% (-19.2%), `containers.sv` -13.6% (-11.6%),
-  `wide_values` -8.1% (-7.7%), `assertions.sv` -1.0% (-1.6%), the
-  2,000-register corpus rows -0.8% (-2.5%) and -0.7% (-0.3%). Rows of
-  narrow designs move with the position of the runtime's code (the
-  `prio_mux` model differs from the base's only by one static assertion):
-  `prio_mux` +2.8% (-0.8% aligned), `rtl_datapath.sv` narrow +1.4%
-  (+0.5%), `comb` +0.8% (-0.3%), `scheduler.sv` +0.6% (-0.1%), `cpu` +0.6%
-  (-0.4%); the other rows stay within 0.5%. The 38 design testbenches give
-  the same output with the tip's models built with `LLG_CO_DEBUG`.
+  round, three pairs each at load 2.3 to 8.4; outputs identical.
+  `axi_wr_dma` runs 1.34 times as fast, `axi_rd_dma` 1.16, `seq_top` 1.12,
+  `tmac_engine` 1.10, `dense_engine` 1.06, `head_post` 1.04, and
+  `tmac_engine_real` 1.06 in one pair (258 s to 245 s). Peak RSS stays in
+  the allocator's 256 kB steps: real runs of `head_post` span 33.3 to 34.0
+  MB for the base and 33.6 to 33.8 MB for the tip over six runs each,
+  `dense_engine` 32.2 to 32.8 and 32.5 to 32.8 MB over four. Executable
+  text of the seven design models moves by -0.4% to +0.5% (+0.2% in all);
+  single clean C builds of the same sources measured -9% to +17% per model
+  within a pass, noise. Perf rows, ten rounds each (aligned in parentheses
+  for rows moving more than 0.5%): `mul65.sv` -55.2% (-55.8%),
+  `rtl_datapath.sv` wide -40.5% (-41.2%), `zero_delay_churn` -19.1%
+  (-19.0%), `containers.sv` -12.2% (-12.0%), `wide_values` -8.4% (-8.2%),
+  `assertions.sv` -0.7% (-1.3%), the 2,000-register corpus rows -1.3%
+  (-2.0%) and -0.6% (0.0%). Rows of narrow designs move with the position
+  of the runtime's code: `rtl_datapath.sv` narrow +1.4% (-0.4%), `comb`
+  +0.8% (-0.4%), `fifo` +0.6% (+0.4%), `cpu` +0.6% (+0.4%), `tasks` +0.9%
+  (+0.7%), `scheduler.sv` +0.8% (+1.7%); `prio_mux` +5.9% (+5.9%), whose
+  model is the base's but for one static assertion, was -0.8% aligned in
+  an earlier pass of the same model; this pass's tip also carries a later
+  runtime change of the active-force gate on the store path that neither
+  base nor the earlier tip has, so the row is not attributed. The 38
+  design testbenches give the same
+  output with the tip's models built with `LLG_CO_DEBUG`. Clang at -O0
+  keeps a long function's frame at one size (840 bytes for a body of 320
+  wide statements, `long_wide_body.sv`).
 
 ## Rejected or deferred
 
