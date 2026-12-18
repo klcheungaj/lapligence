@@ -9880,13 +9880,16 @@ vpiHandle vpi_iterate(PLI_INT32 type, vpiHandle ref_handle) {
             vpi_error("LLG_VPI_RELATION", "this array has no elements of the requested type");
             return NULL;
         }
+        if (g_vpi.element_counts[slot->object] > UINT32_MAX) {
+            vpi_error("LLG_VPI_RELATION", "an iteration holds at most 2^32-1 elements; this array has more");
+            return NULL;
+        }
         vpiHandle handle;
         llg_vpi_slot_t* iterator = alloc_slot(SLOT_ITERATOR, &handle);
         if (!iterator) return NULL;
         iterator->iter_kind = ITER_ELEMENTS;
         iterator->object = slot->object;
-        iterator->count = (uint32_t)(g_vpi.element_counts[iterator->object] > UINT32_MAX
-                                         ? UINT32_MAX : g_vpi.element_counts[iterator->object]);
+        iterator->count = (uint32_t)g_vpi.element_counts[iterator->object];
         iterator->aux = type;
         return handle;
     }
@@ -10430,6 +10433,17 @@ static PLI_INT32 typespec_property(const llg_vpi_slot_t* slot, int32_t property)
     }
 }
 
+/* The element count (vpiSize) of an array object, which may exceed a
+ * PLI_INT32. */
+static int32_t array_element_count(const llg_vpi_slot_t* slot, uint64_t* count) {
+    const llg_vpi_model_object_t* object = slot->kind == SLOT_OBJECT ? row_object(slot->object) : NULL;
+    if (!object || !(is_array_type(object->type) || is_instance_array_type(object->type) ||
+                     object->type == vpiNamedEventArray))
+        return 0;
+    *count = g_vpi.element_counts[slot->object];
+    return 1;
+}
+
 PLI_INT32 vpi_get(PLI_INT32 property, vpiHandle handle) {
     vpi_enter();
     if (!handle && (property == vpiTimeUnit || property == vpiTimePrecision)) {
@@ -10553,11 +10567,13 @@ PLI_INT32 vpi_get(PLI_INT32 property, vpiHandle handle) {
             if (is_aggregate_typespec(value_type) && (value_type->flags & LLG_VPI_TS_UNPACKED))
                 return (PLI_INT32)value_type->member_count;
         }
-            if (slot->kind == SLOT_OBJECT && object &&
-                (is_array_type(object->type) || is_instance_array_type(object->type) ||
-                 object->type == vpiNamedEventArray)) {
-                uint64_t count = g_vpi.element_counts[slot->object];
-                return count > INT32_MAX ? INT32_MAX : (PLI_INT32)count;
+            uint64_t count;
+            if (array_element_count(slot, &count)) {
+                if (count > INT32_MAX) {
+                    vpi_error("LLG_VPI_PROPERTY", "the property value needs vpi_get64");
+                    return vpiUndefined;
+                }
+                return (PLI_INT32)count;
             }
             if (slot->kind == SLOT_OBJECT && object && is_primitive_type(object->type)) {
                 /* 37.31 detail 1: the number of inputs. */
@@ -11014,6 +11030,12 @@ PLI_INT64 vpi_get64(PLI_INT32 property, vpiHandle handle) {
         vpi_enter();
         if (code_signal_coverage(slot, property, &value))
             return value > INT64_MAX ? INT64_MAX : (PLI_INT64)value;
+    }
+    /* vpiSize of an array of more than INT32_MAX elements. */
+    if (slot && property == vpiSize) {
+        vpi_enter();
+        uint64_t count;
+        if (array_element_count(slot, &count)) return (PLI_INT64)count;
     }
     /* vpiObjId is an int64 property (37.29). */
     if (slot && dyn_slot(slot)) {

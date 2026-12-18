@@ -2607,7 +2607,7 @@ impl Codegen<'_> {
             }
         }
         let class_bodies = self.vpi_dynamic_classes(model, &mut dynamic, &mut typespecs);
-        self.vpi_frame_automatics(model, &mut dynamic, &mut typespecs);
+        self.vpi_frame_automatics(model, &mut dynamic, &mut typespecs)?;
         let mut rows = objects.into_values().collect::<Vec<_>>();
         rows.sort_unstable_by_key(|(order, _)| *order);
         model.vpi_objects = rows.into_iter().map(|(_, object)| object).collect();

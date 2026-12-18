@@ -146,7 +146,7 @@ impl Codegen<'_> {
         };
         let width = Self::fixed_descriptor_width(element)
             .ok_or("fixed activation element exceeds packed capacity")?;
-        let total = fixed_values::fixed_array_cell_count(dimensions)?;
+        let total = fixed_values::integral_array_cell_count(dimensions)?;
         let ir = self.model.arrays.len();
         let name = format!("_llg_fixed_{ir}");
         let info = ArrayInfo {

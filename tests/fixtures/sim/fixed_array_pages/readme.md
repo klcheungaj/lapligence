@@ -6,10 +6,10 @@ pages, found through one page table up to 32,768 cells and through a top
 table of directories above (`tests/sim_fixed_array_pages.rs`). Each fixture
 runs in both optimizer modes; the `.out` files hold the industry-standard
 behaviour, and the values below were also computed independently of llg.
-The paging bound itself (`LLG_FIXED_PAGED_CELLS`, 2^27 cells) lies above the
-generated-model ceiling of 2^24 cells; the runtime probe
-`tests/runtime_value_storage/fixed_array_storage_probe.c` covers both of its
-sides.
+The paging bound itself (`LLG_FIXED_PAGED_CELLS`, 2^27 cells) is covered on
+both sides by the runtime probe
+`tests/runtime_value_storage/fixed_array_storage_probe.c`, and arrays above it
+by `feature_completion/ki_simb_arrays_big`.
 
 Clauses (`SystemVerilog-1800-2009.txt`):
 
@@ -46,7 +46,7 @@ sum of `mem[999999 - 977 j]` for j = 0 to 1023 is `a122c300`; cells 0, 32767,
 `1ea105b0`, `bcd88400` and `5e65ee9e`; cells 1,000,000 and 1,048,575 were
 not loaded and are X.
 
-`sparse_huge.sv`: two arrays of 2^24 cells (the generated-model ceiling)
+`sparse_huge.sv`: two arrays of 2^24 cells (the former generated-model ceiling)
 with ten cells written each: `big[1677721 i + 3] = i + 1` and
 `bytes[1677721 i + 5] = i + 10` for i < 9, and the last cells. Of the 100,000
 cells `167 i + 1` none was written, so all read X and 0. `@(big[k])` with

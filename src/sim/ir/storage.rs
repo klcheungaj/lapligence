@@ -490,6 +490,12 @@ impl IrArray {
         !self.activation && !self.bound
     }
 
+    /// Whether waveform dumps register this array's cells
+    /// ([`super::LLG_MAX_WAVE_ARRAY_CELLS`]).
+    pub(in crate::sim) fn waveform_dumped(&self) -> bool {
+        self.total <= super::LLG_MAX_WAVE_ARRAY_CELLS
+    }
+
     pub(in crate::sim) fn sparse(&self) -> bool {
         !self.real
             && !self.is_net()

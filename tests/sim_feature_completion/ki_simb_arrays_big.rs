@@ -1,0 +1,122 @@
+//! Reduced cases of simb-arrays-big: fixed arrays above 2^24 cells and the
+//! named limits on what such arrays support (C28). The fixture readme says
+//! what each exercises and quotes the clauses; every `.out` but `index64.out`
+//! is the output of an industry-standard simulator.
+use super::sim_cli;
+
+const SUITE: &str = "feature_completion/ki_simb_arrays_big";
+
+fn finish(fixture: &str, at: &str, time: u32) -> String {
+    format!("INFO: {fixture}.sv:{at}: [SIM-001] (tb @ {time} ns) $finish called\n")
+}
+
+/// Arrays above 2^27 cells (hashed cells): reads, defaults, copies,
+/// comparisons, `inside` and reductions over runs of unwritten cells, also
+/// with the VPI catalog.
+#[test]
+fn hashed_arrays_keep_cells_and_fold_unwritten_runs() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_arrays_big/hashed_huge.out");
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "hashed_huge",
+            expected,
+            &finish("hashed_huge", "31:9", 0),
+            &[],
+            args,
+        );
+    }
+}
+
+/// Cells at linear positions 2^32 and 2^33 - 1 of a 2^33-cell array.
+#[test]
+fn cell_positions_past_32_bits_stay_distinct() {
+    sim_cli::run_case(
+        SUITE,
+        "index64",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_arrays_big/index64.out"),
+        &finish("index64", "15:9", 0),
+        &[],
+    );
+}
+
+/// Patterns into rows of descriptor arrays, blocking and nonblocking, and
+/// folds of a row with and without the index and through a missing row.
+#[test]
+fn row_patterns_and_row_folds_of_huge_arrays() {
+    sim_cli::run_case(
+        SUITE,
+        "huge_rows",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_arrays_big/huge_rows.out"),
+        &finish("huge_rows", "31:9", 2),
+        &[],
+    );
+}
+
+/// A dumped scope leaves out an array above the waveform bound with a
+/// warning and dumps the other variables.
+#[test]
+fn dumped_scope_leaves_out_huge_arrays() {
+    let fixture = "huge_dump_scope";
+    let warning = "huge_dump_scope.sv:5:15 array `tb.big` has 16777217 cells, more than the \
+                   16777216 cells waveforms dump of one array (LLG_MAX_WAVE_ARRAY_CELLS): it is \
+                   left out of waveform dumps";
+    sim_cli::run_case_with_args(
+        SUITE,
+        fixture,
+        include_str!("../fixtures/sim/feature_completion/ki_simb_arrays_big/huge_dump_scope.out"),
+        &finish(fixture, "15:9", 2),
+        &[warning],
+        &["--wave-tasks"],
+    );
+    for &optimized in crate::sim_harness::optimizer_modes() {
+        let (directory, output) =
+            sim_cli::run_case_keeping_dir(SUITE, fixture, optimized, &["--wave-tasks"], &[]);
+        assert!(output.status.success(), "{fixture}: {output:?}");
+        let dump = std::fs::read_to_string(directory.path().join("huge_dump_scope.vcd"))
+            .unwrap_or_else(|error| panic!("{fixture}: {error}"));
+        assert!(dump.contains(" few$5B2$5D $end"), "{fixture}: {dump}");
+        assert!(dump.contains(" count $end"), "{fixture}: {dump}");
+        assert!(!dump.contains(" big"), "{fixture}: {dump}");
+    }
+}
+
+/// Each named limit stops generation with its error.
+#[test]
+fn named_limits_reject_with_their_errors() {
+    for (fixture, diagnostic, args) in [
+        (
+            "neg_eager_real",
+            "fixed-array storage has 16777217 cells; llg supports at most 16777216 cells of an \
+             array allocated whole when the model starts (LLG_MAX_EAGER_ARRAY_CELLS)",
+            &[][..],
+        ),
+        (
+            "neg_event_array",
+            "has 16777217 elements; llg declares each element of a fixed event array separately \
+             and supports at most 16777216 (LLG_MAX_EVENT_ARRAY_ELEMENTS)",
+            &[][..],
+        ),
+        (
+            "neg_array_method",
+            "takes 16777217 elements of a fixed array; llg supports array manipulation methods \
+             other than reductions on at most 16777216 elements (LLG_MAX_ARRAY_METHOD_CELLS)",
+            &[][..],
+        ),
+        (
+            "neg_array_locator",
+            "takes 16777217 elements of a fixed array; llg supports array manipulation methods \
+             other than reductions on at most 16777216 elements (LLG_MAX_ARRAY_METHOD_CELLS)",
+            &[][..],
+        ),
+        (
+            "neg_dumpvars_huge",
+            "`$dumpvars` argument `tb.big` in `tb` names an array of 16777217 cells: llg dumps \
+             fixed arrays of at most 16777216 cells (LLG_MAX_WAVE_ARRAY_CELLS)",
+            &["--wave-tasks"][..],
+        ),
+    ] {
+        sim_cli::reject_case_with_args(SUITE, fixture, diagnostic, args);
+    }
+}

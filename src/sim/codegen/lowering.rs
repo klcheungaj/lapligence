@@ -933,6 +933,7 @@ fn lower_model_with(
     let plain_net_retries = cg.plain_net_retries();
     if model.waveform {
         cg.collect_wave_variables(&mut model);
+        cg.warn_undumped_arrays(&model);
     }
     check_wave_variable_targets(&cg.wave_variable_targets, &model)?;
     // The timing rows serve only the catalog.
@@ -1080,11 +1081,29 @@ fn check_wave_variable_targets(
             .filter_map(|signal| signal.hdl_name.as_deref())
             .chain(model.wave_variables.iter().map(|variable| variable.name()))
             .any(|candidate| under(candidate, name));
-        let array = model.arrays.iter().any(|array| {
+        let mut arrays = model.arrays.iter().filter(|array| {
             !array.activation
                 && !array.hdl_name.is_empty()
                 && (under(&array.hdl_name, name) || under(name, &array.hdl_name))
         });
+        let mut oversized = None;
+        let array = arrays.any(|array| {
+            if !array.waveform_dumped() {
+                oversized.get_or_insert(array.total);
+            }
+            array.waveform_dumped()
+        });
+        if let (false, false, Some(cells)) = (signal, array, oversized) {
+            return Err(super::error::located(
+                location,
+                format!(
+                    "`$dumpvars` argument `{text}` in `{scope}` names an array of {cells} cells: \
+                     llg dumps fixed arrays of at most {} cells \
+                     (LLG_MAX_WAVE_ARRAY_CELLS); larger memories are not dumped",
+                    crate::sim::ir::LLG_MAX_WAVE_ARRAY_CELLS
+                ),
+            ));
+        }
         if !signal && !array {
             return Err(super::error::located(
                 location,

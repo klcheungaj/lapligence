@@ -627,6 +627,32 @@ impl<'a> Codegen<'a> {
         Some((parts.join("\u{1f}"), kinds.into_iter().collect()))
     }
 
+    /// Warn at each model array that waveform dumps leave out for its size
+    /// ([`crate::sim::ir::LLG_MAX_WAVE_ARRAY_CELLS`]), in array order.
+    pub(in super::super) fn warn_undumped_arrays(&mut self, model: &IrModel) {
+        let mut declarations = HashMap::<usize, NodeId>::new();
+        for (node, info) in self.array_globals.unordered() {
+            let entry = declarations.entry(info.ir).or_insert(*node);
+            *entry = (*entry).min(*node);
+        }
+        for (index, array) in model.arrays.iter().enumerate() {
+            if !array.is_model_storage() || array.hdl_name.is_empty() || array.waveform_dumped() {
+                continue;
+            }
+            let message = format!(
+                "array `{}` has {} cells, more than the {} cells waveforms dump of one \
+                 array (LLG_MAX_WAVE_ARRAY_CELLS): it is left out of waveform dumps",
+                array.hdl_name.replace('\u{1f}', "."),
+                array.total,
+                crate::sim::ir::LLG_MAX_WAVE_ARRAY_CELLS
+            );
+            match declarations.get(&index) {
+                Some(node) => self.warn_at(*node, message),
+                None => self.warnings.push(message),
+            }
+        }
+    }
+
     /// Fill the model's table of dumped static variables, once every
     /// declaration is known. Sorted: the storage maps have no stable order.
     pub(in super::super) fn collect_wave_variables(&self, model: &mut IrModel) {

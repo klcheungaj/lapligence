@@ -1,0 +1,9 @@
+row 3: 2 7 2, row 4: 5 1 6
+row 3 sum 32773, indexed 5, index sum 134209536
+row 3 xor 11, row 4 or 7
+rows equal 0, row 2 empty sum 0
+copied equal 1
+missing row sum 0, plus one 16384
+w a 8 x 3 x
+before commit 0
+after commit 4 4

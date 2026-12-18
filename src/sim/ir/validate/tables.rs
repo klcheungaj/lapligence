@@ -1337,6 +1337,14 @@ impl Validator<'_> {
                     ),
                 );
             }
+            if !array.sparse() && total > LLG_MAX_EAGER_ARRAY_CELLS {
+                return self.fail(
+                    format_args!("{path}.total"),
+                    format!(
+                        "fixed-array cell count {total} exceeds the limit {LLG_MAX_EAGER_ARRAY_CELLS} of storage allocated whole"
+                    ),
+                );
+            }
         }
 
         self.validate_native_tables()?;

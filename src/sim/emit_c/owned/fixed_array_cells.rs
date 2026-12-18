@@ -125,6 +125,9 @@ impl Frame<'_, '_> {
     ) -> Result<Value, String> {
         let view = self.fixed_cells_view(cells)?;
         let real = self.ctx.model.array(cells.array).real;
+        if self.ctx.model.array(cells.array).sparse() && !self.sampled_reads && source.width != 0 {
+            return self.inside_cell_runs(source, cells, &view);
+        }
         let matched = self.value("sv4_from_u64(0, 1, 0)".to_owned(), 1, false);
         // An invalid selector reads default elements; one comparison decides.
         let count = format!("(({}) ? {}ULL : 1ULL)", view.valid, view.shape.cells);
@@ -156,6 +159,56 @@ impl Frame<'_, '_> {
         );
         self.discard(check);
         self.line("}");
+        Ok(matched)
+    }
+
+    /// [`Self::inside_cells`] over descriptor storage: one comparison per
+    /// run of equal cells, so unwritten cells are neither materialized nor
+    /// visited one by one.
+    fn inside_cell_runs(
+        &mut self,
+        source: &Value,
+        cells: &IrFixedArrayCells,
+        view: &CellView,
+    ) -> Result<Value, String> {
+        let info = self.ctx.model.array(cells.array);
+        let (width, signed) = (info.elem_width, info.signed);
+        let default = info
+            .element_uninitialized
+            .as_ref()
+            .map(emit_const)
+            .unwrap_or_else(|| {
+                super::super::expressions::packed_default(width, signed, info.two_state)
+            });
+        let fallback = self.value(default, width, signed);
+        let address = self.fixed_array_address(cells.array)?;
+        let matched = self.value("sv4_from_u64(0, 1, 0)".to_owned(), 1, false);
+        let runs = self.declare("llg_fixed_runs_t", "inside_runs", "{0}".to_owned());
+        let run_value = self.declare("const sv4_t*", "inside_run", "NULL".to_owned());
+        let run_count = self.declare("uint64_t", "inside_run_count", "0".to_owned());
+        self.line(format!(
+            "llg_fixed_runs_begin(&{runs}, {address}, {}, {}ULL, ({}) ? NULL : &{});",
+            view.base, view.shape.cells, view.valid, fallback.code
+        ));
+        // A known match ends the traversal; otherwise an X comparison
+        // dominates 0.
+        self.line(format!(
+            "while (!{} && llg_fixed_runs_next(&{runs}, &{run_value}, &{run_count})) {{",
+            matched.truth()
+        ));
+        let check = self.value(
+            format!("sv4_wild_eq({}, *{run_value})", source.code),
+            1,
+            false,
+        );
+        self.assign(
+            &format!("&{}", matched.code),
+            &format!("sv4_logor({}, {})", matched.code, check.code),
+        );
+        self.discard(check);
+        self.line("}");
+        self.line(format!("llg_fixed_runs_end(&{runs});"));
+        self.discard(fallback);
         Ok(matched)
     }
 

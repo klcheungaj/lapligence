@@ -79,7 +79,28 @@ pub(super) fn fixed_value_capacity_error(context: &str, width: u64) -> String {
     )
 }
 
+/// Cells of a fixed array whose storage is allocated whole
+/// ([`crate::sim::ir::LLG_MAX_EAGER_ARRAY_CELLS`]).
 pub(super) fn fixed_array_cell_count(dims: &[(i32, i32)]) -> Result<u64, String> {
+    bounded_cell_count(
+        dims,
+        crate::sim::ir::LLG_MAX_EAGER_ARRAY_CELLS,
+        "of an array allocated whole when the model starts (LLG_MAX_EAGER_ARRAY_CELLS)",
+    )
+}
+
+/// Cells of an integral fixed array, kept in lazy cell storage above
+/// [`crate::sim::ir::LLG_DENSE_FIXED_ARRAY_CELLS`]
+/// ([`crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS`]).
+pub(super) fn integral_array_cell_count(dims: &[(i32, i32)]) -> Result<u64, String> {
+    bounded_cell_count(
+        dims,
+        crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS,
+        "(LLG_MAX_FIXED_ARRAY_CELLS)",
+    )
+}
+
+fn bounded_cell_count(dims: &[(i32, i32)], limit: u64, bound: &str) -> Result<u64, String> {
     if dims.is_empty() {
         return Err("fixed-array storage has no dimensions".to_owned());
     }
@@ -93,10 +114,9 @@ pub(super) fn fixed_array_cell_count(dims: &[(i32, i32)]) -> Result<u64, String>
             format!("fixed-array dimension product overflows u64 at dimension {index}")
         })?;
     }
-    if total > crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS {
+    if total > limit {
         return Err(format!(
-            "fixed-array storage has {total} cells; selected cell-wise storage limit is {} cells",
-            crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS
+            "fixed-array storage has {total} cells; llg supports at most {limit} cells {bound}"
         ));
     }
     Ok(total)

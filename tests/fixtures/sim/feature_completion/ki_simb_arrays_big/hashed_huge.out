@@ -1,0 +1,17 @@
+h[1] = 1
+h[16777220] = 2
+h[33554439] = 3
+h[50331658] = 4
+h[67108877] = 5
+h[83886096] = 6
+h[100663315] = 7
+h[117440534] = 8
+last ff, unwritten 0 xx, written 5a
+sum 291, xor f7, or ff, and 00
+plus one 134218024
+product 10281600
+four-state sum xx, known sum 90
+inside 1 0 1
+copy == 1, != 0
+changed copy == 0, sum 292
+filled sum 268435466, cell 2

@@ -67,13 +67,15 @@ fn waveform_array_names_follow_declared_index_orientation() {
 
 #[test]
 fn fixed_array_constructor_checks_the_selected_cell_limit() {
-    let last = (super::LLG_MAX_FIXED_ARRAY_CELLS - 1) as i32;
+    // Two dimensions of 2^22 cells reach the 2^44-cell limit.
+    let side = 1i32 << 22;
+    assert_eq!(1u64 << 44, super::LLG_MAX_FIXED_ARRAY_CELLS);
     assert!(IrArray::new(
         "at_limit".to_owned(),
         "at_limit".to_owned(),
         1,
         false,
-        vec![(0, last)],
+        vec![(0, side - 1), (0, side - 1)],
     )
     .is_ok());
     let error = IrArray::new(
@@ -81,7 +83,7 @@ fn fixed_array_constructor_checks_the_selected_cell_limit() {
         "above_limit".to_owned(),
         1,
         false,
-        vec![(0, last + 1)],
+        vec![(0, side), (0, side - 1)],
     )
     .expect_err("fixed-array storage above the selected limit must fail");
     assert_eq!(error.path(), "array.dims");
