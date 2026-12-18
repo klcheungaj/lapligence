@@ -1048,9 +1048,16 @@ impl<'a> Codegen<'a> {
             // Of the indices only the last is a child.
             .filter(|child| indices.last() != Some(*child))
             .find_map(|child| {
-                let staged = self
-                    .staged_nested_element(*child)
-                    .or_else(|| self.staged_element_member(*child));
+                // A member selected by name (`na[1].q` of `na[1].q[1]`) is an
+                // ordinary base, not a select flattened across it.
+                let staged = self.staged_nested_element(*child).or_else(|| {
+                    matches!(
+                        self.kind(*child),
+                        NodeKind::Expr(ExprKind::ArraySelect { .. })
+                    )
+                    .then(|| self.staged_element_member(*child))
+                    .flatten()
+                });
                 let Some(staged) = staged else {
                     return self.staged_select_below(*child);
                 };
