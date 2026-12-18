@@ -3121,11 +3121,14 @@ processes or clock edges, at the cost of a few bytes per object.
   between the model and the runtime -5.56% (10/10). With the placement the
   same 1,000 bytes move no placed function, no model code and no value
   unit: +0.88% (3/10, spreads 3.4%/3.0%), the other six rows of the pass
-  within their spreads. A real change, concurrent assertion batches (an
-  unrelated feature for this row), now changes only warm functions and
-  moves the model by one page. Against the dev layout the block is 9.9%
-  faster on `d_prio_mux` (10/10) and within the spreads on the other rows;
-  outputs are identical on all 19 rows.
+  within their spreads. Of the 18 functions that take the most of its
+  time (model processes, value kernels and scheduler functions), the
+  1,000 bytes move 11 on dev and none with the placement, and 600 bytes
+  added to the concurrent assertion pass, which the row never runs, move
+  10 on dev and none with the placement (12 warm functions move). Against
+  the dev layout the block is 9.9% faster on `d_prio_mux` (10/10) and
+  within the spreads on the other six rows of that pass; outputs are
+  identical on all 19 rows.
 - **Not taken:** a block of functions picked from profiles (an earlier
   attempt took 27 functions; `m_clocking` took 2.3% longer): it fixed its
   own functions but not the model's code or the code after it, and its
