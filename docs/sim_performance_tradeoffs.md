@@ -2977,6 +2977,88 @@ processes or clock edges, at the cost of a few bytes per object.
   +0.2%. Neither row has an assertion: they run 2.2 ms, mostly startup, and
   move with the position of the runtime's code.
 
+### Predicate assertions evaluated per clock edge
+
+- **Trade-off:** after
+  [the constant assertions](#constant-assertions-and-the-predicate-assertion-visit)
+  the assertion path still took 16.6% of the samples of `seq_top`: each
+  edge marked every assertion it reached through its hot part, and the
+  Observed pass visited each marked one, called its antecedent and
+  consequent through pointers (8.9% in those functions, most of it at their
+  entry: a frame of `sv4_t` temporaries, a copy and a truth conversion) and
+  recorded a result that was almost always a vacuous or a quiet success.
+  All 153 assertions `seq_top` registers are predicates without a pass
+  action, and 517 of the 518 of `core`.
+- **Decision:**
+  - A model groups each `assert` and `assume` of a predicate property (an
+    optional antecedent, `|->` or `|=>`, a consequent) with no pass action,
+    sequence, property program, accept/reject control, clock gate or
+    procedural, single-attempt, future or end-point role, whose predicates
+    use only constants, signals, fixed array elements, operators, selects,
+    conversions and the sampled-value and bit-query functions
+    (`IrAssertion::batchable`), into one batch per leading clock edge in
+    registration order, unless the model keeps assertion coverage tables
+    (VPI, `$coverage_*`) or a free checker variable set names the assume.
+    The choice is static and per assertion; nothing falls back at run time.
+  - Generated chunk functions of `ASSERTION_BATCH_CHUNK` (8) members
+    evaluate each member's first evaluation in line with native conditions,
+    reading each `disable iff` signal once per chunk. Larger chunks run
+    no faster and slow the whole-program (LTO) link of the model; smaller
+    ones lose part of the gain. A false antecedent is
+    counted as a vacuous success and a consequent that holds is a quiet
+    pass; a failure, a `|=>` attempt that lives on and a member with
+    attempts in progress hand their predicate values to the member's
+    record, which the Observed pass then visits in registration order as
+    before. Messages, actions, results and their order are unchanged: the
+    quiet outcomes show only in the vacuity count, and the predicates read
+    only Preponed images and sampled histories, which nothing changes in
+    the Observed region, and report nothing.
+  - The runtime keeps one state byte per position (`g.assertion_state`):
+    edge, off and attempts in progress, mirrored at every control, result
+    and end of attempts. An edge reaches a batch through its clock signal's
+    record and sets the edge bit of each member that is enabled or has
+    attempts, without a mark or a hot-part access; a batch whose members are
+    all off stays out of the Observed pass.
+- **Evidence:** CPU time of alternating base (dev) and tip runs of the same
+  executables from one fixed path on CPU 30 at load 2 to 5, outputs
+  identical on every run: `seq_top` 1.168 (4.67 s to 4.00 s, 3/3), `core`
+  1.034 (50.0 s to 48.3 s, 2/2), `head_post` 1.019 (3.04 s to 2.98 s, 3/3).
+  In `seq_top` the Observed pass falls from 16.6% to 7.3% of the samples,
+  the predicate functions (8.9%) are gone and the clock walk falls from
+  2.4% to 0.5%. Peak RSS changes by at most 0.5 MB on seven models (2 to
+  624 batched assertions). The chunk size was chosen over 4, 8, 16 and 64
+  members (unlocked runs, one to four rounds): on `seq_top` 1.172, 1.178,
+  1.170 and 1.197, on `core` 1.018, 1.041, 1.046 and 1.045, while the LTO
+  link CPU of `seq_top` was 30.1 s, 27.8 s, 35.1 s and 38.9 s (base 30.8 s)
+  and of `head_post` 44.2 s, 45.0 s and 51.3 s up to 16 (base 39.6 s).
+  With 8, the text grows by 0.3% to 6.6% (`seq_top` 2.1%, `core` 3.2%,
+  `head_post` 6.6%) and the clean C build with two jobs by -1% to 15%
+  (`seq_top` 14.8 s to 17.0 s, `head_post` 25.1 s to 28.1 s, `core` 34.9 s
+  to 36.8 s); the generated C grows by under 0.3%. The chunks take the
+  size of the predicate functions they replace (`head_post` 19% more); the
+  rest of the growth is process bodies and runtime code that the link
+  inlines differently. A synthetic design of 10,000 predicate assertions
+  in four shapes on three clock edges: generation 29.6 s to 24.2 s, clean
+  C build with 14 jobs 73.3 s to 55.0 s, text 15.5 MB to 17.0 MB (the
+  chunks take 18% more than the predicate functions they replace, the
+  registration function 19% less), run 1.24 s to 0.46 s. At 100,000
+  assertions generation takes 420 s and 413 s at 7.5 GB and the C grows
+  from 372 MB to 379 MB. Compiling its 32 units with 14 jobs takes 2,441 s
+  and 1,136 s until the last one (3,132 s and 1,663 s in all; load 7 to 18
+  during the base's, 2.5 to 3 at the start and end of the tip's); in
+  both, the last is the unit with the registration function, which makes
+  one call per assertion, and the predicate or chunk functions. The
+  base's LTO link was stopped after 72 minutes; the tip's was not run.
+  Of the 19 perf rows (10 pairs), the
+  six above +0.5% and nine others were timed again with both sides built
+  with `-falign-functions=64`: all but two then move by 0.51% or less.
+  Neither of the two has a batched assertion, and their generated C is
+  identical but for the runtime. `d_prio_mux` (no assertion) is +9.7%
+  (0/10) and +2.8% aligned (1/10); its hot functions keep their size and
+  its profile adds samples in unchanged code, so it moves with the
+  position of the runtime's code. `v_assertions` (every assertion has a
+  pass action) is -0.2% and +1.1% aligned (0/10).
+
 ### Fixed arrays above 2^27 cells: hashed cells
 
 - **Trade-off:** fixed integral arrays now reach 2^44 cells. Up to 2^27 cells

@@ -479,10 +479,31 @@ typedef struct llg_clock_signal {
     size_t* assertions;
     size_t assertion_count;
     size_t assertion_capacity;
+    // The batches of compiled predicate assertions the signal leads, whose
+    // members are not in `assertions` (assertion_batch_edge).
+    struct llg_assertion_batch** batches;
+    uint32_t batch_count;
     // Bit `1 << kind` for each LLG_EV_* edge an assertion takes from the
     // signal: a change matching none of them reaches no assertion.
     uint8_t assertion_edges;
 } llg_clock_signal_t;
+
+/* A batch of compiled predicate assertions (llg_assertion_batch in
+ * llg_rt.h): the positions of its members in g.assertion_hot, ascending,
+ * and the chunk functions, both model storage. Batches last until cleanup;
+ * a pending one waits on g.assertion_batches_pending for the Observed
+ * pass. */
+struct llg_assertion_batch {
+    sv4_t* clock;
+    const uint32_t* positions;
+    const llg_assertion_batch_fn* chunks;
+    struct llg_assertion_batch* pending_next;
+    uint32_t members;
+    uint32_t registered;
+    uint32_t chunk_count;
+    uint8_t edge;
+    uint8_t pending;
+};
 
 static llg_sampled_value_t* find_sampled_value(const sv4_t* signal);
 static void sampled_record_write(sv4_t* signal);
@@ -793,6 +814,12 @@ typedef struct llg_assertion_hot {
      * in `edge_pending` instead, for the Observed pass. */
     uint8_t events;
     uint8_t edge_pending;
+    /* A member of a batch of compiled predicate assertions: its state byte
+     * is g.assertion_state at its position, and its predicates are the
+     * values its batch's chunk function handed over in this Observed pass
+     * (llg_assertion_batch_values), LLG_ASSERTION_BATCH_* bits. */
+    uint8_t batched;
+    uint8_t batch_values;
 } llg_assertion_hot_t;
 
 // The cache-line size the hot parts are laid out for (assertion_record_new).
@@ -926,6 +953,10 @@ typedef struct llg_concurrent_assertion {
  * that a control task kills, counting them for assertion coverage
  * (concurrent_assertions.c). */
 static void end_assertion_attempts(llg_concurrent_assertion_t* assertion, int32_t killed);
+/* The state byte of a batch member after its enable state or attempts
+ * changed, and the drop of its pending leading edge (concurrent_assertions.c). */
+static void assertion_batch_refresh(const llg_concurrent_assertion_t* assertion);
+static void assertion_edge_drop(llg_concurrent_assertion_t* assertion);
 /* Saved values of matured procedural instances (concurrent_assertions.c). */
 static void queued_values_push(llg_concurrent_assertion_t* assertion, llg_frame_t* frame);
 static void queued_values_clear(llg_concurrent_assertion_t* assertion);
@@ -1167,6 +1198,14 @@ typedef struct {
     // pass costs in proportion to them, not to every assertion.
     uint64_t* assertion_marks;
     uint64_t* assertion_mark_words;
+    // One state byte per position in g.assertion_hot, read by the chunk
+    // functions of batches: LLG_ASSERTION_BATCH_* bits of each batch member
+    // (assertion_batch_refresh), zero for other assertions. Batches by
+    // index, and the pending ones that the next Observed pass evaluates.
+    uint8_t* assertion_state;
+    struct llg_assertion_batch* assertion_batches;
+    uint32_t assertion_batch_count;
+    struct llg_assertion_batch* assertion_batches_pending;
     // Assertions with an asynchronous abort condition (`abort_condition`
     // without `abort_sync`), in registration order: the only ones a write
     // can abort (assertion_abort_condition_changed).

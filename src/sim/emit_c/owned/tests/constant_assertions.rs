@@ -92,13 +92,19 @@ fn model(coverage: bool) -> ExecutionModel {
     ExecutionModel::lower(model).unwrap()
 }
 
+/// Registered identities, plain or batched (`AssertionBatches`).
 fn registered(source: &str) -> Vec<u64> {
     source
         .lines()
-        .filter(|line| line.contains("llg_assertion_register("))
-        .map(|line| {
-            let identity = line.split(", ").nth(10).unwrap();
-            identity.trim_end_matches("ULL").parse().unwrap()
+        .filter_map(|line| {
+            let identity = if line.contains("llg_assertion_register(") {
+                line.split(", ").nth(10)
+            } else if let Some(args) = line.split("llg_assertion_register_batched(").nth(1) {
+                args.split(", ").nth(7)
+            } else {
+                None
+            }?;
+            Some(identity.trim_end_matches("ULL").parse().unwrap())
         })
         .collect()
 }
@@ -113,7 +119,12 @@ fn constant_properties_that_hold_unseen_are_not_registered() {
             "{source}"
         );
     }
-    assert!(source.contains("llg_assertion_3_consequent"), "{source}");
+    // A batch evaluates the failing asserts; the cover keeps its predicate.
+    assert!(
+        source.contains("llg_assertion_batch_0_at[2] = { 0u, 1u };"),
+        "{source}"
+    );
+    assert!(source.contains("llg_assertion_5_consequent"), "{source}");
     assert!(source.contains("&p_fail_4_desc"), "{source}");
     assert!(!source.contains("&p_fail_1_desc"), "{source}");
     assert!(

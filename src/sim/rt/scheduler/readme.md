@@ -486,8 +486,20 @@ through `assertion->hot`. So the clock walk reads and writes no record. The
 records are laid out in registration order on line boundaries in blocks that
 only cleanup frees, with the fields an Observed visit of a predicate
 assertion reads in their first two lines, and the attempts of predicate
-assertions are reused through a free list. A
-write evaluates asynchronous `accept_on`/`reject_on` controls
+assertions are reused through a free list. Predicate assertions that a model
+evaluates per clock edge in generated code are members of a batch
+(`llg_assertion_batch`, one per leading clock edge): the clock signal record
+lists its batches, and an edge sets the edge bit in the state byte of each
+member that is enabled or has attempts (`g.assertion_state`, one byte per
+position, which mirrors the member's enable state and attempts through every
+control and result), with no mark and no hot-part access. Before the marked
+walk, the Observed pass runs each pending batch's chunk functions
+(`assertion_batches_run`); they count vacuous successes and pass the
+predicate values of every other result to the member's record
+(`llg_assertion_batch_values`), which marks it, and the visit reads them.
+`assertion_batches_check` verifies the state bytes under `LLG_CO_DEBUG`
+([trade-offs](../../../../docs/sim_performance_tradeoffs.md#predicate-assertions-evaluated-per-clock-edge)).
+A write evaluates asynchronous `accept_on`/`reject_on` controls
 (`assertion_abort_condition_changed`) only of the assertions linked into
 `g.async_aborts` at registration, and the Observed set enters the assertion
 pass (`run_concurrent_assertions`) only while an assertion is registered or

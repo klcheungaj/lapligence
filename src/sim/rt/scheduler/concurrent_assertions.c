@@ -169,7 +169,7 @@ int32_t llg_assertion_endpoint(uint64_t identity, uint32_t index, llg_event_t* e
                            uint32_t slot_count, sv4_t* const* clocks, const int32_t* edges) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     if (!g.initialized || g.running || g.config_error || !assertion || !event ||
-        assertion->identity != identity || assertion->endpoint_event ||
+        assertion->identity != identity || assertion->endpoint_event || assertion->hot->batched ||
         (slot_count && (!clocks || !edges)) ||
         (assertion->hot->kind != LLG_ASSERTION_COVER) || index != g.sequence_endpoint_count) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid sequence endpoint registration");
@@ -351,6 +351,7 @@ static void end_assertion_attempts(llg_concurrent_assertion_t* assertion, int32_
         llg_acov_end_attempts(assertion->acov, assertion_attempts_in_progress(assertion), killed);
     }
     free_assertion_attempts(assertion);
+    assertion_batch_refresh(assertion);
 }
 
 /* A watched publication of a model with `disable iff` conditions. Each
@@ -549,9 +550,21 @@ static void assertion_marks_reserve(size_t capacity) {
     g.assertion_mark_words = summary;
 }
 
+/* The leading edges a pending batch holds for its members are dropped
+ * (assertion_marks_preponed) or were evaluated (assertion_batches_run). */
+static void assertion_batch_edges_clear(llg_assertion_batch_t* batch) {
+    uint8_t* state = g.assertion_state;
+    for (uint32_t member = 0; member < batch->members; member++) {
+        const uint32_t position = batch->positions[member];
+        state[position] = (uint8_t)(state[position] & ~LLG_ASSERTION_BATCH_EDGE);
+    }
+    batch->pending = 0;
+}
+
 /* Preponed: the events an Observed pass did not consume (only after a stop)
- * are dropped; only marked assertions can hold any. Assertions with future
- * sampled functions stay marked: every pass visits them. */
+ * are dropped; only marked assertions and pending batches can hold any.
+ * Assertions with future sampled functions stay marked: every pass visits
+ * them. */
 static LLG_WARM void assertion_marks_preponed(void) {
     for (size_t at = assertion_mark_next(0); at != SIZE_MAX; at = assertion_mark_next(at + 1)) {
         llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
@@ -559,6 +572,114 @@ static LLG_WARM void assertion_marks_preponed(void) {
         free_assertion_clock_events(assertion);
         if (!assertion->future_clock) assertion_unmark(at);
     }
+    while (g.assertion_batches_pending) {
+        llg_assertion_batch_t* batch = g.assertion_batches_pending;
+        g.assertion_batches_pending = batch->pending_next;
+        assertion_batch_edges_clear(batch);
+    }
+}
+
+/* A leading edge reaches the members of `batch` that take part in clock
+ * processing, as assertion_clock_live decides for other assertions: those
+ * enabled or with attempts in progress (a member has no procedural
+ * instances). Their first evaluations wait for the next Observed pass; a
+ * batch whose members are all off stays out of it. */
+static void assertion_batch_edge(llg_assertion_batch_t* batch) {
+    uint8_t* state = g.assertion_state;
+    uint32_t reached = 0;
+    for (uint32_t member = 0; member < batch->members; member++) {
+        const uint32_t position = batch->positions[member];
+        const uint8_t bits = state[position];
+        if (!(bits & LLG_ASSERTION_BATCH_OFF) || (bits & LLG_ASSERTION_BATCH_ATTEMPTS)) {
+            state[position] = (uint8_t)(bits | LLG_ASSERTION_BATCH_EDGE);
+            reached = 1;
+        }
+    }
+    if (!reached) return;
+    if (!batch->pending) {
+        batch->pending = 1;
+        batch->pending_next = g.assertion_batches_pending;
+        g.assertion_batches_pending = batch;
+    }
+    g.assertion_edges_pending = 1;
+}
+
+/* What the state byte of a batch member mirrors: its enable state and
+ * whether it has attempts in progress. The edge bit is its own. */
+static uint8_t assertion_batch_bits(const llg_concurrent_assertion_t* assertion) {
+    return (uint8_t)((assertion->hot->enabled ? 0u : LLG_ASSERTION_BATCH_OFF) |
+                     (assertion->attempts ? LLG_ASSERTION_BATCH_ATTEMPTS : 0u));
+}
+
+static void assertion_batch_refresh(const llg_concurrent_assertion_t* assertion) {
+    if (LLG_CO_LIKELY(!assertion->hot->batched)) return;
+    uint8_t* bits = &g.assertion_state[assertion->hot - g.assertion_hot];
+    *bits = (uint8_t)((*bits & LLG_ASSERTION_BATCH_EDGE) | assertion_batch_bits(assertion));
+}
+
+/* The assertion's pending leading edge no longer starts an attempt ($assertkill):
+ * a batch member's edge waits in its state byte until its batch runs. */
+static void assertion_edge_drop(llg_concurrent_assertion_t* assertion) {
+    assertion->hot->edge_pending = 0;
+    if (assertion->hot->batched) {
+        uint8_t* bits = &g.assertion_state[assertion->hot - g.assertion_hot];
+        *bits = (uint8_t)(*bits & ~LLG_ASSERTION_BATCH_EDGE);
+    }
+}
+
+/* Observed: every pending batch's chunk functions evaluate the first
+ * evaluations of its members in line. Members whose attempts go on were
+ * marked for the visit that follows (llg_assertion_batch_values); quiet
+ * passes leave nothing but their vacuous count, so the order of batches
+ * shows nowhere. */
+static void assertion_batches_run(void) {
+    while (g.assertion_batches_pending) {
+        llg_assertion_batch_t* batch = g.assertion_batches_pending;
+        g.assertion_batches_pending = batch->pending_next;
+        uint64_t vacuous = 0;
+        for (uint32_t chunk = 0; chunk < batch->chunk_count; chunk++)
+            vacuous += batch->chunks[chunk](g.assertion_state);
+        assertion_batch_edges_clear(batch);
+        if (vacuous > UINT64_MAX - llg_assertion_vacuous_total) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "assertion vacuity counter overflow");
+            abort();
+        }
+        llg_assertion_vacuous_total += vacuous;
+    }
+}
+
+/* A chunk function hands over the predicate values of the member at
+ * `position` whose attempts the visit of the assertion goes on with, in
+ * registration order in this Observed pass. */
+void llg_assertion_batch_values(uint32_t position, uint32_t values) {
+    llg_assertion_hot_t* hot = &g.assertion_hot[position];
+    hot->batch_values = (uint8_t)values;
+    hot->edge_pending = 1;
+    assertion_mark(position);
+}
+
+/* The predicates of a batch member as its chunk function evaluated them in
+ * this pass (`data` is the record). */
+static int32_t assertion_batch_antecedent(void* data) {
+    const llg_assertion_hot_t* hot = ((const llg_concurrent_assertion_t*)data)->hot;
+#ifdef LLG_CO_DEBUG
+    if (!(hot->batch_values & LLG_ASSERTION_BATCH_ANTECEDENT_READ)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "batched assertion antecedent read before evaluation");
+        abort();
+    }
+#endif
+    return hot->batch_values & LLG_ASSERTION_BATCH_ANTECEDENT;
+}
+
+static int32_t assertion_batch_consequent(void* data) {
+    const llg_assertion_hot_t* hot = ((const llg_concurrent_assertion_t*)data)->hot;
+#ifdef LLG_CO_DEBUG
+    if (!(hot->batch_values & LLG_ASSERTION_BATCH_CONSEQUENT_READ)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "batched assertion consequent read before evaluation");
+        abort();
+    }
+#endif
+    return (hot->batch_values & LLG_ASSERTION_BATCH_CONSEQUENT) != 0;
 }
 
 static LLG_WARM void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
@@ -608,7 +729,8 @@ static LLG_WARM void assertion_clock_signal_changed(const llg_clock_signal_t* us
     uint64_t order = llg_assertion_event_order++;
     // Most publications are of a signal that clocks no assertion, and nothing
     // below acts then; nor for a change that is no edge any assertion takes
-    // from the signal. An edge visits the assertions it clocks in
+    // from the signal. An edge reaches the batches it leads through their
+    // members' state bytes, then visits the other assertions it clocks in
     // registration order; each one's tests read its hot part only, and the
     // rest of the record is read when it acts. Each one it reaches is marked
     // for the Observed pass.
@@ -618,6 +740,10 @@ static LLG_WARM void assertion_clock_signal_changed(const llg_clock_signal_t* us
         !((edges & (1u << LLG_EV_POSEDGE)) && ev_matches(old, value, LLG_EV_POSEDGE)) &&
         !((edges & (1u << LLG_EV_NEGEDGE)) && ev_matches(old, value, LLG_EV_NEGEDGE)))
         return;
+    for (uint32_t index = 0; index < users->batch_count; index++) {
+        llg_assertion_batch_t* batch = users->batches[index];
+        if (ev_matches_changed(old, value, batch->edge)) assertion_batch_edge(batch);
+    }
     for (size_t at = 0; at < users->assertion_count; at++) {
         const size_t position = users->assertions[at];
         llg_assertion_hot_t* hot = &g.assertion_hot[position];
@@ -1109,15 +1235,45 @@ static void assertion_marks_check(void) {
         }
     }
 }
+
+/* Every batch has all its members, and each member's state byte mirrors its
+ * enable state and attempts, with an edge only while its batch is pending. */
+static void assertion_batches_check(void) {
+    for (uint32_t index = 0; index < g.assertion_batch_count; index++) {
+        const llg_assertion_batch_t* batch = &g.assertion_batches[index];
+        int32_t valid = batch->registered == batch->members;
+        for (uint32_t member = 0; valid && member < batch->members; member++) {
+            const uint32_t position = batch->positions[member];
+            const uint8_t bits = g.assertion_state[position];
+            valid = g.assertion_hot[position].batched &&
+                    (uint8_t)(bits & ~LLG_ASSERTION_BATCH_EDGE) ==
+                        assertion_batch_bits(g.assertion_hot[position].record) &&
+                    (batch->pending || !(bits & LLG_ASSERTION_BATCH_EDGE));
+        }
+        if (!valid) {
+            llg_msg(LLG_MSG_RUNTIME_ERROR, NULL,
+                    "concurrent assertion batch %" PRIu32 " state is out of step", index);
+            llg_last_failure = 1;
+            g.finish = 1;
+            return;
+        }
+    }
+}
 #endif
 
 /* Visits the marked assertions in registration order, the order in which a
  * visit of every assertion acted. An assertion that keeps an event after its
- * visit (a stop cut it short) stays marked for the next pass. */
+ * visit (a stop cut it short) stays marked for the next pass. The pending
+ * batches run first: they mark the members whose attempts go on. */
 static int32_t run_concurrent_assertions_pass(void) {
     procedural_assertions_mature();
     if (g.finish) return 0;
     g.assertion_edges_pending = 0;
+#ifdef LLG_CO_DEBUG
+    assertion_batches_check();
+    if (g.finish) return 0;
+#endif
+    assertion_batches_run();
 #ifdef LLG_CO_DEBUG
     assertion_marks_check();
     if (g.finish) return 0;
@@ -1126,6 +1282,11 @@ static int32_t run_concurrent_assertions_pass(void) {
         llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
         if (!assertion->future_clock) assertion_unmark(at);
         run_concurrent_assertion(assertion);
+        assertion_batch_refresh(assertion);
+#ifdef LLG_CO_DEBUG
+        // Handed-over values serve this visit only.
+        assertion->hot->batch_values = 0;
+#endif
         if (assertion->hot->edge_pending || assertion->clock_events) assertion_mark(at);
         if (g.finish) return 0;
     }
@@ -1148,6 +1309,7 @@ static LLG_OUTLYING void flush_assertion_attempts(void) {
         // evaluated (16.9.4, F.6.3).
         if (assertion->future_clock) future_assertion_drop(assertion);
         free_assertion_attempts(assertion);
+        assertion_batch_refresh(assertion);
     }
 }
 
@@ -1183,9 +1345,11 @@ static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_alloc(const cha
  * grows by doubling, during registration only, and each record's `hot`
  * follows a move. It starts on a cache line so that every hot part fills one
  * line: one line of slack, since aligned_alloc is not in the MSVC C library.
- * The caller validated `edge` and `kind`. */
+ * The caller validated `edge` and `kind`. A batch member (`batched`) is not
+ * among the assertions its clock signal lists: its batch is. */
 static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_new(sv4_t* clock, int32_t edge,
                                                                     sv4_t* disable, int32_t kind,
+                                                                    int32_t batched,
                                                                     const char* what) {
     if (g.assertion_count == g.assertion_hot_capacity) {
         size_t capacity = g.assertion_hot_capacity ? g.assertion_hot_capacity * 2u : 8u;
@@ -1204,13 +1368,18 @@ static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_new(sv4_t* cloc
         g.assertion_hot = hots;
         g.assertion_hot_capacity = capacity;
         assertion_marks_reserve(capacity);
+        uint8_t* state = (uint8_t*)llg_checked_calloc(capacity, 1u, "assertion states");
+        if (g.assertion_count) memcpy(state, g.assertion_state, g.assertion_count);
+        free(g.assertion_state);
+        g.assertion_state = state;
     }
     llg_concurrent_assertion_t* assertion = assertion_record_alloc(what);
     llg_assertion_hot_t* hot = &g.assertion_hot[g.assertion_count++];
     memset(hot, 0, sizeof(*hot));
     hot->record = assertion;
     hot->clock = clock;
-    if (clock) clock_signal_add_assertion(clock, (size_t)(hot - g.assertion_hot), edge);
+    if (clock && !batched) clock_signal_add_assertion(clock, (size_t)(hot - g.assertion_hot), edge);
+    hot->batched = (uint8_t)batched;
     hot->edge = (uint8_t)edge;
     hot->disable = disable;
     hot->kind = (uint8_t)kind;
@@ -1247,7 +1416,7 @@ int32_t llg_assertion_register_control(
         return 0;
     }
     llg_concurrent_assertion_t* assertion =
-        assertion_record_new(clock, edge, disable, kind, "concurrent assertion");
+        assertion_record_new(clock, edge, disable, kind, 0, "concurrent assertion");
     assertion_disable_watch(disable);
     assertion->antecedent = antecedent;
     assertion->consequent = consequent;
@@ -1281,6 +1450,99 @@ int32_t llg_assertion_register(
         clock, edge, disable, antecedent, consequent, NULL, pass_desc,
         fail_desc, data, kind, overlapped, 0, 0,
         identity, label, location, scope);
+}
+
+static int32_t assertion_batch_failure(const char* what) {
+    llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid concurrent assertion batch: %s", what);
+    llg_last_failure = 1;
+    g.finish = 1;
+    return 0;
+}
+
+int32_t llg_assertion_batch(uint32_t index, sv4_t* clock, int32_t edge, uint32_t members,
+                            const uint32_t* positions, uint32_t chunk_count,
+                            const llg_assertion_batch_fn* chunks) {
+    if (!g.initialized || g.running || g.config_error)
+        return assertion_batch_failure("registration outside model setup");
+    if (index != g.assertion_batch_count || g.assertions || !clock || !members || !positions ||
+        !chunk_count || !chunks || (edge != LLG_EV_POSEDGE && edge != LLG_EV_NEGEDGE))
+        return assertion_batch_failure("malformed batch");
+    for (uint32_t member = 0; member < members; member++)
+        if (member && positions[member] <= positions[member - 1])
+            return assertion_batch_failure("member positions out of order");
+    for (uint32_t chunk = 0; chunk < chunk_count; chunk++)
+        if (!chunks[chunk]) return assertion_batch_failure("missing chunk function");
+    // Indices are dense, so a power-of-two capacity is the count rounded up;
+    // records stay where they are until every batch is registered, before
+    // any member names one.
+    if ((index & (index - 1u)) == 0) {
+        size_t capacity = index ? (size_t)index * 2u : 1u;
+        llg_assertion_batch_t* batches = (llg_assertion_batch_t*)llg_checked_malloc(
+            capacity, sizeof(*batches), "concurrent assertion batches");
+        if (index) memcpy(batches, g.assertion_batches, (size_t)index * sizeof(*batches));
+        free(g.assertion_batches);
+        g.assertion_batches = batches;
+    }
+    llg_assertion_batch_t* batch = &g.assertion_batches[index];
+    *batch = (llg_assertion_batch_t){
+        .clock = clock, .positions = positions, .chunks = chunks, .members = members,
+        .chunk_count = chunk_count, .edge = (uint8_t)edge};
+    g.assertion_batch_count = index + 1u;
+    return 1;
+}
+
+/* The clock signal record lists its batches once every batch is registered,
+ * so the pointers it keeps never move. */
+static void assertion_batch_attach(llg_assertion_batch_t* batch) {
+    llg_clock_signal_t* users = clock_signal_get(batch->clock);
+    users->assertion_edges |= (uint8_t)(1u << batch->edge);
+    if ((users->batch_count & (users->batch_count - 1u)) == 0) {
+        size_t capacity = users->batch_count ? (size_t)users->batch_count * 2u : 1u;
+        llg_assertion_batch_t** batches = (llg_assertion_batch_t**)llg_checked_malloc(
+            capacity, sizeof(*batches), "clock signal batches");
+        if (users->batch_count)
+            memcpy(batches, users->batches, (size_t)users->batch_count * sizeof(*batches));
+        free(users->batches);
+        users->batches = batches;
+    }
+    users->batches[users->batch_count++] = batch;
+    // The entry marks the clock for changes in a turn (dependencies.c).
+    clocking_edge_get(batch->clock)->keep_ticks = 1;
+}
+
+int32_t llg_assertion_register_batched(uint32_t batch_index, uint32_t member, sv4_t* disable,
+                                       int32_t has_antecedent,
+                                       const llg_co_desc_t* fail_desc, int32_t kind,
+                                       int32_t overlapped, uint64_t identity, const char* label,
+                                       const char* location, const char* scope) {
+    if (!g.initialized || g.running || g.config_error)
+        return assertion_batch_failure("registration outside model setup");
+    if (batch_index >= g.assertion_batch_count)
+        return assertion_batch_failure("member of an unknown batch");
+    llg_assertion_batch_t* batch = &g.assertion_batches[batch_index];
+    if (member != batch->registered || member >= batch->members ||
+        batch->positions[member] != g.assertion_count || g.assertion_count >= UINT32_MAX ||
+        (kind != LLG_ASSERTION_ASSERT && kind != LLG_ASSERTION_ASSUME) ||
+        (has_antecedent != 0 && has_antecedent != 1) || (overlapped != 0 && overlapped != 1) ||
+        (fail_desc && !fail_desc->fn) || llg_acov_find(identity))
+        return assertion_batch_failure("malformed member");
+    if (!member) assertion_batch_attach(batch);
+    llg_concurrent_assertion_t* assertion =
+        assertion_record_new(batch->clock, batch->edge, disable, kind, 1, "concurrent assertion");
+    batch->registered++;
+    assertion_disable_watch(disable);
+    // The record evaluates nothing itself: its visits read the values the
+    // batch handed over.
+    assertion->antecedent = has_antecedent ? assertion_batch_antecedent : NULL;
+    assertion->consequent = assertion_batch_consequent;
+    assertion->data = assertion;
+    assertion->fail_desc = fail_desc;
+    assertion->overlapped = overlapped;
+    assertion->identity = identity;
+    assertion->label = label;
+    assertion->location = location;
+    assertion->scope = scope;
+    return 1;
 }
 
 static int32_t valid_sequence_graph(const llg_sequence_graph_t* graph,
@@ -1372,7 +1634,7 @@ int32_t llg_assertion_register_sequence_control(
         return 0;
     }
     llg_concurrent_assertion_t* assertion =
-        assertion_record_new(clock, edge, disable, kind, "concurrent sequence assertion");
+        assertion_record_new(clock, edge, disable, kind, 0, "concurrent sequence assertion");
     assertion_disable_watch(disable);
     assertion->pass_desc = pass_desc;
     assertion->fail_desc = fail_desc;
@@ -1404,7 +1666,8 @@ int32_t llg_assertion_register_sequence_control(
 int32_t llg_assertion_single_attempt(uint64_t identity) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     if (!g.initialized || g.running || g.config_error || !assertion ||
-        assertion->identity != identity || assertion->hot->kind == LLG_ASSERTION_EXPECT) {
+        assertion->identity != identity || assertion->hot->kind == LLG_ASSERTION_EXPECT ||
+        assertion->hot->batched) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid single-attempt concurrent assertion");
         llg_last_failure = 1;
         g.finish = 1;
@@ -1419,7 +1682,8 @@ int32_t llg_assertion_procedural(uint64_t identity, uint32_t index) {
     if (!g.initialized || g.running || g.config_error || !assertion ||
         assertion->identity != identity || assertion->hot->kind == LLG_ASSERTION_EXPECT ||
         assertion->endpoint_event || assertion->single_attempt || assertion->procedural ||
-        index != g.procedural_assertion_count || index == UINT32_MAX) {
+        assertion->hot->batched || index != g.procedural_assertion_count ||
+        index == UINT32_MAX) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid procedural concurrent assertion");
         llg_last_failure = 1;
         g.finish = 1;
@@ -1444,7 +1708,7 @@ int32_t llg_assertion_procedural(uint64_t identity, uint32_t index) {
 int32_t llg_assertion_gate_clock(uint64_t identity, llg_sampled_gate_fn gate) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     if (!g.initialized || g.running || g.config_error || !gate || !assertion ||
-        assertion->identity != identity || assertion->hot->clock_gate) {
+        assertion->identity != identity || assertion->hot->clock_gate || assertion->hot->batched) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid concurrent assertion clock gate");
         llg_last_failure = 1;
         g.finish = 1;

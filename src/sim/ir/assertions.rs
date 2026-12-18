@@ -1189,6 +1189,33 @@ impl IrAssertion {
         self.future.as_ref()
     }
 
+    /// Whether a compiled per-clock batch can begin the assertion's attempts:
+    /// an `assert` or `assume` of a predicate property (an optional
+    /// antecedent, `|->` or `|=>`, and a consequent) with no pass action,
+    /// sequence, property program, accept/reject control, clock gate, or
+    /// single-attempt, procedural, end-point or future role, whose predicates
+    /// are [`batchable_predicate`]s. Such an attempt shows nothing but its
+    /// vacuity count unless it fails or a `|=>` attempt lives on, and those go
+    /// on in the predicate engine with the values the batch evaluated. A
+    /// cover always has a pass action (its statement, even a null one).
+    pub(in crate::sim) fn batchable(&self) -> bool {
+        matches!(
+            self.kind,
+            IrConcurrentAssertionKind::Assert | IrConcurrentAssertionKind::Assume
+        ) && self.antecedent_sequence.is_none()
+            && self.consequent_sequence.is_none()
+            && self.property.is_none()
+            && self.pass_action.is_none()
+            && self.abort_condition.is_none()
+            && self.clock_gate.is_none()
+            && !self.single_attempt
+            && self.procedural.is_none()
+            && self.endpoint.is_none()
+            && self.future.is_none()
+            && self.consequent.as_ref().is_some_and(batchable_predicate)
+            && self.antecedent.as_ref().is_none_or(batchable_predicate)
+    }
+
     /// Whether every evaluation attempt passes at its first tick with
     /// nothing but result counters and callbacks to show for it: an `assert`
     /// or `assume` whose whole property is a constant that is true, with no
@@ -1277,5 +1304,91 @@ impl IrAssertion {
 
     pub fn fail_action(&self) -> Option<&str> {
         self.fail_action.as_deref()
+    }
+}
+
+/// Whether a concurrent assertion predicate can be evaluated by a compiled
+/// batch ([`IrAssertion::batchable`]): a packed value built only from
+/// constants, signals, fixed array elements, operators, selects, conversions
+/// and the sampled value and bit query functions. Such an expression reads
+/// sampled values, sampled histories and storage that no process writes
+/// during the Observed region, and reports nothing, so evaluating it once
+/// ahead of the region's visits in registration order gives the value each
+/// visit would read. Any other form (calls, containers, objects, end-point
+/// and runtime queries, saved procedural values) keeps its assertion in the
+/// predicate engine.
+pub(in crate::sim) fn batchable_predicate(expression: &IrExpr) -> bool {
+    expression.width != 0 && batchable_expression(expression)
+}
+
+fn batchable_expression(expression: &IrExpr) -> bool {
+    match &expression.kind {
+        IrExprKind::Const(_) | IrExprKind::SigRead(_) | IrExprKind::Fill(_) => true,
+        IrExprKind::Bin { a, b, .. } | IrExprKind::RealBin { a, b, .. } => {
+            batchable_expression(a) && batchable_expression(b)
+        }
+        IrExprKind::Un { a, .. }
+        | IrExprKind::RealUn { a, .. }
+        | IrExprKind::CastToPacked { a }
+        | IrExprKind::CastToReal { a, .. }
+        | IrExprKind::Resize { a }
+        | IrExprKind::Convert { a }
+        | IrExprKind::ToTwoState { a } => batchable_expression(a),
+        IrExprKind::Mux { sel, a, b } => {
+            batchable_expression(sel) && batchable_expression(a) && batchable_expression(b)
+        }
+        IrExprKind::Concat { parts }
+        | IrExprKind::Replicate { parts, .. }
+        | IrExprKind::Predicate { clauses: parts } => parts.iter().all(batchable_expression),
+        IrExprKind::BitSel { base, idx } => batchable_expression(base) && batchable_expression(idx),
+        IrExprKind::PartSel { base, .. } => batchable_expression(base),
+        IrExprKind::ArrayRead {
+            indices, elem_sel, ..
+        } => {
+            let mut selects = true;
+            elem_sel.expressions(&mut |select| selects &= batchable_expression(select));
+            selects && indices.iter().all(batchable_expression)
+        }
+        IrExprKind::IdxPartSel {
+            base,
+            base_idx,
+            width_expr,
+            ..
+        } => {
+            batchable_expression(base)
+                && batchable_expression(base_idx)
+                && batchable_expression(width_expr)
+        }
+        IrExprKind::Inside { value, items } => {
+            batchable_expression(value)
+                && items.iter().all(|item| match item {
+                    IrInsideItem::Value(item) => batchable_expression(item),
+                    IrInsideItem::Range { low, high } => {
+                        batchable_expression(low) && batchable_expression(high)
+                    }
+                    IrInsideItem::OpenRange { low, high } => {
+                        low.iter().chain(high.iter()).all(batchable_expression)
+                    }
+                    _ => false,
+                })
+        }
+        IrExprKind::SysFunc(function) => match &**function {
+            IrSysFunc::Sampled(call) => {
+                matches!(
+                    call.kind,
+                    IrSampledFunc::Sampled
+                        | IrSampledFunc::Rose
+                        | IrSampledFunc::Fell
+                        | IrSampledFunc::Stable
+                        | IrSampledFunc::Changed
+                        | IrSampledFunc::Past
+                ) && batchable_expression(&call.argument)
+            }
+            IrSysFunc::BitQuery { arg, .. } | IrSysFunc::Clog2(arg) | IrSysFunc::Bits(arg) => {
+                batchable_expression(arg)
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }

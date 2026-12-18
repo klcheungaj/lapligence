@@ -568,7 +568,7 @@ static int32_t assertion_control_apply(int32_t kind, const sv4_t* args, int32_t 
                 assertion->hot->enabled = 0;
                 assertion_kill_actions(assertion);
                 end_assertion_attempts(assertion, 1);
-                assertion->hot->edge_pending = 0;
+                assertion_edge_drop(assertion);
                 // Pending procedural instances are flushed (20.11); matured
                 // ones that have not begun are discarded with them (llg
                 // decision S99-D3).
@@ -595,6 +595,7 @@ static int32_t assertion_control_apply(int32_t kind, const sv4_t* args, int32_t 
             default:
                 return assertion_control_failure("invalid assertion control operation");
         }
+        assertion_batch_refresh(assertion);
     }
     if (operation == LLG_ASSERTION_CONTROL_KILL) {
         llg_proc_t* current = llg_current();
