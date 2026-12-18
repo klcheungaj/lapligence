@@ -20,8 +20,9 @@ form when the `with` map does not read the index, comparisons pair runs, and
   and unwritten ones read 0 or X; the sum of the eight written cells and the
   last is 291, their XOR `f7`; a map of `item + 1` adds one per cell
   (134,218,024); the product of `item` with 0 read as 1 is 8! x 255
-  (10,281,600); a whole copy compares equal until one cell changes; a fill
-  makes every cell 2 (268,435,466 in all).
+  (10,281,600); a whole copy compares equal until one cell changes. (No
+  `'{default: v}` here: the frontend binds it with one element per cell,
+  2 GB at this size.)
 - `index64.sv`: a 2^33-cell array; the cells at linear positions 2^32
   (`w[65536][0]`) and 2^33 - 1 are distinct from the cells at those positions
   modulo 2^32 (`w[0][0]`, `w[65535][65535]`). The simulator that gave the

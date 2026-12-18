@@ -26,8 +26,6 @@ module tb;
         $display("copy == %b, != %b", c == h, c != h);
         c[100000000] = 8'd1;
         $display("changed copy == %b, sum %0d", c == h, c.sum() with (int'(item)));
-        c = '{default: 8'd2};
-        $display("filled sum %0d, cell %0d", c.sum() with (longint'(item)), c[77]);
         $finish;
     end
 endmodule

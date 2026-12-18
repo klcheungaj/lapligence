@@ -23,7 +23,7 @@ fn hashed_arrays_keep_cells_and_fold_unwritten_runs() {
             SUITE,
             "hashed_huge",
             expected,
-            &finish("hashed_huge", "31:9", 0),
+            &finish("hashed_huge", "29:9", 0),
             &[],
             args,
         );

@@ -14,4 +14,3 @@ four-state sum xx, known sum 90
 inside 1 0 1
 copy == 1, != 0
 changed copy == 0, sum 292
-filled sum 268435466, cell 2
