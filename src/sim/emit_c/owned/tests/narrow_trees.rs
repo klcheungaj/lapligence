@@ -159,11 +159,12 @@ fn selects_of_a_wide_vector_read_it_in_place() {
     );
     let body = rendered(&part);
     assert!(
-        body.contains("LLG_NV_EXACT((LLG_NV_SLICE_B(&G_w, 100, 63, 8)) != 0)"),
+        body.contains("if (LLG_NV_EXACT(LLG_NV_SLICE_B(&G_w, 100, 63, 8) != 0)) {"),
         "{body}"
     );
     assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_SLICE_A(&G_w, 100, 63, 8), 8, 0);"));
-    // A run-time index: the whole vector is tested, and the index's range.
+    // A run-time index: the whole vector is tested, and the index's range,
+    // each test that calls or reads the index a disjunct of its own.
     let bit = IrExpr::new(
         IrExprKind::BitSel {
             base: Box::new(read(4)),
@@ -176,7 +177,7 @@ fn selects_of_a_wide_vector_read_it_in_place() {
     let body = rendered(&bit);
     assert!(
         body.contains(
-            "LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | llg_nv_any_b(&G_w, 100)) != 0 || !LLG_NV_BELOW(LLG_NV_A(&G_a, 8, 0), 100))"
+            "if (LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0)) != 0) || LLG_NV_EXACT(llg_nv_any_b(&G_w, 100) != 0) || LLG_NV_EXACT(!(LLG_NV_BELOW(LLG_NV_A(&G_a, 8, 0), 100)))) {"
         ),
         "{body}"
     );
@@ -416,4 +417,70 @@ fn a_select_typed_signed_gives_its_descriptor_that_sign() {
     let body = rendered(&slice(false));
     assert!(!body.contains("llg_sv4_set_signed"), "{body}");
     assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0, 7), 7, 0);"));
+}
+
+fn conditional(sel: IrExpr, a: IrExpr, b: IrExpr) -> IrExpr {
+    let (width, signed) = (a.width, a.signed);
+    IrExpr::new(
+        IrExprKind::Mux {
+            sel: Box::new(sel),
+            a: Box::new(a),
+            b: Box::new(b),
+        },
+        width,
+        signed,
+        None,
+    )
+}
+
+fn bit(base: IrExpr, idx: IrExpr) -> IrExpr {
+    IrExpr::new(
+        IrExprKind::BitSel {
+            base: Box::new(base),
+            idx: Box::new(idx),
+        },
+        1,
+        false,
+        None,
+    )
+}
+
+/// The exact path of a bit select names no call in an argument: a known
+/// constant index is its position, another index an operand (Clang -O0
+/// keeps the arguments before a nested call in stack slots per site).
+#[test]
+fn exact_bit_selects_pass_their_index_without_a_nested_call() {
+    let body = rendered(&bit(read(0), number(5, 8)));
+    assert!(
+        body.contains("sv4_bit_select_to(&_llg_t[0], &G_a, 5ULL);"),
+        "{body}"
+    );
+    let body = rendered(&bit(
+        read(0),
+        binary(IrBinOp::BitAnd, read(1), number(7, 8), 8, false),
+    ));
+    assert!(body.contains("sv4_bit_select_value_to(&_llg_t["), "{body}");
+    assert!(!body.contains("sv4_to_index("), "{body}");
+}
+
+/// The native conditional names its selector twice: a selector that holds
+/// a conditional is a tree of its own, read once from its temporary.
+#[test]
+fn a_selector_holding_a_conditional_is_its_own_tree() {
+    let inner = conditional(read(0), read(1), number(1, 8));
+    let body = rendered(&conditional(inner, read(0), read(1)));
+    assert_eq!(body.matches("LLG_NV_MUX(").count(), 2, "{body}");
+    assert!(
+        body.contains("LLG_NV_MUX(LLG_NV_A(&_llg_t[0], 8, 0), "),
+        "{body}"
+    );
+    let body = rendered(&conditional(
+        binary(IrBinOp::Lt, read(0), read(1), 1, false),
+        read(0),
+        read(1),
+    ));
+    assert!(
+        body.contains("LLG_NV_MUX(LLG_NV_LT(LLG_NV_A(&G_a, 8, 0), LLG_NV_A(&G_b, 8, 0)), "),
+        "{body}"
+    );
 }

@@ -167,9 +167,19 @@ index is converted the same way (`Frame::dimension_index`: `llg_nv_index_i64`
 on the native path, `sv4_to_index_i64` on the exact one). Each branch holds
 one call, so the form adds no C local. The expression is made
 of `LLG_NV_*` macros that use each operand once (no declaration, no helper
-call returning into a C temporary, so an unoptimized frame does not grow with
-the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and
-an operand past a bound is evaluated as a tree of its own. A node is native
+call returning into a C temporary); on the compact backend they hold no call
+and no branch either (a conditional selects by masks and names its selector
+twice, so a selector that holds a conditional is evaluated as a tree of its
+own), and the test is one `LLG_NV_EXACT` per kind of term joined by `||`: the
+leaves' plain unknown words ORed, each test that calls (a slice of a wide
+leaf's unknown plane, a wide leaf's whole test), then the operators'
+definedness. Clang at -O0 gives every value live across a call or a branch
+a stack slot of its own at every site, so this keeps an unoptimized frame
+independent of the body (`tests/sim_stack_bounds.rs`); for the same reason
+the exact path passes a bit select's index as an operand
+(`sv4_bit_select_value`) or, when it is a known constant, as its literal
+position. `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound the
+expression, and an operand past a bound is evaluated as a tree of its own. A node is native
 only when the shape derived with the runtime's rule equals the IR's. Storage,
 locals, formals, array cells and pooled constants keep the width and sign of
 their type once the model's defaults ran (the static shape, `rt/value/class.h`;

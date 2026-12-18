@@ -298,7 +298,7 @@ static void unknown_operands(uint32_t w, int32_t s) {
             ++checks;
             if ((llg_nv_slice_b(&value, w, low, count) != 0) != (word.bval != 0))
                 fail("slice", w, s, bits, low, 0, count, "unknown plane of a slice");
-            if (!word.bval && llg_nv_slice_a(&value, low, count) != word.aval)
+            if (!word.bval && LLG_NV_SLICE_A(&value, w, low, count) != word.aval)
                 fail("slice", w, s, bits, low, 0, count, "value plane of a slice");
             sv4_destroy(&part);
         }
@@ -459,13 +459,13 @@ static void wide_slices(void) {
                 fail("wide", width, 0, round, 0, 0, 0, "whole-value unknown test");
             for (uint32_t low = 0; low < width; low += 1 + (low % 7u) + low / 16u) {
                 for (uint32_t count = 1; count <= 64 && low + count <= width;
-                     count += count < 3 ? 1 : 30) {
+                     count += count < 3 || count == 63 ? 1 : 30) {
                     sv4_t part = sv4_part_select(value, (int64_t)low + count - 1, low);
                     llg_sv4_vpi_word_t word = llg_sv4_vpi_word(part, 0);
                     ++checks;
                     if ((llg_nv_slice_b(&value, width, low, count) != 0) != (word.bval != 0))
                         fail("wide slice", width, 0, low, count, 0, round, "unknown plane");
-                    if (!word.bval && llg_nv_slice_a(&value, low, count) != word.aval)
+                    if (!word.bval && LLG_NV_SLICE_A(&value, width, low, count) != word.aval)
                         fail("wide slice", width, 0, low, count, 0, round, "value plane");
                     sv4_destroy(&part);
                 }

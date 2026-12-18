@@ -186,6 +186,19 @@ void sv4_enum_navigate_to(sv4_t* dst, const sv4_t* current, const sv4_t* step,
 /* Reference read through a canonical descriptor (value/references.c). */
 void llg_ref_read_to(sv4_t* dst, const llg_ref_t* ref);
 
+/* The bit an index value selects: sv4_bit_select(v, sv4_to_index(index)).
+ * The index is an operand, so no call is nested in an argument: an
+ * unoptimized build keeps the arguments evaluated before such a call in stack
+ * slots of their own at every site. */
+static inline sv4_t sv4_bit_select_value(sv4_t v, sv4_t index);
+static inline void sv4_bit_select_value_to(sv4_t* dst, const sv4_t* v, const sv4_t* index);
+static inline sv4_t sv4_bit_select_value(sv4_t v, sv4_t index) {
+    return sv4_bit_select(v, sv4_to_index(index));
+}
+static inline void sv4_bit_select_value_to(sv4_t* dst, const sv4_t* v, const sv4_t* index) {
+    sv4_bit_select_to(dst, v, sv4_to_index(*index));
+}
+
 #ifdef __cplusplus
 }
 #endif

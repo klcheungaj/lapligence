@@ -95,6 +95,8 @@ sv4_assign	facade_compare_${mode}	facade_compare_bridge.c
 sv4_bit_select	facade_compare_${mode}	facade_compare_bridge.c
 sv4_bit_select_set	facade_compare_${mode}	facade_compare_bridge.c
 sv4_bit_select_to	facade_compare_${mode}	facade_compare_bridge.c
+sv4_bit_select_value	facade_compare_${mode}	facade_compare_bridge.c
+sv4_bit_select_value_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_bitneg	facade_compare_${mode}	facade_compare_bridge.c
 sv4_bitneg_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_bitstoreal	facade_compare_${mode}	facade_compare_bridge.c

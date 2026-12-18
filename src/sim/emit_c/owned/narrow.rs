@@ -38,6 +38,9 @@ const OPERATOR_PARENS: u32 = 4;
 const ARITHMETIC_SHIFT_PARENS: u32 = 9;
 const EXTENSION_PARENS: u32 = 5;
 const TRUNCATION_PARENS: u32 = 2;
+/// Parentheses around the selector of a conditional (`LLG_NV_MUX` names it
+/// twice, each inside a truth test).
+const SELECTOR_PARENS: u32 = 6;
 
 /// Operator levels planned below a tree's root. The nesting bound cuts a
 /// tree long before; deeper operands are evaluated separately, so planning
@@ -174,6 +177,12 @@ impl<'e> Base<'e> {
             Base::Wide { .. } => None,
         }
     }
+    fn holds_mux(&self) -> bool {
+        match self {
+            Base::Narrow(plan) => plan.holds_mux(),
+            Base::Wide { .. } => false,
+        }
+    }
 }
 
 impl<'e> Plan<'e> {
@@ -197,6 +206,24 @@ impl<'e> Plan<'e> {
                 expr,
                 shape: *shape,
             };
+        }
+    }
+    /// Whether a native conditional is part of this operand's expression
+    /// (a wide operator's is a statement of its own).
+    fn holds_mux(&self) -> bool {
+        let Plan::Node { op, .. } = self else {
+            return false;
+        };
+        match op {
+            Op::Mux(..) => true,
+            Op::WideCompare(..) | Op::WideReduce(..) => false,
+            Op::Unary(_, a) | Op::Convert { a, .. } => a.holds_mux(),
+            Op::Binary(_, a, b) => a.holds_mux() || b.holds_mux(),
+            Op::Concat(parts) | Op::Replicate(_, parts) => parts.iter().any(Plan::holds_mux),
+            Op::Part { base, .. } => base.holds_mux(),
+            Op::Bit { base, index } | Op::Indexed { base, index, .. } => {
+                base.holds_mux() || index.holds_mux()
+            }
         }
     }
     pub(super) fn parens(&self) -> u32 {
@@ -259,15 +286,16 @@ impl WordsConsumer {
 /// What rendering one tree collected.
 #[derive(Default)]
 pub(super) struct Tree {
-    /// Unknown-plane reads of the leaves, each once.
+    /// Unknown-plane reads of the leaves without a call, each once.
     unknown: Vec<String>,
+    /// Unknown tests of wide leaves that call a routine (a slice of the
+    /// plane, or the whole value of a select at a run-time index), each once.
+    calls: Vec<String>,
     /// Conditions under which every native operator is defined.
     defined: Vec<String>,
     /// Temporaries of general leaves, released after the tree.
     pub(super) owned: Vec<Value>,
     leaves: Vec<NarrowLeaf>,
-    /// Whole-value unknown tests of wide leaves selected at run time.
-    whole: Vec<String>,
     /// Scratch words the tree's wide operators took (`wide.rs`).
     scratch: u32,
     /// C lines the known branch runs before it reads the native expression:
@@ -304,21 +332,32 @@ impl Tree {
             self.unknown.push(term);
         }
     }
-    /// The C condition under which the exact branch runs, if any leaf can
-    /// be unknown or any operator undefined.
-    pub(super) fn exact_condition(&self) -> Option<String> {
-        let mut terms = Vec::new();
-        let unknown = self
-            .unknown
-            .iter()
-            .chain(&self.whole)
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        if !unknown.is_empty() {
-            terms.push(format!("({}) != 0", unknown.join(" | ")));
+    pub(super) fn unknown_call(&mut self, term: String) {
+        if !self.calls.contains(&term) {
+            self.calls.push(term);
         }
-        terms.extend(self.defined.iter().map(|term| format!("!{term}")));
-        (!terms.is_empty()).then(|| terms.join(" || "))
+    }
+    /// The C condition of the `if` whose branch is the exact one, if any leaf
+    /// can be unknown or any operator undefined: the plain words ORed, each
+    /// test that calls, then the definedness of the operators. Each is an
+    /// `LLG_NV_EXACT` of its own, so no partial result is live across a call
+    /// or a branch (an unoptimized build gives each such value a stack slot
+    /// of its own, per site); the definedness reads index words only once
+    /// their leaves are known to have the planned shape.
+    pub(super) fn exact_test(&self) -> Option<String> {
+        let mut tests = Vec::new();
+        if !self.unknown.is_empty() {
+            tests.push(format!("LLG_NV_EXACT(({}) != 0)", self.unknown.join(" | ")));
+        }
+        tests.extend(
+            self.calls
+                .iter()
+                .map(|term| format!("LLG_NV_EXACT({term} != 0)")),
+        );
+        if !self.defined.is_empty() {
+            tests.push(format!("LLG_NV_EXACT(!({}))", self.defined.join(" & ")));
+        }
+        (!tests.is_empty()).then(|| tests.join(" || "))
     }
 }
 
@@ -570,7 +609,13 @@ impl<'m> Frame<'_, 'm> {
             }
             IrExprKind::Bin { op, a, b } => self.narrow_binary(*op, a, b, expr, at)?,
             IrExprKind::Mux { sel, a, b } if own.narrow() => {
-                let sel = self.narrow_plan(sel, at)?;
+                let mut sel = self.narrow_plan(sel, at)?;
+                // `LLG_NV_MUX` names its selector twice: one that holds a
+                // conditional is evaluated separately, so the text of nested
+                // conditionals stays linear.
+                if sel.holds_mux() {
+                    sel.cut();
+                }
                 let a = self.narrow_plan(a, at.lazily())?;
                 let b = self.narrow_plan(b, at.lazily())?;
                 let nodes = sel.nodes() + a.nodes() + b.nodes();
@@ -953,10 +998,10 @@ impl<'m> Frame<'_, 'm> {
         let mut tree = Tree::default();
         let native = self.narrow_render(plan, &mut tree)?;
         let shape = plan.shape();
-        let condition = tree.exact_condition();
+        let condition = tree.exact_test();
         let value = match (&native, &condition) {
             (Some(_), Some(condition)) => {
-                self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
+                self.line(format!("if ({condition}) {{"));
                 let value = self.narrow_exact_value(expr, &mut tree, converted)?;
                 self.line("} else {");
                 value
@@ -1000,11 +1045,11 @@ impl<'m> Frame<'_, 'm> {
         };
         let mut tree = Tree::default();
         let native = self.narrow_render(&plan, &mut tree)?;
-        let condition = tree.exact_condition();
+        let condition = tree.exact_test();
         let result = self.scalar("int", "0".to_owned());
         match (&native, &condition) {
             (Some(_), Some(condition)) => {
-                self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
+                self.line(format!("if ({condition}) {{"));
             }
             (None, _) => {}
             (Some(native), None) => {
@@ -1165,10 +1210,10 @@ impl<'m> Frame<'_, 'm> {
         let mut tree = Tree::default();
         let native = self.narrow_render(plan, &mut tree)?;
         let shape = plan.shape();
-        let condition = tree.exact_condition();
+        let condition = tree.exact_test();
         if native.is_none() || condition.is_some() {
             if let (Some(_), Some(condition)) = (&native, &condition) {
-                self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
+                self.line(format!("if ({condition}) {{"));
             }
             let value = self.narrow_exact_value(expr, &mut tree, converted)?;
             if value.width != shape.width || value.signed != shape.signed {
@@ -1286,16 +1331,13 @@ impl<'m> Frame<'_, 'm> {
                 };
                 if *known {
                 } else if constant_low {
-                    tree.unknown(format!(
+                    tree.unknown_call(format!(
                         "LLG_NV_SLICE_B({address}, {width}, {low}, {count})"
                     ));
                 } else {
                     // The slice is known only once the index is: test the
                     // whole value instead.
-                    let term = format!("llg_nv_any_b({address}, {width})");
-                    if !tree.whole.contains(&term) {
-                        tree.whole.push(term);
-                    }
+                    tree.unknown_call(format!("llg_nv_any_b({address}, {width})"));
                 }
                 Ok(Some(format!(
                     "LLG_NV_SLICE_A({address}, {width}, {low}, {count})"
@@ -1622,7 +1664,7 @@ fn operands_mut<'a, 'e>(op: &'a mut Op<'e>, shape: Shape) -> Vec<(&'a mut Plan<'
                 OPERATOR_PARENS + resize(b.shape(), shape, shape.signed),
             );
             vec![
-                (sel.as_mut(), OPERATOR_PARENS),
+                (sel.as_mut(), SELECTOR_PARENS),
                 (a.as_mut(), ea),
                 (b.as_mut(), eb),
             ]

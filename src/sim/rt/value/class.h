@@ -106,16 +106,23 @@ static inline uint64_t llg_nv_planes_b(const sv4_t* value) { return value->x[0] 
 /* The B word of a value an exact routine wrote into a temporary, or nonzero
  * when the temporary does not have the planned shape: a temporary's shape is
  * the routine's, which only the routines define. */
+#if LLG_SV4_USE_GMP
+/* Without a call or a branch, as LLG_WV_TU: the test of a tree ORs it with
+ * other leaves' words, and an unoptimized build keeps a partial OR live across
+ * either in a stack slot of its own at every site. A temporary of another
+ * width may hold a wide value, whose B pointer this reads instead; the shape
+ * terms make the test nonzero then. */
+#define LLG_NV_TB(p, w, s)                                                                  \
+    ((p)->data.small.b | (uint64_t)((p)->width != (uint32_t)(w)) |                          \
+     (uint64_t)(((p)->is_signed != 0) != ((s) != 0)))
+#else
 static inline uint64_t llg_nv_temporary_b(const sv4_t* value, uint32_t w, int32_t s) {
     if (llg_sv4_width(*value) != w || (llg_sv4_signed(*value) != 0) != (s != 0))
         return 1;
-#if LLG_SV4_USE_GMP
-    return value->data.small.b;
-#else
     return value->x[0] | value->z[0];
-#endif
 }
 #define LLG_NV_TB(p, w, s) llg_nv_temporary_b((p), (uint32_t)(w), (int32_t)(s))
+#endif
 
 /* Store the narrow value (`a`, `b`) as `w` bits with sign `s` into `dst`, an
  * empty descriptor (SV4_EMPTY, destroyed or moved from) or one of at most 64

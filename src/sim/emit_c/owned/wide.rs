@@ -607,10 +607,10 @@ impl<'m> Frame<'_, 'm> {
         };
         let mut tree = Tree::default();
         let native = self.wide_render(&plan, &mut tree)?;
-        let condition = tree.exact_condition();
+        let condition = tree.exact_test();
         let exact = if native.is_none() || condition.is_some() {
             if let (Some(_), Some(condition)) = (&native, &condition) {
-                self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
+                self.line(format!("if ({condition}) {{"));
             }
             let value = self.narrow_exact_value(
                 expr,
