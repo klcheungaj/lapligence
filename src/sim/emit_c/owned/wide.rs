@@ -427,10 +427,14 @@ impl<'m> Frame<'_, 'm> {
                     return Ok(None);
                 };
                 let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
-                if temporary {
-                    tree.unknown(format!("LLG_WV_TU({arguments})"));
-                } else if !known && !self.two_state_cells.contains(&address) {
-                    tree.unknown(format!("LLG_WV_U({arguments})"));
+                // A known constant has no X or Z bit and its planned shape,
+                // pooled or built into a temporary.
+                if !*known {
+                    if temporary {
+                        tree.unknown(format!("LLG_WV_TU({arguments})"));
+                    } else if !self.two_state_cells.contains(&address) {
+                        tree.unknown(format!("LLG_WV_U({arguments})"));
+                    }
                 }
                 return Ok(Some(format!("LLG_WV_A({arguments})")));
             }
