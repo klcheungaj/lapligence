@@ -1097,8 +1097,8 @@ fn check_wave_variable_targets(
             return Err(super::error::located(
                 location,
                 format!(
-                    "`$dumpvars` argument `{text}` in `{scope}` names an array of {cells} cells: \
-                     llg dumps fixed arrays of at most {} cells \
+                    "`$dumpvars` argument `{text}` in `{scope}` names an array of {cells} cells, \
+                     above the limit of {} cells of an array in a waveform dump \
                      (LLG_MAX_WAVE_ARRAY_CELLS); larger memories are not dumped",
                     crate::sim::ir::LLG_MAX_WAVE_ARRAY_CELLS
                 ),

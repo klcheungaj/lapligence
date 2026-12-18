@@ -72,9 +72,9 @@ impl<'a> Codegen<'a> {
         }
         if total > crate::sim::ir::LLG_MAX_EVENT_ARRAY_ELEMENTS {
             return Err(format!(
-                "named event array `{name}` in `{path}` has {total} elements; llg declares each \
-                 element of a fixed event array separately and supports at most {} \
-                 (LLG_MAX_EVENT_ARRAY_ELEMENTS)",
+                "named event array `{name}` in `{path}` has {total} elements, above the limit \
+                 of {} (LLG_MAX_EVENT_ARRAY_ELEMENTS): llg declares each element of a fixed \
+                 event array separately",
                 crate::sim::ir::LLG_MAX_EVENT_ARRAY_ELEMENTS
             ));
         }

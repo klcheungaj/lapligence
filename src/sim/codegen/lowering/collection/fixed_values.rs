@@ -116,7 +116,7 @@ fn bounded_cell_count(dims: &[(i32, i32)], limit: u64, bound: &str) -> Result<u6
     }
     if total > limit {
         return Err(format!(
-            "fixed-array storage has {total} cells; llg supports at most {limit} cells {bound}"
+            "fixed-array storage has {total} cells, above the limit of {limit} cells {bound}"
         ));
     }
     Ok(total)

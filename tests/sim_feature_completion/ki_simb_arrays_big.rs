@@ -87,32 +87,49 @@ fn dumped_scope_leaves_out_huge_arrays() {
     }
 }
 
-const METHOD_LIMIT: &str = "takes 16777217 elements of a fixed array; llg supports array \
-                            manipulation methods other than reductions on at most 16777216 \
-                            elements (LLG_MAX_ARRAY_METHOD_CELLS)";
+const METHOD_LIMIT: &str = "takes 16777217 elements of a fixed array, above the limit of \
+                            16777216 elements of an array manipulation method other than a \
+                            reduction (LLG_MAX_ARRAY_METHOD_CELLS)";
 
-/// Each named limit stops generation with its error.
+/// Each named limit stops generation with its error, in the limit family.
 #[test]
 fn named_limits_reject_with_their_errors() {
-    sim_cli::reject_case(
+    sim_cli::reject_case_with_id(
         SUITE,
         "neg_eager_real",
-        "fixed-array storage has 16777217 cells; llg supports at most 16777216 cells of an array \
+        "CODEGEN-005",
+        Some("5:10"),
+        "fixed-array storage has 16777217 cells, above the limit of 16777216 cells of an array \
          allocated whole when the model starts (LLG_MAX_EAGER_ARRAY_CELLS)",
     );
-    sim_cli::reject_case(
+    sim_cli::reject_case_with_id(
         SUITE,
         "neg_event_array",
-        "has 16777217 elements; llg declares each element of a fixed event array separately and \
-         supports at most 16777216 (LLG_MAX_EVENT_ARRAY_ELEMENTS)",
+        "CODEGEN-005",
+        Some("5:11"),
+        "has 16777217 elements, above the limit of 16777216 (LLG_MAX_EVENT_ARRAY_ELEMENTS): llg \
+         declares each element of a fixed event array separately",
     );
-    sim_cli::reject_case(SUITE, "neg_array_method", METHOD_LIMIT);
-    sim_cli::reject_case(SUITE, "neg_array_locator", METHOD_LIMIT);
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_array_method",
+        "CODEGEN-005",
+        Some("6:13"),
+        METHOD_LIMIT,
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_array_locator",
+        "CODEGEN-005",
+        Some("7:17"),
+        METHOD_LIMIT,
+    );
     sim_cli::reject_case_with_args(
         SUITE,
         "neg_dumpvars_huge",
-        "`$dumpvars` argument `tb.big` in `tb` names an array of 16777217 cells: llg dumps fixed \
-         arrays of at most 16777216 cells (LLG_MAX_WAVE_ARRAY_CELLS)",
+        "[CODEGEN-005] `$dumpvars` argument `tb.big` in `tb` names an array of 16777217 cells, \
+         above the limit of 16777216 cells of an array in a waveform dump \
+         (LLG_MAX_WAVE_ARRAY_CELLS)",
         &["--wave-tasks"],
     );
 }

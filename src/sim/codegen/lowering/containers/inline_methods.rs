@@ -1605,8 +1605,8 @@ pub(super) fn array_method_extent(path: &str, elements: u64) -> Result<(), Strin
     let limit = crate::sim::ir::LLG_MAX_ARRAY_METHOD_CELLS;
     if elements > limit {
         return Err(format!(
-            "an array method in `{path}` takes {elements} elements of a fixed array; llg supports \
-             array manipulation methods other than reductions on at most {limit} elements \
+            "an array method in `{path}` takes {elements} elements of a fixed array, above the \
+             limit of {limit} elements of an array manipulation method other than a reduction \
              (LLG_MAX_ARRAY_METHOD_CELLS)"
         ));
     }

@@ -677,8 +677,8 @@ impl Codegen<'_> {
                             node,
                             format!(
                                 "automatic array `{}` has more than {MAX_VPI_AUTOMATIC_ARRAY_ELEMENTS} \
-                                 elements, the most a VPI application reaches in an automatic \
-                                 fixed-size array (its vpiSize is a PLI_INT32)",
+                                 elements, the limit of an automatic fixed-size array a VPI \
+                                 application reaches (its vpiSize is a PLI_INT32)",
                                 self.node(node).name
                             ),
                         )
