@@ -3075,7 +3075,17 @@ processes or clock edges, at the cost of a few bytes per object.
   before it allocates, so records never outnumber those once open together,
   as with one list), compares and copies known ranges word-wise, and composes
   the rewritten value of a wide alias view in pooled words after skipping
-  views whose parts are current.
+  views whose parts are current. The pools (1,040 bytes) are the last fields
+  of the runtime state, a bit per nonempty list spares a take that misses its
+  own list the scan of the others, and that miss, which scans or allocates,
+  and the publication of a wide write (`sig_write_wide`) are functions of
+  their own. The first form put the pools between the change records' and
+  the scheduler's fields, scanned the wide lists on every narrow miss and
+  kept the wide paths in the narrow ones: `prio_mux`, whose model does not
+  change, ran 10 to 12% slower; with the pools moved last but that code kept
+  it was still 9.6% slower (same model, only the runtime swapped, six rounds
+  each). Sampled profiles put 2.9 points of the 11% in the change-record
+  functions and the rest in unchanged scheduler functions.
   - Not taken: wide storage in line (`bw<N>`/`lw<N>` cells). It needs the
     value views of card T2, which the plan gates; the static choice per
     storage kind stays the descriptor.
@@ -3109,11 +3119,8 @@ processes or clock edges, at the cost of a few bytes per object.
   (-2.0%) and -0.6% (0.0%). Rows of narrow designs move with the position
   of the runtime's code: `rtl_datapath.sv` narrow +1.4% (-0.4%), `comb`
   +0.8% (-0.4%), `fifo` +0.6% (+0.4%), `cpu` +0.6% (+0.4%), `tasks` +0.9%
-  (+0.7%), `scheduler.sv` +0.8% (+1.7%); `prio_mux` +5.9% (+5.9%), whose
-  model is the base's but for one static assertion, was -0.8% aligned in
-  an earlier pass of the same model; this pass's tip also carries a later
-  runtime change of the active-force gate on the store path that neither
-  base nor the earlier tip has, so the row is not attributed. The 38
+  (+0.7%), `scheduler.sv` +0.8% (+1.7%); `prio_mux` +5.9% (+5.9%) in this
+  pass, +9.9% in a later one, attributed and reduced above. The 38
   design testbenches give the same
   output with the tip's models built with `LLG_CO_DEBUG`. Clang at -O0
   keeps a long function's frame at one size (840 bytes for a body of 320
@@ -3158,6 +3165,49 @@ processes or clock edges, at the cost of a few bytes per object.
   folded `n` times in O(log n) (`llg_fold_repeat_to`). Copies, comparisons and
   two reductions of 2^30-cell arrays with a few written cells took 11-13 s
   cell by cell and now take milliseconds, at 13.8 MB peak RSS either way.
+
+### Narrow trees without calls or branches
+
+- **Trade-off:** Clang at -O0 gives every value live across a call or a
+  branch a stack slot of its own at every site and shares none, and GCC and
+  Clang at -O0 keep the slots of every block of a function. Narrow trees put
+  such values in their test (a temporary's shape test and the slice tests of
+  a wide leaf were calls inside the OR of the unknown words, and a run-time
+  index's definedness joined it with `||`) and in their native expression (a
+  conditional was `?:`, a slice of a wide leaf and a reduction XOR were
+  calls), and the exact path of a bit select nested `sv4_to_index` in an
+  argument: a function of 64 repeats of five narrow statements took 10,920
+  bytes of frame against 840 for one repeat. Unoptimized models (`--no-opt`
+  with the model built at -O0) must not grow a frame with the length of a
+  body, and optimized models must not get slower.
+- **Decision:** the test is one `LLG_NV_EXACT` per kind of term, joined by
+  `||` in the `if`: the plain unknown words ORed, then each test that calls,
+  then the definedness. On the compact backend a temporary's shape test, a
+  wide leaf's slice and the parity are inline expressions, and a conditional
+  selects by masks (`LLG_NV_MUX`); it names its selector twice, so a
+  selector that holds a conditional is a tree of its own. The exact bit
+  select takes a known constant index as its position and any other index as
+  an operand (`sv4_bit_select_value`). The legacy backend keeps its calls
+  ([evaluation](../src/sim/emit_c/evaluation.md)).
+  - Not taken: the conditional as `?:` in the native expression. At -O3
+    GCC 14 and Clang 19 compile a select of two loaded words either way to
+    the same conditional move, while `?:` costs a slot pair per site at -O0.
+- **Evidence:** `tests/fixtures/sim/stack_bounds/long_narrow_body.sv`
+  (`body_short` one repeat, `body_long` 64): Clang -O0 680 bytes for both
+  (840 and 10,920 before), GCC -O0 800 for both (816 and 816), -O3 576
+  (GCC) and 504 (Clang) for both, with and without `--no-opt`; the wide
+  fixture keeps its sizes. CPU time of alternating runs of a base without
+  this change and without the pool layout above and of the tip with both,
+  outputs identical, load 2.3 to 3.6: `vpu`
+  1.00 times as fast, `attn_block` 1.00, `head_post` 1.01, `seq_top` 1.01
+  (three pairs each). Perf rows, ten rounds each, plain (aligned):
+  `prio_mux` +1.5% (-7.1%), `mul65.sv` +2.3% (+1.5%), `rtl_datapath.sv`
+  wide +1.4% (+1.4%), narrow -0.9% (-1.4%), `wide_values` -1.3% (-0.6%),
+  `scheduler.sv` ten-times -3.1% (-1.3%), `cpu` -1.1% (+0.7%), `uart` +0.7%
+  (-0.5%); the other rows move by -0.9% to +0.2%. The two wide rows keep
+  about 1.5% of their T4 gain (-40% and -55%) in every pass: a model with
+  only the runtime swapped measured the same, and putting the wide take and
+  give back in line recovered none of it.
 
 ## Rejected or deferred
 
