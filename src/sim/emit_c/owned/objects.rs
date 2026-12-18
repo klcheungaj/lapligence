@@ -943,12 +943,18 @@ impl Frame<'_, '_> {
             ) => {
                 let key = key.ok_or("string-keyed element locator requires a key")?;
                 let key = self.string(key)?;
-                let call = format!(
-                    "llg_assoc_value_element_string(&{name}, ({})->data, ({})->len, {})",
-                    key.address,
-                    key.address,
-                    i32::from(write)
-                );
+                // A read of a missing key reads the array's default.
+                let call = if write {
+                    format!(
+                        "llg_assoc_value_element_string(&{name}, ({})->data, ({})->len, 1)",
+                        key.address, key.address
+                    )
+                } else {
+                    format!(
+                        "llg_assoc_value_read_string(&{name}, ({})->data, ({})->len)",
+                        key.address, key.address
+                    )
+                };
                 let element = self.scalar("llg_value_t*", call);
                 self.native_discard(key);
                 (element, 1, "llg_assoc_value_touch")
@@ -970,10 +976,13 @@ impl Frame<'_, '_> {
                         "llg_queue_value_element(&{name}, {list}, {})",
                         indices.len()
                     ),
+                    IrContainerKind::Associative { .. } if write => format!(
+                        "llg_assoc_value_element_integral(&{name}, {list}, {}, 1)",
+                        indices.len()
+                    ),
                     IrContainerKind::Associative { .. } => format!(
-                        "llg_assoc_value_element_integral(&{name}, {list}, {}, {})",
-                        indices.len(),
-                        i32::from(write)
+                        "llg_assoc_value_read_integral(&{name}, {list}, {})",
+                        indices.len()
                     ),
                 };
                 let element = self.scalar("llg_value_t*", call);

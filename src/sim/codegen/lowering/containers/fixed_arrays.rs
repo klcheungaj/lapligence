@@ -2225,6 +2225,9 @@ impl<'a> Codegen<'a> {
         op: Operation,
     ) -> Result<Option<IrStmt>, String> {
         if op == Operation::Assignment {
+            if let Some(statement) = self.lower_descriptor_row_pattern(path, lhs, rhs, !blocking)? {
+                return Ok(Some(statement));
+            }
             if let Some(statement) = self.lower_row_from_element(path, lhs, rhs, !blocking)? {
                 return Ok(Some(statement));
             }

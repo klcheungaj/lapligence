@@ -1,4 +1,4 @@
-/* Descriptor ownership and storage are independent of the logical 16M extent. */
+/* Descriptor ownership and storage are independent of the logical extent. */
 #include "llg_rt.c"
 #include "probe.h"
 #include <string.h>
@@ -183,6 +183,95 @@ static void paging_growth(void) {
     CHECK(value_test_live() <= 2);
 }
 
+/* The runs `llg_fixed_runs_*` yields over `[first, first + count)` match
+ * `expected`, pairs of a value and a run length. */
+static void expect_runs(const llg_fixed_array_t* array, uint64_t first, uint64_t count,
+                        const sv4_t* invalid, const uint64_t (*expected)[2], size_t runs) {
+    llg_fixed_runs_t walk;
+    llg_fixed_runs_begin(&walk, array, first, count, invalid);
+    const sv4_t* value = NULL;
+    uint64_t length = 0;
+    size_t seen = 0;
+    while (llg_fixed_runs_next(&walk, &value, &length)) {
+        CHECK(seen < runs);
+        expect_number(sv4_clone(value), expected[seen][0]);
+        CHECK(length == expected[seen][1]);
+        ++seen;
+    }
+    CHECK(seen == runs);
+    llg_fixed_runs_end(&walk);
+}
+
+static void runs_and_folds(void) {
+    llg_rt_init();
+    /* Paged and hashed arrays yield written cells in index order and the
+     * gaps as runs of the default, also in a window and through a view. */
+    const uint64_t totals[2] = {UINT64_C(100000), LLG_FIXED_PAGED_CELLS + 1};
+    for (size_t form = 0; form < 2; ++form) {
+        llg_fixed_array_t array = {0};
+        llg_fixed_array_init(&array, totals[form], sv4_zero(8, 0), NULL);
+        CHECK(fixed_paged(&array) == (form == 0));
+        const uint64_t cells[3][2] = {{70000, 9}, {5, 3}, {6, 4}};
+        for (size_t i = 0; i < 3; ++i) {
+            sv4_t value = sv4_from_u64(cells[i][1], 8, 0);
+            llg_ba(llg_fixed_array_cell(&array, cells[i][0]), value);
+            sv4_destroy(&value);
+        }
+        const uint64_t whole[6][2] = {{0, 5}, {3, 1}, {4, 1}, {0, 69993}, {9, 1},
+                                      {0, totals[form] - 70001}};
+        expect_runs(&array, 0, totals[form], NULL, whole, 6);
+        const uint64_t window[3][2] = {{4, 1}, {0, 69993}, {9, 1}};
+        expect_runs(&array, 6, 69995, NULL, window, 3);
+        llg_fixed_array_t view = {0};
+        llg_fixed_array_view_init(&view, &array, 4, 4, 0);
+        const uint64_t through[3][2] = {{0, 1}, {3, 1}, {4, 1}};
+        expect_runs(&view, 0, 3, NULL, through, 3);
+        llg_fixed_array_destroy(&view);
+        /* A pending range splits the default; a written cell inside it
+         * splits the range. */
+        llg_fixed_array_t row = {0}, filled = {0};
+        llg_fixed_array_view_init(&row, &array, 1000, 500, 0);
+        llg_fixed_array_init(&filled, 500, sv4_from_u64(2, 8, 0), NULL);
+        llg_fixed_array_copy(&row, &filled, 0, 0);
+        sv4_t value = sv4_from_u64(7, 8, 0);
+        llg_ba(llg_fixed_array_cell(&array, 1200), value);
+        sv4_destroy(&value);
+        const uint64_t ranged[5][2] = {{0, 100}, {2, 200}, {7, 1}, {2, 299}, {0, 300}};
+        expect_runs(&array, 900, 900, NULL, ranged, 5);
+        llg_fixed_array_destroy(&row);
+        llg_fixed_array_destroy(&filled);
+        /* An invalid selection reads one value for the whole count. */
+        sv4_t fallback = sv4_from_u64(1, 8, 0);
+        const uint64_t invalid[1][2] = {{1, 1000}};
+        expect_runs(&array, 0, 1000, &fallback, invalid, 1);
+        sv4_destroy(&fallback);
+        llg_fixed_array_destroy(&array);
+    }
+    /* `n` copies folded in O(log n) give the repeated fold. */
+    const struct {
+        int32_t operation;
+        uint64_t value, count, width, expected;
+    } folds[] = {
+        {LLG_CONTAINER_REDUCE_SUM, 3, 100, 8, 44},
+        {LLG_CONTAINER_REDUCE_SUM, 1, UINT64_C(1) << 40, 64, UINT64_C(1) << 40},
+        {LLG_CONTAINER_REDUCE_PRODUCT, 3, 5, 32, 243},
+        {LLG_CONTAINER_REDUCE_PRODUCT, 2, 10, 8, 0},
+        {LLG_CONTAINER_REDUCE_XOR, 5, 3, 8, 5},
+        {LLG_CONTAINER_REDUCE_XOR, 5, 4, 8, 0},
+        {LLG_CONTAINER_REDUCE_AND, 6, 7, 8, 6},
+        {LLG_CONTAINER_REDUCE_OR, 6, 1, 8, 6},
+    };
+    for (size_t i = 0; i < sizeof(folds) / sizeof(folds[0]); ++i) {
+        sv4_t value = sv4_from_u64(folds[i].value, (uint32_t)folds[i].width, 0);
+        sv4_t result = sv4_zero((uint32_t)folds[i].width, 0);
+        llg_fold_repeat_to(&result, folds[i].operation, &value, folds[i].count);
+        expect_number(result, folds[i].expected);
+        sv4_destroy(&value);
+    }
+    llg_rt_cleanup();
+    CHECK(value_test_live() <= 2);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "invalid-index") == 0) {
         llg_fixed_array_t value = {0};
@@ -194,6 +283,7 @@ int main(int argc, char** argv) {
     stream_oracle();
     block_storage();
     paging_growth();
+    runs_and_folds();
     puts("fixed array storage: OK");
     return 0;
 }

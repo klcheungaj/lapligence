@@ -206,6 +206,31 @@ void llg_fixed_array_cells_store(llg_fixed_array_t* array, uint64_t first, uint6
                                  int32_t is_signed, int32_t two_state, int32_t nba);
 void llg_fixed_array_cells_fill(llg_fixed_array_t* array, uint64_t first, uint64_t count,
                                 const sv4_t* value, int32_t nba);
+/* The cells of a descriptor array from linear cell `first`, `count` in all,
+ * as runs of equal values in index order: a written cell is a run of one,
+ * and the unwritten cells between are runs of the default or of a pending
+ * range's value. Unwritten cells are neither materialized nor visited one by
+ * one. A non-NULL `invalid` (borrowed) is the value of every cell of an
+ * invalid selection instead. `next` borrows the run's value until the
+ * following call; nothing may write the array between `begin` and `end`. */
+typedef struct llg_fixed_runs {
+    const llg_fixed_array_t* array;
+    const sv4_t* uniform; /* The one value of an invalid selection or view. */
+    uint64_t next, end;
+    uint64_t written_at;  /* The next written cell, once `written_known`. */
+    int32_t written_known;
+    uint64_t* written;    /* A hashed array's written cells in the window, sorted. */
+    size_t written_count, written_next;
+    sv4_t held;           /* A range value computed for the current run. */
+} llg_fixed_runs_t;
+void llg_fixed_runs_begin(llg_fixed_runs_t* runs, const llg_fixed_array_t* array, uint64_t first,
+                          uint64_t count, const sv4_t* invalid);
+int32_t llg_fixed_runs_next(llg_fixed_runs_t* runs, const sv4_t** value, uint64_t* count);
+void llg_fixed_runs_end(llg_fixed_runs_t* runs);
+/* `dst` = `count` (at least one) copies of `value` folded by the container
+ * reduction `operation`, as `count - 1` applications of it in turn would give:
+ * each operation is associative and commutative. */
+void llg_fold_repeat_to(sv4_t* dst, int32_t operation, const sv4_t* value, uint64_t count);
 
 // Keep the library and every model translation unit on the host contract:
 // llg_co.h then declares the chunk-allocation and report hooks this runtime

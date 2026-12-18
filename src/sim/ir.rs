@@ -202,12 +202,43 @@ pub const LLG_MAX_NET_DRIVERS: usize = i32::MAX as usize;
 pub const LLG_MAX_VPI_ARGS: usize = 256;
 /// Maximum number of cells in one generated fixed unpacked array.
 ///
-/// Large integral variable arrays use lazy stable cells and an owned default;
-/// direct reductions still traverse logical cells. This is a generated-model resource
-/// ceiling, not a language or packed-value width limit. Lowering and IR
-/// validation check the dimension product before cell tables or C declarations
-/// are created.
-pub const LLG_MAX_FIXED_ARRAY_CELLS: u64 = 1 << 24;
+/// Large integral variable arrays use lazy stable cells and an owned default,
+/// allocated only as cells are written (`rt/scheduler/fixed_arrays.c`), and
+/// index cells in 64 bits. The bound keeps the bit count of a whole array
+/// (cells times an element below 2^20 bits) within 64 bits; the frontend's
+/// object size limit (2^34 bits) is lower. It is a generated-model
+/// representation ceiling, not a language or packed-value width limit.
+/// Lowering and IR validation check the dimension product before cell tables
+/// or C declarations are created.
+pub const LLG_MAX_FIXED_ARRAY_CELLS: u64 = 1 << 44;
+
+/// Most cells of a fixed array of packed or real cells whose storage is
+/// allocated whole when the model starts, which has no lazy form: real-valued
+/// and net arrays, and fixed-array members of records stored in columns.
+pub const LLG_MAX_EAGER_ARRAY_CELLS: u64 = 1 << 24;
+
+/// Most elements of a fixed array (or row) that an array manipulation
+/// method other than a reduction takes: `sort`, `rsort`, `reverse` and
+/// `shuffle` visit every element, and the locator methods (`find*`, `min`,
+/// `max`, `unique*`) copy them all into a queue first, so their time and,
+/// except for `reverse`, memory grow with the declared size rather than
+/// with the cells written. The reductions fold runs of equal cells and have
+/// no such limit.
+pub const LLG_MAX_ARRAY_METHOD_CELLS: u64 = 1 << 24;
+
+/// Most elements of a fixed array of named events: the 2^24 elements every
+/// implementation allows (IEEE 1800-2009 7.4.2). Each element is a separate
+/// event object with its own declaration in the generated C, so generation
+/// time, generator memory and model source size grow with every element
+/// (about 1.7 KiB of generator memory and 80 bytes of C each).
+pub const LLG_MAX_EVENT_ARRAY_ELEMENTS: u64 = 1 << 24;
+
+/// Most cells of a fixed array registered for waveform dumps. A dumped array
+/// registers, and so materializes, every cell when the model starts; a
+/// larger one is left out of the dump with a warning (memories are not dumped
+/// by the text, IEEE 1800-2009 21.7.2.1), and naming it in `$dumpvars` is an
+/// error.
+pub const LLG_MAX_WAVE_ARRAY_CELLS: u64 = 1 << 24;
 
 /// Integral variable arrays above this count use lazy, stable cell storage.
 pub const LLG_DENSE_FIXED_ARRAY_CELLS: u64 = 4096;

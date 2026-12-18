@@ -682,11 +682,9 @@ pub(in crate::sim::emit_c) fn main(
         }
         // An array without a hierarchical name (a static class property) is in
         // no waveform, as such a signal.
-        for array in model
-            .arrays
-            .iter()
-            .filter(|array| array.is_model_storage() && !array.hdl_name.is_empty())
-        {
+        for array in model.arrays.iter().filter(|array| {
+            array.is_model_storage() && !array.hdl_name.is_empty() && array.waveform_dumped()
+        }) {
             if array.sparse() {
                 tables.render(&registrations, &mut out);
                 registrations.clear();

@@ -326,6 +326,11 @@ static const llg_value_t* llg_assoc_value_read_path_integral(
     return value;
 }
 
+llg_value_t* llg_assoc_value_read_integral(llg_assoc_value_t* array,
+                                           const sv4_t* indices, size_t count) {
+    return array ? (llg_value_t*)llg_assoc_value_read_path_integral(array, indices, count) : NULL;
+}
+
 static const llg_value_t* llg_assoc_value_nested_read_integral(
     const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
     return count < 2 ? NULL

@@ -1312,6 +1312,7 @@ impl Codegen<'_> {
             return Ok(None);
         };
         let range = array.dims[row_nodes.len()];
+        array_method_extent(path, u64::from(range.0.abs_diff(range.1)) + 1)?;
         let mut statements = Vec::with_capacity(row_nodes.len() + 3);
         let mut row = Vec::with_capacity(row_nodes.len());
         for node in row_nodes {
@@ -1596,4 +1597,18 @@ impl Codegen<'_> {
             },
         ])
     }
+}
+
+/// Check that an array manipulation method may take `elements` elements of a
+/// fixed array ([`crate::sim::ir::LLG_MAX_ARRAY_METHOD_CELLS`]).
+pub(super) fn array_method_extent(path: &str, elements: u64) -> Result<(), String> {
+    let limit = crate::sim::ir::LLG_MAX_ARRAY_METHOD_CELLS;
+    if elements > limit {
+        return Err(format!(
+            "an array method in `{path}` takes {elements} elements of a fixed array, above the \
+             limit of {limit} elements of an array manipulation method other than a reduction \
+             (LLG_MAX_ARRAY_METHOD_CELLS)"
+        ));
+    }
+    Ok(())
 }

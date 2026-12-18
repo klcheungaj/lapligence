@@ -61,6 +61,65 @@ impl Codegen<'_> {
         Ok(Some(IrStmt::Block(captures)))
     }
 
+    /// `m[3] = '{default: 0}`: a pattern into a row (or a deeper sub-array)
+    /// of descriptor storage is built whole in a lexical array of the row's
+    /// shape and stored into the row as a row copy is, so its code does not
+    /// grow with the row and unwritten cells stay unmaterialized. `None` for
+    /// another target or source.
+    pub(in super::super) fn lower_descriptor_row_pattern(
+        &mut self,
+        path: &str,
+        lhs: NodeId,
+        rhs: NodeId,
+        nba: bool,
+    ) -> Result<Option<IrStmt>, String> {
+        let NodeKind::Expr(ExprKind::ArraySelect { base, .. }) = self.kind(lhs) else {
+            return Ok(None);
+        };
+        if !matches!(
+            self.kind(self.p30_unwrap_cast(rhs)),
+            NodeKind::Expr(ExprKind::Operation {
+                op: Operation::AssignmentPattern | Operation::MultiAssignmentPattern,
+                ..
+            })
+        ) {
+            return Ok(None);
+        }
+        let Some(array) = self.array_of(*base).cloned() else {
+            return Ok(None);
+        };
+        let storage = &self.model.arrays[array.ir];
+        if array.real || !storage.sparse() {
+            return Ok(None);
+        }
+        let element = IrContainerElement::Packed {
+            width: storage.elem_width,
+            signed: storage.signed,
+            two_state: storage.two_state,
+        };
+        let Some(descriptor) = self.query_descriptor(lhs).cloned() else {
+            return Ok(None);
+        };
+        let TypeShape::FixedArray { dimensions, .. } = &descriptor.shape else {
+            return Ok(None);
+        };
+        let row = self.row_activation_array(dimensions, &element)?;
+        let Some(fill) = self.lower_descriptor_pattern_into(path, rhs, &descriptor, &row)? else {
+            return Ok(None);
+        };
+        let dst = self.fixed_memory_view(path, lhs)?;
+        let mut statements = vec![IrStmt::FixedArrayDeclare(row.ir)];
+        statements.extend(fill);
+        statements.push(IrStmt::FixedValueAssign {
+            dst,
+            src: Box::new(crate::sim::ir::IrFixedValue::Array(
+                self.fixed_view_at(row.ir, &[]),
+            )),
+            nba,
+        });
+        Ok(Some(IrStmt::Block(statements)))
+    }
+
     /// Construct an assignment-pattern source directly into declared
     /// activation storage `array` whose shape is `descriptor`. Item values are
     /// captured before any cell is placed. Returns `None` for non-patterns.

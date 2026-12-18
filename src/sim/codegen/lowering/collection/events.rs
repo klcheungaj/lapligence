@@ -70,6 +70,14 @@ impl<'a> Codegen<'a> {
                 "named event array `{name}` in `{path}` has no dimensions"
             ));
         }
+        if total > crate::sim::ir::LLG_MAX_EVENT_ARRAY_ELEMENTS {
+            return Err(format!(
+                "named event array `{name}` in `{path}` has {total} elements, above the limit \
+                 of {} (LLG_MAX_EVENT_ARRAY_ELEMENTS): llg declares each element of a fixed \
+                 event array separately",
+                crate::sim::ir::LLG_MAX_EVENT_ARRAY_ELEMENTS
+            ));
+        }
         for linear in 0..total {
             let info = self.new_event_info(self.c_name("E", path, &[&name, &linear.to_string()]));
             self.event_elements.insert((declaration, linear), info);

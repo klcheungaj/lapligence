@@ -22,9 +22,11 @@ The IEEE 1364-2001 vector and memory clauses (§§3.3.1, 3.10) and IEEE
 1800-2009 unpacked-array clause (§7.4.2) define the source forms but do not set
 the generated model's resource ceilings. The selected SYN-036 profile records
 them separately: one packed value is strictly below 1,048,576 bits, and one
-generated fixed unpacked array contains at most 16,777,216 cells. Array dimension
+generated fixed unpacked array of integral cells contains at most 2^44 cells
+(16,777,216 for an array allocated whole, such as a real or net array). Array dimension
 extents and products use checked arithmetic before allocation or C emission.
-Each direct rank-one reduction reads owned cells individually, while
+Each direct rank-one reduction of descriptor storage folds runs of equal
+cells, while
 the RTL-002/RTL-002b integral-array profile uses lazy defaults, stable selected
 cells and descriptor views for whole and selected values, conditionals, patterns,
 streams and function formals/returns; arrays of unpacked records use the same

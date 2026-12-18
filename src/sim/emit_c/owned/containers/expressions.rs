@@ -152,18 +152,10 @@ pub(super) fn render(
             let locator = match ctx.model.containers[*container].kind {
                 IrContainerKind::Dynamic => "llg_dyn_value_element",
                 IrContainerKind::Queue { .. } => "llg_queue_value_element",
-                IrContainerKind::Associative { .. } => "llg_assoc_value_element_integral",
-            };
-            let create = if matches!(
-                ctx.model.containers[*container].kind,
-                IrContainerKind::Associative { .. }
-            ) {
-                ", 0"
-            } else {
-                ""
+                IrContainerKind::Associative { .. } => "llg_assoc_value_read_integral",
             };
             format!(
-                "sv4_from_u64((uint64_t)llg_value_container_size({locator}(&{}, {}, {}{create})), 32, 1)",
+                "sv4_from_u64((uint64_t)llg_value_container_size({locator}(&{}, {}, {})), 32, 1)",
                 name(frame, *container)?,
                 super::indices(frame, owners, indices)?,
                 indices.len()
@@ -183,7 +175,7 @@ pub(super) fn render(
         IrContainerExpr::NestedSizeString { container, key } => {
             let key = key_operand(frame, strings, key)?;
             format!(
-                "sv4_from_u64((uint64_t)llg_value_container_size(llg_assoc_value_element_string(&{}, ({key}).data, ({key}).len, 0)), 32, 1)",
+                "sv4_from_u64((uint64_t)llg_value_container_size(llg_assoc_value_read_string(&{}, ({key}).data, ({key}).len)), 32, 1)",
                 name(frame, *container)?,
             )
         }

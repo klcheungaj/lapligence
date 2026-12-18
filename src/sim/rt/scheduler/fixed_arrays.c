@@ -40,8 +40,9 @@ static _Noreturn void fixed_bad_state(const char* reason) {
 /* The top table is allocated whole at an array's first cell, so it is what an
  * array that writes one cell pays besides that cell's page and directory.
  * Bounded at 32 KiB, it pages arrays up to 2^27 cells (2 GiB of cells if all
- * were written); past that an array is used sparsely in practice, and the hash
- * costs only per written cell. */
+ * were written). Past that the hash costs only per written cell: a further
+ * table level would allocate a page and a directory for each scattered cell
+ * (measured in docs/sim_performance_tradeoffs.md). */
 #define LLG_FIXED_TOP_DIRECTORIES 4096u
 #define LLG_FIXED_PAGED_CELLS ((uint64_t)LLG_FIXED_TOP_DIRECTORIES * LLG_FIXED_DIRECTORY_CELLS)
 #define LLG_FIXED_SPARSE_BLOCK_CELLS 32u
@@ -98,6 +99,14 @@ static size_t fixed_hash(uint64_t key) {
     key ^= key >> 27;
     key *= UINT64_C(0x94d049bb133111eb);
     return (size_t)(key ^ (key >> 31));
+}
+
+/* The bucket of cell `index` of a hashed array. A page of positions maps to
+ * consecutive buckets from a hashed start, so neighbouring cells share cache
+ * lines while strided ones still spread. */
+static size_t fixed_cell_slot(uint64_t index, size_t capacity) {
+    return (fixed_hash(index >> LLG_FIXED_PAGE_SHIFT) + (size_t)(index & (LLG_FIXED_PAGE_CELLS - 1))) &
+           (capacity - 1);
 }
 
 static size_t fixed_grow(size_t capacity) {
@@ -444,7 +453,7 @@ static sv4_t* fixed_find(const llg_fixed_array_t* array, uint64_t index) {
         sv4_t* cell = page ? &page[index & (LLG_FIXED_PAGE_CELLS - 1)] : NULL;
         return cell && llg_sv4_width(*cell) ? cell : NULL;
     }
-    size_t slot = fixed_hash(index) & (array->capacity - 1);
+    size_t slot = fixed_cell_slot(index, array->capacity);
     for (llg_fixed_cell_t* cell = array->buckets[slot]; cell; cell = cell->bucket_next)
         if (cell->index == index) return &cell->value;
     return NULL;
@@ -675,7 +684,7 @@ static sv4_t* fixed_sparse_add(llg_fixed_array_t* array, uint64_t index) {
         for (struct llg_fixed_block* block = array->blocks; block; block = block->next) {
             for (uint32_t i = 0; i < block->used; ++i) {
                 llg_fixed_cell_t* cell = &fixed_block_sparse(block)[i];
-                size_t slot = fixed_hash(cell->index) & (capacity - 1);
+                size_t slot = fixed_cell_slot(cell->index, capacity);
                 cell->bucket_next = buckets[slot];
                 buckets[slot] = cell;
             }
@@ -688,7 +697,7 @@ static sv4_t* fixed_sparse_add(llg_fixed_array_t* array, uint64_t index) {
     if (!block || block->used == block->cells)
         block = fixed_block_new(array, 0, LLG_FIXED_SPARSE_BLOCK_CELLS, sizeof(llg_fixed_cell_t));
     llg_fixed_cell_t* cell = &fixed_block_sparse(block)[block->used++];
-    size_t slot = fixed_hash(index) & (array->capacity - 1);
+    size_t slot = fixed_cell_slot(index, array->capacity);
     cell->index = index;
     cell->bucket_next = array->buckets[slot];
     array->buckets[slot] = cell;
@@ -959,14 +968,28 @@ sv4_t llg_fixed_array_compare(const llg_fixed_array_t* left,
                              const llg_fixed_array_t* right, int32_t case_eq, int32_t negate) {
     if (left->total != right->total) fixed_bad_state("fixed comparison shape mismatch");
     if (left->owner || right->owner || left->ranges || right->ranges) {
+        /* Equal runs pair up, so unwritten cells compare once per run. */
+        llg_fixed_runs_t a, b;
+        llg_fixed_runs_begin(&a, left, 0, left->total, NULL);
+        llg_fixed_runs_begin(&b, right, 0, right->total, NULL);
+        const sv4_t *left_value = NULL, *right_value = NULL;
+        uint64_t left_count = 0, right_count = 0;
         int32_t result = 1;
-        for (uint64_t index = 0; index < left->total; ++index) {
-            sv4_t a = fixed_read(left, index), b = fixed_read(right, index);
-            int32_t state = fixed_compare_leaf(&a, &b, case_eq);
-            sv4_destroy(&a); sv4_destroy(&b);
-            if (!state) return sv4_from_u64((uint64_t)negate, 1, 0);
+        while ((left_count || llg_fixed_runs_next(&a, &left_value, &left_count)) &&
+               (right_count || llg_fixed_runs_next(&b, &right_value, &right_count))) {
+            int32_t state = fixed_compare_leaf(left_value, right_value, case_eq);
+            if (!state) {
+                result = 0;
+                break;
+            }
             if (state > 1) result = 2;
+            uint64_t step = left_count < right_count ? left_count : right_count;
+            left_count -= step;
+            right_count -= step;
         }
+        llg_fixed_runs_end(&a);
+        llg_fixed_runs_end(&b);
+        if (!result) return sv4_from_u64((uint64_t)negate, 1, 0);
         return result > 1 ? sv4_x(1, 0) : sv4_from_u64((uint64_t)(result ^ !!negate), 1, 0);
     }
     int32_t result = 1;
@@ -1732,4 +1755,146 @@ void llg_real_cells_order(double* cells, uint64_t count, uint64_t element_cells,
             llg_ba_d(&cells[cell], moved[cell]);
     }
     llg_value_scope_end(scope);
+}
+
+static int32_t fixed_index_order(const void* left, const void* right) {
+    uint64_t a = *(const uint64_t*)left, b = *(const uint64_t*)right;
+    return (a > b) - (a < b);
+}
+
+void llg_fixed_runs_begin(llg_fixed_runs_t* runs, const llg_fixed_array_t* array, uint64_t first,
+                          uint64_t count, const sv4_t* invalid) {
+    if (!runs || !array || (!invalid && (first > array->total || count > array->total - first)))
+        fixed_bad_state("invalid fixed cell runs");
+    *runs = (llg_fixed_runs_t){0};
+    if (invalid || (array->owner && array->origin == UINT64_MAX)) {
+        /* An invalid selection or view reads one value everywhere. */
+        runs->array = array;
+        runs->uniform = invalid ? invalid : &array->initial;
+        first = 0;
+    } else {
+        runs->array = array->owner ? array->owner : array;
+        first += array->owner ? array->origin : 0;
+    }
+    runs->next = first;
+    runs->end = first + count;
+    if (runs->uniform || fixed_paged(runs->array) || !count) return;
+    /* Hashed cells have no order: the written indices of the window, sorted. */
+    size_t written = 0;
+    FIXED_EACH(cell, runs->array) written += cell.index >= first && cell.index < runs->end;
+    if (!written) return;
+    runs->written = llg_checked_calloc(written, sizeof(*runs->written), "fixed cell runs");
+    FIXED_EACH(cell, runs->array)
+        if (cell.index >= first && cell.index < runs->end) runs->written[runs->written_count++] = cell.index;
+    llg_sort(runs->written, runs->written_count, sizeof(*runs->written), fixed_index_order);
+}
+
+/* The first written cell of a paged array at or after `from` and before
+ * `end`, or `end`; whole unallocated pages and directories are skipped. */
+static uint64_t fixed_paged_next_written(const llg_fixed_array_t* array, uint64_t from, uint64_t end) {
+    if (!array->capacity) return end;
+    while (from < end) {
+        uint64_t page = from >> LLG_FIXED_PAGE_SHIFT;
+        if (array->total > LLG_FIXED_DIRECTORY_CELLS && !array->directories[page >> LLG_FIXED_DIRECTORY_SHIFT]) {
+            from = ((page >> LLG_FIXED_DIRECTORY_SHIFT) + 1) << (LLG_FIXED_DIRECTORY_SHIFT + LLG_FIXED_PAGE_SHIFT);
+            continue;
+        }
+        const sv4_t* cells = fixed_page_of(array, page);
+        uint64_t page_end = (page + 1) << LLG_FIXED_PAGE_SHIFT;
+        if (cells)
+            for (uint64_t index = from; index < page_end && index < end; ++index)
+                if (llg_sv4_width(cells[index & (LLG_FIXED_PAGE_CELLS - 1)])) return index;
+        from = page_end;
+    }
+    return end;
+}
+
+/* The first run of the unwritten cells `[from, to)`: the default, or the
+ * value of the earliest range holding `from` (earlier ranges take
+ * precedence), up to the next range boundary; an image range gives one cell. */
+static uint64_t fixed_runs_gap(llg_fixed_runs_t* runs, uint64_t from, uint64_t to, const sv4_t** value) {
+    const llg_fixed_array_t* array = runs->array;
+    const llg_fixed_range_t* hit = NULL;
+    uint64_t stop = to;
+    for (const llg_fixed_range_t* range = array->ranges; range && !hit; range = range->next) {
+        if (from >= range->start && from - range->start < range->count) {
+            hit = range;
+            if (range->start + range->count < stop) stop = range->start + range->count;
+        } else if (range->start > from && range->start < stop) {
+            stop = range->start;
+        }
+    }
+    if (!hit) {
+        *value = &array->initial;
+        return stop - from;
+    }
+    sv4_t raw = hit->image ? fixed_image_read(hit->image, hit->source + from - hit->start) : sv4_clone(&hit->value);
+    sv4_replace(&runs->held, fixed_convert(raw, llg_sv4_width(array->initial), llg_sv4_signed(array->initial),
+                                           hit->two_state));
+    sv4_destroy(&raw);
+    *value = &runs->held;
+    return hit->image ? 1 : stop - from;
+}
+
+int32_t llg_fixed_runs_next(llg_fixed_runs_t* runs, const sv4_t** value, uint64_t* count) {
+    uint64_t from = runs->next;
+    if (from >= runs->end) return 0;
+    if (runs->uniform) {
+        *value = runs->uniform;
+        *count = runs->end - from;
+        runs->next = runs->end;
+        return 1;
+    }
+    /* A gap that ranges split into several runs keeps the written cell found
+     * after it. */
+    if (!runs->written_known || runs->written_at < from) {
+        if (fixed_paged(runs->array)) runs->written_at = fixed_paged_next_written(runs->array, from, runs->end);
+        else runs->written_at = runs->written_next < runs->written_count ? runs->written[runs->written_next] : runs->end;
+        runs->written_known = 1;
+    }
+    uint64_t written = runs->written_at;
+    if (written == from) {
+        *value = fixed_find(runs->array, from);
+        *count = 1;
+        runs->written_next += !fixed_paged(runs->array);
+    } else {
+        *count = fixed_runs_gap(runs, from, written, value);
+    }
+    runs->next = from + *count;
+    return 1;
+}
+
+void llg_fixed_runs_end(llg_fixed_runs_t* runs) {
+    free(runs->written);
+    sv4_destroy(&runs->held);
+    *runs = (llg_fixed_runs_t){0};
+}
+
+static sv4_t fixed_fold_step(int32_t operation, sv4_t left, sv4_t right) {
+    switch (operation) {
+        case LLG_CONTAINER_REDUCE_SUM: return sv4_add(left, right);
+        case LLG_CONTAINER_REDUCE_PRODUCT: return sv4_mul(left, right);
+        case LLG_CONTAINER_REDUCE_AND: return sv4_and(left, right);
+        case LLG_CONTAINER_REDUCE_OR: return sv4_or(left, right);
+        case LLG_CONTAINER_REDUCE_XOR: return sv4_xor(left, right);
+        default: fixed_bad_state("invalid fixed fold operation");
+    }
+}
+
+void llg_fold_repeat_to(sv4_t* dst, int32_t operation, const sv4_t* value, uint64_t count) {
+    if (!count) fixed_bad_state("empty fixed fold");
+    /* Each operation is associative and commutative, so doubling folds the
+     * copies in O(log count) steps. */
+    sv4_t power = sv4_clone(value), result = SV4_EMPTY;
+    for (;;) {
+        if (count & 1u) {
+            if (llg_sv4_width(result)) sv4_replace(&result, fixed_fold_step(operation, result, power));
+            else result = sv4_clone(&power);
+        }
+        count >>= 1;
+        if (!count) break;
+        sv4_replace(&power, fixed_fold_step(operation, power, power));
+    }
+    sv4_destroy(&power);
+    sv4_replace(dst, result);
 }
