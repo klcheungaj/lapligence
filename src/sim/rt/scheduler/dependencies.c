@@ -945,7 +945,7 @@ static int32_t dependency_bindings_waited(const void* target, uint8_t kind) {
 // holds a record.
 _Static_assert(LLG_CLASS_WIDE_MAX_BITS / 64u <= 64u, "a bit per wide free list");
 
-static LLG_NOINLINE void change_give_wide(llg_change_t* change, size_t words) {
+static void change_give_wide(llg_change_t* change, size_t words) {
     change->cursor.next = (llg_wait_subscription_t*)g.change_free_wide[words];
     g.change_free_wide[words] = change;
     g.change_free_wide_used |= UINT64_C(1) << (words - 1u);
@@ -958,14 +958,10 @@ static llg_change_t* change_take_wide(size_t words) {
     return change;
 }
 
-// A recycled record for a value of `width` bits when the take's own list is
-// empty or wide: from the list of its width, else from any other, so that the
-// records never outnumber those once open together, as with one list. Out of
-// line: a narrow write's take stays as small as one list makes it.
-static LLG_NOINLINE llg_change_t* change_reuse(uint32_t width) {
-    size_t words = LLG_CW_WORDS(width);
-    if (width > 64u && words <= LLG_CLASS_WIDE_MAX_BITS / 64u && g.change_free_wide[words])
-        return change_take_wide(words);
+// A recycled record when the take's own list is empty: from any other list,
+// so that the records never outnumber those once open together, as with one
+// list. Out of line: the take of a record from its own list stays small.
+static LLG_NOINLINE llg_change_t* change_reuse(void) {
     llg_change_t* change = g.change_free;
     if (change) {
         g.change_free = (llg_change_t*)change->cursor.next;
@@ -981,11 +977,17 @@ static LLG_NOINLINE llg_change_t* change_reuse(uint32_t width) {
 
 // A record for a value of `width` bits (0: no packed value).
 static llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
-    llg_change_t* change = g.change_free;
-    if (LLG_CO_LIKELY(change != NULL && width <= 64u))
-        g.change_free = (llg_change_t*)change->cursor.next;
-    else
-        change = change_reuse(width);
+    llg_change_t* change;
+    if (LLG_CO_LIKELY(width <= 64u)) {
+        change = g.change_free;
+        if (LLG_CO_LIKELY(change != NULL)) g.change_free = (llg_change_t*)change->cursor.next;
+        else change = change_reuse();
+    } else if (LLG_CW_WORDS(width) <= LLG_CLASS_WIDE_MAX_BITS / 64u &&
+               g.change_free_wide[LLG_CW_WORDS(width)]) {
+        change = change_take_wide(LLG_CW_WORDS(width));
+    } else {
+        change = change_reuse();
+    }
     if (g.change_count == g.change_capacity) {
         size_t capacity = g.change_capacity ? g.change_capacity * 2 : 16;
         llg_change_t** grown = llg_checked_malloc(capacity, sizeof(*grown), "value changes");
@@ -1045,8 +1047,6 @@ static void change_close(llg_change_t* change) {
     // A cleared serial invalidates the references marker records and
     // storage records keep to this one (`owner`, `fires`).
     change->serial = 0;
-    // The wide give is out of line: a narrow record's close stays as small as
-    // one list makes it.
     uint32_t width = llg_sv4_width(change->before);
     if (LLG_CO_UNLIKELY(width > 64u) && LLG_CW_WORDS(width) <= LLG_CLASS_WIDE_MAX_BITS / 64u) {
         change_give_wide(change, LLG_CW_WORDS(width));
