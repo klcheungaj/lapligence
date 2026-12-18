@@ -1989,7 +1989,8 @@ processes or clock edges, at the cost of a few bytes per object.
   and no domain is undone at run time; a domain of one member still saves
   its re-registration, so there is no threshold. Other processes run the
   ordinary arms, registration, spawn and wake unchanged, and the domain code
-  is `LLG_OUTLYING`, so it does not move their functions; the carrier's wake
+  is out of line (`LLG_WARM` and `LLG_OUTLYING`), so it does not move their
+  functions; the carrier's wake
   takes a branch of `wake_proc_at` on a byte every wake reads (the record
   keeps its size: spare bytes hold the carrier's state and mark a member).
   Since combinational members became functions (simb-assign) the carrier
@@ -2731,8 +2732,8 @@ processes or clock edges, at the cost of a few bytes per object.
   - Not taken: the member store and the batch's scan inlined into
     `commit_nbas`, which grew from 1,490 to 2,849 bytes (gcc -O2) and moved
     every function behind it: perf rows without a nonblocking assignment
-    took up to 1.9% longer. Both are `LLG_OUTLYING`; the loop grows by 298
-    bytes.
+    took up to 1.9% longer. Both are out of line (the member store
+    `LLG_HOT`, the scan `LLG_WARM`); the loop grows by 298 bytes.
   - Not taken: deciding the mark by comparing the value once more before
     the ordinary write (`comb_store_published`): 75% of the commits of
     `v_rtl_wide` take that path, which took 2.7% longer. The write opens a
@@ -3015,6 +3016,45 @@ processes or clock edges, at the cost of a few bytes per object.
   folded `n` times in O(log n) (`llg_fold_repeat_to`). Copies, comparisons and
   two reductions of 2^30-cell arrays with a few written cells took 11-13 s
   cell by cell and now take milliseconds, at 13.8 MB peak RSS either way.
+
+### Code placement of the scheduler hot path
+
+- **Trade-off:** GCC emits a translation unit's functions in an order of
+  its own into one `.text` section, so a change to any function of the
+  scheduler unit moved its per-event functions, and the model code linked
+  behind them, by arbitrary amounts. Perf rows then moved by several percent
+  with no change on their path. Fixing the place costs padding that never
+  runs: up to 4 KiB before and after the placed block and up to 4 KiB after
+  the scheduler unit, plus 64-byte alignment of the placed functions
+  (`.text` +9.6 to +11.6 KB of about 2 MB on four perf rows), and a call
+  where a hot function used to inline a warm one.
+- **Decision:** [code placement](../src/sim/rt/readme.md#code-placement):
+  hot and warm groups chosen by static facts, a page-aligned block ahead of
+  the model, the scheduler unit ending on a page, the value units linked
+  ahead of it.
+- **Evidence** (`d_prio_mux` is the most placement-sensitive row; ten
+  rounds per pair on one pinned core, median change, rounds the second
+  build won): the dev runtime against itself with 1,000 bytes of unused
+  code added in `storage.c` -4.81% (10/10); with 1,024 bytes of padding
+  between the model and the runtime -5.56% (10/10). With the placement the
+  same 1,000 bytes move no placed function, no model code and no value
+  unit: +0.88% (3/10, spreads 3.4%/3.0%), the other six rows of the pass
+  within their spreads. A real change, concurrent assertion batches (an
+  unrelated feature for this row), now changes only warm functions and
+  moves the model by one page. Against the dev layout the block is 9.9%
+  faster on `d_prio_mux` (10/10) and within the spreads on the other rows;
+  outputs are identical on all 19 rows.
+- **Not taken:** a block of functions picked from profiles (an earlier
+  attempt took 27 functions; `m_clocking` took 2.3% longer): it fixed its
+  own functions but not the model's code or the code after it, and its
+  choice followed the profiled rows. Linker ordering files with
+  `-ffunction-sections`: one file format per linker and a build input to
+  keep in step.
+- **Left open:** the layout of `g` (a new field moves the fields after it)
+  and GCC's unit-wide inlining budget (`--param inline-unit-growth`), which
+  the scheduler unit reaches: its size decides a few marginal inlines, some
+  into hot functions (663 call sites refused at the limit; 1,000 bytes of
+  unused code moved one of them).
 
 ## Rejected or deferred
 

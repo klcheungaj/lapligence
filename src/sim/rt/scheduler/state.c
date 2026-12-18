@@ -322,7 +322,7 @@ static const void* address_index_key(const void* item, size_t key_offset) {
     return key;
 }
 
-static void* address_index_find(const llg_address_index_t* index, const void* key,
+static LLG_HOT void* address_index_find(const llg_address_index_t* index, const void* key,
                                 size_t key_offset) {
     if (!index->count || !key || !address_filter_maybe(&index->filter, key)) return NULL;
     size_t mask = index->capacity - 1;

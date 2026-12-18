@@ -306,10 +306,12 @@ control of each plain clocked process with `llg_domain_join_edge`,
 arm (the rule is in `src/sim/execution/readme.md`), and the members that arm
 one event list, by storage address, edge and order, wait as one process.
 Every other process runs the ordinary arms, unchanged, and all domain code is
-`LLG_OUTLYING`, so a model without members keeps the code and the layout of
-its hot paths. The first member of a list to arm (at its first turn: members are
-the `always @(e) s` procedures T0-D2 starts first, so before any write of the
-run) creates the domain (`domain_create`, indexed by the first signal in
+out of line (a turn's functions `LLG_WARM`, the rest `LLG_OUTLYING`), so a
+model without members keeps the code and the layout of its hot paths
+([code placement](../readme.md#code-placement)). The first member of a list
+to arm (at its first turn: members are the `always @(e) s` procedures
+T0-D2 starts first, so before any write of the run) creates the domain
+(`domain_create`, indexed by the first signal in
 `g.domains.index`) and its carrier: an unregistered process record like a
 delayed-call carrier, whose root frame names the domain and whose wait is the
 list's ordinary `W_EVENTS_INLINE` or `W_EVENTS` wait, registered by

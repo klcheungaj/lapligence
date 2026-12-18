@@ -11,7 +11,7 @@ static void future_assertion_add_start(llg_concurrent_assertion_t* assertion);
 static void future_assertion_drop(llg_concurrent_assertion_t* assertion);
 static void future_assertion_disabled_start(llg_concurrent_assertion_t* assertion);
 
-static void assertion_action(llg_concurrent_assertion_t* assertion,
+static LLG_WARM void assertion_action(llg_concurrent_assertion_t* assertion,
                              const llg_co_desc_t* desc) {
     if (!desc || g.finish) return;
     const char* name = assertion->label && assertion->label[0]
@@ -208,7 +208,7 @@ int32_t llg_assertion_endpoint(uint64_t identity, uint32_t index, llg_event_t* e
 }
 
 /* `start` is the time the attempt began (39.4.2 attemptStartTime). */
-static void assertion_result(llg_concurrent_assertion_t* assertion, int32_t success,
+static LLG_WARM void assertion_result(llg_concurrent_assertion_t* assertion, int32_t success,
                              int32_t vacuous, uint64_t start) {
     int32_t suppressed;
     if (assertion->endpoint_event) {
@@ -512,7 +512,7 @@ static void assertion_unmark(size_t position) {
 /* The first marked position at or after `from`, or SIZE_MAX. A walk asks
  * again after each visit, so a mark set ahead of it during the visit is
  * still reached in this walk, and one set behind waits for the next. */
-static size_t assertion_mark_next(size_t from) {
+static LLG_WARM size_t assertion_mark_next(size_t from) {
     size_t words = (g.assertion_count + 63u) >> 6;
     size_t word = from >> 6;
     if (word >= words) return SIZE_MAX;
@@ -552,7 +552,7 @@ static void assertion_marks_reserve(size_t capacity) {
 /* Preponed: the events an Observed pass did not consume (only after a stop)
  * are dropped; only marked assertions can hold any. Assertions with future
  * sampled functions stay marked: every pass visits them. */
-static void assertion_marks_preponed(void) {
+static LLG_WARM void assertion_marks_preponed(void) {
     for (size_t at = assertion_mark_next(0); at != SIZE_MAX; at = assertion_mark_next(at + 1)) {
         llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
         assertion->hot->edge_pending = 0;
@@ -561,7 +561,7 @@ static void assertion_marks_preponed(void) {
     }
 }
 
-static void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
+static LLG_WARM void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
                                          sv4_t* signal, int32_t edge,
                                          uint64_t order) {
     llg_assertion_clock_event_t* event = assertion_clock_event_alloc();
@@ -596,7 +596,7 @@ static void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
 
 // `users` is the record of what `signal` clocks, or NULL when it clocks
 // nothing.
-static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_t* signal,
+static LLG_WARM void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_t* signal,
                                            sv4_t old, sv4_t value) {
     if (!signal) return;
     if (llg_assertion_event_order == UINT64_MAX) {
@@ -679,7 +679,7 @@ static void sequence_antecedent_finished(llg_concurrent_assertion_t* assertion,
     else if (pass) assertion_result(assertion, 1, 0, start);
 }
 
-static int32_t run_sequence_concurrent_assertion(llg_concurrent_assertion_t* assertion,
+static LLG_WARM int32_t run_sequence_concurrent_assertion(llg_concurrent_assertion_t* assertion,
                                              uint64_t cycle,
                                              sv4_t* event_clock,
                                              int32_t event_edge, uint64_t event_time,
@@ -1132,7 +1132,7 @@ static int32_t run_concurrent_assertions_pass(void) {
     return 1;
 }
 
-static int32_t run_concurrent_assertions(void) {
+static LLG_WARM int32_t run_concurrent_assertions(void) {
     assertion_events_enter();
     int32_t ok = run_concurrent_assertions_pass();
     assertion_events_leave_tick();
@@ -1141,7 +1141,7 @@ static int32_t run_concurrent_assertions(void) {
     return ok && !g.finish;
 }
 
-static void flush_assertion_attempts(void) {
+static LLG_OUTLYING void flush_assertion_attempts(void) {
     for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
          assertion = assertion->next) {
         // Queued events after the last global clock tick are never

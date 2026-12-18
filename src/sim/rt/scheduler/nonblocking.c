@@ -11,7 +11,7 @@ static uint64_t nba_next_sequence(void) {
     return llg_nba_order.sequence++;
 }
 
-static llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
+static LLG_HOT llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
     if (!region_can_mutate("nonblocking scheduling")) return NULL;
     // An update whose time would pass the last 64-bit time takes effect in
     // the current time slot's NBA region, as industry-standard simulators
@@ -115,7 +115,7 @@ static void nba_shadow_take(llg_nba_shadow_t* shadow) {
 }
 
 // The batch is committed, or held nothing: kept positions are older ones.
-static void nba_shadow_batch_end(void) {
+static LLG_HOT void nba_shadow_batch_end(void) {
     llg_nba_order.kept = llg_nba_order.sequence;
 }
 
@@ -155,7 +155,7 @@ void llg_nba_hold_close(void) {
     g.nba_hold_open = NULL;
 }
 
-static void enqueue_nba(llg_nba_t* n) {
+static LLG_HOT void enqueue_nba(llg_nba_t* n) {
     if (!n) return;
     if (g.nba_hold_open) {
         llg_nba_hold_t* hold = g.nba_hold_open;
@@ -245,7 +245,7 @@ static void nba_capture_masked(llg_nba_t* n, uint32_t target_width,
     n->has_mask = 1;
 }
 
-static void promote_delayed_nbas(void) {
+static LLG_HOT void promote_delayed_nbas(void) {
     // Predicted none due: every NBA region test of the step loop runs this.
     while (LLG_CO_UNLIKELY(g.delayed_nba_buckets != NULL) &&
            g.delayed_nba_buckets->time == g.now) {
@@ -323,7 +323,7 @@ static void free_all_nbas(void) {
     }
 }
 
-void llg_nba_after(sv4_t* target, sv4_t value, uint64_t ticks) {
+LLG_HOT void llg_nba_after(sv4_t* target, sv4_t value, uint64_t ticks) {
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
     n->target = target;
@@ -513,11 +513,11 @@ void llg_nba_event(llg_event_t* ev) {
     if (ev && ev->object) nba_event_queue(ev->object, 0);
 }
 
-void llg_nba(sv4_t* target, sv4_t value) {
+LLG_HOT void llg_nba(sv4_t* target, sv4_t value) {
     llg_nba_after(target, value, 0);
 }
 
-void llg_nba_masked(sv4_t* target, sv4_t value, sv4_t mask, uint64_t ticks) {
+LLG_HOT void llg_nba_masked(sv4_t* target, sv4_t value, sv4_t mask, uint64_t ticks) {
     if (!target) return;
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
@@ -527,7 +527,7 @@ void llg_nba_masked(sv4_t* target, sv4_t value, sv4_t mask, uint64_t ticks) {
     enqueue_nba(n);
 }
 
-void llg_nba_selected_after(sv4_t* target, sv4_t value,
+LLG_HOT void llg_nba_selected_after(sv4_t* target, sv4_t value,
                             sv4_select_plan_t plan, int32_t reverse,
                             uint64_t ticks) {
     if (!target) return;
@@ -573,7 +573,7 @@ static void nba_shadow_unchanged(llg_nba_shadow_t* shadow) {
 // Holds `shadow` at the position of the batch's first update of it. A kept
 // position lies before the shadows held since, so such a shadow joins the
 // late list, which the commit merges by sequence (nba_shadow_first).
-static void nba_shadow_hold(llg_nba_shadow_t* shadow) {
+static LLG_HOT void nba_shadow_hold(llg_nba_shadow_t* shadow) {
     if (LLG_CO_UNLIKELY(nba_shadow_placed(shadow))) {
         shadow->next = &nba_shadow_end;
         if (g.nba_late_tail) {
@@ -595,7 +595,7 @@ static void nba_shadow_hold(llg_nba_shadow_t* shadow) {
 // llg_nba_shadow has kept the narrow updates that leave the target as it is,
 // except at the last sequence number, whose hold reports the overflow; a wider
 // one is compared here.
-void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value) {
+LLG_HOT void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value) {
     if (!region_can_mutate("nonblocking scheduling")) return;
     if (!nba_shadow_held(shadow)) {
         uint32_t width = llg_sv4_width(*value);
@@ -612,7 +612,7 @@ void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value) {
         sv4_copy(&shadow->value, value);
 }
 
-void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
+LLG_HOT void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
                              sv4_select_plan_t plan, int32_t reverse) {
     if (!region_can_mutate("nonblocking scheduling")) return;
     uint32_t offset;
@@ -943,7 +943,7 @@ void llg_dyn_value_nba_after(llg_dyn_value_array_t* target, sv4_t dst_start,
     enqueue_nba(n);
 }
 
-void llg_ba(sv4_t* target, sv4_t value) {
+LLG_HOT void llg_ba(sv4_t* target, sv4_t value) {
     // Procedural writes cannot override either a force or a procedural
     // continuous assignment (LRM 10.6.1/10.6.2); bits a force leaves
     // uncovered still take the write.
@@ -954,11 +954,11 @@ void llg_ba(sv4_t* target, sv4_t value) {
     sig_write(target, value);
 }
 
-void llg_ba_from(sv4_t* target, const sv4_t* value) {
+LLG_HOT void llg_ba_from(sv4_t* target, const sv4_t* value) {
     llg_ba(target, *value);
 }
 
-void llg_ba_local(sv4_t* target, const sv4_t* value) {
+LLG_HOT void llg_ba_local(sv4_t* target, const sv4_t* value) {
     // The region rules of sig_write_as: a store in a read-only region is
     // reported, or applied in a Postponed private evaluation.
     if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&

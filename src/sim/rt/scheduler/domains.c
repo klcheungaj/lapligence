@@ -11,8 +11,8 @@
 // the end of its statement without arming (LLG_CO_SUSPEND_AT). Member turns
 // change nothing another process reads before the NBA region, so running them
 // back to back is one valid Active-region order (4.7 leaves it open). Only
-// designs with members reach this code, so every function here is LLG_OUTLYING
-// and other processes keep their code and layout.
+// designs with members reach this code: a turn's functions are LLG_WARM and
+// every other one LLG_OUTLYING, so other processes keep their code and layout.
 
 // A member of a domain and its name, which never changes, so that a turn reads
 // the name it records from one sequential array, not from the member's record.
@@ -50,7 +50,7 @@ typedef struct {
 } llg_domain_frame_t;
 LLG_CO_ROOT_FRAME_OK(llg_domain_frame_t);
 
-static LLG_OUTLYING llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch);
+static LLG_NOINLINE llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch);
 static const llg_co_desc_t domain_desc = {
     domain_turn, "clock domain", sizeof(llg_domain_frame_t), NULL, 0, 0};
 
@@ -105,7 +105,7 @@ LLG_CO_INLINE void domain_snapshot(llg_domain_t* d) {
 }
 
 // The carrier waits on its list again.
-static LLG_OUTLYING void domain_arm_carrier(llg_domain_t* d) {
+static LLG_WARM void domain_arm_carrier(llg_domain_t* d) {
     llg_proc_t* carrier = d->carrier;
 #ifdef LLG_CO_DEBUG
     // No record that opened before the arm is left to be checked, so the
@@ -239,7 +239,7 @@ LLG_OUTLYING llg_co_arm_t llg_domain_join_any_events(llg_proc_t* self,
 // A publication that changed what an armed domain waits on. `serial` is that
 // of the change record being checked, UINT64_MAX outside a record
 // (wake_proc_at).
-static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial) {
+static LLG_WARM void domain_wake(llg_proc_t* carrier, uint64_t serial) {
     llg_domain_t* d = domain_of(carrier);
     if (carrier->domain_state != LLG_DOMAIN_ARMED || d->armed_at >= serial) return;
     carrier->domain_state = LLG_DOMAIN_WOKEN;
@@ -350,7 +350,7 @@ LLG_CO_INLINE void domain_run(llg_domain_t* d) {
     if (d->count) domain_arm_carrier(d);
 }
 
-static LLG_OUTLYING llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch) {
+static LLG_WARM llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch) {
     (void)ch;
     domain_run(((llg_domain_frame_t*)co)->domain);
     return LLG_CO_PENDING;

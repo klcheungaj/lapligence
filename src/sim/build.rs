@@ -1970,12 +1970,22 @@ fn prepare_runtime_cache(
     Ok(library)
 }
 
+/// The runtime units in archive order. A linker that pulls archive members
+/// as the model needs them (GNU ld) places them in this order, so the value
+/// units, which every model calls, sit right behind the model and `llg_rt.c`
+/// changes never move them ([code placement](rt/readme.md#code-placement)).
 fn runtime_source_names_for(
     waveform: bool,
     backend: super::value_backend::ValueBackend,
 ) -> Vec<&'static str> {
-    let mut sources = vec![
-        "llg_value.c",
+    let mut sources = vec!["llg_value.c"];
+    sources.extend(
+        super::rt::value_backend_sources(backend)
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| name.ends_with(".c")),
+    );
+    sources.extend([
         "llg_rng.c",
         "llg_constraint.c",
         "llg_co.c",
@@ -1985,13 +1995,7 @@ fn runtime_source_names_for(
         "llg_dpi_context.c",
         "llg_container.c",
         "llg_string.c",
-    ];
-    sources.extend(
-        super::rt::value_backend_sources(backend)
-            .iter()
-            .map(|(name, _)| *name)
-            .filter(|name| name.ends_with(".c")),
-    );
+    ]);
     if waveform {
         sources.extend(
             super::rt::waveform_sources()
@@ -2133,6 +2137,12 @@ fn runtime_cache_key_with_compiler(
     ] {
         hash.bytes(text.as_bytes());
     }
+    // The archive order is the code layout of every model linked with it.
+    hash.bytes(
+        runtime_source_names_for(wave.enabled(), opts.value_config.backend)
+            .join(" ")
+            .as_bytes(),
+    );
     for (name, source) in super::rt::platform_headers()
         .iter()
         .chain(super::rt::message_headers())
@@ -2670,6 +2680,28 @@ mod tests {
         assert!(cached_runtime_library(&directory, &portable).is_none());
         assert!(cached_runtime_library(&directory, &legacy).is_some());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Code placement (rt/readme.md): the value units come right after
+    /// `llg_value.c` and before the scheduler unit, so a linker that pulls
+    /// archive members in order places them behind the model.
+    #[test]
+    fn runtime_archive_links_value_units_ahead_of_the_scheduler() {
+        use crate::sim::value_backend::ValueBackend;
+        for backend in [ValueBackend::Legacy, ValueBackend::Compact] {
+            for waveform in [false, true] {
+                let names = runtime_source_names_for(waveform, backend);
+                let scheduler = names.iter().position(|name| *name == "llg_rt.c").unwrap();
+                let units: Vec<&str> = super::super::rt::value_backend_sources(backend)
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .filter(|name| name.ends_with(".c"))
+                    .collect();
+                assert_eq!(names[0], "llg_value.c");
+                assert_eq!(names[1..=units.len()], units[..]);
+                assert!(units.len() < scheduler);
+            }
+        }
     }
 
     #[test]

@@ -200,7 +200,7 @@ typedef struct llg_nba_hold {
     struct llg_nba_hold* next;
 } llg_nba_hold_t;
 
-static void nba_destroy(llg_nba_t* nba) {
+static LLG_HOT void nba_destroy(llg_nba_t* nba) {
     if (!nba) return;
     nba_locator_destroy(nba->locator);
     sv4_destroy(&nba->value);
@@ -960,9 +960,9 @@ static uint64_t comb_observer_epoch = 1;
 static inline int32_t plain_store_rule(int32_t alone, int32_t fits, uint64_t* fact,
                                        sv4_t* target);
 static inline void plain_store_consumers(sv4_t* target);
-static LLG_OUTLYING int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
+static LLG_NOINLINE int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
                                               const sv4_t* value);
-static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial);
+static LLG_NOINLINE void domain_wake(llg_proc_t* carrier, uint64_t serial);
 static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char* what);
 static LLG_OUTLYING void domains_release(void);
 static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_subscription_t* nodes,

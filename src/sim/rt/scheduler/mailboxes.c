@@ -36,7 +36,7 @@ llg_mailbox_target_t llg_mailbox_typed_target(llg_mailbox_target_t target, uint6
     return target;
 }
 
-llg_mailbox_target_t llg_mailbox_delivery_target(llg_mailbox_target_t target) {
+LLG_WARM llg_mailbox_target_t llg_mailbox_delivery_target(llg_mailbox_target_t target) {
     target.at_delivery = 1;
     return target;
 }
@@ -59,7 +59,7 @@ llg_mailbox_target_t llg_mailbox_target_ref(llg_ref_t* ref) {
     return target;
 }
 
-llg_mailbox_value_t llg_mailbox_value_packed(sv4_t value, uint32_t width,
+LLG_WARM llg_mailbox_value_t llg_mailbox_value_packed(sv4_t value, uint32_t width,
                                               int32_t is_signed, int32_t two_state) {
     llg_mailbox_value_t result = {0};
     result.kind = LLG_MAILBOX_PACKED;
@@ -116,7 +116,7 @@ llg_mailbox_target_t llg_mailbox_target_native(llg_value_t* target,
     return result;
 }
 
-llg_mailbox_target_t llg_mailbox_target_packed(sv4_t* target, uint32_t width,
+LLG_WARM llg_mailbox_target_t llg_mailbox_target_packed(sv4_t* target, uint32_t width,
                                                 int32_t is_signed, int32_t two_state) {
     llg_mailbox_target_t result = {0};
     result.kind = LLG_MAILBOX_PACKED;
@@ -241,7 +241,7 @@ static void mailbox_deliver(const llg_mailbox_value_t* value,
 
 // Deliver a matched message the caller owns: strings and same-descriptor values
 // move into the destination; everything else converts as mailbox_deliver.
-LLG_NOINLINE static void mailbox_deliver_owned(llg_mailbox_value_t* value,
+static LLG_WARM void mailbox_deliver_owned(llg_mailbox_value_t* value,
                                   const llg_mailbox_target_t* target) {
     if (target->kind == LLG_MAILBOX_STRING && target->target.string) {
         llg_string_move(target->target.string, value->value.string);
@@ -446,7 +446,7 @@ LLG_COLD LLG_NOINLINE static void mailbox_service_mismatch(llg_mailbox_t* mailbo
 
 // Service only FIFO heads. Unlinking/granting cannot execute a resumed
 // continuation inline, so list ownership stays with this service loop.
-static void mailbox_service_waiters(llg_mailbox_t* mailbox) {
+static LLG_WARM void mailbox_service_waiters(llg_mailbox_t* mailbox) {
     while (!g.finish) {
         if (mailbox->head && mailbox->get_head) {
             llg_wait_t* get = mailbox->get_head;

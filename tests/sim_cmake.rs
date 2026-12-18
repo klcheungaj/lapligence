@@ -393,6 +393,170 @@ fn end_to_end_cmake() {
     assert_eq!(stdout, EXPECTED_STDOUT);
 }
 
+/// The functions the scheduler unit marks `LLG_HOT` and `LLG_WARM`, by name.
+#[cfg(target_os = "linux")]
+fn placed_functions(marker: &str) -> std::collections::HashSet<String> {
+    let (_, scheduler) = sim::rt::runtime_sources();
+    scheduler
+        .lines()
+        .filter(|line| {
+            let code = line.trim_start();
+            !code.starts_with("//") && !code.starts_with('*') && !code.starts_with('#')
+        })
+        .filter(|line| {
+            line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| word == marker)
+        })
+        .filter_map(|line| {
+            let head = &line[..line.find('(')?];
+            head.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// The function symbols of a little-endian ELF64 image: name, address and
+/// size. Compiler clones keep their suffix (`.isra.0`).
+#[cfg(target_os = "linux")]
+fn elf_functions(image: &[u8]) -> Vec<(String, u64, u64)> {
+    let word = |at: usize, bytes: usize| {
+        image[at..at + bytes]
+            .iter()
+            .rev()
+            .fold(0u64, |value, &byte| value << 8 | u64::from(byte))
+    };
+    assert_eq!(
+        &image[..6],
+        b"\x7fELF\x02\x01",
+        "a little-endian ELF64 image"
+    );
+    let (table, entry, count) = (word(0x28, 8), word(0x3a, 2), word(0x3c, 2));
+    let header = |index: u64| (table + index * entry) as usize;
+    let mut functions = Vec::new();
+    for index in 0..count {
+        let section = header(index);
+        // SHT_SYMTAB
+        if word(section + 4, 4) != 2 {
+            continue;
+        }
+        let names = word(header(word(section + 0x28, 4)) + 0x18, 8) as usize;
+        let (start, size, step) = (
+            word(section + 0x18, 8),
+            word(section + 0x20, 8),
+            word(section + 0x38, 8),
+        );
+        for symbol in (start..start + size)
+            .step_by(step as usize)
+            .map(|at| at as usize)
+        {
+            // STT_FUNC
+            if image[symbol + 4] & 0xf != 2 {
+                continue;
+            }
+            let name = &image[names + word(symbol, 4) as usize..];
+            let name = &name[..name
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(name.len())];
+            functions.push((
+                String::from_utf8_lossy(name).into_owned(),
+                word(symbol + 8, 8),
+                word(symbol + 16, 8),
+            ));
+        }
+    }
+    functions
+}
+
+/// Code placement (`src/sim/rt/readme.md#code-placement`): in a model built
+/// with GCC or Clang and GNU ld, the functions the scheduler unit marks
+/// `LLG_HOT` and then those it marks `LLG_WARM` form one block that starts on
+/// a 4 KiB boundary, each on a cache line, and the code after the block
+/// starts on a later page.
+#[cfg(target_os = "linux")]
+#[test]
+fn built_model_keeps_the_scheduler_hot_path_in_its_own_pages() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    let dir = fresh_dir("placement");
+    let exe = sim_harness::with_cwd(dir.path(), || {
+        let gen = compile_counter(dir.path())?;
+        sim::build::build_model_cmake(dir.path(), &[("model.c", gen.model_c.as_str())])
+            .map_err(|e| format!("cmake build: {e}"))
+    })
+    .expect("cmake-built model");
+    let image = std::fs::read(&exe).expect("read the model executable");
+    let (hot, warm) = (placed_functions("LLG_HOT"), placed_functions("LLG_WARM"));
+    assert!(hot.contains("llg_rt_run") && warm.contains("domain_turn"));
+    let kind = |name: &str| {
+        let base = name.split('.').next().unwrap_or(name);
+        if hot.contains(base) {
+            1
+        } else if warm.contains(base) {
+            2
+        } else {
+            0
+        }
+    };
+    let mut functions = elf_functions(&image);
+    functions.retain(|(_, address, _)| *address != 0);
+    functions.sort_by_key(|(name, address, _)| (*address, kind(name) == 0));
+    functions.dedup_by_key(|(_, address, _)| *address);
+    let anchor = functions
+        .iter()
+        .position(|(name, _, _)| name == "llg_rt_run")
+        .expect("llg_rt_run in the symbol table");
+    let first = (0..anchor)
+        .rev()
+        .take_while(|&index| kind(&functions[index].0) != 0)
+        .last()
+        .unwrap_or(anchor);
+    let last = (anchor..functions.len())
+        .take_while(|&index| kind(&functions[index].0) != 0)
+        .last()
+        .unwrap();
+    let block = &functions[first..=last];
+    assert_eq!(
+        block[0].1 % 4096,
+        0,
+        "the block starts a page: {:?}",
+        block[0]
+    );
+    for pair in block.windows(2) {
+        assert!(
+            kind(&pair[0].0) <= kind(&pair[1].0),
+            "hot before warm: {pair:?}"
+        );
+    }
+    for (name, address, _) in block {
+        assert_eq!(address % 64, 0, "{name} starts a cache line");
+    }
+    let end = block
+        .iter()
+        .map(|(_, address, size)| address + size)
+        .max()
+        .unwrap();
+    if let Some((name, address, _)) = functions.get(last + 1) {
+        assert!(
+            *address >= end.next_multiple_of(4096),
+            "{name} at {address:#x} shares the block's last page"
+        );
+    }
+    for (name, address, _) in &functions {
+        if kind(name) != 0 && name.split('.').next() == Some(name.as_str()) {
+            assert!(
+                block.iter().any(|(placed, _, _)| placed == name),
+                "{name} at {address:#x} is outside the block"
+            );
+        }
+    }
+}
+
 /// Ceiling for the from-scratch build in the test below: several times its `--parallel` duration,
 /// as headroom for a loaded runner (a serial build took 77-125 s on a 4-CPU CI job).
 const SELF_CONTAINED_BUILD_TIMEOUT: Duration = Duration::from_secs(300);

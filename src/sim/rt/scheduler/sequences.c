@@ -184,7 +184,7 @@ static int32_t sequence_locals_same(const sv4_t* left, const sv4_t* right,
     return 1;
 }
 
-static sv4_t* sequence_locals_clone(const llg_sequence_graph_t* graph,
+static LLG_WARM sv4_t* sequence_locals_clone(const llg_sequence_graph_t* graph,
                                     const sv4_t* locals) {
     if (!graph || graph->local_count == 0) return NULL;
     if (!locals) {
@@ -264,7 +264,7 @@ static int32_t sequence_scope_allows(const llg_sequence_scope_t* scope,
     return 1;
 }
 
-static void sequence_token_free(llg_sequence_token_t* token) {
+static LLG_WARM void sequence_token_free(llg_sequence_token_t* token) {
     if (!token) return;
     sequence_scope_release(token->scope);
     sv4_destroy_array(token->locals, token->local_count);
@@ -284,7 +284,7 @@ static void sequence_tokens_free(llg_sequence_token_t* tokens) {
     }
 }
 
-static llg_sequence_token_t* sequence_token_copy(
+static LLG_WARM llg_sequence_token_t* sequence_token_copy(
     const llg_sequence_graph_t* graph, const llg_sequence_token_t* source) {
     llg_sequence_token_t* token = sequence_token_alloc();
     *token = *source;
@@ -331,7 +331,7 @@ static uint64_t sequence_work_key(const uint32_t* rank, const llg_sequence_token
 /* Same-step work is kept in rank order: a state expands only after every
  * zero-delay path into it has arrived and merged, so its multiplicity is
  * complete. Equal pending threads merge as in sequence_token_push. */
-static void sequence_work_push(const llg_sequence_graph_t* graph, const uint32_t* rank,
+static LLG_WARM void sequence_work_push(const llg_sequence_graph_t* graph, const uint32_t* rank,
                                llg_sequence_token_t** list, llg_sequence_token_t* token) {
     uint64_t key = sequence_work_key(rank, token);
     llg_sequence_token_t** link = list;
@@ -510,7 +510,7 @@ static const llg_assertion_clock_event_t* sequence_coincident(
     return NULL;
 }
 
-static int32_t sequence_choose_event(const llg_concurrent_assertion_t* assertion,
+static LLG_WARM int32_t sequence_choose_event(const llg_concurrent_assertion_t* assertion,
                                   const llg_sequence_token_t* token,
                                   const llg_sequence_transition_t* transition,
                                   const llg_assertion_clock_event_t* current,
@@ -554,7 +554,7 @@ int32_t llg_sequence_local_inherited(void* data, uint32_t slot) {
         attempt->inherited && attempt->inherited[slot];
 }
 
-static llg_sequence_attempt_t* sequence_attempt_new(
+static LLG_WARM llg_sequence_attempt_t* sequence_attempt_new(
     const llg_sequence_graph_t* graph, uint64_t due_cycle,
     const llg_sequence_graph_t* source, const sv4_t* values) {
     llg_sequence_attempt_t* attempt = g.sequence_attempt_pool;
@@ -634,7 +634,7 @@ static int32_t sequence_start(llg_sequence_attempt_t* attempt,
  * `event` is read only after sequence_choose_event reported success; this is
  * the per-token loop of every clocked sequence, so it is not initialized. */
 LLG_MAYBE_UNINIT_BEGIN
-static int32_t sequence_attempt_step(llg_sequence_attempt_t* attempt,
+static LLG_WARM int32_t sequence_attempt_step(llg_sequence_attempt_t* attempt,
                                   const llg_concurrent_assertion_t* assertion,
                                   uint64_t cycle, sv4_t* event_clock, int32_t event_edge,
                                   uint64_t event_time, uint64_t event_order,
@@ -868,7 +868,7 @@ static void assertion_eval_release(llg_sequence_attempt_t* attempt) {
     g.assertion_eval_pool = eval;
 }
 
-static void sequence_attempt_discard(llg_sequence_attempt_t* attempt) {
+static LLG_WARM void sequence_attempt_discard(llg_sequence_attempt_t* attempt) {
     if (!attempt) return;
     assertion_eval_release(attempt);
     sequence_tokens_free(attempt->tokens);

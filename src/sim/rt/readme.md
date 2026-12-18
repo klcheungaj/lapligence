@@ -291,6 +291,46 @@ Shared-body startup uses `llg_spawn_instance_in_region` or its program variant
 and descriptor frame size, no record ownership or cleanup transfers to the
 runtime, and roots without an instance-record field keep the other spawn services.
 
+## Code placement
+
+The time of a run depends on where its per-event code lies: which cache
+lines, cache sets and pages it takes, and how branch predictors index it. So
+the scheduler's per-event path has a fixed place that unrelated runtime code
+cannot move ([trade-offs](../../../docs/sim_performance_tradeoffs.md#code-placement-of-the-scheduler-hot-path)):
+
+- `LLG_HOT` (`llg_compiler.h`) marks a scheduler-unit function that every
+  design runs on each time step, process turn, store or wake: the region
+  loop and queues, waits and wakes, change publication, blocking and
+  nonblocking stores and commits, combinational members.
+- `LLG_WARM` marks one that runs on each event of a mechanism only some
+  designs use (clock domains, named events, forks, value scopes,
+  activations, assertions, sampling, monitors, mailboxes). It is never
+  inlined, so a change to it never changes a hot function. A hot function
+  tests for such a mechanism inline, predicted absent, and calls its warm
+  entry; rare and end-of-run paths are `LLG_OUTLYING`.
+- `LLG_PLACEMENT_BLOCK`, at the top of `llg_rt_prelude.c`, orders the
+  sections. With GNU ld's default script on ELF, `.text` is: the cold parts
+  and `main`, then from a 4 KiB boundary the hot functions and the warm
+  ones, each on a 64-byte line, then from the next boundary the model, the
+  value units, the rest of the scheduler unit and, from a further page
+  boundary, the other runtime units.
+- The value units follow `llg_value.c` in the archive
+  (`runtime_source_names_for` in `src/sim/build.rs`), so they sit behind the
+  model and `llg_rt.c` changes never move them.
+
+A change to code outside the block moves no placed function and moves the
+units after the scheduler unit only by whole pages, which keeps every
+function's cache lines and sets. A change to a hot function moves the hot
+functions after it in source order (GCC keeps source order with
+`no_reorder`; Clang has none and keeps its own order), and the model when the
+block crosses a page boundary. Marks follow these static facts, never perf
+rows. Two things stay outside: data layout (fields of `g`) and GCC's
+whole-unit inlining budget (`--param inline-unit-growth`), which the scheduler
+unit reaches, so its size decides a few marginal inlines anywhere in it.
+Mach-O and COFF ignore the sections; `LLG_WARM` still keeps its functions
+out of line. `sim_cmake::built_model_keeps_the_scheduler_hot_path_in_its_own_pages`
+checks the layout of a built model on Linux.
+
 ## Platform notes
 
 General platform handling: [cross-platform guide](../../../docs/cross_platform.md)
