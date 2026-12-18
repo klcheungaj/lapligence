@@ -532,7 +532,7 @@ void llg_rt_run_finals(void) {
  * (llg decision S38-D1). Reactive work already queued when the run stopped
  * stays abandoned, as after any $finish; an action that suspends does not
  * resume. Runs only after a normal end, not after a runtime error. */
-static void run_end_of_simulation_assertions(void) {
+static LLG_OUTLYING void run_end_of_simulation_assertions(void) {
     if (llg_last_failure) return;
     int32_t saved_finish = g.finish;
     llg_proc_queue_t abandoned = g.process_queues[LLG_REGION_REACTIVE];
