@@ -270,6 +270,12 @@ pub(super) struct Tree {
     whole: Vec<String>,
     /// Scratch words the tree's wide operators took (`wide.rs`).
     scratch: u32,
+    /// C lines the known branch runs before it reads the native expression:
+    /// each wide operator, comparison and reduction is a statement of its
+    /// own over constants and loads that writes its scratch words, so no
+    /// value is live across a call (an unoptimized build gives each such
+    /// value a stack slot of its own, per site).
+    pub(super) steps: Vec<String>,
 }
 
 impl Tree {
@@ -283,6 +289,15 @@ impl Tree {
         }
         self.scratch = end;
         Some(format!("(llg_class_words + {start})"))
+    }
+    /// One scratch word of its own, as an lvalue.
+    pub(super) fn scratch_word(&mut self) -> Option<String> {
+        let start = self.scratch;
+        self.scratch(1)?;
+        Some(format!("llg_class_words[{start}]"))
+    }
+    pub(super) fn step(&mut self, line: impl Into<String>) {
+        self.steps.push(line.into());
     }
     pub(super) fn unknown(&mut self, term: String) {
         if !self.unknown.contains(&term) {
@@ -958,6 +973,7 @@ impl<'m> Frame<'_, 'm> {
                     shape.width, shape.signed, value.width, value.signed
                 ));
             }
+            self.tree_steps(&mut tree);
             self.line(format!(
                 "llg_nv_put(&{}, {native}, {}, {});",
                 value.code,
@@ -991,7 +1007,10 @@ impl<'m> Frame<'_, 'm> {
                 self.line(format!("if (LLG_NV_EXACT({condition})) {{"));
             }
             (None, _) => {}
-            (Some(native), None) => self.line(format!("{result} = ({native}) != 0;")),
+            (Some(native), None) => {
+                self.tree_steps(&mut tree);
+                self.line(format!("{result} = ({native}) != 0;"));
+            }
         }
         if native.is_none() || condition.is_some() {
             let value = self.narrow_exact_value(expr, &mut tree, None)?;
@@ -1000,6 +1019,7 @@ impl<'m> Frame<'_, 'm> {
         }
         if let (Some(native), Some(_)) = (&native, &condition) {
             self.line("} else {");
+            self.tree_steps(&mut tree);
             self.line(format!("{result} = ({native}) != 0;"));
             self.line("}");
         }
@@ -1164,6 +1184,7 @@ impl<'m> Frame<'_, 'm> {
             }
         }
         if let Some(native) = &native {
+            self.tree_steps(&mut tree);
             self.line(consumer.call(native, "0ULL"));
             if condition.is_some() {
                 self.line("}");
@@ -1173,6 +1194,13 @@ impl<'m> Frame<'_, 'm> {
             self.discard(leaf);
         }
         Ok(())
+    }
+
+    /// Emit the steps of `tree`'s known branch (`Tree::steps`).
+    pub(super) fn tree_steps(&mut self, tree: &mut Tree) {
+        for step in std::mem::take(&mut tree.steps) {
+            self.line(step);
+        }
     }
 
     /// Render `expr` with the exact routines into an owned temporary, reading
@@ -1319,6 +1347,9 @@ impl<'m> Frame<'_, 'm> {
                 else {
                     return Ok(None);
                 };
+                let Some(word) = tree.scratch_word() else {
+                    return Ok(None);
+                };
                 let order = |relation: &str| {
                     if shape.signed {
                         format!(
@@ -1328,7 +1359,7 @@ impl<'m> Frame<'_, 'm> {
                         format!("((uint64_t)(llg_cw_order({a}, {b}, {n}u) {relation} 0))")
                     }
                 };
-                match op {
+                let value = match op {
                     IrBinOp::Eq | IrBinOp::CaseEq | IrBinOp::WildEq => {
                         format!("((uint64_t)llg_cw_same({a}, {b}, {n}u))")
                     }
@@ -1340,7 +1371,9 @@ impl<'m> Frame<'_, 'm> {
                     IrBinOp::Gt => order(">"),
                     IrBinOp::Ge => order(">="),
                     _ => return Err("a comparison outside the wide set was planned".to_owned()),
-                }
+                };
+                tree.step(format!("{word} = {value};"));
+                word
             }
             Op::WideReduce(op, a) => {
                 let shape = a.shape();
@@ -1349,7 +1382,10 @@ impl<'m> Frame<'_, 'm> {
                 let Some(a) = self.wide_render(a, tree)? else {
                     return Ok(None);
                 };
-                match op {
+                let Some(word) = tree.scratch_word() else {
+                    return Ok(None);
+                };
+                let value = match op {
                     IrUnOp::RedOr => format!("((uint64_t)llg_cw_any({a}, {n}u))"),
                     IrUnOp::LogNot | IrUnOp::RedNor => {
                         format!("((uint64_t)!llg_cw_any({a}, {n}u))")
@@ -1361,7 +1397,9 @@ impl<'m> Frame<'_, 'm> {
                     IrUnOp::Neg | IrUnOp::BitNeg => {
                         return Err("a wide operator was planned as narrow".to_owned())
                     }
-                }
+                };
+                tree.step(format!("{word} = {value};"));
+                word
             }
             Op::Unary(op, a) => {
                 let aw = a.shape().width;

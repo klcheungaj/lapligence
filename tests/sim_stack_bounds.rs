@@ -139,8 +139,10 @@ fn long_function_body_runs() {
     );
 }
 
-#[test]
-fn long_function_body_frame_is_bounded() {
+/// `body_long` of `fixture` stays within the fixed bound and no larger than
+/// its `body_short`, for each GCC/Clang with `-fstack-usage` at -O0 and -O3,
+/// with and without the optimization passes.
+fn assert_long_body_frames_bounded(fixture_name: &str) {
     let scratch = sim_harness::TempDir::new("stack-frames").expect("create scratch directory");
     let compilers = ["gcc", "clang"]
         .into_iter()
@@ -150,7 +152,7 @@ fn long_function_body_frame_is_bounded() {
         eprintln!("SKIP: no GCC/Clang with -fstack-usage available");
         return;
     }
-    let path = fixture("long_function_body.sv");
+    let path = fixture(fixture_name);
     for (mode, options) in [
         ("default", sim::opt::OptConfig::default()),
         ("no-opt", sim::opt::OptConfig::none()),
@@ -173,6 +175,19 @@ fn long_function_body_frame_is_bounded() {
             }
         }
     }
+}
+
+#[test]
+fn long_function_body_frame_is_bounded() {
+    assert_long_body_frames_bounded("long_function_body.sv");
+}
+
+/// Wide values computed on their words: one statement per word operator,
+/// comparison and reduction, so no value is live across a call (Clang -O0
+/// keeps each such value in a stack slot of its own, per site).
+#[test]
+fn long_wide_tree_body_frame_is_bounded() {
+    assert_long_body_frames_bounded("long_wide_body.sv");
 }
 
 /// Independent model of `mix` in `deep_recursion.sv`: 64-bit wrapping

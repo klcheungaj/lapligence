@@ -3061,7 +3061,11 @@ processes or clock edges, at the cost of a few bytes per object.
   (`src/sim/emit_c/owned/wide.rs`) behind the narrow trees' test, into the
   static scratch `llg_class_words` (`LLG_CLASS_TREE_WORDS`, 256 words), and a
   whole store reads the result through the borrowed view `llg_class_view`;
-  wide comparisons and reductions are narrow nodes over such trees. The
+  wide comparisons and reductions are narrow nodes over such trees. Each
+  kernel call is a statement of its own over constants and loads: Clang at
+  -O0 gives every value live across a call a stack slot of its own, so
+  nested calls grew a long function's frame with its length (8,920 bytes
+  for 128 statement pairs against 792 for one, `tests/sim_stack_bounds.rs`). The
   kernels are plain loops with a constant word count, which GCC and Clang
   vectorise at the model's baseline ISA (decision 4: no ISA option, no
   intrinsics). The compact library's wide compares share the kernels. The

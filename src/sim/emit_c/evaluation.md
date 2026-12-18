@@ -185,14 +185,20 @@ together with its macro and a case in
 
 Wide trees (`owned/wide.rs`, module docs) extend the same form to values of
 65 to `CLASS_WIDE_MAX_BITS` bits: bitwise, `+`, `-`, constant shifts,
-constant part selects, concatenations, conversions and conditionals are
-calls of the `rt/value/words.h` kernels, each writing its result into words
-of its own of the scratch `llg_class_words` (`Tree::scratch`, at most
-`WIDE_TREE_MAX_WORDS`) and returning them, so the tree is one C expression of
-type `const uint64_t*`. Leaves are read in place (`LLG_WV_A`), and the test
-adds their unknown tests (`LLG_WV_U`: the B plane exists only while a value
-holds X or Z). A narrow comparison or reduction of wide operands is a
-narrow node over wide trees (`Op::WideCompare`, `Op::WideReduce`). A whole
+constant part selects, concatenations and conversions are calls of the
+`rt/value/words.h` kernels, each writing its result into words of its own of
+the scratch `llg_class_words` (`Tree::scratch`, at most
+`WIDE_TREE_MAX_WORDS`). Each call is a statement of its own over constants
+and loads that the known branch runs before it reads the tree's words
+(`Tree::steps`): no value is live across a call, which an unoptimized build
+keeps in a stack slot of its own at every site (`tests/sim_stack_bounds.rs`).
+A conditional runs only the chosen operand's statements and keeps the chosen
+words' address in a scratch word. Leaves are read in place (`LLG_WV_A`), and
+the test adds their unknown tests (`LLG_WV_U`, and `LLG_WV_TU` for a
+temporary, both without a call: the B plane exists only while a value holds
+X or Z). A narrow comparison or reduction of wide operands is a narrow node
+over wide trees (`Op::WideCompare`, `Op::WideReduce`) whose kernel writes its
+result into a scratch word the narrow expression reads. A whole
 store of a wide tree (`wide_assigned`) binds the descriptor
 `llg_class_view` to the tree's words on the known branch (`LLG_WV_BIND`, a
 borrow; the legacy backend copies into the exact branch's temporary) and to

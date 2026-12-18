@@ -3,10 +3,11 @@
 //! A *wide tree* is a subtree of pure operators whose results are 65 to
 //! [`CLASS_WIDE_MAX_BITS`] bits wide (a wide class, `rt/value/class.h`). Its
 //! known branch computes every operator on the A words of its leaves with the
-//! word kernels of `rt/value/words.h`, each writing its result into words of
-//! its own in the scratch `llg_class_words` and returning them, so the tree is
-//! one C expression of type `const uint64_t*`; no descriptor is built and
-//! nothing is allocated. It runs behind the test of its narrow trees: no leaf
+//! word kernels of `rt/value/words.h`, each a statement of its own
+//! (`Tree::steps`) writing its result into words of its own in the scratch
+//! `llg_class_words`; the tree's value is the address of its result words, an
+//! expression without a call. No descriptor is built and nothing is
+//! allocated. It runs behind the test of its narrow trees: no leaf
 //! holds X or Z (its B plane is absent); otherwise the exact routines run, as
 //! for narrow trees. Wide trees are the operands of narrow operators that
 //! compare or reduce wide values (`narrow.rs`) and the values of whole stores
@@ -402,10 +403,11 @@ impl<'m> Frame<'_, 'm> {
         self.wide_operand(a, to, sign, at)
     }
 
-    /// Render `plan` as a C expression of type `const uint64_t*`, the A
-    /// words of its known value, evaluating its general leaves first and
-    /// adding the unknown tests of its leaves to `tree`. `None`: a leaf's
-    /// shape is not the planned one.
+    /// Render `plan` as a C expression of type `const uint64_t*` without a
+    /// call, the A words of its known value, evaluating its general leaves
+    /// first and adding the unknown tests of its leaves and its operators'
+    /// statements (`Tree::steps`) to `tree`. `None`: a leaf's shape is not
+    /// the planned one.
     pub(super) fn wide_render(
         &mut self,
         plan: &Wide<'_>,
@@ -446,13 +448,14 @@ impl<'m> Frame<'_, 'm> {
                 let Some(dst) = tree.scratch(words_of(shape.width)) else {
                     return Ok(None);
                 };
-                return Ok(Some(format!(
-                    "llg_cw_from_word({dst}, {}u, {}u, {word}, {}u, {})",
+                tree.step(format!(
+                    "llg_cw_from_word({dst}, {}u, {}u, {word}, {}u, {});",
                     words_of(shape.width),
                     shape.width,
                     from.width,
                     u8::from(*sign)
-                )));
+                ));
+                return Ok(Some(dst));
             }
             Wide::Node { op, shape, .. } => (op, *shape),
         };
@@ -467,19 +470,34 @@ impl<'m> Frame<'_, 'm> {
         }
         let code = match op {
             WideOp::Mux(sel, a, b) => {
+                // Only the chosen operand's statements run; the choice is
+                // its words' address, kept in a scratch word.
                 let sel = match self.narrow_render(sel, tree)? {
                     Some(code) => code,
                     None => return Ok(None),
                 };
+                let Some(choice) = tree.scratch_word() else {
+                    return Ok(None);
+                };
+                let outer = std::mem::take(&mut tree.steps);
                 let a = operand!(a);
+                let a_steps = std::mem::take(&mut tree.steps);
                 let b = operand!(b);
-                format!("(({sel}) != 0 ? {a} : {b})")
+                let b_steps = std::mem::replace(&mut tree.steps, outer);
+                tree.step(format!("if (({sel}) != 0) {{"));
+                tree.steps.extend(a_steps);
+                tree.step(format!("{choice} = (uint64_t)(uintptr_t)({a});"));
+                tree.step("} else {");
+                tree.steps.extend(b_steps);
+                tree.step(format!("{choice} = (uint64_t)(uintptr_t)({b});"));
+                tree.step("}");
+                return Ok(Some(format!("((const uint64_t*)(uintptr_t){choice})")));
             }
             WideOp::Binary(op, a, b) => {
                 let a = operand!(a);
                 let b = operand!(b);
                 let dst = scratch!();
-                match op {
+                let call = match op {
                     IrBinOp::BitAnd => format!("llg_cw_and({dst}, {a}, {b}, {n}u)"),
                     IrBinOp::BitOr => format!("llg_cw_or({dst}, {a}, {b}, {n}u)"),
                     IrBinOp::BitXor => format!("llg_cw_xor({dst}, {a}, {b}, {n}u)"),
@@ -487,33 +505,37 @@ impl<'m> Frame<'_, 'm> {
                     IrBinOp::Add => format!("llg_cw_add({dst}, {a}, {b}, {n}u, {w}u)"),
                     IrBinOp::Sub => format!("llg_cw_sub({dst}, {a}, {b}, {n}u, {w}u)"),
                     _ => return Err("an operator outside the wide set was planned".to_owned()),
-                }
+                };
+                (dst, call)
             }
             WideOp::Not(a) => {
                 let a = operand!(a);
                 let dst = scratch!();
-                format!("llg_cw_not({dst}, {a}, {n}u, {w}u)")
+                let call = format!("llg_cw_not({dst}, {a}, {n}u, {w}u)");
+                (dst, call)
             }
             WideOp::Convert { a, sign } => {
                 let from = a.shape();
                 let a = operand!(a);
                 let dst = scratch!();
-                format!(
+                let call = format!(
                     "llg_cw_extend({dst}, {n}u, {w}u, {a}, {}u, {})",
                     from.width,
                     u8::from(*sign)
-                )
+                );
+                (dst, call)
             }
             WideOp::Part { base, low } => {
                 let base = operand!(base);
                 let dst = scratch!();
-                format!("llg_cw_extract({dst}, {n}u, {w}u, {base}, {low}u)")
+                let call = format!("llg_cw_extract({dst}, {n}u, {w}u, {base}, {low}u)");
+                (dst, call)
             }
             WideOp::Shift { op, a, count } => {
                 let signed = a.shape().signed;
                 let a = operand!(a);
                 let dst = scratch!();
-                match op {
+                let call = match op {
                     IrBinOp::Shl | IrBinOp::Ashl => {
                         format!("llg_cw_shl({dst}, {a}, {n}u, {w}u, {count}u)")
                     }
@@ -521,15 +543,15 @@ impl<'m> Frame<'_, 'm> {
                         format!("llg_cw_shr({dst}, {a}, {n}u, {w}u, {count}u, 1)")
                     }
                     _ => format!("llg_cw_shr({dst}, {a}, {n}u, {w}u, {count}u, 0)"),
-                }
+                };
+                (dst, call)
             }
             WideOp::Concat(parts) => {
-                // Parts in order, each placed below the previous one; the
-                // comma operator orders the writes into the one result. A
+                // Parts in order, each placed below the previous one. A
                 // narrow part is placed as its word, a select of a wide
                 // base straight from the base.
                 let dst = scratch!();
-                let mut code = format!("(llg_cw_zeroed({dst}, {n}u)");
+                tree.step(format!("llg_cw_zeroed({dst}, {n}u);"));
                 let mut low = w;
                 for part in parts {
                     let width = part.shape().width;
@@ -539,28 +561,28 @@ impl<'m> Frame<'_, 'm> {
                             let Some(word) = self.narrow_render(plan, tree)? else {
                                 return Ok(None);
                             };
-                            format!("llg_cw_put_word({dst}, {low}u, {width}u, {word})")
+                            format!("llg_cw_put_word({dst}, {low}u, {width}u, {word});")
                         }
                         Wide::Node {
                             op: WideOp::Part { base, low: from },
                             ..
                         } => {
                             let base = operand!(base);
-                            format!("llg_cw_put_bits({dst}, {low}u, {base}, {from}u, {width}u)")
+                            format!("llg_cw_put_bits({dst}, {low}u, {base}, {from}u, {width}u);")
                         }
                         part => {
                             let piece = operand!(part);
-                            format!("llg_cw_put_bits({dst}, {low}u, {piece}, 0u, {width}u)")
+                            format!("llg_cw_put_bits({dst}, {low}u, {piece}, 0u, {width}u);")
                         }
                     };
-                    code.push_str(", ");
-                    code.push_str(&piece);
+                    tree.step(piece);
                 }
-                code.push_str(&format!(", {dst})"));
-                code
+                return Ok(Some(dst));
             }
         };
-        Ok(Some(code))
+        let (dst, call) = code;
+        tree.step(format!("{call};"));
+        Ok(Some(dst))
     }
 
     /// The value of `expr` converted for a whole packed target of `width`
@@ -609,6 +631,7 @@ impl<'m> Frame<'_, 'm> {
             self.reserve(width, signed)
         };
         if let Some(native) = &native {
+            self.tree_steps(&mut tree);
             self.line(format!(
                 "LLG_WV_BIND(&llg_class_view, &{}, {native}, {width}u, {});",
                 exact.code,

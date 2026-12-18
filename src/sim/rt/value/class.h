@@ -189,12 +189,22 @@ static inline uint64_t llg_wv_planes_unknown(const sv4_t* value) {
 #define LLG_WV_A(p, w, s) ((const uint64_t*)LLG_NV_SHAPED((p), (w), (s))->bits)
 #define LLG_WV_U(p, w, s) llg_wv_planes_unknown(LLG_NV_SHAPED((p), (w), (s)))
 #endif
+#if LLG_SV4_USE_GMP
+/* Without a call or a branch: an unoptimized build gives a value live across
+ * either a stack slot of its own at every site. A temporary of another shape
+ * may hold a narrow value, whose B word the wide read sees instead; the shape
+ * terms make the test nonzero then. */
+#define LLG_WV_TU(p, w, s)                                                                  \
+    ((uint64_t)(uintptr_t)(p)->data.wide.b | (uint64_t)((p)->width != (uint32_t)(w)) |      \
+     (uint64_t)(((p)->is_signed != 0) != ((s) != 0)))
+#else
 static inline uint64_t llg_wv_temporary_u(const sv4_t* value, uint32_t w, int32_t s) {
     if (llg_sv4_width(*value) != w || (llg_sv4_signed(*value) != 0) != (s != 0))
         return 1;
     return LLG_WV_U(value, w, s);
 }
 #define LLG_WV_TU(p, w, s) llg_wv_temporary_u((p), (uint32_t)(w), (int32_t)(s))
+#endif
 
 /* A descriptor of the wide value whose planes are `a` and `b` (NULL: no X
  * or Z bit), `w` bits with sign `s`, that borrows them, as a by-value
@@ -225,13 +235,20 @@ static inline const uint64_t* llg_wv_plane_b(const sv4_t* value) {
 /* Bind `view`, a descriptor the emitter declares, to the known wide value
  * whose A plane is `a` for a store that reads a descriptor: on the compact
  * backend it borrows `a`; the legacy one copies it into `slot`, a temporary
- * the emitter destroys after the store, and borrows that. */
+ * the emitter destroys after the store, and borrows that. A function, not an
+ * expression: the descriptor it builds is a temporary of its own frame, where
+ * an unoptimized build would give each site's its own slot in the caller. */
+static inline void llg_wv_bind(sv4_t* view, sv4_t* slot, const uint64_t* a, uint32_t w,
+                               int8_t s) {
 #if LLG_SV4_USE_GMP
-#define LLG_WV_BIND(view, slot, a, w, s) ((void)(slot), *(view) = llg_wv_descriptor((a), (w), (s)))
+    (void)slot;
+    *view = llg_wv_descriptor(a, w, s);
 #else
-#define LLG_WV_BIND(view, slot, a, w, s)                                                    \
-    (sv4_replace((slot), sv4_from_limbs((a), NULL, NULL, (w), (s))), *(view) = *(slot))
+    sv4_replace(slot, sv4_from_limbs(a, NULL, NULL, w, s));
+    *view = *slot;
 #endif
+}
+#define LLG_WV_BIND(view, slot, a, w, s) llg_wv_bind((view), (slot), (a), (uint32_t)(w), (int8_t)(s))
 
 /* Scratch words of the known branch of a wide tree (emit_c/owned/wide.rs):
  * each operator writes its result into its own words of one tree's at most

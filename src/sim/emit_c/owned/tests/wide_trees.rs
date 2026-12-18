@@ -106,8 +106,26 @@ fn rendered(expr: &IrExpr) -> String {
     frame.body().into_owned()
 }
 
+/// Every kernel call of `body` is a statement of its own whose operands are
+/// constants and loads: no value is live across a call, which an
+/// unoptimized build would keep in a stack slot of its own per site.
+fn assert_flat(body: &str) {
+    for line in body.lines() {
+        assert!(
+            line.matches("llg_cw_").count() <= 1,
+            "nested kernel call: {line}"
+        );
+        if line.contains("LLG_WV_BIND(") || line.contains("LLG_NV_EXACT(") {
+            assert!(
+                !line.contains("llg_cw_"),
+                "kernel call in an operand: {line}"
+            );
+        }
+    }
+}
+
 #[test]
-fn a_wide_store_value_is_one_kernel_expression_and_one_exact_rendering() {
+fn a_wide_store_value_is_one_statement_per_kernel_and_one_exact_rendering() {
     let expr = binary(
         IrBinOp::Add,
         binary(IrBinOp::BitXor, read(0), read(1), 128, false),
@@ -123,12 +141,39 @@ fn a_wide_store_value_is_one_kernel_expression_and_one_exact_rendering() {
          sv4_add_to(&_llg_t[0], &_llg_t[0], &G_b);\n    \
          llg_class_view = _llg_t[0];\n    \
          } else {\n    \
-         LLG_WV_BIND(&llg_class_view, &_llg_t[0], llg_cw_add((llg_class_words + 2), \
-         llg_cw_xor((llg_class_words + 0), LLG_WV_A(&G_a, 128, 0), LLG_WV_A(&G_b, 128, 0), 2u), \
-         LLG_WV_A(&G_b, 128, 0), 2u, 128u), 128u, 0);\n    \
+         llg_cw_xor((llg_class_words + 0), LLG_WV_A(&G_a, 128, 0), LLG_WV_A(&G_b, 128, 0), 2u);\n    \
+         llg_cw_add((llg_class_words + 2), (llg_class_words + 0), LLG_WV_A(&G_b, 128, 0), 2u, \
+         128u);\n    \
+         LLG_WV_BIND(&llg_class_view, &_llg_t[0], (llg_class_words + 2), 128u, 0);\n    \
          }\n    \
          sv4_destroy(&_llg_t[0]);\n"
     );
+}
+
+#[test]
+fn a_wide_conditional_runs_only_the_chosen_operand() {
+    let expr = IrExpr::new(
+        IrExprKind::Mux {
+            sel: Box::new(read(2)),
+            a: Box::new(binary(IrBinOp::BitXor, read(0), read(1), 128, false)),
+            b: Box::new(read(1)),
+        },
+        128,
+        false,
+        None,
+    );
+    let body = assigned(&expr, 128, false).expect("a wide tree");
+    assert_flat(&body);
+    let choice = "    } else {\n    \
+         if ((LLG_NV_A(&G_c, 8, 0)) != 0) {\n    \
+         llg_cw_xor((llg_class_words + 1), LLG_WV_A(&G_a, 128, 0), LLG_WV_A(&G_b, 128, 0), 2u);\n    \
+         llg_class_words[0] = (uint64_t)(uintptr_t)((llg_class_words + 1));\n    \
+         } else {\n    \
+         llg_class_words[0] = (uint64_t)(uintptr_t)(LLG_WV_A(&G_b, 128, 0));\n    \
+         }\n    \
+         LLG_WV_BIND(&llg_class_view, &_llg_t[0], ((const uint64_t*)(uintptr_t)llg_class_words[0]), \
+         128u, 0);\n";
+    assert!(body.contains(choice), "{body}");
 }
 
 #[test]
@@ -158,6 +203,7 @@ fn a_store_conversion_and_narrow_parts_join_the_tree() {
         "{body}"
     );
     assert!(body.contains("LLG_NV_B(&G_c, 8, 0)"), "{body}");
+    assert_flat(&body);
     // A signed source extends by its sign.
     let body = assigned(
         &binary(IrBinOp::BitAnd, read(3), read(3), 100, true),
@@ -166,10 +212,12 @@ fn a_store_conversion_and_narrow_parts_join_the_tree() {
     )
     .expect("a wide tree");
     assert!(
-        body.contains("llg_cw_extend((llg_class_words + 2), 2u, 128u, llg_cw_and(")
-            && body.contains(", 100u, 1), 128u, 0);"),
+        body.contains(
+            "llg_cw_extend((llg_class_words + 2), 2u, 128u, (llg_class_words + 0), 100u, 1);"
+        ),
         "{body}"
     );
+    assert_flat(&body);
 }
 
 #[test]
@@ -220,14 +268,18 @@ fn leaves_with_nothing_to_compute_and_impure_operands_are_no_wide_tree() {
 
 #[test]
 fn a_comparison_or_reduction_of_wide_operands_reads_their_words() {
+    // The kernel's result is a scratch word the narrow expression reads.
     let body = rendered(&binary(IrBinOp::Eq, read(0), read(1), 1, false));
     assert!(
         body.contains(
-            "((uint64_t)llg_cw_same(LLG_WV_A(&G_a, 128, 0), LLG_WV_A(&G_b, 128, 0), 2u))"
+            "llg_class_words[0] = ((uint64_t)llg_cw_same(LLG_WV_A(&G_a, 128, 0), \
+             LLG_WV_A(&G_b, 128, 0), 2u));"
         ),
         "{body}"
     );
+    assert!(body.contains(", llg_class_words[0], 1, 0);"), "{body}");
     assert!(body.contains("sv4_eq_to("), "{body}");
+    assert_flat(&body);
     // Signed operands of another width extend to the common shape.
     let body = rendered(&binary(IrBinOp::Lt, read(3), read(3), 1, false));
     assert!(body.contains("llg_cw_signed_order("), "{body}");
