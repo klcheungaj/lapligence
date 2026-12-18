@@ -13,12 +13,14 @@ pub(super) fn signal_name(model: &IrModel, index: usize) -> String {
 pub(in crate::sim::emit_c) fn render(
     model: &IrModel,
     sampled_reads: &SampledReads,
+    batches: &super::AssertionBatches,
 ) -> Result<String, String> {
+    let (batch_tables, batch_registrations) = batches.registrations(model);
     // A run-time error a static initializer reported earlier is not a
     // registration failure: the run goes on as after the same error in a
     // process. Registration failures that only mark the run also end it.
-    let mut out = String::from(
-        "static int llg_model_assertions_init(void) {\n    const int llg_reported = llg_rt_failed();\n",
+    let mut out = format!(
+        "{batch_tables}static int llg_model_assertions_init(void) {{\n    const int llg_reported = llg_rt_failed();\n",
     );
     // The Preponed snapshot holds exactly the signals rendered code reads
     // through it (`SampledReads`); every time step copies each of them.
@@ -91,8 +93,14 @@ pub(in crate::sim::emit_c) fn render(
             domain.history_ticks,
         ));
     }
+    // Batches precede their members, whose registrations keep their place.
+    out.push_str(&batch_registrations);
     for (index, assertion) in model.assertions().iter().enumerate() {
         if !model.assertion_evaluated(index) {
+            continue;
+        }
+        if let Some((batch, member)) = batches.member(index) {
+            out.push_str(&batched(model, assertion, batch, member));
             continue;
         }
         let clock = signal_name(model, assertion.clock_signal());
@@ -116,20 +124,7 @@ pub(in crate::sim::emit_c) fn render(
             .fail_action()
             .map(|action| format!("&{action}_desc"))
             .unwrap_or_else(|| "NULL".to_owned());
-        let kind = match assertion.kind() {
-            IrConcurrentAssertionKind::Assert => "LLG_ASSERTION_ASSERT",
-            IrConcurrentAssertionKind::Assume => "LLG_ASSERTION_ASSUME",
-            IrConcurrentAssertionKind::Cover => "LLG_ASSERTION_COVER",
-            // A predicate-registered sequence has at most one match per
-            // attempt, so only the sequence engine needs the match count.
-            IrConcurrentAssertionKind::CoverSequence
-                if assertion.consequent_sequence().is_some() =>
-            {
-                "LLG_ASSERTION_COVER_SEQUENCE"
-            }
-            IrConcurrentAssertionKind::CoverSequence => "LLG_ASSERTION_COVER",
-            IrConcurrentAssertionKind::Expect => "LLG_ASSERTION_EXPECT",
-        };
+        let kind = kind_name(assertion);
         let edge = if assertion.posedge() {
             "LLG_EV_POSEDGE"
         } else {
@@ -331,4 +326,41 @@ pub(in crate::sim::emit_c) fn render(
     }
     out.push_str("    return llg_reported || !llg_rt_failed();\n}\n\n");
     Ok(out)
+}
+
+fn kind_name(assertion: &IrAssertion) -> &'static str {
+    match assertion.kind() {
+        IrConcurrentAssertionKind::Assert => "LLG_ASSERTION_ASSERT",
+        IrConcurrentAssertionKind::Assume => "LLG_ASSERTION_ASSUME",
+        IrConcurrentAssertionKind::Cover => "LLG_ASSERTION_COVER",
+        // A predicate-registered sequence has at most one match per
+        // attempt, so only the sequence engine needs the match count.
+        IrConcurrentAssertionKind::CoverSequence if assertion.consequent_sequence().is_some() => {
+            "LLG_ASSERTION_COVER_SEQUENCE"
+        }
+        IrConcurrentAssertionKind::CoverSequence => "LLG_ASSERTION_COVER",
+        IrConcurrentAssertionKind::Expect => "LLG_ASSERTION_EXPECT",
+    }
+}
+
+/// The registration of a batch member: its clock is its batch's.
+fn batched(model: &IrModel, assertion: &IrAssertion, batch: u32, member: u32) -> String {
+    let disable = assertion
+        .disable_signal()
+        .map(|signal| format!("&{}", signal_name(model, signal)))
+        .unwrap_or_else(|| "NULL".to_owned());
+    let fail_desc = assertion
+        .fail_action()
+        .map(|action| format!("&{action}_desc"))
+        .unwrap_or_else(|| "NULL".to_owned());
+    format!(
+        "    if (!llg_assertion_register_batched({batch}u, {member}u, {disable}, {}, {fail_desc}, {}, {}, {}ULL, {}, {}, {})) return 0;\n",
+        assertion.antecedent().is_some() as u8,
+        kind_name(assertion),
+        assertion.overlapped() as u8,
+        assertion.identity(),
+        c_string_literal(assertion.label()),
+        c_string_literal(assertion.location()),
+        c_string_literal(assertion.scope()),
+    )
 }

@@ -1,0 +1,259 @@
+//! Compiled per-clock evaluation of predicate assertions: the batches of
+//! `llg_assertion_batch` (`rt/llg_rt.h`), their chunk functions and their
+//! registration tables.
+use super::*;
+
+/// Members per chunk function. A chunk function evaluates this many
+/// assertions of one leading clock edge in line. Fewer members make more
+/// calls and prologues per edge; more make the C compiler's whole-program
+/// optimization slower than the predicate functions they replace
+/// (`docs/sim_performance_tradeoffs.md`, predicate assertions evaluated per
+/// clock edge).
+pub(in crate::sim::emit_c) const ASSERTION_BATCH_CHUNK: usize = 8;
+
+/// The batches of a model: the registered assertions that
+/// [`IrAssertion::batchable`](crate::sim::ir::IrAssertion::batchable)
+/// admits, grouped by leading clock edge in registration order, unless the
+/// model keeps assertion coverage tables (whose items count and call back
+/// every attempt) or a free checker variable set names the assume.
+pub(in crate::sim::emit_c) struct AssertionBatches {
+    /// The batch and member of each assertion, by IR index.
+    member_of: Vec<Option<(u32, u32)>>,
+    batches: Vec<Batch>,
+}
+
+struct Batch {
+    clock: usize,
+    posedge: bool,
+    /// The members' IR indices and their positions in registration order.
+    members: Vec<(usize, u32)>,
+}
+
+impl AssertionBatches {
+    pub(in crate::sim::emit_c) fn plan(model: &IrModel) -> Result<Self, String> {
+        let free_assumes = model
+            .free_sets()
+            .iter()
+            .flat_map(|set| set.assumes().iter().copied())
+            .collect::<std::collections::HashSet<_>>();
+        let mut keys = std::collections::HashMap::new();
+        let mut batches: Vec<Batch> = Vec::new();
+        let mut member_of = Vec::with_capacity(model.assertions().len());
+        let mut position = 0u32;
+        for (index, assertion) in model.assertions().iter().enumerate() {
+            if !model.assertion_evaluated(index) {
+                member_of.push(None);
+                continue;
+            }
+            let batched = model.assertion_coverage.is_none()
+                && assertion.batchable()
+                && !(assertion.kind() == IrConcurrentAssertionKind::Assume
+                    && free_assumes.contains(&assertion.identity()));
+            if batched {
+                let key = (assertion.clock_signal(), assertion.posedge());
+                let batch = *keys.entry(key).or_insert_with(|| {
+                    batches.push(Batch {
+                        clock: key.0,
+                        posedge: key.1,
+                        members: Vec::new(),
+                    });
+                    batches.len() - 1
+                });
+                let member = &mut batches[batch].members;
+                member_of.push(Some((
+                    u32::try_from(batch).map_err(|_| "too many assertion batches".to_owned())?,
+                    u32::try_from(member.len())
+                        .map_err(|_| "too many assertions in one batch".to_owned())?,
+                )));
+                member.push((index, position));
+            } else {
+                member_of.push(None);
+            }
+            position = position
+                .checked_add(1)
+                .ok_or_else(|| "too many concurrent assertions".to_owned())?;
+        }
+        Ok(Self { member_of, batches })
+    }
+
+    /// The batch and member of assertion `index`, if a batch evaluates it.
+    pub(in crate::sim::emit_c) fn member(&self, index: usize) -> Option<(u32, u32)> {
+        self.member_of[index]
+    }
+
+    /// The chunk functions of every batch.
+    pub(in crate::sim::emit_c) fn chunks(&self, base: &RCtx<'_>) -> Result<String, String> {
+        let mut out = String::new();
+        for (batch_index, batch) in self.batches.iter().enumerate() {
+            for (chunk_index, members) in batch.members.chunks(ASSERTION_BATCH_CHUNK).enumerate() {
+                out.push_str(&chunk(base, batch_index, chunk_index, members)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The tables of every batch (file scope) and their registrations,
+    /// which precede every assertion's.
+    pub(in crate::sim::emit_c) fn registrations(&self, model: &IrModel) -> (String, String) {
+        let mut tables = String::new();
+        let mut calls = String::new();
+        for (batch_index, batch) in self.batches.iter().enumerate() {
+            let positions = batch
+                .members
+                .iter()
+                .map(|(_, position)| format!("{position}u"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let chunks = (0..batch.members.len().div_ceil(ASSERTION_BATCH_CHUNK))
+                .map(|chunk_index| chunk_name(batch_index, chunk_index))
+                .collect::<Vec<_>>();
+            tables.push_str(&format!(
+                "static const uint32_t {}[{}] = {{ {positions} }};\n\
+                 static const llg_assertion_batch_fn {}[{}] = {{ {} }};\n\n",
+                positions_name(batch_index),
+                batch.members.len(),
+                chunks_name(batch_index),
+                chunks.len(),
+                chunks.join(", "),
+            ));
+            calls.push_str(&format!(
+                "    if (!llg_assertion_batch({batch_index}u, &{}, {}, {}u, {}, {}u, {})) return 0;\n",
+                super::registration::signal_name(model, batch.clock),
+                if batch.posedge {
+                    "LLG_EV_POSEDGE"
+                } else {
+                    "LLG_EV_NEGEDGE"
+                },
+                batch.members.len(),
+                positions_name(batch_index),
+                chunks.len(),
+                chunks_name(batch_index),
+            ));
+        }
+        (tables, calls)
+    }
+}
+
+fn chunk_name(batch: usize, chunk: usize) -> String {
+    format!("llg_assertion_batch_{batch}_{chunk}")
+}
+fn positions_name(batch: usize) -> String {
+    format!("llg_assertion_batch_{batch}_at")
+}
+fn chunks_name(batch: usize) -> String {
+    format!("llg_assertion_batch_{batch}_fns")
+}
+
+/// What a member's in-line evaluation shows when its state is exactly
+/// `LLG_ASSERTION_BATCH_EDGE`: a false antecedent is a vacuous success that
+/// the chunk only counts; a consequent that fails goes on in the predicate
+/// engine and one that holds is a quiet pass (no pass action); a `|=>`
+/// attempt with a true antecedent lives on. A member with attempts in
+/// progress hands over both predicates. `st` and `llg_vacuous` are the
+/// chunk function's.
+fn member(
+    frame: &mut Frame<'_, '_>,
+    assertion: &IrAssertion,
+    position: u32,
+    disabled: &str,
+) -> Result<(), String> {
+    const EDGE: &str = "LLG_ASSERTION_BATCH_EDGE";
+    let engine = format!("llg_assertion_batch_values({position}u, ");
+    frame.line("{");
+    frame.line(format!("const uint8_t s = st[{position}];"));
+    frame.line(format!(
+        "if (s == {EDGE} ? !{disabled} : (s & ({EDGE} | LLG_ASSERTION_BATCH_ATTEMPTS)) == ({EDGE} | LLG_ASSERTION_BATCH_ATTEMPTS)) {{"
+    ));
+    let antecedent = match assertion.antecedent() {
+        Some(expression) => {
+            let truth = frame.condition(expression)?;
+            frame.line(format!("if (!{truth} && s == {EDGE}) {{"));
+            frame.line("llg_vacuous++;");
+            frame.line("} else {");
+            Some(truth)
+        }
+        None => None,
+    };
+    let antecedent_bits = antecedent
+        .as_ref()
+        .map(|truth| {
+            format!(
+                "({truth} ? LLG_ASSERTION_BATCH_ANTECEDENT : 0u) | LLG_ASSERTION_BATCH_ANTECEDENT_READ | "
+            )
+        })
+        .unwrap_or_default();
+    let consequent = assertion
+        .consequent()
+        .ok_or_else(|| "batched assertion has no consequent".to_owned())?;
+    if !assertion.overlapped() {
+        frame.line(format!("if (s == {EDGE}) {{"));
+        frame.line(format!("{engine}{antecedent_bits}0u);"));
+        frame.line("} else {");
+    }
+    let truth = frame.condition(consequent)?;
+    let values = format!(
+        "{engine}{antecedent_bits}({truth} ? LLG_ASSERTION_BATCH_CONSEQUENT : 0u) | LLG_ASSERTION_BATCH_CONSEQUENT_READ);"
+    );
+    if assertion.overlapped() {
+        frame.line(format!("if (s != {EDGE} || !{truth}) {values}"));
+    } else {
+        frame.line(values);
+        frame.line("}");
+    }
+    if antecedent.is_some() {
+        frame.line("}");
+    }
+    frame.line("}");
+    frame.line("}");
+    Ok(())
+}
+
+/// One chunk function: the members' disable iff conditions are read once,
+/// as their current values (16.13: not sampled), which nothing changes
+/// while the chunk runs.
+fn chunk(
+    base: &RCtx<'_>,
+    batch: usize,
+    chunk: usize,
+    members: &[(usize, u32)],
+) -> Result<String, String> {
+    let model = base.model;
+    let ctx = RCtx {
+        sampled: true,
+        activation_label: None,
+        ..*base
+    };
+    let mut frame = Frame::new(&ctx);
+    frame.assertion_calls = true;
+    frame.line("int depth = 0; (void)depth;");
+    frame.line("uint64_t llg_vacuous = 0;");
+    let mut disables = std::collections::BTreeMap::new();
+    for (index, _) in members {
+        if let Some(signal) = model.assertions()[*index].disable_signal() {
+            let next = disables.len();
+            disables.entry(signal).or_insert(next);
+        }
+    }
+    for (signal, slot) in &disables {
+        frame.line(format!(
+            "const int llg_disabled_{slot} = sv4_to_bool({});",
+            super::registration::signal_name(model, *signal)
+        ));
+    }
+    for (index, position) in members {
+        let assertion = &model.assertions()[*index];
+        let disabled = assertion
+            .disable_signal()
+            .map(|signal| format!("llg_disabled_{}", disables[&signal]))
+            .unwrap_or_else(|| "0".to_owned());
+        member(&mut frame, assertion, *position, &disabled)
+            .map_err(|error| crate::sim::located::locate_at(assertion.location(), error))?;
+    }
+    frame.end_frame_scopes();
+    frame.line("return llg_vacuous;");
+    Ok(format!(
+        "static uint64_t {}(const uint8_t* st) {{\n{}\n}}\n\n",
+        chunk_name(batch, chunk),
+        frame.callback_code("return llg_vacuous;")
+    ))
+}

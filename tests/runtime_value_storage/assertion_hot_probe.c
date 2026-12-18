@@ -360,12 +360,217 @@ static void exercise_marks(void) {
     sv4_destroy(&clock);
 }
 
+/* Batches (llg_assertion_batch): a clock edge reaches a batch's members
+ * through their state bytes alone, without marks or pending edges; the
+ * Observed pass runs the batch's chunk functions, counts the vacuous
+ * successes they return and visits only the members they hand over, which
+ * read the values handed over. The state bytes follow controls and
+ * attempts. Position 0 is a plain predicate assertion on the same clock;
+ * batch 0 is positions 1 (`|->`), 2 (`|=>`) and 3 (no antecedent) on the
+ * posedge, batch 1 position 4 on the negedge. */
+#define BATCH_CHUNKS 2u
+
+static unsigned batch_calls;
+static unsigned plain_calls;
+static uint8_t batch_seen[5];
+/* Per position: whether the antecedent and the consequent hold. */
+static int batch_antecedent[5];
+static int batch_consequent[5];
+
+static int plain_consequent(void* data) {
+    (void)data;
+    plain_calls++;
+    return 1;
+}
+
+/* What a generated chunk function does for its members, from the state
+ * bytes alone. */
+static uint64_t batch_member(const uint8_t* state, uint32_t position, int has_antecedent,
+                             int overlapped) {
+    const uint8_t s = state[position];
+    batch_seen[position] = s;
+    if (s != LLG_ASSERTION_BATCH_EDGE &&
+        (s & (LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_ATTEMPTS)) !=
+            (LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_ATTEMPTS))
+        return 0;
+    const int a = !has_antecedent || batch_antecedent[position];
+    if (!a && s == LLG_ASSERTION_BATCH_EDGE) return 1;
+    uint32_t values = has_antecedent ? (a ? LLG_ASSERTION_BATCH_ANTECEDENT : 0u) |
+                                           LLG_ASSERTION_BATCH_ANTECEDENT_READ
+                                     : 0u;
+    if (!overlapped && s == LLG_ASSERTION_BATCH_EDGE) {
+        llg_assertion_batch_values(position, values);
+        return 0;
+    }
+    const int c = batch_consequent[position];
+    values |= (c ? LLG_ASSERTION_BATCH_CONSEQUENT : 0u) | LLG_ASSERTION_BATCH_CONSEQUENT_READ;
+    if (!overlapped || s != LLG_ASSERTION_BATCH_EDGE || !c)
+        llg_assertion_batch_values(position, values);
+    return 0;
+}
+
+static uint64_t batch_chunk_0(const uint8_t* state) {
+    batch_calls++;
+    return batch_member(state, 1, 1, 1) + batch_member(state, 2, 1, 0);
+}
+static uint64_t batch_chunk_1(const uint8_t* state) {
+    batch_calls++;
+    return batch_member(state, 3, 0, 1);
+}
+static uint64_t batch_chunk_neg(const uint8_t* state) {
+    batch_calls++;
+    return batch_member(state, 4, 1, 1);
+}
+
+static const uint32_t batch_positions[] = {1, 2, 3};
+static const llg_assertion_batch_fn batch_chunks[BATCH_CHUNKS] = {batch_chunk_0, batch_chunk_1};
+static const uint32_t batch_neg_positions[] = {4};
+static const llg_assertion_batch_fn batch_neg_chunks[] = {batch_chunk_neg};
+
+static void batch_edge(sv4_t* clock, int rising) {
+    sv4_t zero = sv4_zero(1, 0);
+    sv4_t one = sv4_from_u64(1, 1, 0);
+    sv4_replace(clock, rising ? sv4_from_u64(1, 1, 0) : sv4_zero(1, 0));
+    assertion_clock_signal_changed(clock_signal_find(clock), clock, rising ? zero : one,
+                                   rising ? one : zero);
+    sv4_destroy(&zero);
+    sv4_destroy(&one);
+}
+
+static void exercise_batches(void) {
+    llg_rt_init();
+    sv4_t clock = sv4_zero(1, 0);
+    CHECK(llg_assertion_batch(0, &clock, LLG_EV_POSEDGE, 3, batch_positions, BATCH_CHUNKS,
+                              batch_chunks) == 1);
+    CHECK(llg_assertion_batch(1, &clock, LLG_EV_NEGEDGE, 1, batch_neg_positions, 1,
+                              batch_neg_chunks) == 1);
+    CHECK(llg_assertion_register(&clock, LLG_EV_POSEDGE, NULL, NULL, plain_consequent, NULL,
+                                 NULL, NULL, LLG_ASSERTION_ASSERT, 1, 10u, "p", "l", "s") == 1);
+    CHECK(llg_assertion_register_batched(0, 0, NULL, 1, NULL, LLG_ASSERTION_ASSERT, 1, 11u, "a",
+                                         "l", "s") == 1);
+    CHECK(llg_assertion_register_batched(0, 1, NULL, 1, NULL, LLG_ASSERTION_ASSERT, 0, 12u, "b",
+                                         "l", "s") == 1);
+    CHECK(llg_assertion_register_batched(0, 2, NULL, 0, NULL, LLG_ASSERTION_ASSUME, 1, 13u, "c",
+                                         "l", "s") == 1);
+    CHECK(llg_assertion_register_batched(1, 0, NULL, 1, NULL, LLG_ASSERTION_ASSERT, 1, 14u, "d",
+                                         "l", "s") == 1);
+    /* The clock's record lists the plain assertion and the two batches. */
+    const llg_clock_signal_t* users = clock_signal_find(&clock);
+    CHECK(users && users->assertion_count == 1 && users->assertions[0] == 0);
+    CHECK(users && users->batch_count == 2 && users->batches[0] == &g.assertion_batches[0]);
+    for (uint32_t position = 0; position < 5; position++)
+        CHECK(g.assertion_hot[position].batched == (position != 0));
+
+    /* Posedge: the plain assertion is marked, the members get the edge bit. */
+    batch_antecedent[1] = 0;
+    batch_antecedent[2] = 1;
+    batch_consequent[3] = 1;
+    batch_edge(&clock, 1);
+    CHECK(marked(0) && !marked(1) && !marked(2) && !marked(3) && !marked(4));
+    CHECK(g.assertion_state[1] == LLG_ASSERTION_BATCH_EDGE);
+    CHECK(g.assertion_state[3] == LLG_ASSERTION_BATCH_EDGE && g.assertion_state[4] == 0);
+    CHECK(g.assertion_edges_pending == 1 && g.assertion_batches_pending == &g.assertion_batches[0]);
+    uint64_t vacuous = llg_assertion_vacuous_total;
+    CHECK(run_concurrent_assertions_pass() == 1);
+    /* Position 1 succeeds vacuously, 3 passes: both quiet. Position 2's
+     * `|=>` attempt is handed over and lives on. */
+    CHECK(batch_calls == BATCH_CHUNKS && plain_calls == 1);
+    CHECK(llg_assertion_vacuous_total == vacuous + 1u);
+    CHECK(!g.assertion_hot[1].record->attempts && !g.assertion_hot[3].record->attempts);
+    CHECK(g.assertion_hot[2].record->attempts != NULL);
+    CHECK(g.assertion_state[1] == 0 && g.assertion_state[3] == 0);
+    CHECK(g.assertion_state[2] == LLG_ASSERTION_BATCH_ATTEMPTS);
+    CHECK(assertion_mark_next(0) == SIZE_MAX && g.assertion_batches_pending == NULL);
+
+    /* $assertoff: the attempt in progress of position 2 still matures at
+     * the next posedge, which starts none; the other members see no edge. */
+    CHECK(llg_assertion_control(LLG_ASSERTION_CONTROL_OFF, NULL, 0, NULL, 0) == 1);
+    CHECK(g.assertion_state[1] == LLG_ASSERTION_BATCH_OFF);
+    CHECK(g.assertion_state[2] == (LLG_ASSERTION_BATCH_OFF | LLG_ASSERTION_BATCH_ATTEMPTS));
+    batch_edge(&clock, 0);
+    CHECK(g.assertion_state[4] == LLG_ASSERTION_BATCH_OFF && g.assertion_batches_pending == NULL);
+    batch_consequent[2] = 0;
+    batch_edge(&clock, 1);
+    CHECK(g.assertion_state[1] == LLG_ASSERTION_BATCH_OFF);
+    CHECK(g.assertion_state[2] ==
+          (LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_OFF | LLG_ASSERTION_BATCH_ATTEMPTS));
+    uint64_t failed = llg_assertion_failure_counts[LLG_ASSERTION_ASSERT];
+    batch_calls = 0;
+    CHECK(run_concurrent_assertions_pass() == 1);
+    CHECK(batch_calls == BATCH_CHUNKS);
+    CHECK(batch_seen[2] ==
+          (LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_OFF | LLG_ASSERTION_BATCH_ATTEMPTS));
+    CHECK(llg_assertion_failure_counts[LLG_ASSERTION_ASSERT] == failed + 1u);
+    CHECK(!g.assertion_hot[2].record->attempts);
+    CHECK(g.assertion_state[2] == LLG_ASSERTION_BATCH_OFF);
+
+    /* $asserton, an edge, then $assertkill before the Observed region: the
+     * edge starts nothing. */
+    CHECK(llg_assertion_control(LLG_ASSERTION_CONTROL_ON, NULL, 0, NULL, 0) == 1);
+    CHECK(g.assertion_state[1] == 0 && g.assertion_state[2] == 0);
+    batch_antecedent[1] = 1;
+    batch_consequent[1] = 0;
+    batch_edge(&clock, 0);
+    batch_edge(&clock, 1);
+    CHECK(g.assertion_state[1] == LLG_ASSERTION_BATCH_EDGE);
+    CHECK(llg_assertion_control(LLG_ASSERTION_CONTROL_KILL, NULL, 0, NULL, 0) == 1);
+    CHECK(g.assertion_state[1] == LLG_ASSERTION_BATCH_OFF);
+    CHECK(g.assertion_state[4] == LLG_ASSERTION_BATCH_OFF);
+    failed = llg_assertion_failure_counts[LLG_ASSERTION_ASSERT];
+    CHECK(run_concurrent_assertions_pass() == 1);
+    CHECK(llg_assertion_failure_counts[LLG_ASSERTION_ASSERT] == failed);
+    CHECK(batch_seen[1] == LLG_ASSERTION_BATCH_OFF);
+    llg_rt_cleanup();
+    CHECK(g.assertion_state == NULL && g.assertion_batches == NULL);
+    CHECK(g.assertion_batch_count == 0 && g.assertion_batches_pending == NULL);
+    sv4_destroy(&clock);
+}
+
+/* Batches register before any assertion, with ascending positions, and
+ * each member at its position and in order; anything else is refused. */
+static void exercise_batch_refusals(void) {
+    sv4_t clock = sv4_zero(1, 0);
+    static const uint32_t descending[] = {2, 1};
+    for (int variant = 0; variant < 4; variant++) {
+        llg_rt_init();
+        int ok = 1;
+        if (variant == 0) {
+            ok = llg_assertion_batch(0, &clock, LLG_EV_POSEDGE, 2, descending, 1, batch_chunks);
+        } else if (variant == 1) {
+            CHECK(llg_assertion_register(&clock, LLG_EV_POSEDGE, NULL, NULL, plain_consequent, NULL,
+                                         NULL, NULL, LLG_ASSERTION_ASSERT, 1, 1u, "p", "l",
+                                         "s") == 1);
+            ok = llg_assertion_batch(0, &clock, LLG_EV_POSEDGE, 3, batch_positions, 1,
+                                     batch_chunks);
+        } else {
+            CHECK(llg_assertion_batch(0, &clock, LLG_EV_POSEDGE, 3, batch_positions, 1,
+                                      batch_chunks) == 1);
+            CHECK(llg_assertion_register(&clock, LLG_EV_POSEDGE, NULL, NULL, plain_consequent, NULL,
+                                         NULL, NULL, LLG_ASSERTION_ASSERT, 1, 1u, "p", "l",
+                                         "s") == 1);
+            /* Out of order, or a cover. */
+            ok = variant == 2 ? llg_assertion_register_batched(0, 1, NULL, 1, NULL,
+                                                               LLG_ASSERTION_ASSERT, 1, 2u, "a",
+                                                               "l", "s")
+                              : llg_assertion_register_batched(0, 0, NULL, 1, NULL,
+                                                               LLG_ASSERTION_COVER, 1, 2u, "a",
+                                                               "l", "s");
+        }
+        CHECK(ok == 0 && g.finish && llg_last_failure);
+        llg_last_failure = 0;
+        llg_rt_cleanup();
+    }
+    sv4_destroy(&clock);
+}
+
 int main(void) {
     /* A second run after cleanup starts from an empty array again. */
     for (int run = 0; run < 2; run++) exercise();
     check_record_fields();
     exercise_attempts();
     exercise_marks();
+    exercise_batches();
+    exercise_batch_refusals();
     CHECK(value_test_live() == 0);
     puts("assertion hot parts: OK");
     return 0;

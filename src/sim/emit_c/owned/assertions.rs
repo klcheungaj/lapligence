@@ -1,8 +1,12 @@
 //! Concurrent predicates, sequence-local mutations and sampled history callbacks.
 use super::*;
+mod batch;
 mod property;
 mod registration;
 mod sequence;
+pub(in crate::sim::emit_c) use batch::AssertionBatches;
+#[cfg(test)]
+pub(in crate::sim::emit_c) use batch::ASSERTION_BATCH_CHUNK;
 pub(in crate::sim::emit_c) use registration::render as registrations;
 
 fn assertion_predicate_name(index: usize, role: &str) -> String {
@@ -178,7 +182,10 @@ fn sampled_clock_gate(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Resul
     ))
 }
 
-pub(in crate::sim::emit_c) fn callbacks(base: &RCtx<'_>) -> Result<String, String> {
+pub(in crate::sim::emit_c) fn callbacks(
+    base: &RCtx<'_>,
+    batches: &AssertionBatches,
+) -> Result<String, String> {
     let model = base.model;
     let mut out = String::new();
     for (index, clock) in model.sampled_clocks().iter().enumerate() {
@@ -201,12 +208,13 @@ pub(in crate::sim::emit_c) fn callbacks(base: &RCtx<'_>) -> Result<String, Strin
         )?);
     }
     for (index, assertion) in model.assertions().iter().enumerate() {
-        if !model.assertion_evaluated(index) {
+        if !model.assertion_evaluated(index) || batches.member(index).is_some() {
             continue;
         }
         assertion_callbacks(base, index, assertion, &mut out)
             .map_err(|error| crate::sim::located::locate_at(assertion.location(), error))?;
     }
+    out.push_str(&batches.chunks(base)?);
     Ok(out)
 }
 
