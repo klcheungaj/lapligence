@@ -165,9 +165,14 @@ locators (`container/value_elements.c`) return borrowed element pointers valid
 until the next structural change; callers write members in place and then call
 the container's `*_touch`. Associative reads through an
 invalid key or of a nonexistent entry warn (SV 7.8.6) unless an explicit default
-is set; an element read through such a key (`aq[k][i]`) reads the array's
-default value the same way (`llg_assoc_value_read_path_integral`).
-Invalid-key writes warn and do nothing. Activation and class-property
+is set; an element read through such a key (`aq[k][i]`), and a read
+locator of the whole element (`llg_assoc_value_read_integral`,
+`llg_assoc_value_read_string`: its size, a copy, a bound read alias), read the
+array's default value the same way (`llg_assoc_value_read_path_integral`). A
+pattern's `default:` for a nested container is built in place in that value
+(`llg_assoc_value_default_slot`), and an entry a write locator creates starts
+as a copy of it when one is set (SV 7.9.11). Invalid-key writes warn and do
+nothing. Activation and class-property
 containers run without dependencies or notification.
 
 Recursive equality (SIM-007) `llg_value_equality` returns unequal, equal or

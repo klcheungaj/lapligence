@@ -1,0 +1,6 @@
+num 1, missing size 2, elements 55 66
+present size 1, element 01
+whole missing entry: size 2, 55 66
+sum 187, num 1
+pushed: num 2, size 3, 55 66 77
+num 1, present 2, missing 7 size 1

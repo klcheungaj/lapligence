@@ -388,23 +388,20 @@ impl<'a> Codegen<'a> {
                 ));
             };
             let (key, value) = (key.clone(), *value);
-            if key == "default" {
-                return Err(format!(
-                    "a `default` key for a nested container element in `{path}` is not supported"
-                ));
-            }
-            let root = if string_key {
+            let root = if key == "default" {
+                crate::sim::ir::IrValueItemRoot::AssocDefault(building)
+            } else if string_key {
                 let bytes = parse_pattern_string_key(&key).ok_or_else(|| {
                     format!(
                         "string associative assignment pattern key `{key}` is not a literal in `{path}`"
                     )
                 })?;
-                IrChandleExpr::ContainerElement {
+                crate::sim::ir::IrValueItemRoot::Element(IrChandleExpr::ContainerElement {
                     container: building,
                     indices: Vec::new(),
                     key: Some(Box::new(IrStringExpr::Literal(bytes))),
                     write: true,
-                }
+                })
             } else {
                 let index = self
                     .assignment_pattern_index_key(path, operand)?
@@ -413,14 +410,13 @@ impl<'a> Codegen<'a> {
                             "integral associative assignment pattern key `{key}` is not a constant in `{path}`"
                         )
                     })?;
-                IrChandleExpr::ContainerElement {
+                crate::sim::ir::IrValueItemRoot::Element(IrChandleExpr::ContainerElement {
                     container: building,
                     indices: vec![pattern_key_expr(index, 64, true, false)],
                     key: None,
                     write: true,
-                }
+                })
             };
-            let root = crate::sim::ir::IrValueItemRoot::Element(root);
             let temporary = self.nested_pattern_temporary(&element);
             statements.push(IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root,

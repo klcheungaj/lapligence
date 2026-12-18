@@ -395,7 +395,7 @@ impl Frame<'_, '_> {
             live,
         } = operation
         {
-            if !matches!(root, IrValueItemRoot::Element(_)) {
+            if matches!(root, IrValueItemRoot::Value(_)) {
                 return Err("a nested element alias needs an element locator".to_owned());
             }
             let storage = &self.ctx.model.containers[*container];

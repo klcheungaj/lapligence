@@ -812,7 +812,10 @@ These legal forms reject with explicit diagnostics:
   container record element;
 - `%p` of a nested queue or dynamic array in a report formatted after its
   statement (`$strobe`, `$monitor`);
-- a `default:` key in a pattern for a nested container element;
+- a queue, dynamic or associative member of a fixed-array element of a
+  container selected with a run-time index (`afq[k][i]` or
+  `afq[k][i].push_back(v)` on `logic [7:0] afq[int][2][$]`, a non-constant
+  `i`); a constant index works;
 - a `ref` formal named in a plain `fork`/`join`.
 
 ### Cause

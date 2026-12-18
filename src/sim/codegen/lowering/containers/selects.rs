@@ -75,6 +75,19 @@ impl Codegen<'_> {
             }
             match self.kind(current) {
                 NodeKind::Expr(ExprKind::ArraySelect { base, indices }) => {
+                    // A select flattened across a bound element below the
+                    // base (`afq[k][1][i][b]`, `afq[k][1]` bound).
+                    if !self.staged_nested_elements.is_empty()
+                        || !self.staged_element_members.is_empty()
+                    {
+                        if let Some((staged, covered)) = self.staged_select_below(current) {
+                            let depth = covered + self.container_index_depth(staged);
+                            if indices.len() > depth && depth > covered {
+                                outer.push((*base, Select::Elements(indices[depth..].to_vec())));
+                                break (staged, indices[covered..depth].to_vec());
+                            }
+                        }
+                    }
                     if let Some(container) = self.container_of_select(current, *base) {
                         // A select flattened across the element boundary:
                         // `d[i][b]` arrives as one select with indices beyond

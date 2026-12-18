@@ -1019,7 +1019,7 @@ impl<'a> Codegen<'a> {
         &self,
         node: NodeId,
     ) -> Option<(usize, Vec<NodeId>)> {
-        if self.staged_nested_elements.is_empty() {
+        if self.staged_nested_elements.is_empty() && self.staged_element_members.is_empty() {
             return None;
         }
         let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
@@ -1027,12 +1027,18 @@ impl<'a> Codegen<'a> {
         };
         let (staged, depth) = self.staged_select_below(node)?;
         let tail = indices.get(depth..)?.to_vec();
-        (!self.crosses_associative(staged, tail.len())).then_some((staged, tail))
+        // Indices past the container depth select inside a packed element
+        // (`container_element_select`).
+        (tail.len() <= self.container_index_depth(staged)
+            && !self.crosses_associative(staged, tail.len()))
+        .then_some((staged, tail))
     }
 
     /// The nearest bound element in the chain of outer selects a flattened
-    /// select keeps as children, and how many indices it covers.
-    fn staged_select_below(&self, node: NodeId) -> Option<(usize, usize)> {
+    /// select keeps as children, and how many indices it covers: a bound
+    /// nested element, or a bound container member of a fixed-array element
+    /// (`afq[k][1]` of `afq[int][2][$]`).
+    pub(super) fn staged_select_below(&self, node: NodeId) -> Option<(usize, usize)> {
         let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
             return None;
         };
@@ -1042,7 +1048,10 @@ impl<'a> Codegen<'a> {
             // Of the indices only the last is a child.
             .filter(|child| indices.last() != Some(*child))
             .find_map(|child| {
-                let Some(staged) = self.staged_nested_element(*child) else {
+                let staged = self
+                    .staged_nested_element(*child)
+                    .or_else(|| self.staged_element_member(*child));
+                let Some(staged) = staged else {
                     return self.staged_select_below(*child);
                 };
                 let depth = match self.kind(*child) {

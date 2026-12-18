@@ -1620,19 +1620,27 @@ impl Codegen<'_> {
         let NodeKind::Expr(ExprKind::ArraySelect { base, indices }) = self.kind(node) else {
             return Ok(None);
         };
-        let Some((owner, members)) = self.db.array_select_path(node) else {
-            return Ok(None);
-        };
-        // The owner is the record element or an element of a member array
-        // of it (`q[0].e[1].a[2][0]`).
-        let (selection, mut path) = match self.record_element_of(owner) {
-            Some(selection) => (selection, Vec::new()),
-            None => match self.element_member_parts(owner) {
-                Some((_, selection, path)) => (selection, path),
+        let (selection, mut path, indices) = match self.db.array_select_path(node) {
+            // The owner is the record element or an element of a member
+            // array of it (`q[0].e[1].a[2][0]`).
+            Some((owner, members)) => {
+                let (selection, mut path) = match self.record_element_of(owner) {
+                    Some(selection) => (selection, Vec::new()),
+                    None => match self.element_member_parts(owner) {
+                        Some((_, selection, path)) => (selection, path),
+                        None => return Ok(None),
+                    },
+                };
+                path.extend(members.iter().cloned().map(AggregatePathPart::Member));
+                (selection, path, indices.clone())
+            }
+            // A flattened select below a fixed-array element
+            // (`qf[1][2][4]` of `logic [7:0] qf[$][3]`).
+            None => match self.element_cell_select(node) {
+                Some((_, selection, trailing)) => (selection, Vec::new(), trailing),
                 None => return Ok(None),
             },
         };
-        path.extend(members.iter().cloned().map(AggregatePathPart::Member));
         let (_, _, leaves) = self.element_leaves(selection.container, selection.depth())?;
         for position in 0..=indices.len() {
             if let Some(leaf) = leaves.scalars.iter().find(|leaf| leaf.path == path) {

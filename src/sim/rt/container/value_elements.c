@@ -87,12 +87,17 @@ static int32_t llg_assoc_value_create_entry(llg_assoc_value_t* array,
                                         sv4_t* integral_key,
                                         const void* string_key,
                                         size_t string_length) {
+    /* A new entry starts as a read of its missing key gives it: the array's
+     * `default:` value when it has one (SV 7.9.11), so a method or element
+     * write of the entry changes that value. */
     llg_value_t initial = {0};
-    if (!llg_value_try_default_mode(&initial, array->element, 1))
+    if (!array->has_default_value &&
+        !llg_value_try_default_mode(&initial, array->element, 1))
         llg_msg_abort_allocation("container", 0, 0);
     int32_t change = 0;
-    int32_t result = llg_assoc_value_set_source(array, integral_key, string_key,
-                                            string_length, &initial, &change);
+    int32_t result = llg_assoc_value_set_source(
+        array, integral_key, string_key, string_length,
+        array->has_default_value ? &array->default_value : &initial, &change);
     llg_value_drop(&initial);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency, change);

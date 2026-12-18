@@ -1,7 +1,8 @@
 //! Reduced cases of simb-arrays-big: fixed arrays above 2^24 cells and the
-//! named limits on what such arrays support (C28). The fixture readme says
-//! what each exercises and quotes the clauses; every `.out` but `index64.out`
-//! is the output of an industry-standard simulator.
+//! named limits on what such arrays support (C28), and container dimensions
+//! followed by fixed ones (C47). The fixture readme says what each exercises
+//! and quotes the clauses; every `.out` but `index64.out` is the output of an
+//! industry-standard simulator.
 use super::sim_cli;
 
 const SUITE: &str = "feature_completion/ki_simb_arrays_big";
@@ -118,5 +119,45 @@ fn named_limits_reject_with_their_errors() {
         ),
     ] {
         sim_cli::reject_case_with_args(SUITE, fixture, diagnostic, args);
+    }
+}
+
+/// A `default:` key for queue and dynamic-array elements of associative
+/// arrays: reads of missing keys and a method on a missing entry, also with
+/// the VPI catalog.
+#[test]
+fn nested_container_defaults_read_and_seed_missing_entries() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_arrays_big/nested_assoc_default.out"
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "nested_assoc_default",
+            expected,
+            &finish("nested_assoc_default", "28:9", 0),
+            &[],
+            args,
+        );
+    }
+}
+
+/// Cells and bits of fixed-array elements of queues and dynamic arrays, and
+/// elements and bits of queues in fixed-array elements of an associative
+/// array, read and written.
+#[test]
+fn selects_past_fixed_dimensions_of_container_elements() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_arrays_big/container_fixed_selects.out"
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "container_fixed_selects",
+            expected,
+            &finish("container_fixed_selects", "37:9", 0),
+            &[],
+            args,
+        );
     }
 }

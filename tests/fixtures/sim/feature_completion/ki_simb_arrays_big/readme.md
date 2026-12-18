@@ -1,6 +1,6 @@
-# simb-arrays-big: fixed arrays above 2^24 cells
+# simb-arrays-big: fixed arrays above 2^24 cells, container and fixed dimensions
 
-Reduced cases. Every `.out` file but `index64.out` is the
+Reduced cases, one group per item. Every `.out` file but `index64.out` is the
 output of an industry-standard simulator on the same source. Positive sources
 run through the public CLI in both optimizer modes
 ([suite](../../../../sim_feature_completion/ki_simb_arrays_big.rs)). Line
@@ -54,3 +54,24 @@ Clauses:
   its elements are traversed by descending into the array until reaching a
   singular value."
 - 21.7.2.1 L38065-38066: "Strength information and memories are not dumped."
+
+## 2. Container dimensions followed by fixed ones (C47)
+
+- `nested_assoc_default.sv`: `'{3: ..., default: bytes_t'{8'h55, 8'h66}}` on
+  `logic [7:0] dq[int][$]` and a `default:` dynamic array on a string-keyed
+  array. A read of a missing key yields the default: an element, `size()`,
+  the whole queue and a fold of it; `dq[4].push_back(8'h77)` on a missing
+  entry creates it from the default (`55 66 77`).
+- `container_fixed_selects.sv`: `qf[1][2][4]` on `logic [7:0] qf[$][3]` (a
+  bit of a cell of a fixed-array element) and `afq[100][1][1]` on
+  `logic [7:0] afq[int][2][$]` (an element of a queue in a fixed-array
+  element), with bit, part and variable selects, read and written, and a
+  byte of a packed cell of a fixed-array element of a dynamic array.
+
+Clauses:
+
+- 7.9.11 L8967-8968: "If a default value is specified, then reading a
+  nonexistent element shall yield the specified default value, and no
+  warning shall be issued."
+- 7.4.5 L8146-8147: "When referenced, the packed dimensions ([3:0], [7:0])
+  follow the unpacked dimensions ([1:10])."

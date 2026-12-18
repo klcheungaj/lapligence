@@ -1145,6 +1145,12 @@ pub enum IrValueItemRoot {
     /// [`super::IrChandleExpr::ContainerElement`] evaluated at the transfer;
     /// a write locator publishes the container change afterwards.
     Element(super::IrChandleExpr),
+    /// The default element value of associative container `0`, which a
+    /// missing key reads once a pattern's `default:` set it (SV 7.9.11). It
+    /// is set when located, so a nested element alias
+    /// ([`IrContainerStmt::BindElement`]) builds it in place; no other
+    /// statement takes it.
+    AssocDefault(usize),
 }
 
 impl IrValueItemRoot {
@@ -1217,7 +1223,34 @@ impl IrValueItemRoot {
                 "container value",
                 "record member transfer root must locate a container element",
             )),
+            Self::AssocDefault(_) => Err(IrValidationError::new(
+                "container value",
+                "an associative default is located only by a nested element alias",
+            )),
         }
+    }
+
+    /// The element type a nested element alias binds at this root: an
+    /// associative container's default as well as the roots of
+    /// [`Self::element`].
+    fn bound_element<'a>(
+        &self,
+        model: &'a super::CheckedModel<'_>,
+        string_return: Option<bool>,
+    ) -> Result<&'a IrContainerElement, IrValidationError> {
+        let Self::AssocDefault(container) = self else {
+            return self.element(model, string_return);
+        };
+        let storage = model.container(*container).ok_or_else(|| {
+            IrValidationError::new("container element", "container index is out of bounds")
+        })?;
+        if !matches!(storage.kind, IrContainerKind::Associative { .. }) {
+            return Err(IrValidationError::new(
+                "container value",
+                "only an associative array has a default element",
+            ));
+        }
+        Ok(&storage.element)
     }
 
     pub(in crate::sim) fn expressions(&self, visit: &mut impl FnMut(&IrExpr)) {
@@ -2163,7 +2196,7 @@ impl IrContainerStmt {
             } => {
                 let container = container_kind(model, *container, None)?;
                 // An element's container is bound, never copied through.
-                if matches!(root, IrValueItemRoot::Element(_)) {
+                if !matches!(root, IrValueItemRoot::Value(_)) {
                     return Err(IrValidationError::new(
                         "container value",
                         "record container member transfer needs a native value, not a container element",
@@ -2227,7 +2260,7 @@ impl IrContainerStmt {
                         "a live alias binds a container an element of container storage holds whole",
                     ));
                 }
-                let mut item = Some(root.element(model, string_return)?);
+                let mut item = Some(root.bound_element(model, string_return)?);
                 for step in items {
                     item = match item {
                         Some(IrContainerElement::Aggregate { members, .. }) => members
