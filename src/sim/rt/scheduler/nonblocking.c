@@ -988,7 +988,8 @@ void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
     sv4_t slice;
     llg_value_scope_t* scope = selected_slice(target, value, &plan, reverse, &slice);
 #if LLG_SV4_USE_GMP
-    if (plan.count && llg_sv4_width(*target) > 64 && !llg_is_forced(target) &&
+    if (plan.count && llg_sv4_width(*target) > 64 &&
+        !(g.forces_active && llg_is_forced(target)) &&
         (!region_is_read_only_now(g.current_region) || clocking_sample_publication)) {
         sig_write_selected(target, plan.storage_lsb, slice, change_defer_active);
         if (scope) llg_value_scope_end(scope);
