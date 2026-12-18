@@ -299,6 +299,39 @@ static llg_value_t* llg_assoc_value_nested_at_integral(
                      : llg_assoc_value_path_integral(array, indices, count);
 }
 
+/* The element a read through `count` >= 1 indices selects. A key with no
+ * entry reads the array's default, as a one-level read does: the value of
+ * its `default:` key, or else the element type's default, with the warning
+ * of a read of a nonexistent entry (SV 7.8.6, 7.9.11). */
+static const llg_value_t* llg_assoc_value_read_path_integral(
+    const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
+    if (!indices || count == 0 || array->key_kind != LLG_ASSOC_INTEGRAL)
+        return NULL;
+    sv4_t normalized = SV4_EMPTY;
+    const llg_value_t* value = NULL;
+    int32_t found = 0;
+    int32_t valid = llg_assoc_value_normalize_key(array, indices[0], &normalized);
+    if (valid) {
+        size_t position = llg_assoc_value_integral_position(array, normalized,
+                                                             &found);
+        if (found) value = &array->entries[position].value;
+    }
+    sv4_destroy(&normalized);
+    if (!found) {
+        llg_assoc_read_miss(valid, array->has_default_value);
+        value = &array->default_value;
+    }
+    for (size_t index = 1; value && index < count; ++index)
+        value = llg_nested_seq_value_at(value, indices[index]);
+    return value;
+}
+
+static const llg_value_t* llg_assoc_value_nested_read_integral(
+    const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
+    return count < 2 ? NULL
+                     : llg_assoc_value_read_path_integral(array, indices, count);
+}
+
 /* The element a whole write through `count` >= 2 indices stores into: a
  * nested queue takes a write at its size as an append
  * (llg_nested_seq_write_at). */
@@ -323,10 +356,12 @@ static llg_value_t* llg_assoc_value_packed_owner_integral(
 
 sv4_t llg_assoc_value_get_nested_integral(
     const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
-    llg_value_t* owner =
-        llg_assoc_value_packed_owner_integral(array, indices, count);
-    if (owner) return llg_nested_seq_get_packed(owner, indices[count - 1]);
-    llg_value_t* value = llg_assoc_value_nested_at_integral(array, indices, count);
+    const llg_value_t* owner = count < 2 ? NULL
+        : llg_assoc_value_read_path_integral(array, indices, count - 1);
+    if (llg_nested_seq_holds_packed(owner))
+        return llg_nested_seq_get_packed(owner, indices[count - 1]);
+    const llg_value_t* value =
+        owner ? llg_nested_seq_value_at(owner, indices[count - 1]) : NULL;
     return value && value->desc->kind == LLG_VALUE_PACKED
         ? sv4_clone(&value->value.packed)
         : sv4_from_u64(0, 1, 0);
@@ -334,13 +369,15 @@ sv4_t llg_assoc_value_get_nested_integral(
 
 double llg_assoc_value_get_nested_integral_real(
     const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
-    llg_value_t* value = llg_assoc_value_nested_at_integral(array, indices, count);
+    const llg_value_t* value =
+        llg_assoc_value_nested_read_integral(array, indices, count);
     return value && value->desc->kind == LLG_VALUE_REAL ? value->value.real : 0.0;
 }
 
 llg_string_t llg_assoc_value_get_nested_integral_string(
     const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
-    llg_value_t* value = llg_assoc_value_nested_at_integral(array, indices, count);
+    const llg_value_t* value =
+        llg_assoc_value_nested_read_integral(array, indices, count);
     return value && value->desc->kind == LLG_VALUE_STRING
         ? llg_string_clone(&value->value.string)
         : (llg_string_t){0};
@@ -348,7 +385,8 @@ llg_string_t llg_assoc_value_get_nested_integral_string(
 
 void* llg_assoc_value_get_nested_integral_chandle(
     const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
-    llg_value_t* value = llg_assoc_value_nested_at_integral(array, indices, count);
+    const llg_value_t* value =
+        llg_assoc_value_nested_read_integral(array, indices, count);
     return value && llg_value_is_handle_kind(value->desc)
         ? value->value.handle
         : NULL;

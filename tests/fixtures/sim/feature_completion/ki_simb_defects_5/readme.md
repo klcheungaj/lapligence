@@ -1,4 +1,4 @@
-# simb-defects-5: select dimensions in the lint, the force gate
+# simb-defects-5: select dimensions in the lint, the force gate, missing keys
 
 Reduced cases, one group per item. Every `.out` file is the output of an
 industry-standard simulator on the same source. Positive sources run through
@@ -52,3 +52,28 @@ is the same before and after the change.
   assignments—until a release procedural statement is executed on the net.
   When released, the net shall immediately be assigned the value determined
   by the drivers of the net."
+
+## 3. An element read through a missing key reads the array's default
+
+`b = lq[9][0]` on `logic [7:0] lq[int][$]` without an entry at key 9 gave a
+1-bit 0 and no warning: the nested getters followed the key to no entry and
+fell back to a value of no type, without the read of a nonexistent entry
+that a one-level read reports. An element read through an invalid or
+missing key now reads the array's default value as the one-level read
+does: with no `default:` key, the default of the element type (an empty
+queue, whose element `[0]` is the default of `logic [7:0]`), with the same
+warning. `missing_key_nested_reads.sv` reads through missing integral and
+string keys, the whole missing entry and a one-level read; each of the five
+reads warns (the warnings are llg's; the reference run prints none).
+A `default:` key whose value is a container is not supported yet
+(`docs/known_issues.md`), so no case sets one.
+
+- 7.8.6 L8722-8723, L8735-8736: "If an invalid index (i.e., 4-state
+  expression has X's) is used during a read operation or an attempt is made
+  to read a nonexistent entry, then a warning shall be issued; and the
+  default initial value for the array type shall be returned, as shown in
+  Table 7-1. A user specified default shall not issue a warning and returns
+  the value specified in 7.9.11."
+- 7.9.11 L8967-8968: "If a default value is specified, then reading a
+  nonexistent element shall yield the specified default value, and no
+  warning shall be issued."
