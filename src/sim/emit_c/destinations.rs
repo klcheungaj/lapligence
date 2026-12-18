@@ -61,6 +61,7 @@ const OPERATIONS: &[(&str, &str, &[Param])] = &[
     ("sv4_stream", "sv4_stream_to", &[P, S, S]),
     ("sv4_part_select", "sv4_part_select_to", &[P, S, S]),
     ("sv4_bit_select", "sv4_bit_select_to", &[P, S]),
+    ("sv4_bit_select_value", "sv4_bit_select_value_to", &[P, P]),
     (
         "sv4_idx_part_select",
         "sv4_idx_part_select_to",

@@ -142,7 +142,7 @@ operands after a cancelled call stay skipped.
 Narrow trees (`owned/narrow.rs`, module docs): a maximal subtree of pure
 operators whose operands and results are 1 to 64 bits is rendered twice inside
 `if (LLG_NV_EXACT(...)) { exact calls } else { llg_nv_put(&slot, one C
-expression, width, sign); }`. The test reads the unknown plane and the shape of every leaf
+expression, width, sign); }`. The test reads the unknown plane of every leaf
 (and the range of every run-time select index), so the native expression runs
 only for known operands, where it is the exact routine's value; the exact
 branch is rendered with the lowering off and reads the temporaries of the
@@ -154,20 +154,68 @@ whole packed target and a local's initializer pass the target's shape
 (`narrow_assigned`): the cast by the source's sign and the two-state
 conversion join the native expression (for known operands the latter is
 nothing), the exact branch converts as a store does, and the value is marked
-so that `convert` adds no second conversion. The expression is made
+so that `convert` adds no second conversion. Where the store takes a narrow
+value by its words (`Frame::words_consumer`: a shadow's or an array cell
+shadow's update, a combinational member's store, an unobserved local's
+store, a plain net's store; `Frame::assign_words` finds a whole target, or a
+cell from pure indices, first), each branch calls the store instead
+(`narrow_consume_assigned`): the native one by words with the native
+expression and no unknown bits, the exact one through the store's descriptor
+entry with its result (one call, not a second in-line copy of the word
+entry), so no temporary holds the value on the native path. A narrow run-time
+index is converted the same way (`Frame::dimension_index`: `llg_nv_index_i64`
+on the native path, `sv4_to_index_i64` on the exact one). Each branch holds
+one call, so the form adds no C local. The expression is made
 of `LLG_NV_*` macros that use each operand once (no declaration, no helper
-call returning into a C temporary, so an unoptimized frame does not grow with
-the body); `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound it, and
-an operand past a bound is evaluated as a tree of its own. A node is native
-only when the shape derived with the runtime's rule equals the IR's. A leaf's
-descriptor may differ from the shape the emitter recorded for it, and the
-exact routines read the descriptor, so the test also compares each leaf's
-width and sign with the planned ones: the native expression runs only on
-leaves of exactly the planned shapes. Widths, signs and bounds are plain integers; constant
+call returning into a C temporary); on the compact backend they hold no call
+and no branch either (a conditional selects by masks and names its selector
+twice, so a selector that holds a conditional is evaluated as a tree of its
+own), and the test is one `LLG_NV_EXACT` per kind of term joined by `||`: the
+leaves' plain unknown words ORed, each test that calls (a slice of a wide
+leaf's unknown plane, a wide leaf's whole test), then the operators'
+definedness. Clang at -O0 gives every value live across a call or a branch
+a stack slot of its own at every site, so this keeps an unoptimized frame
+independent of the body (`tests/sim_stack_bounds.rs`); for the same reason
+the exact path passes a bit select's index as an operand
+(`sv4_bit_select_value`) or, when it is a known constant, as its literal
+position. `NARROW_TREE_MAX_NODES` and `NARROW_TREE_MAX_PARENS` bound the
+expression, and an operand past a bound is evaluated as a tree of its own. A node is native
+only when the shape derived with the runtime's rule equals the IR's. Storage,
+locals, formals, array cells and pooled constants keep the width and sign of
+their type once the model's defaults ran (the static shape, `rt/value/class.h`;
+`LLG_CO_DEBUG` checks every read by words and every storage store), so their
+leaves test only the unknown plane (`LLG_NV_B`). A temporary holds whatever
+shape its exact routine returned, so a leaf read from one also compares its
+width and sign with the planned ones (`LLG_NV_TB`): the native expression
+runs only on leaves of exactly the planned shapes. Widths, signs and bounds are plain integers; constant
 values, low bits and shift counts are `ULL` literals, which instance sharing
 turns into record operands of generated bodies. Add an operator there
 together with its macro and a case in
 `tests/runtime_value_storage/narrow_differential_probe.c`.
+
+Wide trees (`owned/wide.rs`, module docs) extend the same form to values of
+65 to `CLASS_WIDE_MAX_BITS` bits: bitwise, `+`, `-`, constant shifts,
+constant part selects, concatenations and conversions are calls of the
+`rt/value/words.h` kernels, each writing its result into words of its own of
+the scratch `llg_class_words` (`Tree::scratch`, at most
+`WIDE_TREE_MAX_WORDS`). Each call is a statement of its own over constants
+and loads that the known branch runs before it reads the tree's words
+(`Tree::steps`): no value is live across a call, which an unoptimized build
+keeps in a stack slot of its own at every site (`tests/sim_stack_bounds.rs`).
+A conditional runs only the chosen operand's statements and keeps the chosen
+words' address in a scratch word. Leaves are read in place (`LLG_WV_A`), and
+the test adds their unknown tests (`LLG_WV_U`, and `LLG_WV_TU` for a
+temporary, both without a call: the B plane exists only while a value holds
+X or Z). A narrow comparison or reduction of wide operands is a narrow node
+over wide trees (`Op::WideCompare`, `Op::WideReduce`) whose kernel writes its
+result into a scratch word the narrow expression reads. A whole
+store of a wide tree (`wide_assigned`) binds the descriptor
+`llg_class_view` to the tree's words on the known branch (`LLG_WV_BIND`, a
+borrow; the legacy backend copies into the exact branch's temporary) and to
+the exact result on the other, and the store reads it like any value: every
+runtime store reads or copies its value before running anything that could
+evaluate another tree. Add a kernel together with a case in
+`tests/runtime_value_storage/wide_differential_probe.c`.
 
 `Value` carries code, width/sign/fill metadata and an optional owning descriptor slot.
 `expression` returns an owner; `operand` may return a synchronous packed borrow

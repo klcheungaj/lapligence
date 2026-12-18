@@ -112,7 +112,7 @@ fn whole_element_reads_borrow_the_cell() {
     assert!(value.slot.is_none() && value.borrowed_address.is_some());
     frame.discard(value);
     let body = frame.body();
-    assert!(!body.contains("sv4_to_index_i64("), "{body}");
+    assert!(!body.contains("index_i64("), "{body}");
     assert!(!body.contains("sv4_clone("), "{body}");
 
     // A run-time index borrows the cell or the model constant holding the
@@ -125,7 +125,9 @@ fn whole_element_reads_borrow_the_cell() {
     let body = frame.body();
     assert!(!body.contains("sv4_clone("), "{body}");
     assert!(!body.contains("sv4_copy("), "{body}");
-    assert!(body.contains("sv4_to_index_i64(G_i, "), "{body}");
+    // A narrow index is converted from its words.
+    assert!(body.contains("llg_nv_index_i64(LLG_NV_A(&G_i, "), "{body}");
+    assert!(!body.contains("sv4_to_index_i64("), "{body}");
     assert!(body.contains(": &llg_constant_0;"), "{body}");
     assert_eq!(
         constants.operands(),
@@ -175,7 +177,7 @@ fn an_element_target_without_effects_stores_a_borrowed_right_hand_side() {
     assert!(frame.slots.is_empty(), "{}", frame.body());
     let body = frame.body();
     assert!(!body.contains("sv4_clone("), "{body}");
-    assert_eq!(body.matches("sv4_to_index_i64(").count(), 1, "{body}");
+    assert_eq!(body.matches("llg_nv_index_i64(").count(), 1, "{body}");
 }
 
 fn local(name: &str, width: u32, signed: bool, two_state: bool, init: Option<IrExpr>) -> IrStmt {

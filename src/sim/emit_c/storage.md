@@ -19,14 +19,17 @@ A variable lowering gives a static nonblocking shadow
 declared with one `llg_nba_shadow_t` named after it
 (`model/storage.rs`, `nba_shadow_name`), released by
 `llg_model_storage_destroy` after the runtime cleanup unlinked it. Its
-untimed nonblocking updates are `llg_nba_shadow` and
+untimed nonblocking updates are `llg_nba_shadow_v` (a value of 1 to 64 bits,
+by its words), `llg_nba_shadow` (a wider one, or the exact result of a narrow
+tree) and
 `llg_nba_shadow_selected` (`owned/stores.rs`, `Target::shadow`); any other
 store into it fails generation, because lowering gives a variable a shadow
 only when every write of it is such an update. An array whose cells keep
 shadows (`IrModel::nba_element_shadows`) is declared with a zeroed table of
 `llg_nba_shadow_t`, one per cell, under the same name, released by count
 after the runtime cleanup; an update of a cell is
-`llg_nba_element_shadow`/`llg_nba_element_shadow_selected` with the cell's
+`llg_nba_element_shadow_v` (by words), `llg_nba_element_shadow` or
+`llg_nba_element_shadow_selected` with the cell's
 entry, indexed by the cell's offset in the array, and the cell, inside the
 index guard. A run of consecutive cell stores (`owned/dense_cells.rs`) does
 not take such an array's nonblocking updates.
@@ -45,7 +48,8 @@ descriptor-retention argument and tests. Expression temporaries and runtime
 helper scopes keep their existing heap path.
 
 A blocking whole or selected write to a packed local in a proven frame cell
-is `llg_ba_local` (`Frame::blocking_store`): what the proof excludes is every
+is `llg_ba_local` (`Frame::blocking_store`; a whole write of 1 to 64 bits is
+`llg_ba_local_v` with the value's words): what the proof excludes is every
 observer of the cell, so the runtime stores the value under the region rules
 of `llg_ba` and publishes nothing. Heap-backed locals, every other target and
 all locals of a model with the VPI catalog (whose automatics an application
@@ -67,6 +71,20 @@ See the [runtime retainer inventory](../rt/scheduler/readme.md#frame-resident-ce
 
 A value of 1 to 64 bits costs its native operations and one descriptor store
 (`owned.rs`, `owned/stores.rs`, `owned/narrow.rs`):
+
+- Whole stores of 1 to 64 bits into a shadowed variable or cell, a
+  combinational member's output, a proven local or a plain net take the value
+  by its two words (`Frame::words_consumer`, `rt/value/class.h`): the
+  shadow, member and local entries compare the words with the target's and
+  store them without touching its width and sign, which stay those of the
+  type (the static shape). A narrow tree calls the word entry from its
+  native branch and the descriptor entry from its exact one (evaluation.md,
+  "Narrow trees").
+- A selected blocking store into a variable wider than 64 bits that is not
+  a combinational output calls `llg_ba_selected` (or `llg_ba_local_selected`
+  for a proven local) with the selection plan: the runtime writes the bits in
+  place instead of the emitter cloning the whole value, setting the bits and
+  storing the clone.
 
 - On the compact descriptor a temporary or kept conditional value of at most
   64 bits owns nothing, so its destroy is not emitted

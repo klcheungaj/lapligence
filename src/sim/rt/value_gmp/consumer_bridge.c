@@ -64,9 +64,16 @@ int32_t llg_gmp_sv4_masked_same(g4_t a, g4_t b, const g4_t* mask) {
     }
     return 1;
 }
+/* Whether `value` has no B plane: a wide value without one, or a narrow one
+ * whose B word is zero. */
+static inline int32_t g4_planes_known(const g4_t* value) {
+    return value->width <= 64 ? value->data.small.b == 0 : value->data.wide.b == NULL;
+}
 int32_t llg_gmp_sv4_range_same(g4_t target, uint32_t offset, g4_t source) {
     const uint64_t *ta = g4_a(&target), *tb = g4_b(&target);
     const uint64_t *sa = g4_a(&source), *sb = g4_b(&source);
+    if (target.width > 64 && !tb && g4_planes_known(&source))
+        return llg_cw_same_bits(ta, offset, sa, 0, source.width);
     for (uint32_t bit = 0; bit < source.width;) {
         uint32_t take = source.width - bit < 64 ? source.width - bit : 64;
         if (g4_range_word(ta, offset + bit, take) != sa[bit / 64] ||
@@ -79,6 +86,12 @@ int32_t llg_gmp_sv4_range_same(g4_t target, uint32_t offset, g4_t source) {
 void llg_gmp_sv4_range_copy(g4_t* target, uint32_t offset, g4_t source) {
     if (!source.width || g4_alias(*target, source))
         return;
+    /* Known bits into a wide target without a B plane: it keeps none, and
+     * the in-bounds copy leaves the bits above its width zero. */
+    if (target->width > 64 && !target->data.wide.b && g4_planes_known(&source)) {
+        llg_cw_copy_bits(target->data.wide.a, offset, g4_a(&source), 0, source.width);
+        return;
+    }
     g4_copy_bits(target, offset, source, 0, source.width);
     llg_gmp_sv4_finish(target);
 }

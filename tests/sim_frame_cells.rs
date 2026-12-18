@@ -88,7 +88,7 @@ fn blocking_stores_to_frame_cells_keep_values_and_observed_locals_wake() {
     );
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("local_stores", &options);
-        assert!(source.contains("llg_ba_local("));
+        assert!(source.contains("llg_ba_local(") || source.contains("llg_ba_local_v("));
         // The observed local is no frame cell: its write still publishes.
         assert!(source.contains("llg_ba_from("));
     }
@@ -107,7 +107,7 @@ fn locals_of_bodies_that_read_array_elements_get_frame_cells() {
         let source = render("array_reads", &options);
         // An element read takes no local's address: every local is a cell,
         // none a heap value scope.
-        assert!(source.contains("llg_ba_local("));
+        assert!(source.contains("llg_ba_local(") || source.contains("llg_ba_local_v("));
         assert!(!source.contains("llg_value_scope_begin(1)"));
     }
 }

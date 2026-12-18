@@ -154,13 +154,17 @@ fn generated_pooled_constants_vary_per_site_without_splitting_shared_bodies() {
         let source =
             render_with_sharing_threshold(&ExecutionModel::lower(model).unwrap(), 4).unwrap();
         assert_eq!(source.matches("LLG_CO_DISPATCH_BEGIN").count(), 1);
-        // One addition in the one shared body: exact for wide operands,
-        // native for narrow literals.
-        let (exact, native) = (
+        // One addition in the one shared body, on the words of its known
+        // literals: a wide-tree kernel for wide operands, native for narrow.
+        let (exact, native, wide) = (
             source.matches("sv4_add_to(").count(),
             source.matches("LLG_NV_ADD(").count(),
+            source.matches("llg_cw_add(").count(),
         );
-        assert_eq!((exact, native), if width > 64 { (1, 0) } else { (0, 1) });
+        assert_eq!(
+            (exact, native, wide),
+            if width > 64 { (0, 0, 1) } else { (0, 1, 0) }
+        );
         if width > 64 {
             assert!(source.contains("const sv4_t* v"));
             assert_eq!(source.matches("static sv4_t llg_constant_").count(), 8);

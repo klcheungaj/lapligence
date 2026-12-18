@@ -85,7 +85,18 @@ native expression only behind a test of every operand's unknown plane and
 descriptor shape, and
 `narrow_differential_probe.c` (`facade_compare_narrow_*`) compares each macro
 with its exact routine at widths 1 to 64 on the legacy backend and both
-compact kernels. They are value-layer code, not operations of the facade
+compact kernels. `value/class.h` (included before it) names the value
+classes of `emit_c::owned::value_class` and holds the kernels that move a
+narrow value as its two VPI words (A = value or X, B = X or Z): the leaf
+accessors, `llg_nv_store_words` (into a descriptor that keeps its static
+shape), `llg_nv_put4`, `llg_nv_descriptor` and the index conversions
+`llg_nv_index_i64`/`llg_nv_index`; the probe checks them against the exact
+routines with X and Z. `value/words.h` holds the word kernels of wide values
+(65 to `LLG_CLASS_WIDE_MAX_BITS` bits): plain loops over A words that the
+compact library, the scheduler and wide trees in generated code share, so
+each word rule is written once; `wide_differential_probe.c`
+(`facade_compare_wide_*`) compares them with the exact routines at 65 to
+4096 bits on every backend. They are value-layer code, not operations of the facade
 list: `facade_comparisons.tsv` compares the exact routines between the
 backends, and the probe ties each macro to them.
 

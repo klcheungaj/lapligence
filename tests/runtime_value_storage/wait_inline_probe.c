@@ -181,6 +181,10 @@ static void state_edges_and_resize(void) {
     sig_write(&signal, states[1]);
     CHECK(dequeue_region(LLG_REGION_ACTIVE) == proc);
     sig_write(&signal, states[3]);
+#ifndef LLG_CO_DEBUG
+    /* A store that changes a variable's width breaks the static shape of
+     * model storage (value/class.h), which LLG_CO_DEBUG stops at the store;
+     * the runtime still promotes an inline subscription if it happens. */
     CHECK(llg_arm_edge(proc, &signal, 1) == LLG_CO_ARM_SUSPEND);
     sv4_t wide = sv4_zero(65, 0);
     sig_write(&signal, wide); // no LSB edge; promote a live inline subscription
@@ -190,11 +194,12 @@ static void state_edges_and_resize(void) {
     probe_set_bits(&wide, 0, 1);
     sig_write(&signal, wide);
     CHECK(dequeue_region(LLG_REGION_ACTIVE) == proc);
+    sv4_destroy(&wide);
+#endif
     CHECK(g.n_wait_sources == 0);
     g.current = NULL;
     llg_rt_cleanup();
     sv4_destroy(&signal);
-    sv4_destroy(&wide);
     sv4_destroy_array(states, 4);
     CHECK(value_test_live() == 0);
 }

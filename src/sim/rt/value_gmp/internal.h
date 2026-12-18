@@ -2,6 +2,7 @@
 #define LLG_SV4_COMPACT_INTERNAL_H
 #include "backend.h"
 #include "../llg_msg.h"
+#include "../value/words.h"
 #include <stdlib.h>
 #include <string.h>
 

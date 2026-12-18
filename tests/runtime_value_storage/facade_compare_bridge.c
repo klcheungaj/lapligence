@@ -326,6 +326,22 @@ static void selections(void) {
                 printf("\nsv4_bit_select_to|%u %u %" PRIu64 "|", unary_widths[w], pattern, bases[b]);
                 put_owner(&into);
                 putchar('\n');
+                /* The index as a value: known, negative (signed, wider than 64 bits) and X. */
+                sv4_t indices[] = {sv4_from_u64(bases[b], 64, 0),
+                                   sv4_from_i64(-(int64_t)bases[b] - 1, 65), sv4_x(8, 0)};
+                for (size_t i = 0; i < COUNT_OF(indices); ++i) {
+                    sv4_t by_value = sv4_bit_select_value(a, indices[i]);
+                    sv4_t by_value_to = SV4_EMPTY;
+                    sv4_bit_select_value_to(&by_value_to, &a, &indices[i]);
+                    printf("sv4_bit_select_value|%u %u %" PRIu64 " %zu|", unary_widths[w], pattern,
+                           bases[b], i);
+                    put_owner(&by_value);
+                    printf("\nsv4_bit_select_value_to|%u %u %" PRIu64 " %zu|", unary_widths[w],
+                           pattern, bases[b], i);
+                    put_owner(&by_value_to);
+                    putchar('\n');
+                    sv4_destroy(&indices[i]);
+                }
                 for (size_t sw = 0; sw < COUNT_OF(selected_widths); ++sw)
                     for (int neg = 0; neg < 2; ++neg) {
                         sv4_t idx = sv4_idx_part_select(a, bases[b], selected_widths[sw], neg);

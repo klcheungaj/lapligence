@@ -494,7 +494,7 @@ sv4_t llg_queue_value_get_nested(const llg_queue_value_array_t* queue,
     llg_value_t* value = llg_queue_value_nested_at(queue, indices, count);
     return value && value->desc->kind == LLG_VALUE_PACKED
         ? sv4_clone(&value->value.packed)
-        : sv4_from_u64(0, 1, 0);
+        : llg_value_nested_packed_default(queue->element, count);
 }
 
 double llg_queue_value_get_nested_real(const llg_queue_value_array_t* queue,

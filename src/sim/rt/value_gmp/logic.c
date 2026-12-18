@@ -33,16 +33,14 @@ int32_t llg_gmp_sv4_has_plane_wide(g4_t v, int32_t z) {
 int32_t llg_gmp_sv4_same_wide(g4_t a, g4_t b) {
     size_t an = llg_gmp_sv4_words(a), bn = llg_gmp_sv4_words(b), n = an < bn ? an : bn;
     const uint64_t *aa = g4_a(&a), *ab = g4_b(&a), *ba = g4_a(&b), *bb = g4_b(&b);
-    if (n && memcmp(aa, ba, n * 8u))
+    if (!llg_cw_same(aa, ba, n))
         return 0;
     if (ab && bb) {
-        if (n && memcmp(ab, bb, n * 8u))
+        if (!llg_cw_same(ab, bb, n))
             return 0;
     } else if (ab || bb) {
-        const uint64_t* p = ab ? ab : bb;
-        for (size_t i = 0; i < n; ++i)
-            if (p[i])
-                return 0;
+        if (llg_cw_any(ab ? ab : bb, n))
+            return 0;
     }
     for (size_t i = n; i < an; ++i)
         if (aa[i] || (ab && ab[i]))

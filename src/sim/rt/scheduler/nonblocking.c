@@ -592,24 +592,29 @@ static LLG_HOT void nba_shadow_hold(llg_nba_shadow_t* shadow) {
     g.nba_shadow_tail = shadow;
 }
 
-// llg_nba_shadow has kept the narrow updates that leave the target as it is,
-// except at the last sequence number, whose hold reports the overflow; a wider
-// one is compared here.
-LLG_HOT void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value) {
+// An update by descriptor (a value wider than 64 bits or a narrow tree's
+// exact result): compared here.
+LLG_HOT void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) {
+    LLG_NV_KEEPS_SHAPE(shadow->target, value);
     if (!region_can_mutate("nonblocking scheduling")) return;
     if (!nba_shadow_held(shadow)) {
         uint32_t width = llg_sv4_width(*value);
-        if (width > 64 && llg_sv4_width(*shadow->target) == width &&
-            sv4_same(*shadow->target, *value)) {
+        if (llg_sv4_width(*shadow->target) == width && sv4_same(*shadow->target, *value)) {
             nba_shadow_unchanged(shadow);
             return;
         }
         nba_shadow_hold(shadow);
     }
-    if (llg_sv4_width(*value) <= 64 && llg_sv4_width(shadow->value) <= 64)
-        llg_nv_copy(&shadow->value, value);
-    else
-        sv4_copy(&shadow->value, value);
+    sv4_copy(&shadow->value, value);
+}
+
+// llg_nba_shadow_v has kept the narrow updates that leave the target as it
+// is, except at the last sequence number, whose hold reports the overflow.
+LLG_HOT void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b) {
+    if (!region_can_mutate("nonblocking scheduling")) return;
+    if (!nba_shadow_held(shadow)) nba_shadow_hold(shadow);
+    const sv4_t* target = shadow->target;
+    llg_nv_put4(&shadow->value, a, b, llg_sv4_width(*target), llg_sv4_signed(*target));
 }
 
 LLG_HOT void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
@@ -692,6 +697,7 @@ LLG_CO_INLINE int32_t nba_shadow_plain(llg_nba_shadow_t* shadow) {
 // consumers of every write.
 LLG_CO_INLINE void nba_shadow_store(llg_nba_shadow_t* shadow) {
     sv4_t* target = shadow->target;
+    LLG_NV_KEEPS_SHAPE(target, &shadow->value);
     if (llg_nv_same(target, &shadow->value)) return;
     sv4_copy(target, &shadow->value);
     plain_store_consumers(target);
@@ -958,7 +964,49 @@ LLG_HOT void llg_ba_from(sv4_t* target, const sv4_t* value) {
     llg_ba(target, *value);
 }
 
+// The bits of `value` a selected store of `plan` writes, in `*slice`: the
+// value itself when they are all of it in order (the common store of a part
+// with the value's width), else a slice the returned scope owns.
+static llg_value_scope_t* selected_slice(const sv4_t* target, const sv4_t* value,
+                                         const sv4_select_plan_t* plan, int32_t reverse,
+                                         sv4_t* slice) {
+    if (plan->storage_width != llg_sv4_width(*target)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "invalid selected store");
+        abort();
+    }
+    *slice = *value;
+    if (!reverse && plan->value_lsb == 0 && plan->count == llg_sv4_width(*value)) return NULL;
+    llg_value_scope_t* scope = value_scope_begin_private(1);
+    sv4_t* owned = llg_value_scope_values(scope);
+    sv4_replace(owned, sv4_select_plan_slice(*value, plan, reverse));
+    *slice = *owned;
+    return scope;
+}
+
+LLG_HOT void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+                             int32_t reverse) {
+    sv4_t slice;
+    llg_value_scope_t* scope = selected_slice(target, value, &plan, reverse, &slice);
+#if LLG_SV4_USE_GMP
+    if (plan.count && llg_sv4_width(*target) > 64 &&
+        !(g.forces_active && llg_is_forced(target)) &&
+        (!region_is_read_only_now(g.current_region) || clocking_sample_publication)) {
+        sig_write_selected(target, plan.storage_lsb, slice, change_defer_active);
+        if (scope) llg_value_scope_end(scope);
+        return;
+    }
+#endif
+    llg_value_scope_t* whole = value_scope_begin_private(1);
+    sv4_t* updated = llg_value_scope_values(whole);
+    sv4_copy(updated, target);
+    if (plan.count) llg_sv4_range_copy(updated, plan.storage_lsb, slice);
+    llg_ba(target, *updated);
+    llg_value_scope_end(whole);
+    if (scope) llg_value_scope_end(scope);
+}
+
 LLG_HOT void llg_ba_local(sv4_t* target, const sv4_t* value) {
+    LLG_NV_KEEPS_SHAPE(target, value);
     // The region rules of sig_write_as: a store in a read-only region is
     // reported, or applied in a Postponed private evaluation.
     if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
@@ -966,6 +1014,8 @@ LLG_HOT void llg_ba_local(sv4_t* target, const sv4_t* value) {
         if (region_private_store("signal write")) sv4_copy(target, value);
         return;
     }
+    // A narrow tree's exact result and a selected store of a narrow local
+    // (the whole updated value) come here too.
     if (llg_sv4_width(*target) <= 64 && llg_sv4_width(*value) <= 64) {
         if (llg_nv_same(target, value)) return;
         llg_nv_copy(target, value);
@@ -975,6 +1025,37 @@ LLG_HOT void llg_ba_local(sv4_t* target, const sv4_t* value) {
     }
     // Every changing write re-evaluates the asynchronous accept_on/reject_on
     // controls (sig_publish); nothing else observes this cell.
+    if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+        assertion_abort_condition_changed();
+}
+
+LLG_HOT void llg_ba_local_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+                                   int32_t reverse) {
+    sv4_t slice;
+    llg_value_scope_t* scope = selected_slice(target, value, &plan, reverse, &slice);
+    // The region rules and effects of llg_ba_local of the updated value.
+    if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
+        !clocking_sample_publication) {
+        if (region_private_store("signal write") && plan.count)
+            llg_sv4_range_copy(target, plan.storage_lsb, slice);
+    } else if (plan.count && !llg_sv4_range_same(*target, plan.storage_lsb, slice)) {
+        llg_sv4_range_copy(target, plan.storage_lsb, slice);
+        if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+            assertion_abort_condition_changed();
+    }
+    if (scope) llg_value_scope_end(scope);
+}
+
+LLG_HOT void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b) {
+    uint32_t width = llg_sv4_width(*target);
+    int8_t is_signed = llg_sv4_signed(*target);
+    if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
+        !clocking_sample_publication) {
+        if (region_private_store("signal write")) llg_nv_store_words(target, a, b, width, is_signed);
+        return;
+    }
+    if (LLG_NV_A(target, width, is_signed) == a && LLG_NV_B(target, width, is_signed) == b) return;
+    llg_nv_store_words(target, a, b, width, is_signed);
     if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
         assertion_abort_condition_changed();
 }

@@ -12,7 +12,9 @@ and payloads; escaping or unproven cells retain stable heap owners. Feature guar
 | --- | --- |
 | `owned.rs` | Result records, reusable slots, binding/assignment casts. |
 | `expressions.rs`, `control.rs`, `system.rs` | Expressions, branches and system operations. |
-| `narrow.rs` | Narrow trees: pure operators on operands of at most 64 bits, rendered once as one native C expression on the value words and once with the exact calls, behind a test of the leaves' unknown planes (module docs; macros in `rt/value/narrow.h`). |
+| `narrow.rs` | Narrow trees: pure operators on operands of at most 64 bits, rendered once as one native C expression on the value words and once with the exact calls, behind a test of the leaves' unknown planes (module docs; macros in `rt/value/narrow.h`); a store that takes words is called from both branches. |
+| `wide.rs` | Wide trees: pure operators on values of 65 to `CLASS_WIDE_MAX_BITS` bits computed on the leaves' A words by the kernels of `rt/value/words.h` behind the narrow trees' test, as operands of narrow comparisons and reductions and as whole store values (`wide_assigned`, through `llg_class_view`). |
+| `value_class.rs` | `ValueClass::of`: the value class of a packed type from its width and state kind, and the model prelude's layout checks of the class types in `rt/value/class.h`. |
 | `repeated_values.rs` | Typed repeated concatenation appends with per-iteration evaluation and cleanup. |
 | `stores.rs`, `statements.rs` | Captured lvalues/masks, writes and lexical/loop cleanup; activation fixed arrays, lexical (`FixedArrayDeclare`) or, when a detached fork branch names them, one object of an owned one-slot frame (`FixedArraySharedDeclare`, `shared_fixed_array`) that branches capture with `llg_frame_capture_object` and address with `llg_frame_object_address`; a fork-join branch borrows the array's address (`captures.rs`). An array formal a detached branch names is copied into such an object at entry and, for outputs, back at return (`model.rs`). |
 | `updates.rs` | The brackets around the one call that queues a nonblocking update. |

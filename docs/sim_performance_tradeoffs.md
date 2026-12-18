@@ -2912,6 +2912,72 @@ processes or clock edges, at the cost of a few bytes per object.
   unchanged, so the difference is the position of the runtime's code, which
   moved by 64 bytes.
 
+### Narrow values by their words
+
+- **Trade-off:** after narrow trees and narrow owners, the native result of
+  a tree of at most 64 bits was still put into a temporary descriptor, which
+  its store (a nonblocking shadow, a frame cell, a combinational member's
+  output, a net) read back to compare and copy; a run-time index was
+  converted from a descriptor; and every leaf test compared the leaf's width
+  and sign with the planned shape besides reading its unknown plane. Values
+  with X or Z must stay exact, the order of shadow holds, commits and change
+  records must not move (T1-D11, T1-D15, T1-D17), and a frame cell's store
+  keeps its region rules (read-only regions, Postponed private evaluation,
+  asynchronous aborts).
+- **Decision:** storage, locals, formals, array cells and pooled constants
+  keep the width and sign of their type once the model's defaults ran (the
+  static shape), so a leaf of those tests only its unknown plane
+  (`LLG_NV_B`); a temporary keeps the shape compare (`LLG_NV_TB`). A build
+  with `LLG_CO_DEBUG` checks the shape at every storage store and every
+  read by words. A whole store of 1 to 64 bits into a shadowed variable or
+  cell, a member's output, an unobserved frame cell or a plain net takes the
+  value's two VPI words from the tree's native branch (`llg_nba_shadow_v`,
+  `llg_nba_element_shadow_v`, `llg_comb_store_v`, `llg_ba_local_v`,
+  `llg_net_store_v`; [storage](../src/sim/emit_c/storage.md#narrow-owners),
+  [evaluation](../src/sim/emit_c/evaluation.md)); the exact branch, which
+  runs only for X or Z, keeps the descriptor entry with its result, and a
+  narrow run-time index converts from the words on the native path
+  (`llg_nv_index_i64`). Each branch is one call, so no C local is added and
+  unoptimized frames keep their size. The out-of-line word entries take the
+  shape from their target. The class of a value (`emit_c::owned::value_class`,
+  `rt/value/class.h`) names its C type for the stages that follow; a frame
+  cell stays a descriptor that the hot stores read and write by words.
+  - Not taken: the exact branch calling the word entry with its result's
+    words. Every site then held a second in-line copy of the shadow entry
+    and of the index conversion: executable text grew by 0.5% on `sfu` and
+    0.8% on `vpu` against the base, while this form shrinks it.
+  - Not taken: arguments and returns of functions and tasks by words. The
+    callee copies each formal into its frame cell, so the caller's
+    temporary stays unless every call site gets word locals, which grow
+    unoptimized frames with the body.
+  - The rejected in-lining of `llg_ba_local` (below) stays rejected; the
+    word entry is out of line like the descriptor one.
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one path on one CPU, one exclusive timing hold per
+  round; outputs identical, and the 38 design testbenches give the same
+  output with the tip's models built with `LLG_CO_DEBUG` (shape checks on).
+  The host carried other load (load average 2 to 20). `vpu` runs 1.24 times
+  as fast (3/3), `attn_units` 1.24 (one pair, 596 s to 482 s), reduced
+  workload 6 1.21 (3/3), `sfu` 1.20 (2/2), workload 1 1.17 (1.25 in a pass
+  of the first form at lower load), `attn_block` 1.16, `head_post` 1.09,
+  workload 3 1.09, workload 2 1.07 (2/3), `core` 1.05 (2/2), `seq_top`
+  1.03, `axi_rd_dma` 1.01 (2/3). Peak RSS is unchanged within the 256 kB
+  step. Executable text is 0.0% to 1.6% smaller on the seven design models
+  (`seq_top` 3.50 to 3.45 MB, `core` 5.50 to 5.45 MB) while their C grows
+  by -0.3% to 1.9% in bytes; single clean C builds took -15% to +11%.
+  Perf rows, ten rounds each, plain build (and with
+  `-falign-functions=64` on both sides): `prio_mux` -8.1% (-10.6%),
+  `rtl_datapath.sv` narrow -3.7% (-1.7%), `scheduler.sv` -1.9% (-1.1%) and
+  -2.4% in the ten-times row (-2.1%), the 2,000-register corpus row -1.1%
+  (-1.3%), `zero_delay_churn` -0.6% (-1.0%), `wide_values` -0.5%
+  (-0.6%). `containers.sv` takes 0.8% longer (0.9% aligned, tip faster in
+  1 and 2 of 10): its model is the same but for two shape tests of
+  temporaries, and the link-time optimizer inlines the runtime's queue code
+  differently (`llg_q_read_integer` is no longer inlined into
+  `llg_q_full_to`). `mul65.sv` moves by +1.4%
+  (tip spread 15%) and -1.1% aligned, `gen64_proto.sv` by +0.6% and +0.2%
+  aligned; the other rows stay within 0.5%.
+
 ### Constant assertions and the predicate assertion visit
 
 - **Trade-off:** on clocked testbenches with many concurrent assertions the
@@ -2976,6 +3042,90 @@ processes or clock edges, at the cost of a few bytes per object.
   byte-identical to the base's, `d_comb` is +0.3% (2/10) and `d_fifo`
   +0.2%. Neither row has an assertion: they run 2.2 ms, mostly startup, and
   move with the position of the runtime's code.
+
+### Wide values by their words
+
+- **Trade-off:** a packed value of 65 to 4096 bits was a heap descriptor
+  through every step: each operator of a wide expression allocated and freed
+  a temporary, a selected store cloned the whole target, set the bits and
+  stored the clone, the publication of a wide write registered two owned
+  snapshots in a value scope, a reused change record resized its kept old
+  value whenever it served a value of another width, and an alias view of a
+  wide net rebuilt its whole value through part selects. Values with X or Z
+  must stay exact, the publication order and change records must not move
+  (T1-D11, T1-D15, T1-D17), and the B plane is allocated only while a value
+  holds X or Z (decision 3 of the value-type plan).
+- **Decision:** wide storage stays a compact descriptor (A out of line, B only
+  while X/Z). Generated code computes a tree of pure wide operators on the
+  leaves' A words with the kernels of `src/sim/rt/value/words.h`
+  (`src/sim/emit_c/owned/wide.rs`) behind the narrow trees' test, into the
+  static scratch `llg_class_words` (`LLG_CLASS_TREE_WORDS`, 256 words), and a
+  whole store reads the result through the borrowed view `llg_class_view`;
+  wide comparisons and reductions are narrow nodes over such trees. Each
+  kernel call is a statement of its own over constants and loads: Clang at
+  -O0 gives every value live across a call a stack slot of its own, so
+  nested calls grew a long function's frame with its length (8,920 bytes
+  for 128 statement pairs against 792 for one, `tests/sim_stack_bounds.rs`). The
+  kernels are plain loops with a constant word count, which GCC and Clang
+  vectorise at the model's baseline ISA (decision 4: no ISA option, no
+  intrinsics). The compact library's wide compares share the kernels. The
+  runtime publishes a wide write from pooled snapshot words, writes a
+  selected store of a wide variable in place (`llg_ba_selected`,
+  `llg_ba_local_selected`), keeps change records on free lists by word count
+  with their old-value words (a miss takes an idle record of another count
+  before it allocates, so records never outnumber those once open together,
+  as with one list), compares and copies known ranges word-wise, and composes
+  the rewritten value of a wide alias view in pooled words after skipping
+  views whose parts are current. The pools (1,040 bytes) are the last fields
+  of the runtime state, a bit per nonempty list spares a take that misses its
+  own list the scan of the others, and that miss, which scans or allocates,
+  and the publication of a wide write (`sig_write_wide`) are functions of
+  their own. The first form put the pools between the change records' and
+  the scheduler's fields, scanned the wide lists on every narrow miss and
+  kept the wide paths in the narrow ones: `prio_mux`, whose model does not
+  change, ran 10 to 12% slower; with the pools moved last but that code kept
+  it was still 9.6% slower (same model, only the runtime swapped, six rounds
+  each). Sampled profiles put 2.9 points of the 11% in the change-record
+  functions and the rest in unchanged scheduler functions.
+  - Not taken: wide storage in line (`bw<N>`/`lw<N>` cells). It needs the
+    value views of card T2, which the plan gates; the static choice per
+    storage kind stays the descriptor.
+  - Not taken: a pool of nonblocking update records keeping their value
+    words. It made rows with many nonblocking updates faster
+    (`scheduler.sv` -4.7%, -7.2% in the ten-times row, the masked corpus
+    row -3.3%) and showed no peak RSS difference on two design models, but
+    it never returns records to the allocator: one burst of updates (an
+    array cleared at time zero) would keep all its records for the whole
+    run, and a bounded pool already cost peak RSS on the register corpus
+    (rejected below).
+  - Not taken: out-of-line kernels for large word counts. The kernels are
+    small loops, and executable text grew by at most 0.5% on the measured
+    models (evidence below).
+- **Evidence:** CPU time of alternating base and tip runs of the same
+  executables from one path on one CPU, one exclusive timing hold per
+  round, three pairs each at load 2.3 to 8.4; outputs identical.
+  `axi_wr_dma` runs 1.34 times as fast, `axi_rd_dma` 1.16, `seq_top` 1.12,
+  `tmac_engine` 1.10, `dense_engine` 1.06, `head_post` 1.04, and
+  `tmac_engine_real` 1.06 in one pair (258 s to 245 s). Peak RSS stays in
+  the allocator's 256 kB steps: real runs of `head_post` span 33.3 to 34.0
+  MB for the base and 33.6 to 33.8 MB for the tip over six runs each,
+  `dense_engine` 32.2 to 32.8 and 32.5 to 32.8 MB over four. Executable
+  text of the seven design models moves by -0.4% to +0.5% (+0.2% in all);
+  single clean C builds of the same sources measured -9% to +17% per model
+  within a pass, noise. Perf rows, ten rounds each (aligned in parentheses
+  for rows moving more than 0.5%): `mul65.sv` -55.2% (-55.8%),
+  `rtl_datapath.sv` wide -40.5% (-41.2%), `zero_delay_churn` -19.1%
+  (-19.0%), `containers.sv` -12.2% (-12.0%), `wide_values` -8.4% (-8.2%),
+  `assertions.sv` -0.7% (-1.3%), the 2,000-register corpus rows -1.3%
+  (-2.0%) and -0.6% (0.0%). Rows of narrow designs move with the position
+  of the runtime's code: `rtl_datapath.sv` narrow +1.4% (-0.4%), `comb`
+  +0.8% (-0.4%), `fifo` +0.6% (+0.4%), `cpu` +0.6% (+0.4%), `tasks` +0.9%
+  (+0.7%), `scheduler.sv` +0.8% (+1.7%); `prio_mux` +5.9% (+5.9%) in this
+  pass, +9.9% in a later one, attributed and reduced above. The 38
+  design testbenches give the same
+  output with the tip's models built with `LLG_CO_DEBUG`. Clang at -O0
+  keeps a long function's frame at one size (840 bytes for a body of 320
+  wide statements, `long_wide_body.sv`).
 
 ### Predicate assertions evaluated per clock edge
 
@@ -3098,6 +3248,49 @@ processes or clock edges, at the cost of a few bytes per object.
   folded `n` times in O(log n) (`llg_fold_repeat_to`). Copies, comparisons and
   two reductions of 2^30-cell arrays with a few written cells took 11-13 s
   cell by cell and now take milliseconds, at 13.8 MB peak RSS either way.
+
+### Narrow trees without calls or branches
+
+- **Trade-off:** Clang at -O0 gives every value live across a call or a
+  branch a stack slot of its own at every site and shares none, and GCC and
+  Clang at -O0 keep the slots of every block of a function. Narrow trees put
+  such values in their test (a temporary's shape test and the slice tests of
+  a wide leaf were calls inside the OR of the unknown words, and a run-time
+  index's definedness joined it with `||`) and in their native expression (a
+  conditional was `?:`, a slice of a wide leaf and a reduction XOR were
+  calls), and the exact path of a bit select nested `sv4_to_index` in an
+  argument: a function of 64 repeats of five narrow statements took 10,920
+  bytes of frame against 840 for one repeat. Unoptimized models (`--no-opt`
+  with the model built at -O0) must not grow a frame with the length of a
+  body, and optimized models must not get slower.
+- **Decision:** the test is one `LLG_NV_EXACT` per kind of term, joined by
+  `||` in the `if`: the plain unknown words ORed, then each test that calls,
+  then the definedness. On the compact backend a temporary's shape test, a
+  wide leaf's slice and the parity are inline expressions, and a conditional
+  selects by masks (`LLG_NV_MUX`); it names its selector twice, so a
+  selector that holds a conditional is a tree of its own. The exact bit
+  select takes a known constant index as its position and any other index as
+  an operand (`sv4_bit_select_value`). The legacy backend keeps its calls
+  ([evaluation](../src/sim/emit_c/evaluation.md)).
+  - Not taken: the conditional as `?:` in the native expression. At -O3
+    GCC 14 and Clang 19 compile a select of two loaded words either way to
+    the same conditional move, while `?:` costs a slot pair per site at -O0.
+- **Evidence:** `tests/fixtures/sim/stack_bounds/long_narrow_body.sv`
+  (`body_short` one repeat, `body_long` 64): Clang -O0 680 bytes for both
+  (840 and 10,920 before), GCC -O0 800 for both (816 and 816), -O3 576
+  (GCC) and 504 (Clang) for both, with and without `--no-opt`; the wide
+  fixture keeps its sizes. CPU time of alternating runs of a base without
+  this change and without the pool layout above and of the tip with both,
+  outputs identical, load 2.3 to 3.6: `vpu`
+  1.00 times as fast, `attn_block` 1.00, `head_post` 1.01, `seq_top` 1.01
+  (three pairs each). Perf rows, ten rounds each, plain (aligned):
+  `prio_mux` +1.5% (-7.1%), `mul65.sv` +2.3% (+1.5%), `rtl_datapath.sv`
+  wide +1.4% (+1.4%), narrow -0.9% (-1.4%), `wide_values` -1.3% (-0.6%),
+  `scheduler.sv` ten-times -3.1% (-1.3%), `cpu` -1.1% (+0.7%), `uart` +0.7%
+  (-0.5%); the other rows move by -0.9% to +0.2%. The two wide rows keep
+  about 1.5% of their T4 gain (-40% and -55%) in every pass: a model with
+  only the runtime swapped measured the same, and putting the wide take and
+  give back in line recovered none of it.
 
 ### Code placement of the scheduler hot path
 

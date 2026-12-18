@@ -226,11 +226,15 @@ pub fn value_backend_sources(
             ),
             ("value/bridge.h", include_str!("value/bridge.h")),
             ("value/destinations.h", include_str!("value/destinations.h")),
+            ("value/words.h", include_str!("value/words.h")),
+            ("value/class.h", include_str!("value/class.h")),
             ("value/narrow.h", include_str!("value/narrow.h")),
         ],
         super::value_backend::ValueBackend::Compact => &[
             ("value/bridge.h", include_str!("value/bridge.h")),
             ("value/destinations.h", include_str!("value/destinations.h")),
+            ("value/words.h", include_str!("value/words.h")),
+            ("value/class.h", include_str!("value/class.h")),
             ("value/narrow.h", include_str!("value/narrow.h")),
             ("value_gmp/backend.h", include_str!("value_gmp/backend.h")),
             (
@@ -461,6 +465,12 @@ fn write_source_files(
         writer.write(&out_dir.join(name), content)?;
     }
     Ok(())
+}
+
+/// `value/class.h`, the C side of the value classes
+/// (`emit_c::owned::value_class`).
+pub fn value_class_header() -> &'static str {
+    include_str!("value/class.h")
 }
 
 /// C fixture: sv4 value vectors (mirroring `core::elab` unit tests) plus scheduler checks (delay

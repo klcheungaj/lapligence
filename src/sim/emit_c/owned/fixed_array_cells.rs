@@ -28,17 +28,8 @@ impl Frame<'_, '_> {
         let mut conditions = Vec::new();
         let mut linear = "0ULL".to_owned();
         for (expr, (left, right)) in cells.prefix.iter().zip(&dims) {
-            let value = self.operand(expr)?;
             let number = self.declare("int64_t", "index", "0".to_owned());
-            let valid = self.scalar(
-                "int",
-                format!(
-                    "(sv4_to_index_i64({}, &{number}) && {number} >= {}LL && {number} <= {}LL)",
-                    value.code,
-                    left.min(right),
-                    left.max(right)
-                ),
-            );
+            let valid = self.dimension_index(expr, &number, *left, *right)?;
             let offset = if left >= right {
                 format!("({left}LL - {number})")
             } else {
@@ -47,12 +38,11 @@ impl Frame<'_, '_> {
             let extent = (i64::from(*left) - i64::from(*right)).unsigned_abs() + 1;
             linear = format!("(({linear}) * {extent}ULL + ({valid} ? (uint64_t){offset} : 0ULL))");
             conditions.push(valid);
-            self.discard(value);
         }
         let valid = if conditions.is_empty() {
             "1".to_owned()
         } else {
-            self.scalar("int", conditions.join(" && "))
+            self.scalar("int32_t", conditions.join(" && "))
         };
         let base = self.scalar("uint64_t", format!("({linear}) * {}ULL", shape.cells));
         Ok(CellView { valid, base, shape })

@@ -78,6 +78,8 @@ mod strings;
 mod system;
 pub(super) mod udp;
 mod updates;
+pub(crate) mod value_class;
+mod wide;
 
 #[must_use]
 struct Value {
@@ -391,8 +393,8 @@ pub(super) struct Frame<'a, 'm> {
     /// constant every sibling would add a descriptor and a relocated pointer.
     pub(super) instance_payloads: bool,
     /// The function of a combinational member (`model::member_function`):
-    /// the address of each signal it stores through `llg_comb_store`, by
-    /// output index.
+    /// the address of each signal it stores through `llg_comb_store` or
+    /// `llg_comb_store_v`, by output index.
     pub(super) comb_outputs: Option<Vec<String>>,
     /// The body is a clock domain member's (`ExecutionModel::domains`): its
     /// one event control joins the domain (`llg_domain_join_*`), and each turn

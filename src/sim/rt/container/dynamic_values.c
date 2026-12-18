@@ -37,15 +37,6 @@ static llg_value_t* llg_dyn_value_packed_owner(
     return llg_nested_seq_holds_packed(owner) ? owner : NULL;
 }
 
-static const llg_value_desc_t* llg_dyn_value_nested_desc(
-    const llg_value_desc_t* desc, size_t count) {
-    if (!desc || count == 0) return NULL;
-    for (size_t i = 1; i < count; ++i) {
-        if (desc->kind != LLG_VALUE_CONTAINER) return NULL;
-        desc = desc->element;
-    }
-    return desc;
-}
 
 static void llg_dyn_value_commit(llg_dyn_value_array_t* array,
                                  llg_value_t* data, size_t size) {
@@ -364,13 +355,7 @@ sv4_t llg_dyn_value_get_nested(const llg_dyn_value_array_t* array,
     llg_value_t* value = llg_dyn_value_nested_at(array, indices, count);
     if (value && value->desc->kind == LLG_VALUE_PACKED)
         return sv4_clone(&value->value.packed);
-    const llg_value_desc_t* desc =
-        llg_dyn_value_nested_desc(array->element, count);
-    return desc && desc->kind == LLG_VALUE_PACKED
-        ? (desc->packed_two_state
-            ? sv4_from_u64(0, desc->packed_width, desc->packed_signed)
-            : sv4_x(desc->packed_width, desc->packed_signed))
-        : sv4_from_u64(0, 1, 0);
+    return llg_value_nested_packed_default(array->element, count);
 }
 
 double llg_dyn_value_get_nested_real(const llg_dyn_value_array_t* array,
@@ -586,7 +571,7 @@ static void llg_dyn_value_replace_from_packed(
 int32_t llg_dyn_value_set_nested_container(
     llg_dyn_value_array_t* array, const sv4_t* indices, size_t count,
     const llg_dyn_value_array_t* source) {
-    const llg_value_desc_t* desc = llg_dyn_value_nested_desc(array->element, count);
+    const llg_value_desc_t* desc = llg_value_nested_desc(array->element, count);
     if (!desc || desc->kind != LLG_VALUE_CONTAINER || !source ||
         !llg_value_desc_compatible(desc->element, source->element))
         return 0;
@@ -603,7 +588,7 @@ int32_t llg_dyn_value_set_nested_container(
 int32_t llg_dyn_value_set_nested_container_from_packed(
     llg_dyn_value_array_t* array, const sv4_t* indices, size_t count,
     const llg_dyn_array_t* source) {
-    const llg_value_desc_t* desc = llg_dyn_value_nested_desc(array->element, count);
+    const llg_value_desc_t* desc = llg_value_nested_desc(array->element, count);
     if (!desc || desc->kind != LLG_VALUE_CONTAINER || !source ||
         !desc->element ||
         (desc->element->kind != LLG_VALUE_PACKED &&

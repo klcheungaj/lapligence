@@ -139,8 +139,10 @@ fn long_function_body_runs() {
     );
 }
 
-#[test]
-fn long_function_body_frame_is_bounded() {
+/// `body_long` of `fixture` stays within the fixed bound and no larger than
+/// its `body_short`, for each GCC/Clang with `-fstack-usage` at -O0 and -O3,
+/// with and without the optimization passes.
+fn assert_long_body_frames_bounded(fixture_name: &str) {
     let scratch = sim_harness::TempDir::new("stack-frames").expect("create scratch directory");
     let compilers = ["gcc", "clang"]
         .into_iter()
@@ -150,7 +152,7 @@ fn long_function_body_frame_is_bounded() {
         eprintln!("SKIP: no GCC/Clang with -fstack-usage available");
         return;
     }
-    let path = fixture("long_function_body.sv");
+    let path = fixture(fixture_name);
     for (mode, options) in [
         ("default", sim::opt::OptConfig::default()),
         ("no-opt", sim::opt::OptConfig::none()),
@@ -173,6 +175,42 @@ fn long_function_body_frame_is_bounded() {
             }
         }
     }
+}
+
+#[test]
+fn long_function_body_frame_is_bounded() {
+    assert_long_body_frames_bounded("long_function_body.sv");
+}
+
+/// Wide values computed on their words: one statement per word operator,
+/// comparison and reduction, so no value is live across a call (Clang -O0
+/// keeps each such value in a stack slot of its own, per site).
+#[test]
+fn long_wide_tree_body_frame_is_bounded() {
+    assert_long_body_frames_bounded("long_wide_body.sv");
+}
+
+/// Narrow values computed natively: a tree's test ORs plain words and makes
+/// each test that calls a disjunct of its own, native conditionals, slices
+/// and reductions have no call or branch, and the exact path passes a bit
+/// select's index as an operand (Clang -O0 keeps every value live across a
+/// call or branch in a stack slot of its own, per site).
+#[test]
+fn long_narrow_tree_body_frame_is_bounded() {
+    assert_long_body_frames_bounded("long_narrow_body.sv");
+}
+
+/// Values of the narrow fixture from the reference simulator (and an
+/// independent model of the known values); the X input runs the exact paths.
+#[test]
+fn long_narrow_body_runs() {
+    sim_cli::run_case(
+        SUITE,
+        "long_narrow_body",
+        "short=73ff4b7a\nlong=4236630f\nshort_xz=xxxxxxxx\n",
+        "",
+        &[],
+    );
 }
 
 /// Independent model of `mix` in `deep_recursion.sv`: 64-bit wrapping

@@ -4,6 +4,8 @@
 #include "probe_co.h"
 
 static sv4_t watched = SV4_EMPTY;
+/* The containers' change marker: one bit, as a model's marker is. */
+static sv4_t marker = SV4_EMPTY;
 static sv4_t payload = SV4_EMPTY;
 static sv4_t zero = SV4_EMPTY;
 static sv4_t* destination;
@@ -129,15 +131,18 @@ static void native_callbacks(void) {
         for (unsigned round = 0; round < 8; ++round) {
             llg_rt_init(); evaluations = 0;
             sv4_replace(&watched, sv4_zero(129, 0));
+            sv4_replace(&marker, sv4_zero(1, 0));
             sv4_replace(&payload, sv4_from_u64(7, 129, 0));
             sv4_replace(&zero, sv4_zero(32, 0));
-            destination = &watched;
+            /* The mailbox modes watch the target, the stream modes the
+             * marker the containers publish through. */
+            destination = mode >= 5 ? &marker : &watched;
             mailbox = llg_mailbox_new(zero, LLG_MAILBOX_PACKED, 129, 0, 0, 0);
             llg_dyn_init(&dynamic_array, 129, 0, 0);
             llg_queue_init(&queue, 129, 0, 0, UINT64_MAX);
-            dynamic_array.contents_dependency = &watched;
+            dynamic_array.contents_dependency = &marker;
             dynamic_array.notify = llg_dependency_notify;
-            queue.contents_dependency = &watched;
+            queue.contents_dependency = &marker;
             queue.notify = llg_dependency_notify;
             if (mode < 2)
                 CHECK(llg_mailbox_try_put_value(
@@ -151,7 +156,8 @@ static void native_callbacks(void) {
             llg_rt_cleanup();
             llg_process_assign(&receiver_handle, NULL);
             llg_dyn_destroy(&dynamic_array); llg_queue_destroy(&queue);
-            sv4_destroy(&watched); sv4_destroy(&payload); sv4_destroy(&zero);
+            sv4_destroy(&watched); sv4_destroy(&marker);
+            sv4_destroy(&payload); sv4_destroy(&zero);
             if (value_test_live()) fprintf(stderr, "mode=%u round=%u\n", mode, round);
             CHECK(value_test_live() == 0 && value_test_bytes() == 0);
             CHECK(all_value_scopes == NULL && root_value_scopes == NULL);

@@ -1,5 +1,7 @@
 //! Captured lvalues and ordered, borrowing runtime writes.
 
+use super::narrow::WordsConsumer;
+use super::value_class::ValueClass;
 use super::*;
 
 pub(super) enum Selection {
@@ -203,10 +205,89 @@ impl<'a, 'm> Frame<'a, 'm> {
     }
 
     fn index(&mut self, expr: &IrExpr) -> Result<String, String> {
+        if ValueClass::of(expr.width, true).narrow() {
+            let result = self.scalar("uint64_t", "0".to_owned());
+            self.consume_words(expr, |width, signed| {
+                WordsConsumer::new(
+                    format!("{result} = llg_nv_index("),
+                    format!(", {width}, {});", u8::from(signed)),
+                    (format!("{result} = sv4_to_index(*("), "));".to_owned()),
+                )
+            })?;
+            return Ok(result);
+        }
         let value = self.operand(expr)?;
         let result = self.scalar("uint64_t", format!("sv4_to_index({})", value.code));
         self.discard(value);
         Ok(result)
+    }
+
+    /// The validity of the run-time index `expr` of a dimension `left`,
+    /// `right`, written into the new `int64_t` `number`: the index is known
+    /// and inside the bounds. A narrow index is converted from its words.
+    pub(super) fn dimension_index(
+        &mut self,
+        expr: &IrExpr,
+        number: &str,
+        left: i32,
+        right: i32,
+    ) -> Result<String, String> {
+        let (low, high) = (left.min(right), left.max(right));
+        if ValueClass::of(expr.width, true).narrow() {
+            let valid = self.scalar("int32_t", "0".to_owned());
+            let bounds = format!("&{number}) && {number} >= {low}LL && {number} <= {high}LL);");
+            self.consume_words(expr, |width, signed| {
+                WordsConsumer::new(
+                    format!("{valid} = (llg_nv_index_i64("),
+                    format!(", {width}, {}, {bounds}", u8::from(signed)),
+                    (
+                        format!("{valid} = (sv4_to_index_i64(*("),
+                        format!("), {bounds}"),
+                    ),
+                )
+            })?;
+            return Ok(valid);
+        }
+        // Consumed by the conversion, before the next index runs.
+        let value = self.operand(expr)?;
+        let valid = self.scalar(
+            "int32_t",
+            format!(
+                "(sv4_to_index_i64({}, &{number}) && {number} >= {low}LL && {number} <= {high}LL)",
+                value.code
+            ),
+        );
+        self.discard(value);
+        Ok(valid)
+    }
+
+    /// Hand the narrow value of `expr` (1 to 64 bits) by its words to the
+    /// consumer `consumer` makes for its shape: each branch of a narrow tree
+    /// calls it, any other operand is read in place.
+    pub(super) fn consume_words(
+        &mut self,
+        expr: &IrExpr,
+        consumer: impl Fn(u32, bool) -> WordsConsumer,
+    ) -> Result<(), String> {
+        if self.narrow_consume_expression(expr, &consumer(expr.width, expr.signed))? {
+            return Ok(());
+        }
+        let mut value = self.operand(expr)?;
+        if value.fill.is_some() {
+            // An unsized fill becomes a value of its own shape to be read.
+            let (width, signed) = (value.width, value.signed);
+            value = self.convert(value, width, signed, false, false);
+        }
+        if !ValueClass::of(value.width, true).narrow() {
+            return Err(format!(
+                "a narrow operand of {} bits has {} bits",
+                expr.width, value.width
+            ));
+        }
+        let (a, b) = self.value_words(&value, value.width, value.signed, value.two_state);
+        self.line(consumer(value.width, value.signed).call(&a, &b));
+        self.discard(value);
+        Ok(())
     }
 
     /// The Preponed cell image a sampled read of a static dense array
@@ -300,18 +381,8 @@ impl<'a, 'm> Frame<'a, 'm> {
         // Capture indices in source order. Invalid arithmetic uses offset zero;
         // even forming an out-of-bounds C pointer is avoided below.
         for (expr, (left, right)) in indices.iter().zip(&array.dims) {
-            // Consumed by the conversion below, before the next index runs.
-            let value = self.operand(expr)?;
             let number = self.declare("int64_t", "index", "0".to_owned());
-            let valid = self.scalar(
-                "int",
-                format!(
-                    "(sv4_to_index_i64({}, &{number}) && {number} >= {}LL && {number} <= {}LL)",
-                    value.code,
-                    left.min(right),
-                    left.max(right)
-                ),
-            );
+            let valid = self.dimension_index(expr, &number, *left, *right)?;
             let offset = if left >= right {
                 format!("({left}LL - {number})")
             } else {
@@ -322,7 +393,6 @@ impl<'a, 'm> Frame<'a, 'm> {
                 (i64::from(*left) - i64::from(*right)).unsigned_abs() + 1,
             ));
             conditions.push(valid);
-            self.discard(value);
         }
         let mut linear = "0ULL".to_owned();
         for (offset, extent) in offsets {
@@ -1251,6 +1321,21 @@ impl<'a, 'm> Frame<'a, 'm> {
                         value.code,
                         u8::from(reverse)
                     ));
+                } else if binding.width > u64::BITS && !self.comb_output_target(&binding.address) {
+                    // A wide target takes the selected bits in place, without
+                    // a temporary of its whole value.
+                    let (plan, reverse) = self.selection_plan(selection, binding.width);
+                    let entry = if self.local_store(&binding.address) {
+                        "llg_ba_local_selected"
+                    } else {
+                        "llg_ba_selected"
+                    };
+                    self.line(format!(
+                        "{entry}({}, {}, {plan}, {});",
+                        binding.address,
+                        value.address(),
+                        u8::from(reverse)
+                    ));
                 } else {
                     let updated = self.value(
                         format!("sv4_clone({})", binding.address),
@@ -1263,6 +1348,9 @@ impl<'a, 'm> Frame<'a, 'm> {
                     self.discard(updated);
                 }
             }
+        } else if let Some(consumer) = self.words_consumer(target, nba) {
+            let (a, b) = self.value_words(&value, target.width, target.signed, binding.two_state);
+            self.line(consumer.call(&a, &b));
         } else {
             let store = match (&target.net, nba) {
                 (Some((name, _)), false) if target.plain_net => {
@@ -1305,6 +1393,184 @@ impl<'a, 'm> Frame<'a, 'm> {
         self.cancellation_check_covering(cancellation_mark)
     }
 
+    /// The entry of a whole store into `target` that takes a narrow value by
+    /// its words (`rt/value/class.h`): a nonblocking shadow's update, a
+    /// member's or an unobserved local's blocking store, or a plain net's.
+    /// `None` for every other store, which takes a descriptor: wider values,
+    /// selections, references, publishing and queued writes.
+    pub(super) fn words_consumer(&mut self, target: &Target, nba: bool) -> Option<WordsConsumer> {
+        let binding = &target.binding;
+        if self.read_only_callback
+            || target.reference.is_some()
+            || target.sequence_local
+            || target.selection.is_some()
+            || target.tagged_commit.is_some()
+            || !ValueClass::of(target.width, !binding.two_state).narrow()
+        {
+            return None;
+        }
+        let shape = format!(", {}, {})", target.width, u8::from(target.signed));
+        let (prefix, suffix, descriptor) = match (&target.net, nba, &target.shadow) {
+            (Some((name, _)), false, None) if target.plain_net => {
+                let output = self.comb_net_output(name);
+                (
+                    format!("llg_net_store_v(&{name}, "),
+                    format!(", {output});"),
+                    (
+                        format!("llg_net_store(&{name}, *("),
+                        format!("), {output});"),
+                    ),
+                )
+            }
+            (None, false, None) => {
+                let address = &binding.address;
+                if let Some(output) = self.comb_output(address) {
+                    (
+                        format!("llg_comb_store_v({address}, "),
+                        format!(", {output}u);"),
+                        (
+                            format!("llg_comb_store({address}, "),
+                            format!(", {output}u);"),
+                        ),
+                    )
+                } else if self.unobserved_cells.contains(address) && !self.ctx.model.vpi_catalog {
+                    (
+                        format!("llg_ba_local_v({address}, "),
+                        ");".to_owned(),
+                        (format!("llg_ba_local({address}, "), ");".to_owned()),
+                    )
+                } else {
+                    return None;
+                }
+            }
+            (None, true, Some(ShadowTarget { address, cell })) => match cell {
+                None => (
+                    format!("llg_nba_shadow_v({address}, "),
+                    format!("{shape};"),
+                    (format!("llg_nba_shadow({address}, "), ");".to_owned()),
+                ),
+                Some(cell) => (
+                    format!("llg_nba_element_shadow_v({address}, {cell}, "),
+                    format!("{shape};"),
+                    (
+                        format!("llg_nba_element_shadow({address}, {cell}, "),
+                        ");".to_owned(),
+                    ),
+                ),
+            },
+            _ => return None,
+        };
+        Some(WordsConsumer::new(prefix, suffix, descriptor))
+    }
+
+    /// The words of `value`, a packed value of the static shape `width`,
+    /// `signed` (1 to 64 bits): read in place, as the value's storage keeps
+    /// that shape. `known`: the value has no X or Z (a two-state value).
+    pub(super) fn value_words(
+        &self,
+        value: &Value,
+        width: u32,
+        signed: bool,
+        known: bool,
+    ) -> (String, String) {
+        let address = value.address();
+        let arguments = format!("{address}, {width}, {}", u8::from(signed));
+        let b = if known || self.two_state_cells.contains(&address) {
+            "0ULL".to_owned()
+        } else {
+            format!("LLG_NV_B({arguments})")
+        };
+        (format!("LLG_NV_A({arguments})"), b)
+    }
+
+    /// An assignment whose store takes a narrow value by its words
+    /// (`words_consumer`), when the value is a narrow tree or a known
+    /// constant: the target is found first (a cell from pure indices, so
+    /// nothing the value reads can change and no effect moves), then each
+    /// branch of the tree hands its words to the store, so no temporary holds
+    /// the value on its native path. `Ok(false)`: not such an assignment,
+    /// and nothing was emitted.
+    pub(super) fn assign_words(
+        &mut self,
+        lhs: &IrLhs,
+        rhs: &IrExpr,
+        nba: bool,
+    ) -> Result<bool, String> {
+        // A bracket of updates encloses only the call that queues them, never
+        // the evaluation of its value (`updates`).
+        if self.read_only_callback || (nba && self.updates.any()) {
+            return Ok(false);
+        }
+        // A variable or a local's storage is found without emitting anything
+        // (a native object's or a container's member is not: its address is
+        // computed); a cell's indices are evaluated only once the assignment
+        // is known to be one.
+        let whole = match lhs {
+            IrLhs::Whole(index) if self.callback_results.last() != Some(&Some(*index)) => {
+                Some(self.target(lhs)?)
+            }
+            IrLhs::WholeRef {
+                addr,
+                shortreal: false,
+                ..
+            } if addr
+                .strip_prefix('&')
+                .is_some_and(|name| self.ctx.model.native_access(name).is_none()) =>
+            {
+                Some(self.target(lhs)?)
+            }
+            IrLhs::ArrayElem {
+                arr,
+                indices,
+                elem_sel: IrElemSel::Whole,
+            } if nba
+                && self.ctx.model.nba_element_shadowed(*arr)
+                && !self.ctx.model.array(*arr).real
+                && indices.iter().all(|index| narrow::pure(index, 0)) =>
+            {
+                None
+            }
+            _ => return Ok(false),
+        };
+        let (width, signed, two_state) = match (&whole, lhs) {
+            (Some(target), _) => (target.width, target.signed, target.binding.two_state),
+            (None, IrLhs::ArrayElem { arr, .. }) => {
+                let array = self.ctx.model.array(*arr);
+                (array.elem_width, array.signed, array.two_state)
+            }
+            _ => return Err("an assignment target lost its kind".to_owned()),
+        };
+        let constant = narrow::known_initial(rhs, width);
+        let words = ValueClass::of(width, !two_state).narrow()
+            && (constant.is_some() || self.narrow_assignable(rhs, width, signed, two_state));
+        let target = match whole {
+            Some(target) if words && self.words_consumer(&target, nba).is_some() => target,
+            Some(target) => {
+                self.release_target(target);
+                return Ok(false);
+            }
+            None if words => self.target(lhs)?,
+            None => return Ok(false),
+        };
+        let cancellation_mark = self.cancellation_mark();
+        let consumer = self
+            .words_consumer(&target, nba)
+            .ok_or("a narrow cell store has no by-value entry")?;
+        self.line(format!("if ({}) {{", target.valid));
+        match constant {
+            Some(word) => self.line(consumer.call(&format!("{word}ULL"), "0ULL")),
+            None => {
+                if !self.narrow_consume_assigned(rhs, width, signed, two_state, &consumer)? {
+                    return Err("a narrow tree planned for a store did not render".to_owned());
+                }
+            }
+        }
+        self.line("}");
+        self.release_target(target);
+        self.cancellation_check_covering(cancellation_mark)?;
+        Ok(true)
+    }
+
     /// The blocking whole write of the packed value at `value` into `target`.
     /// A local in a proven frame cell (`frame_cells.rs`) has no waiter,
     /// reference, fork capture, monitor, force or foreign reader, so the
@@ -1316,11 +1582,32 @@ impl<'a, 'm> Frame<'a, 'm> {
         if let Some(output) = self.comb_output(target) {
             return format!("llg_comb_store({target}, {value}, {output}u);");
         }
-        if self.unobserved_cells.contains(target) && !self.ctx.model.vpi_catalog {
+        if self.local_store(target) {
             format!("llg_ba_local({target}, {value});")
         } else {
             format!("llg_ba_from({target}, {value});")
         }
+    }
+
+    /// Whether a blocking store into `target`, no combinational output,
+    /// only stores (`llg_ba_local`) instead of publishing.
+    fn local_store(&self, target: &str) -> bool {
+        self.unobserved_cells.contains(target) && !self.ctx.model.vpi_catalog
+    }
+
+    /// Whether `target` is an output of a combinational member's function:
+    /// the address of a model signal with packed storage of its own.
+    fn comb_output_target(&self, target: &str) -> bool {
+        self.comb_outputs.is_some()
+            && target
+                .strip_prefix('&')
+                .and_then(|name| self.storage_names?.signal_named(name))
+                .map(|index| self.ctx.model.signal(index))
+                .is_some_and(|signal| {
+                    signal.ty.width() != 0
+                        && signal.net_driver.is_none()
+                        && signal.net_alias.is_empty()
+                })
     }
 
     /// How a store into plain group `net` names its writer
@@ -1341,15 +1628,10 @@ impl<'a, 'm> Frame<'a, 'm> {
         format!("{index}u")
     }
 
-    /// The output index of `target` in a combinational member's function:
-    /// the address of a model signal with packed storage of its own.
+    /// The output index of `target` in a combinational member's function
+    /// ([`Self::comb_output_target`]).
     fn comb_output(&mut self, target: &str) -> Option<usize> {
-        self.comb_outputs.as_ref()?;
-        let signal = self
-            .storage_names?
-            .signal_named(target.strip_prefix('&')?)
-            .map(|index| self.ctx.model.signal(index))?;
-        if signal.ty.width() == 0 || signal.net_driver.is_some() || !signal.net_alias.is_empty() {
+        if !self.comb_output_target(target) {
             return None;
         }
         let outputs = self.comb_outputs.as_mut()?;

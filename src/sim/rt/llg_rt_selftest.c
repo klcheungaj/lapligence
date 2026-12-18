@@ -1298,8 +1298,9 @@ static void cm_y_member(void* context, sv4_t* temps, llg_comb_describe_t* descri
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_x}, {.sig = &cm_b}}), 2,
                 ((sv4_t* const[]){&cm_y}), 1);
+    // A narrow member stores by its words, as generated members do.
     sv4_t value = sv4_xor(cm_x, cm_b);
-    llg_comb_store(&cm_y, &value, 0);
+    llg_comb_store_v(&cm_y, LLG_NV_A(&value, 1, 0), LLG_NV_B(&value, 1, 0), 0);
     sv4_destroy(&value);
     cm_note('y');
 }
@@ -1373,7 +1374,7 @@ static void cm_v_member(void* context, sv4_t* temps, llg_comb_describe_t* descri
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &cm_u}}), 1,
                 ((sv4_t* const[]){&cm_v}), 1);
-    llg_comb_store(&cm_v, &cm_u, 0);
+    llg_comb_store_v(&cm_v, LLG_NV_A(&cm_u, 4, 0), LLG_NV_B(&cm_u, 4, 0), 0);
 }
 
 static void cm_r_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
@@ -1662,7 +1663,7 @@ LLG_SELFTEST_PROCESS(pg_writer, 6) {
     // A whole store from outside the members (a constant driver) of the
     // bits pg_net holds already: no change, no reader.
     pg_note('|');
-    llg_net_store(&pg_net, test_temp(SV4_C(0xa5, 8)), LLG_COMB_PUBLISH);
+    llg_net_store_v(&pg_net, 0xa5, 0, LLG_COMB_PUBLISH);
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     pg_note('|');
     llg_ba(&pg_a, test_temp(SV4_X(4)));
@@ -2870,10 +2871,10 @@ LLG_SELFTEST_PROCESS(sh_producer, 2) {
     LLG_SELFTEST_BEGIN(2);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
     llg_nba_after(&sh_sig_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow(&sh_a, test_temp_at(SV4_C(1, 8)));
+    llg_nba_shadow_v(&sh_a, 1, 0, 8, 0);
     llg_nba_after(&sh_sig_m, test_temp(SV4_C(2, 8)), 0);
-    llg_nba_shadow(&sh_b, test_temp_at(SV4_C(3, 8)));
-    llg_nba_shadow(&sh_a, test_temp_at(SV4_C(4, 8)));
+    llg_nba_shadow_v(&sh_b, 3, 0, 8, 0);
+    llg_nba_shadow_v(&sh_a, 4, 0, 8, 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 0), 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 9), 0);
@@ -2890,6 +2891,7 @@ LLG_SELFTEST_PROCESS(sh_producer, 2) {
 LLG_SELFTEST_PROCESS(sh_finisher, 0) {
     LLG_SELFTEST_BEGIN(0);
     llg_nba_shadow(&sh_a, test_temp_at(SV4_C(9, 8)));
+    llg_nba_shadow_v(&sh_b, 9, 0, 8, 0);
     LLG_SELFTEST_FINISH();
 }
 
@@ -2980,19 +2982,20 @@ UN_WAITER(un_wait_q, un_rec_q, 'q')
 LLG_SELFTEST_PROCESS(un_producer, 4) {
     LLG_SELFTEST_BEGIN(4);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
-    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(0, 8)));
+    // Narrow updates by their words, X included; the wide one by descriptor.
+    llg_nba_shadow_v(&un_sh[0], 0, 0, 8, 0);
     llg_nba_after(&un_rec_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow(&un_sh[1], test_temp_at(SV4_C(3, 8)));
-    llg_nba_shadow(&un_sh[3], test_temp_at(SV4_C(0, 8)));
-    llg_nba_shadow(&un_sh[4], test_temp_at(SV4_C(0, 8)));
+    llg_nba_shadow_v(&un_sh[1], 3, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[3], 0, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[4], 0, 0, 8, 0);
     llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(0, 1)), sv4_select_plan_bit(8, 0), 0);
-    llg_nba_shadow(&un_sh[5], test_temp_at(sv4_x(8, 0)));
+    llg_nba_shadow_v(&un_sh[5], 0xff, 0xff, 8, 0);
     llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(0x5a5a5a5a5aULL, 100)));
     // Only `b` holds an update; the others keep their positions.
     un_skip_ok = un_sh[1].next != NULL && u(un_sig[0]) == 0;
-    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(4, 8)));
-    llg_nba_shadow(&un_sh[4], test_temp_at(SV4_C(5, 8)));
-    llg_nba_shadow(&un_sh[3], test_temp_at(SV4_C(6, 8)));
+    llg_nba_shadow_v(&un_sh[0], 4, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[4], 5, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[3], 6, 0, 8, 0);
     llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
     llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(1, 100)));
     un_issue_ok = u(un_sig[0]) == 0 && u(un_sig[3]) == 0;
@@ -3002,11 +3005,11 @@ LLG_SELFTEST_PROCESS(un_producer, 4) {
                    un_sh[0].next == NULL && un_sh[2].next == NULL;
     // Time 2: unchanged updates only, so the NBA region has nothing to
     // commit; at time 3 a record and then a change of `a`.
-    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(4, 8)));
-    llg_nba_shadow(&un_sh[5], test_temp_at(sv4_x(8, 0)));
+    llg_nba_shadow_v(&un_sh[0], 4, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[5], 0xff, 0xff, 8, 0);
     LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
     llg_nba_after(&un_rec_q, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow(&un_sh[0], test_temp_at(SV4_C(7, 8)));
+    llg_nba_shadow_v(&un_sh[0], 7, 0, 8, 0);
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     LLG_SELFTEST_FINISH();
 }
@@ -3136,10 +3139,10 @@ LLG_SELFTEST_PROCESS(es_producer, 2) {
     LLG_SELFTEST_BEGIN(2);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
     llg_nba_after(&es_sig_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp_at(SV4_C(5, 8)));
-    llg_nba_shadow(&es_a, test_temp_at(SV4_C(1, 8)));
+    llg_nba_element_shadow_v(&es_shadows[2], &es_cells[2], 5, 0, 8, 0);
+    llg_nba_shadow_v(&es_a, 1, 0, 8, 0);
     llg_nba_element_shadow(&es_shadows[0], &es_cells[0], test_temp_at(SV4_C(7, 8)));
-    llg_nba_element_shadow(&es_shadows[2], &es_cells[2], test_temp_at(SV4_C(6, 8)));
+    llg_nba_element_shadow_v(&es_shadows[2], &es_cells[2], 6, 0, 8, 0);
     llg_nba_element_shadow_selected(&es_shadows[1], &es_cells[1], test_temp(SV4_C(1, 1)),
                                     sv4_select_plan_bit(8, 3), 0);
     // Reads before the commit see the old values.
@@ -3178,6 +3181,23 @@ static void test_nba_element_shadows(void) {
     sv4_destroy(&es_sig_p);
 }
 
+// An unobserved local stores by its words: the type's shape stays, every
+// plane is replaced, X and Z included.
+static void test_local_words(void) {
+    llg_rt_init();
+    sv4_t local = SV4_EMPTY;
+    sv4_replace(&local, sv4_x(8, 1));
+    llg_ba_local_v(&local, 0x85, 0);
+    llg_sv4_vpi_word_t word = llg_sv4_vpi_word(local, 0);
+    CHECK(llg_sv4_width(local) == 8 && llg_sv4_signed(local) && word.aval == 0x85 &&
+          word.bval == 0);
+    llg_ba_local_v(&local, 0xf1, 0x30);
+    word = llg_sv4_vpi_word(local, 0);
+    CHECK(llg_sv4_width(local) == 8 && llg_sv4_signed(local) && word.aval == 0xf1 &&
+          word.bval == 0x30);
+    sv4_destroy(&local);
+}
+
 static void test_nba_shadows(void) {
     llg_rt_init();
     sv4_replace(&sh_sig_a, SV4_C(0, 8));
@@ -3201,9 +3221,11 @@ static void test_nba_shadows(void) {
     // its end unlinks the shadow.
     llg_rt_init();
     sv4_replace(&sh_sig_a, SV4_C(0, 8));
+    sv4_replace(&sh_sig_b, SV4_C(0, 8));
     llg_spawn(&sh_finisher_desc, "shf");
     llg_rt_run();
     CHECK(sh_a.next == NULL && u(sh_sig_a) == 0);
+    CHECK(sh_b.next == NULL && u(sh_sig_b) == 0);
     llg_nba_shadow_destroy(&sh_a);
     llg_nba_shadow_destroy(&sh_b);
     llg_nba_shadow_destroy(&sh_c);
@@ -4232,6 +4254,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_clear_temporaries();
     test_force_nba_dropped();
     test_clear_temporaries();
+    test_local_words();
     test_nba_shadows();
     test_nba_element_shadows();
     test_nba_shadows_unchanged();

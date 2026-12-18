@@ -1358,9 +1358,25 @@ typedef struct {
     size_t sampled_cell_index_count;
     llg_comb_t comb;
     llg_domains_t domains;
+    // Pools of wide values, last so that no hot field moves (a field inserted
+    // before them shifted the change records' and the scheduler's fields and
+    // cost a narrow design 5 to 8 percent).
+    // Recycled records whose `before` holds the limbs of a wide value of the
+    // index's word count, and a bit per nonempty list of 2..64 words
+    // (dependencies.c, change_take).
+    llg_change_t* change_free_wide[LLG_CLASS_WIDE_MAX_BITS / 64u + 1u];
+    uint64_t change_free_wide_used;
+    // Word buffers of wide snapshots by size class, and every buffer for
+    // llg_rt_cleanup (dependencies.c, words_take).
+    struct llg_words_buffer* words_free[64];
+    struct llg_words_buffer* words_all;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;
+
+// The scratch and the view of wide trees in generated code (value/class.h).
+uint64_t llg_class_words[LLG_CLASS_TREE_WORDS];
+sv4_t llg_class_view;
 
 // A check (T1-D11): changes since the last one reach their consumers.
 static void change_flush(void);

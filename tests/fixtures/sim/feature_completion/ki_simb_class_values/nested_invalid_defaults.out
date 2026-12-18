@@ -1,0 +1,11 @@
+queue int: [          0]
+queue int minus one: [         -1]
+queue logic: [xxxxxxxx]
+queue logic plus one: [xxxxxxxx]
+dynamic int: [          0]
+dynamic int minus one: [         -1]
+dynamic logic: [xxxxxxxx]
+associative int: [          0]
+associative int minus one: [         -1]
+associative logic: [xxxxxxxx]
+valid elements: 3 3 3 5a 5a 5a

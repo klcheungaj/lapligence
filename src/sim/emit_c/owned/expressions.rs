@@ -275,13 +275,23 @@ impl Frame<'_, '_> {
                 } else {
                     self.expression(base)?
                 };
-                let index = self.operand(idx)?;
-                let code = format!(
-                    "sv4_bit_select({}, sv4_to_index({}))",
-                    base.code, index.code
-                );
+                // The index is never a call nested in an argument: a known
+                // constant's is a literal, another value is an operand.
+                let (code, index) = match constant_bit_index(idx) {
+                    Some(position) => (
+                        format!("sv4_bit_select({}, {position}ULL)", base.code),
+                        None,
+                    ),
+                    None => {
+                        let index = self.operand(idx)?;
+                        let code = format!("sv4_bit_select_value({}, {})", base.code, index.code);
+                        (code, Some(index))
+                    }
+                };
                 let value = self.replace(base, code, expr.width, expr.signed);
-                self.discard(index);
+                if let Some(index) = index {
+                    self.discard(index);
+                }
                 self.typed_select(value)
             }
             IrExprKind::PartSel { base, left, right } => {
@@ -736,4 +746,22 @@ impl Frame<'_, '_> {
         let code = format!("sv4_from_u64({}, 1, 0)", value.truth());
         self.replace(value, code, 1, false)
     }
+}
+
+/// The position `sv4_to_index` yields for the bit-select index `idx`, when
+/// `idx` is a known constant: its value, or `u64::MAX` for a negative one.
+fn constant_bit_index(idx: &IrExpr) -> Option<u64> {
+    let IrExprKind::Const(constant) = &idx.kind else {
+        return None;
+    };
+    if idx.fill.is_some()
+        || constant.fill.is_some()
+        || idx.width != constant.width
+        || idx.signed != constant.signed
+    {
+        return None;
+    }
+    let value = super::narrow::known_constant(constant)?;
+    let negative = constant.signed && value >> (constant.width - 1) & 1 == 1;
+    Some(if negative { u64::MAX } else { value })
 }

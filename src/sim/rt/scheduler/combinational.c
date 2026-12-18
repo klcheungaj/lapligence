@@ -477,6 +477,7 @@ static inline int32_t comb_plain_part(llg_comb_fanout_t* fanout, sv4_t* target, 
 // and run the consumers that see every write of any storage.
 static inline void comb_plain_store(llg_comb_fanout_t* fanout, sv4_t* target,
                                     const sv4_t* value) {
+    LLG_NV_KEEPS_SHAPE(target, value);
     comb_mark_readers(fanout, target, value, 0u);
     sv4_copy(target, value);
     plain_store_consumers(target);
@@ -544,8 +545,8 @@ static LLG_HOT LLG_NOINLINE int32_t comb_commit_store(llg_wait_source_t* row, sv
     return 1;
 }
 
-LLG_INTERNAL LLG_HOT void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output) {
-    if (llg_sv4_width(*target) == llg_sv4_width(*value) && sv4_same(*target, *value)) return;
+// A changing store of `value` into a member's output `output`.
+static LLG_HOT void comb_store_changed(sv4_t* target, const sv4_t* value, uint32_t output) {
     llg_comb_t* comb = &g.comb;
     llg_comb_fanout_t* fanout = comb->outputs[comb->output_base + output];
     if (comb_plain(fanout, target, value)) {
@@ -553,6 +554,20 @@ LLG_INTERNAL LLG_HOT void llg_comb_store(sv4_t* target, const sv4_t* value, uint
         return;
     }
     comb_store_published(fanout, target, *value);
+}
+
+LLG_INTERNAL LLG_HOT void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output) {
+    if (llg_sv4_width(*target) == llg_sv4_width(*value) && sv4_same(*target, *value)) return;
+    comb_store_changed(target, value, output);
+}
+
+LLG_INTERNAL LLG_HOT void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t output) {
+    uint32_t width = llg_sv4_width(*target);
+    int8_t is_signed = llg_sv4_signed(*target);
+    if (LLG_NV_A(target, width, is_signed) == a && LLG_NV_B(target, width, is_signed) == b) return;
+    sv4_t value = llg_nv_descriptor(a, b, width, is_signed);
+    comb_store_changed(target, &value, output);
+    llg_nv_descriptor_end(&value);
 }
 
 // ── Plain groups ────────────────────────────────────────────────────────────
@@ -624,6 +639,12 @@ LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output) {
     sv4_replace(owned, sv4_resize(value, net->width, net->is_signed));
     llg_net_store_part(net, owned, 0, output);
     llg_value_scope_end(scope);
+}
+
+LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32_t output) {
+    sv4_t value = llg_nv_descriptor(a, b, llg_sv4_width(net->resolved), llg_sv4_signed(net->resolved));
+    llg_net_store(net, value, output);
+    llg_nv_descriptor_end(&value);
 }
 
 LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, sv4_select_plan_t plan,

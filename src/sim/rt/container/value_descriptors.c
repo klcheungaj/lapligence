@@ -36,6 +36,31 @@ static const llg_value_desc_t* llg_value_item_desc(
     return desc->element;
 }
 
+/* The type `count` indices select through a container whose elements have
+ * type `element` (the first index selects an element), or NULL when the
+ * path passes a non-container. */
+static const llg_value_desc_t* llg_value_nested_desc(
+    const llg_value_desc_t* element, size_t count) {
+    if (!element || count == 0) return NULL;
+    for (size_t i = 1; i < count; ++i) {
+        if (element->kind != LLG_VALUE_CONTAINER) return NULL;
+        element = element->element;
+    }
+    return element;
+}
+
+/* A packed read through `count` indices that select nothing returns the
+ * default of the selected element type, with its width and sign (SV 7.4.6),
+ * which the store of the result into a variable of that type keeps. */
+static sv4_t llg_value_nested_packed_default(const llg_value_desc_t* element,
+                                             size_t count) {
+    const llg_value_desc_t* desc = llg_value_nested_desc(element, count);
+    return desc && desc->kind == LLG_VALUE_PACKED
+        ? llg_element_default(desc->packed_width, desc->packed_signed,
+                              desc->packed_two_state)
+        : sv4_from_u64(0, 1, 0);
+}
+
 /* An items array is storage generated code writes in place through the
  * scheduler, so its leaves leave the scheduler's address-keyed state before
  * the array is freed. Dropping a single leaf keeps its address (an in-place

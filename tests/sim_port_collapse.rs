@@ -1416,10 +1416,9 @@ endmodule
     // `assign y = b`, a combinational member, reads the kept net `a`, not
     // `x`.
     assert!(
-        model
-            .lines()
-            .any(|line| line.contains("llg_comb_store(")
-                && line.ends_with(", &g_net_0.resolved, 0u);")),
+        model.lines().any(|line| line.contains("llg_comb_store(")
+            && line.ends_with(", &g_net_0.resolved, 0u);")
+            || line.contains("llg_comb_store_v(") && line.contains("(&g_net_0.resolved, ")),
         "{model}"
     );
 }
