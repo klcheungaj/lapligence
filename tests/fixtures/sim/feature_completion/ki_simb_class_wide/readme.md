@@ -9,8 +9,9 @@ source runs through the public CLI in both optimizer modes on every value
 lane, with `LLG_CO_DEBUG`. Line numbers refer to
 `docs/specification/SystemVerilog-1800-2009.txt`.
 
-Each `.out` is llg's output, identical before and after the change, and a
-trusted commercial simulator prints the same lines.
+Each `.out` is llg's output, identical before and after the change (for
+`wide_concat_parts.sv`: before the change and after its fix), and a trusted
+commercial simulator prints the same lines.
 
 ## `wide_stores.sv`: operators at 65, 128, 129, 512 and 1024 bits
 
@@ -56,3 +57,20 @@ each takes X or Z and loses it again.
 - 21.2.3 L36516-36518: "each time a variable or an expression in the
   argument list changes value [...] the entire argument list is displayed at
   the end of the time step".
+
+## `wide_concat_parts.sv`: narrow operands extended to wide parts
+
+Concatenations and a packed-structure pattern whose parts are 8-bit operands
+cast to 65 and 100 bits, signed and unsigned, while the operands are known,
+hold X or Z, and are known again. Such a part is extended to its own width
+before it is placed: an early version placed the narrow word with the part's
+wide width and printed zeros.
+
+- 6.24.1 L7275-7277: "If the expression is assignment compatible with the
+  casting type, then the cast shall return the value that a variable of the
+  casting type would hold after being assigned the expression."
+- 10.7 L13453-13455: "When the right-hand side evaluates to fewer bits than
+  the left-hand side, the right-hand side value is padded to the size of the
+  left-hand side. If the right-hand side is unsigned, it is padded according
+  to the rules specified in 11.6.1. If the right-hand side is signed, it is
+  sign-extended."

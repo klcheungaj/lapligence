@@ -44,3 +44,17 @@ fn forced_monitored_and_sliced_wide_values_are_observed() {
         &[("LLG_CFLAGS", flags.as_str())],
     );
 }
+
+/// Concatenation parts that are narrow operands extended to wide parts,
+/// signed and unsigned, with X and Z entering and leaving.
+#[test]
+fn narrow_operands_extended_to_wide_concatenation_parts() {
+    let flags = debug_flags();
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "wide_concat_parts",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_class_wide/wide_concat_parts.out"),
+        &[],
+        &[("LLG_CFLAGS", flags.as_str())],
+    );
+}

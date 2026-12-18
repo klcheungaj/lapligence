@@ -549,7 +549,8 @@ impl<'m> Frame<'_, 'm> {
             WideOp::Concat(parts) => {
                 // Parts in order, each placed below the previous one. A
                 // narrow part is placed as its word, a select of a wide
-                // base straight from the base.
+                // base straight from the base; a narrow operand extended to
+                // a wide part is extended into words of its own first.
                 let dst = scratch!();
                 tree.step(format!("llg_cw_zeroed({dst}, {n}u);"));
                 let mut low = w;
@@ -557,7 +558,7 @@ impl<'m> Frame<'_, 'm> {
                     let width = part.shape().width;
                     low -= width;
                     let piece = match part {
-                        Wide::Narrow { plan, .. } => {
+                        Wide::Narrow { plan, shape, .. } if plan.shape().width == shape.width => {
                             let Some(word) = self.narrow_render(plan, tree)? else {
                                 return Ok(None);
                             };
