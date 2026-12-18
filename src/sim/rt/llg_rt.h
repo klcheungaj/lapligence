@@ -2231,6 +2231,50 @@ int32_t llg_assertion_register_control(
     const llg_co_desc_t* fail_desc, void* data, int32_t kind,
     int32_t overlapped, int32_t abort_reject, int32_t abort_sync, uint64_t identity,
     const char* label, const char* location, const char* scope);
+/* A batch is the predicate assertions of one leading clock edge whose first
+ * evaluation of each attempt generated chunk functions run in line
+ * (compiled per-clock evaluation). Each assertion has a state byte at its
+ * position (its place in registration order, counted from 0); a member's
+ * holds LLG_ASSERTION_BATCH_EDGE while a leading edge that reached it waits
+ * for the Observed region, LLG_ASSERTION_BATCH_OFF while it is disabled and
+ * LLG_ASSERTION_BATCH_ATTEMPTS while it has attempts in progress. In the
+ * Observed pass after an edge, each chunk function of the batch runs once
+ * with the state bytes and returns its vacuous successes. A member whose
+ * state is exactly EDGE evaluates in line, its disable iff condition first;
+ * a result that is no quiet pass (a failure, a `|=>` attempt that lives
+ * on), and a member with EDGE and ATTEMPTS, hand their predicate
+ * values to llg_assertion_batch_values, after which the member's attempts
+ * go on as those of any predicate assertion, in registration order. Other
+ * members are skipped. `values` holds LLG_ASSERTION_BATCH_ANTECEDENT and
+ * LLG_ASSERTION_BATCH_CONSEQUENT (the predicate is true) and, for each one
+ * evaluated, LLG_ASSERTION_BATCH_ANTECEDENT_READ or
+ * LLG_ASSERTION_BATCH_CONSEQUENT_READ. */
+typedef struct llg_assertion_batch llg_assertion_batch_t;
+typedef uint64_t (*llg_assertion_batch_fn)(const uint8_t* state);
+#define LLG_ASSERTION_BATCH_EDGE 1u
+#define LLG_ASSERTION_BATCH_OFF 2u
+#define LLG_ASSERTION_BATCH_ATTEMPTS 4u
+#define LLG_ASSERTION_BATCH_ANTECEDENT 1u
+#define LLG_ASSERTION_BATCH_CONSEQUENT 2u
+#define LLG_ASSERTION_BATCH_ANTECEDENT_READ 4u
+#define LLG_ASSERTION_BATCH_CONSEQUENT_READ 8u
+/* Batch `index` (numbered from 0, all registered before any assertion) of
+ * `members` assertions led by `edge` of `clock` at the ascending
+ * `positions`, evaluated by `chunk_count` chunk functions; `positions` and
+ * `chunks` are model storage. */
+int32_t llg_assertion_batch(uint32_t index, sv4_t* clock, int32_t edge, uint32_t members,
+                            const uint32_t* positions, uint32_t chunk_count,
+                            const llg_assertion_batch_fn* chunks);
+/* Register member `member` of batch `batch` at its position, in the place of
+ * an llg_assertion_register call: an assert or assume with no pass
+ * action and no assertion coverage item, whose predicates its batch's chunk
+ * functions evaluate. */
+int32_t llg_assertion_register_batched(uint32_t batch, uint32_t member, sv4_t* disable,
+                                       int32_t has_antecedent,
+                                       const llg_co_desc_t* fail_desc, int32_t kind,
+                                       int32_t overlapped, uint64_t identity, const char* label,
+                                       const char* location, const char* scope);
+void llg_assertion_batch_values(uint32_t position, uint32_t values);
 // Queue one deferred immediate-assertion result. The condition result and
 // selected action are fixed at statement execution; the runtime matures the
 // report in Reactive and owns `frame` until the callback (or teardown).

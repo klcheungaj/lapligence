@@ -2090,7 +2090,8 @@ fn render_model(
     if !members.is_empty() {
         members.render(execution, &sharing.evaluators, &mut out);
     }
-    out.push_str(&super::owned::assertions::callbacks(&ctx)?);
+    let batches = super::owned::assertions::AssertionBatches::plan(model)?;
+    out.push_str(&super::owned::assertions::callbacks(&ctx, &batches)?);
     // The registrations read the finished record of sampled reads, so they
     // are rendered after the storage lifecycle, whose initializers are the
     // last rendered code, and stand before it.
@@ -2103,7 +2104,7 @@ fn render_model(
     )?;
     out.insert_str(
         registrations_at,
-        &super::owned::assertions::registrations(model, &sampled_reads)?,
+        &super::owned::assertions::registrations(model, &sampled_reads, &batches)?,
     );
     let registered = sampled_reads.signals().len();
     let redrives = super::owned::model::redrive_tables(

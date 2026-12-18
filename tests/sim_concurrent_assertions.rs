@@ -420,6 +420,33 @@ fn concurrent_assertions_reuse_predicate_records_and_attempts() {
     );
 }
 
+/// Predicate assertions evaluated per clock edge in line report the
+/// reference's failures in declaration order between assertions that call a
+/// function, under controls after a tick and between ticks, disable pulses
+/// and unknown predicates, with the vacuity count of every other predicate
+/// assertion.
+#[test]
+fn concurrent_assertions_batch_predicates_per_clock_edge() {
+    sim_cli::run_case(
+        "concurrent_assertions",
+        "batched_predicates",
+        "15 c_dis\n35 c_off\n35 c_kill\n35 c_pending\n\
+         55 c_dis\n75 c_off\n75 c_kill\n75 c_pending\n\
+         95 c_dis\n115 c_off\n115 c_kill\n115 c_pending\n\
+         135 c_dis\n155 c_off\n155 c_kill\n155 c_pending\n\
+         175 c_dis\n195 c_pending\n235 c_off\n235 c_kill\n\
+         235 c_pending\n275 c_off\n275 c_pending\n295 c_dis\n\
+         315 c_off\n315 c_kill\n315 c_pending\n335 c_dis\n\
+         465 o1\n465 o2\n465 o3\n465 o4\n\
+         465 o5\nge 19 neg 1 slow 23 arr 0 smp 0 x 76\n",
+        "INFO: batched_predicates.sv:101:9: [SIM-001] (tb @ 768 ns) $finish called\n\
+         INFO: [SIM-008] simulation statistics: processes=7\n\
+         INFO: [SIM-008] assertion counts: assert_failed=152 assume_failed=0 cover=0\n\
+         INFO: [SIM-008] assertion vacuous=5537\n",
+        &[],
+    );
+}
+
 /// Control tasks reach assertions inside loop generate instances: the kill ends `g[1].a_gen`'s
 /// attempt of 35 ns but not `g[0].a_gen`'s, which fails at 45 ns, and `g[0].a_imm` stays off at
 /// 50 ns while `g[1].a_imm` fails.

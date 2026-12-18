@@ -1127,7 +1127,7 @@ int32_t llg_assertion_register_property(
         return 0;
     }
     llg_concurrent_assertion_t* assertion =
-        assertion_record_new(clock, edge, disable, kind, "concurrent property assertion");
+        assertion_record_new(clock, edge, disable, kind, 0, "concurrent property assertion");
     assertion_disable_watch(disable);
     assertion->pass_desc = pass_desc;
     assertion->fail_desc = fail_desc;

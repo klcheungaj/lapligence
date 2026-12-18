@@ -1462,6 +1462,7 @@ static void free_clock_signals(void) {
     while (g.clock_signal_records) {
         llg_clock_signal_t* next = g.clock_signal_records->next;
         free(g.clock_signal_records->assertions);
+        free(g.clock_signal_records->batches);
         free(g.clock_signal_records);
         g.clock_signal_records = next;
     }

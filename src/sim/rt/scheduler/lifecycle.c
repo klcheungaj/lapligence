@@ -359,6 +359,12 @@ static void free_assertions(void) {
     g.assertion_marks = NULL;
     free(g.assertion_mark_words);
     g.assertion_mark_words = NULL;
+    free(g.assertion_state);
+    g.assertion_state = NULL;
+    free(g.assertion_batches);
+    g.assertion_batches = NULL;
+    g.assertion_batch_count = 0;
+    g.assertion_batches_pending = NULL;
     g.assertion_count = 0;
     g.assertion_hot_capacity = 0;
     g.async_aborts = NULL;

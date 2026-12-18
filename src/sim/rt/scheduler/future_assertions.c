@@ -313,6 +313,7 @@ int32_t llg_assertion_future(uint64_t identity, uint64_t global_clock, uint32_t 
     if (!g.initialized || g.running || g.config_error || !assertion || !clock ||
         assertion->identity != identity || assertion->future_clock ||
         assertion->hot->kind == LLG_ASSERTION_EXPECT || assertion->endpoint_event ||
+        assertion->hot->batched ||
         (assertion->hot->abort_condition && !assertion->hot->abort_sync) ||
         assertion->property_async ||
         (slots && !capture)) {

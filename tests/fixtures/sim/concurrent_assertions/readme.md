@@ -191,3 +191,43 @@ spell `tb.g[1].a_gen`. Lines of `SystemVerilog-1800-2009.txt`:
   ends the attempt `g[1].a_gen` began at 35 ns; `g[0].a_gen`'s fails at
   45 ns (`gen 1`), and `g[0].a_imm`, turned off, does not fail at 50 ns
   (`imm 1`).
+
+`batched_predicates.sv` (expected output: the reference run of the same file;
+the `$finish(2)` statistics are llg's) runs predicate assertions led by four
+clock edges, seventy of them on one edge, beside assertions whose property
+calls a function on the same clock, and turns some off, kills and disables
+them after a clock tick in its time step and between ticks. llg evaluates the
+first tick of such predicate attempts in line per clock edge; the results,
+their order and the vacuity count are those of every other predicate
+assertion. Lines of `SystemVerilog-1800-2009.txt`:
+- 4.4.2.5 L3168-3169: "The Observed region is for evaluation of property
+  expressions when they are triggered. During property evaluation, pass/fail
+  code shall be scheduled in the Reactive region of the current time slot."
+  The failures of 465 ns report in declaration order, `o2` and `o4` calling
+  `differs` between the others.
+- 16.15.8 L27340-27342: "An evaluation attempt of a property of the form
+  sequence_expression |-> property_expr is nonvacuous if, and only if, there
+  is a successful match of the antecedent sequence_expression and the
+  evaluation attempt of property_expr that starts at the end point of the
+  match is nonvacuous." Each false antecedent counts one vacuous success.
+- 16.6 L21539-21540: "if the expression evaluates to X, Z, or 0, then it is
+  interpreted as being false. Otherwise, it is true." `a_x` fails at every
+  tick and `a_x_ante` succeeds vacuously (`x 76`).
+- 16.13.6 L24623-24624: "For nonoverlapped implication, the start point of
+  the evaluation of the consequent property_expr is the clock tick after the
+  end point of the match." `c_kill`, `c_pending` and `c_dis` fail one tick
+  after their antecedent matched.
+- 20.11 L35048-35049: "$assertoff shall stop the checking of all specified
+  assertions until a subsequent $asserton. An assertion that is already
+  executing, including execution of the pass or fail statement, is not
+  affected." Turned off after the tick of 195 ns, `c_off` does not fail
+  there while `c_pending`'s attempt of 185 ns does.
+- 20.11 L35054-35055: "$assertkill shall abort execution of any currently
+  executing specified assertions and then stop the checking of all
+  specified assertions until a subsequent $asserton." The kills after the
+  tick of 195 ns and at 268 ns end `c_kill`'s attempts of 185 and 265 ns.
+- 16.13 L24455-24456: "If prior to the completion of that evaluation the
+  disable condition becomes true, then the overall evaluation of the
+  property results in disabled." The pulse at 209-211 ns ends `c_dis`'s
+  attempt of 205 ns; `dis` high from 248 to 268 ns ends the attempt of
+  245 ns and disables the ticks of 255 and 265 ns.
