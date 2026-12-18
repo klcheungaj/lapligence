@@ -937,27 +937,55 @@ static int32_t dependency_bindings_waited(const void* target, uint8_t kind) {
     return 0;
 }
 
-// The free list of records whose `before` is `width` bits wide: one per word
-// count of a wide class (value/class.h), so that the record a write of a wide
-// value takes already holds limbs of its size; every other record goes to
-// `change_free`.
-static llg_change_t** change_free_list(uint32_t width) {
-    size_t words = LLG_CW_WORDS(width);
-    return width > 64u && words <= LLG_CLASS_WIDE_MAX_BITS / 64u ? &g.change_free_wide[words]
-                                                                   : &g.change_free;
+// Records whose `before` is wide go to the list of its word count (one per
+// wide class, value/class.h), so that a write of a wide value takes a record
+// that already holds limbs of its size; every other record goes to
+// `change_free`. Bit `words - 1` of `change_free_wide_used` marks a nonempty
+// list, so a take that misses its own list looks for another only when one
+// holds a record.
+_Static_assert(LLG_CLASS_WIDE_MAX_BITS / 64u <= 64u, "a bit per wide free list");
+
+static LLG_NOINLINE void change_give_wide(llg_change_t* change, size_t words) {
+    change->cursor.next = (llg_wait_subscription_t*)g.change_free_wide[words];
+    g.change_free_wide[words] = change;
+    g.change_free_wide_used |= UINT64_C(1) << (words - 1u);
 }
 
-// A record for a value of `width` bits (0: no packed value): from the list of
-// its width, else from any other, so that the records never outnumber those
-// once open together, as with one list.
+static llg_change_t* change_take_wide(size_t words) {
+    llg_change_t* change = g.change_free_wide[words];
+    g.change_free_wide[words] = (llg_change_t*)change->cursor.next;
+    if (!g.change_free_wide[words]) g.change_free_wide_used &= ~(UINT64_C(1) << (words - 1u));
+    return change;
+}
+
+// A recycled record for a value of `width` bits when the take's own list is
+// empty or wide: from the list of its width, else from any other, so that the
+// records never outnumber those once open together, as with one list. Out of
+// line: a narrow write's take stays as small as one list makes it.
+static LLG_NOINLINE llg_change_t* change_reuse(uint32_t width) {
+    size_t words = LLG_CW_WORDS(width);
+    if (width > 64u && words <= LLG_CLASS_WIDE_MAX_BITS / 64u && g.change_free_wide[words])
+        return change_take_wide(words);
+    llg_change_t* change = g.change_free;
+    if (change) {
+        g.change_free = (llg_change_t*)change->cursor.next;
+        return change;
+    }
+    if (g.change_free_wide_used) {
+        size_t any = 1;
+        while (!(g.change_free_wide_used >> (any - 1u) & 1u)) ++any;
+        return change_take_wide(any);
+    }
+    return llg_checked_calloc(1, sizeof(*change), "value change");
+}
+
+// A record for a value of `width` bits (0: no packed value).
 static llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
-    llg_change_t** list = change_free_list(width);
-    llg_change_t* change = *list;
-    if (!change && list != &g.change_free) change = *(list = &g.change_free);
-    for (size_t words = 2; !change && words <= LLG_CLASS_WIDE_MAX_BITS / 64u; ++words)
-        change = *(list = &g.change_free_wide[words]);
-    if (change) *list = (llg_change_t*)change->cursor.next;
-    else change = llg_checked_calloc(1, sizeof(*change), "value change");
+    llg_change_t* change = g.change_free;
+    if (LLG_CO_LIKELY(change != NULL && width <= 64u))
+        g.change_free = (llg_change_t*)change->cursor.next;
+    else
+        change = change_reuse(width);
     if (g.change_count == g.change_capacity) {
         size_t capacity = g.change_capacity ? g.change_capacity * 2 : 16;
         llg_change_t** grown = llg_checked_malloc(capacity, sizeof(*grown), "value changes");
@@ -1017,9 +1045,15 @@ static void change_close(llg_change_t* change) {
     // A cleared serial invalidates the references marker records and
     // storage records keep to this one (`owner`, `fires`).
     change->serial = 0;
-    llg_change_t** list = change_free_list(llg_sv4_width(change->before));
-    change->cursor.next = (llg_wait_subscription_t*)*list;
-    *list = change;
+    // The wide give is out of line: a narrow record's close stays as small as
+    // one list makes it.
+    uint32_t width = llg_sv4_width(change->before);
+    if (LLG_CO_UNLIKELY(width > 64u) && LLG_CW_WORDS(width) <= LLG_CLASS_WIDE_MAX_BITS / 64u) {
+        change_give_wide(change, LLG_CW_WORDS(width));
+        return;
+    }
+    change->cursor.next = (llg_wait_subscription_t*)g.change_free;
+    g.change_free = change;
 }
 
 // The rowless record that opened `marker`, while it is open.
@@ -1278,6 +1312,7 @@ static void changes_release(void) {
             *list = next;
         }
     }
+    g.change_free_wide_used = 0;
 }
 
 // Ordered waits see each write in the order of the writes (S3-D5), bit by bit
@@ -1799,6 +1834,29 @@ static void words_release(void) {
 
 // `row` is the target's row (or NULL for none) when the caller knows it,
 // else wait_source_unknown.
+#if LLG_SV4_USE_GMP
+// sig_write_at of a value wider than 64 bits: the publication reads snapshots
+// of the new and the old value, which callbacks cannot change, in pooled
+// words. A callback that abandons the writer leaves only the buffer out of
+// the pool. Out of line, so the narrow write keeps its own code.
+static LLG_NOINLINE void sig_write_wide(sv4_t* target, sv4_t value, int32_t deferred,
+                                        llg_wait_source_t* row) {
+    llg_value_scope_t* target_pin = value_target_pin(target);
+    llg_words_buffer_t* buffer = words_take(llg_wv_snapshot_words(&value) + llg_wv_snapshot_words(target));
+    sv4_t old;
+    size_t used = llg_wv_snapshot(&value, &value, buffer->words);
+    (void)llg_wv_snapshot(&old, target, buffer->words + used);
+    sv4_copy(target, &value);
+    llg_wait_source_t* source =
+        deferred ? change_begin_at(target, &old, 0,
+                                   row == &wait_source_unknown ? wait_source_find(target) : row)
+                 : NULL;
+    sig_publish(target, old, value, source, deferred, &old, NULL);
+    words_give(buffer);
+    if (target_pin) llg_value_scope_end(target_pin);
+}
+#endif
+
 static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_source_t* row) {
     LLG_NV_KEEPS_SHAPE(target, &value);
     if (region_is_read_only_now(g.current_region) && !clocking_sample_publication) {
@@ -1828,22 +1886,7 @@ static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_
         if (target_pin) llg_value_scope_end(target_pin);
         return;
     }
-    // A wider value: the publication reads snapshots of the new and the old
-    // value, which callbacks cannot change, in pooled words. A callback that
-    // abandons the writer leaves only the buffer out of the pool.
-    llg_value_scope_t* target_pin = value_target_pin(target);
-    llg_words_buffer_t* buffer = words_take(llg_wv_snapshot_words(&value) + llg_wv_snapshot_words(target));
-    sv4_t old;
-    size_t used = llg_wv_snapshot(&value, &value, buffer->words);
-    (void)llg_wv_snapshot(&old, target, buffer->words + used);
-    sv4_copy(target, &value);
-    llg_wait_source_t* source =
-        deferred ? change_begin_at(target, &old, 0,
-                                   row == &wait_source_unknown ? wait_source_find(target) : row)
-                 : NULL;
-    sig_publish(target, old, value, source, deferred, &old, NULL);
-    words_give(buffer);
-    if (target_pin) llg_value_scope_end(target_pin);
+    sig_write_wide(target, value, deferred, row);
 #else
     // Callbacks can finish/disable the writer without returning through here.
     // Heap-backed registered owners survive both suspension and stack discard.
