@@ -1223,6 +1223,10 @@ typedef struct {
     // The pair fills the 8 bytes the count alone used to.
     uint32_t property_async_count;
     uint32_t property_async_pending;
+    // Active force entries (force.c): the plain-store rule tests it beside
+    // `deferred_triggers`, and it reopens once every force is released. It
+    // fills the hole before the pointer, so no field of the state moves.
+    int32_t forces_active;
     llg_deferred_trigger_t* deferred_triggers;
     llg_deferred_trigger_t* deferred_trigger_tail;
     // Pending deferred assertion reports of the current pass and the
@@ -1281,7 +1285,7 @@ typedef struct {
     // Active procedural forces. Entries own copied target/source descriptors;
     // no pre-force value is retained because release is object-specific.
     llg_force_entry_t* force_table;   // checked-growable live-entry table
-    int32_t force_count;
+    int32_t force_count;              // slots in use, a high-water mark
     int32_t force_capacity;
     llg_rng_state_t rng_root;
     // Runtime-owned processes spawned so far: the ordinal that derives each

@@ -116,7 +116,14 @@ static LLG_OUTLYING void force_reads_watch(const llg_force_entry_t* entry, int32
     }
 }
 
+static void force_activate(llg_force_entry_t* entry) {
+    if (entry->active) return;
+    entry->active = 1;
+    g.forces_active++;
+}
+
 static void force_free_entry(llg_force_entry_t* entry) {
+    if (entry->active) g.forces_active--;
     if (entry->reads) force_reads_watch(entry, 0);
     sv4_destroy(&entry->value);
     sv4_destroy_array(entry->masks, entry->masks ? (size_t)entry->n_parts : 0);
@@ -198,7 +205,7 @@ static llg_force_entry_t* force_prepare_packed(
             (size_t)n_reads, sizeof(*entry->reads), "force dependencies");
         memcpy(entry->reads, reads, (size_t)n_reads * sizeof(*reads));
     }
-    entry->active = 1;
+    force_activate(entry);
     entry->is_real = 0;
     entry->n_parts = n_parts;
     entry->stream_slice = stream_slice;
@@ -434,7 +441,7 @@ void llg_force_real(double* target, llg_force_real_eval_fn eval,
             (size_t)n_reads, sizeof(*entry->reads), "real force dependencies");
         memcpy(entry->reads, reads, (size_t)n_reads * sizeof(*reads));
     }
-    entry->active = 1;
+    force_activate(entry);
     entry->is_real = 1;
     entry->real_target = target;
     entry->real_eval = eval;
@@ -537,7 +544,7 @@ void llg_force_real_value(double* target, double value) {
         entry = &g.force_table[slot];
         memset(entry, 0, sizeof(*entry));
     }
-    entry->active = 1;
+    force_activate(entry);
     entry->is_real = 1;
     entry->real_target = target;
     entry->real_eval = NULL;

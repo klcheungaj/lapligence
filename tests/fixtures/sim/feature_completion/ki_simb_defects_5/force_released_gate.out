@@ -1,0 +1,10 @@
+0 start count=100 probe=7 r=2.5
+42 count=104 acc=154 sum=2 twice=4 inc=105 r=8.5
+43 forced acc=200 sum=48 twice=96
+63 still forced acc=200 sum=50 count=106
+63 released acc=200
+73 acc=51 sum=158
+83 forced sum=3 twice=6 inc=50 acc=101
+84 released sum=3 twice=6 inc=109
+94 forced r=9.25
+104 count=110 acc=64 sum=174 twice=92 inc=111 r=10.75

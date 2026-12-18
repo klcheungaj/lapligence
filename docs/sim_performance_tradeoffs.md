@@ -2653,8 +2653,8 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Decision:** such a commit is a plain store under the rule combinational
   members take for their own stores, one rule in `combinational.c`
   (`plain_store_rule`, `plain_store_learn`, `plain_store_consumers`): a
-  target without a row (`nba_shadow_row`), no force (the force table is
-  empty), no event-controlled assignment collecting writes, a value of the
+  target without a row (`nba_shadow_row`), no active force (none, or every
+  one released), no event-controlled assignment collecting writes, a value of the
   target's width of at most 64 bits, and the target's plain-store fact: no
   clocking history, bound marker, sampled history, clock signal, marked or
   sampled array cell or value-scope cell. The commit then compares, copies

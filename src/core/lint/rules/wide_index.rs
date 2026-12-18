@@ -15,7 +15,9 @@
 //! string, and a constant beyond 32 bits there.
 
 use crate::core::db::{ArrayKind, Db, ExprKind, NodeId, NodeKind, TypeShape};
-use crate::core::lint::rules::analysis::{expr_width, ElementWidths};
+use crate::core::lint::rules::analysis::{
+    expr_width, unpacked_dimensions, ElementWidths, UnpackedDim,
+};
 use crate::core::lint::rules::select_range::eval_integer;
 use crate::core::lint::{LintCtx, LintDiag, LintRule, LintSeverity};
 
@@ -244,39 +246,25 @@ fn target_of(shape: &TypeShape) -> Option<Target> {
 /// packed value or string. Associative keys are left out.
 fn array_select_targets(db: &Db, base: NodeId, indices: &[NodeId]) -> Vec<(NodeId, Target)> {
     let mut out = Vec::new();
-    let Some(mut descriptor) = db.type_descriptor(base) else {
+    let Some(descriptor) = db.type_descriptor(base) else {
         return out;
     };
-    let mut next = 0;
-    while next < indices.len() {
-        match &descriptor.shape {
-            TypeShape::FixedArray {
-                dimensions,
-                element,
-            } => {
-                for _ in 0..dimensions.len() {
-                    if let Some(index) = indices.get(next) {
-                        out.push((*index, Target::FixedArray));
-                        next += 1;
-                    }
-                }
-                descriptor = element;
-            }
-            TypeShape::Container { array, element, .. } => {
-                if let Some(target) = target_of(&descriptor.shape) {
-                    out.push((indices[next], target));
-                } else if !matches!(array, ArrayKind::Associative(_)) {
-                    return out;
-                }
-                next += 1;
-                descriptor = element;
-            }
-            TypeShape::PackedAtom { .. } | TypeShape::String => {
-                let target = target_of(&descriptor.shape).unwrap_or(Target::Packed);
-                out.extend(indices[next..].iter().map(|index| (*index, target)));
-                break;
-            }
-            _ => break,
+    let (dims, element) = unpacked_dimensions(descriptor);
+    for (dim, index) in dims.iter().zip(indices) {
+        let target = match dim {
+            UnpackedDim::Fixed(..) => Target::FixedArray,
+            UnpackedDim::Container(ArrayKind::Queue { .. }) => Target::Queue,
+            UnpackedDim::Container(ArrayKind::Dynamic) => Target::DynamicArray,
+            // An associative key is converted to the key type, not narrowed
+            // to an index.
+            UnpackedDim::Container(ArrayKind::Associative(_)) => continue,
+            UnpackedDim::Container(ArrayKind::Static) => return out,
+        };
+        out.push((*index, target));
+    }
+    if let Some(rest) = indices.get(dims.len()..) {
+        if let Some(target @ (Target::Packed | Target::Str)) = target_of(&element.shape) {
+            out.extend(rest.iter().map(|index| (*index, target)));
         }
     }
     out

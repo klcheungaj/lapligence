@@ -1,17 +1,21 @@
 //! `out-of-range-select` — statically provable select bounds violations.
 //!
-//! The owned database keeps unpacked dimensions on their exact array node and
-//! packed dimensions keyed by elaborated declaration identity. This rule
-//! uses those two projections only; it never infers a range from a width or
-//! from another instance.  Unknown selectors, unresolved dimensions,
-//! unsupported expressions and ambiguous multi-dimensional packed types are
-//! consequently quiet.
+//! The owned database keeps each declaration's type descriptor, whose
+//! unpacked dimensions (fixed, dynamic, associative or queue, in any order)
+//! say which dimension each index of a select reaches, and packed dimensions
+//! keyed by elaborated declaration identity. This rule uses those two
+//! projections only; it never infers a range from a width or from another
+//! instance.  Unknown selectors, the keys and indices of dynamic, associative
+//! and queue dimensions, unpacked slices, unresolved dimensions, unsupported
+//! expressions and ambiguous multi-dimensional packed types are consequently
+//! quiet.
 
 use crate::IdSet;
 use std::collections::HashSet;
 
-use crate::core::db::{Db, ExprKind, NodeId, NodeKind, Operation};
+use crate::core::db::{AggregateKind, Db, ExprKind, NodeId, NodeKind, Operation, TypeShape};
 use crate::core::elab::{Bit, Val, Value};
+use crate::core::lint::rules::analysis::{unpacked_dimensions, UnpackedDim};
 use crate::core::lint::{LintCtx, LintDiag, LintRule, LintSeverity};
 use crate::core::value::ValueData;
 
@@ -102,57 +106,44 @@ impl SelectViolation {
     }
 }
 
-/// Check a simple bit select.  A direct bit select whose base is an unpacked
-/// array is the one-dimensional array-select shape emitted by some captured
-/// array expressions; ordinary packed selects use the owned packed-range projection.
+/// Check a simple bit select.  The unpacked dimensions its base has not
+/// selected yet say whether it selects an array element (one of them is
+/// left) or a bit of the packed element.
 fn check_bit_or_array_select(db: &Db, base: NodeId, index: NodeId) -> Option<SelectViolation> {
-    let object = declaration_object(db, base)?;
-    if matches!(db.node_kind(object), NodeKind::Array { .. }) {
-        if let Some(meta) = db.array_meta(object) {
-            let bounds = meta.dims.first().copied().flatten()?;
-            let value = eval_integer(db, index)?;
-            if !within(value, bounds.0 as i128, bounds.1 as i128) {
-                return Some(SelectViolation {
-                    kind: "array select",
-                    requested: format!("index {value}"),
-                    declared_left: bounds.0 as i128,
-                    declared_right: bounds.1 as i128,
-                });
-            }
-            return None;
-        }
+    let (object, depth) = select_path(db, base)?;
+    let (dims, packed) = unpacked_dims(db, object)?;
+    if let Some(bounds) = dims.get(depth) {
+        let (left, right) = (*bounds)?;
+        let value = eval_integer(db, index)?;
+        let requested = if depth == 0 {
+            format!("index {value}")
+        } else {
+            format!("index {value} (dimension {})", depth + 1)
+        };
+        return (!within(value, left as i128, right as i128)).then_some(SelectViolation {
+            kind: "array select",
+            requested,
+            declared_left: left as i128,
+            declared_right: right as i128,
+        });
     }
-    let bounds = packed_bounds(db, object)?;
-    let value = eval_integer(db, index)?;
-    (!within(value, bounds.0, bounds.1)).then_some(SelectViolation {
-        kind: "bit select",
-        requested: format!("index {value}"),
-        declared_left: bounds.0,
-        declared_right: bounds.1,
-    })
+    if depth != dims.len() || !packed {
+        return None;
+    }
+    check_packed_bit_select(db, object, index)
 }
 
 /// Check an ordinary packed part select.  Both endpoints must be known and
-/// within the numeric interval of the declaration.
+/// within the numeric interval of the declaration.  A part select of an
+/// unpacked dimension is a slice and stays quiet.
 fn check_part_select(
     db: &Db,
     base: NodeId,
     left: NodeId,
     right: NodeId,
 ) -> Option<SelectViolation> {
-    let object = declaration_object(db, base)?;
-    let bounds = packed_bounds(db, object)?;
-    let left = eval_integer(db, left)?;
-    let right = eval_integer(db, right)?;
-    if within(left, bounds.0, bounds.1) && within(right, bounds.0, bounds.1) {
-        return None;
-    }
-    Some(SelectViolation {
-        kind: "part select",
-        requested: format!("range [{left}:{right}]"),
-        declared_left: bounds.0,
-        declared_right: bounds.1,
-    })
+    let object = packed_select_object(db, base)?;
+    check_packed_part_select(db, object, left, right)
 }
 
 /// Check an indexed part select (`+:` or `-:`), including its computed end
@@ -166,41 +157,18 @@ fn check_indexed_part_select(
     width_expr: NodeId,
     neg: bool,
 ) -> Option<SelectViolation> {
-    let object = declaration_object(db, base)?;
-    let bounds = packed_bounds(db, object)?;
-    let base_value = eval_integer(db, base_expr)?;
-    let width = eval_integer(db, width_expr)?;
-    if width <= 0 {
-        return None;
-    }
-    let offset = width.checked_sub(1)?;
-    let end = if neg {
-        base_value.checked_sub(offset)?
-    } else {
-        base_value.checked_add(offset)?
-    };
-    if within(base_value, bounds.0, bounds.1) && within(end, bounds.0, bounds.1) {
-        return None;
-    }
-    let direction = if neg { "-:" } else { "+:" };
-    Some(SelectViolation {
-        kind: "indexed part select",
-        requested: format!("range [{base_value}:{end}] ({base_value} {direction} width {width})"),
-        declared_left: bounds.0,
-        declared_right: bounds.1,
-    })
+    let object = packed_select_object(db, base)?;
+    check_packed_indexed_part_select(db, object, base_expr, width_expr, neg)
 }
 
 /// Check every statically known array dimension and, when the shape is the
 /// documented one-extra-index form, the packed select of the array element.
 fn check_array_select(db: &Db, base: NodeId, indices: &[NodeId]) -> Option<SelectViolation> {
-    let object = declaration_object(db, base)?;
-    let meta = db.array_meta(object)?;
+    let (object, depth) = select_path(db, base)?;
+    let (dims, packed) = unpacked_dims(db, object)?;
+    let remaining = dims.get(depth..)?;
 
-    for (dimension, bounds) in meta.dims.iter().enumerate() {
-        let Some(index) = indices.get(dimension) else {
-            break;
-        };
+    for (offset, (bounds, index)) in remaining.iter().zip(indices).enumerate() {
         let Some((left, right)) = bounds else {
             continue;
         };
@@ -210,7 +178,7 @@ fn check_array_select(db: &Db, base: NodeId, indices: &[NodeId]) -> Option<Selec
         if !within(value, *left as i128, *right as i128) {
             return Some(SelectViolation {
                 kind: "array select",
-                requested: format!("index {value} (dimension {})", dimension + 1),
+                requested: format!("index {value} (dimension {})", depth + offset + 1),
                 declared_left: *left as i128,
                 declared_right: *right as i128,
             });
@@ -220,7 +188,7 @@ fn check_array_select(db: &Db, base: NodeId, indices: &[NodeId]) -> Option<Selec
     // A var_select for `array[index][element_select]` carries one extra
     // trailing index.  Only consume exactly one extra index; anything more
     // has no unambiguous selector-to-dimension mapping in the current model.
-    if indices.len() != meta.dims.len() + 1 {
+    if indices.len() != remaining.len() + 1 || !packed {
         return None;
     }
     let extra = *indices.last()?;
@@ -249,6 +217,14 @@ fn check_array_select(db: &Db, base: NodeId, indices: &[NodeId]) -> Option<Selec
             check_packed_bit_select(db, object, extra)
         }
     }
+}
+
+/// The declaration whose packed element a part select of `base` selects:
+/// `base` has selected every unpacked dimension.
+fn packed_select_object(db: &Db, base: NodeId) -> Option<NodeId> {
+    let (object, depth) = select_path(db, base)?;
+    let (dims, packed) = unpacked_dims(db, object)?;
+    (depth == dims.len() && packed).then_some(object)
 }
 
 fn check_packed_bit_select(db: &Db, object: NodeId, index: NodeId) -> Option<SelectViolation> {
@@ -323,13 +299,13 @@ fn nested_array_element_selects(ctx: &LintCtx<'_>) -> HashSet<NodeId> {
         let NodeKind::Expr(ExprKind::ArraySelect { base, indices, .. }) = db.node_kind(*id) else {
             continue;
         };
-        let Some(object) = declaration_object(db, *base) else {
+        let Some((object, depth)) = select_path(db, *base) else {
             continue;
         };
-        let Some(meta) = db.array_meta(object) else {
+        let Some((dims, true)) = unpacked_dims(db, object) else {
             continue;
         };
-        if indices.len() != meta.dims.len() + 1 {
+        if depth + indices.len() != dims.len() + 1 {
             continue;
         }
         let Some(extra) = indices.last() else {
@@ -390,6 +366,53 @@ fn is_declaration_object(db: &Db, id: NodeId) -> bool {
 
 fn same_declaration_object(db: &Db, id: NodeId, expected: NodeId) -> bool {
     declaration_object(db, id) == Some(expected)
+}
+
+/// The declaration a select base names and how many of its unpacked
+/// dimensions the base has already selected.  Selects of selects other than
+/// array selects (members, packed slices) have no dimension path here.
+fn select_path(db: &Db, id: NodeId) -> Option<(NodeId, usize)> {
+    match db.node_kind(id) {
+        NodeKind::Expr(ExprKind::ArraySelect { base, indices }) => {
+            let (object, depth) = select_path(db, *base)?;
+            Some((object, depth.checked_add(indices.len())?))
+        }
+        NodeKind::Expr(ExprKind::Ref { .. } | ExprKind::HierPath { .. }) => {
+            Some((declaration_object(db, id)?, 0))
+        }
+        _ => is_declaration_object(db, id).then_some((id, 0)),
+    }
+}
+
+/// The bounds of a fixed unpacked dimension; `None` for a container one.
+type FixedBounds = Option<(i32, i32)>;
+
+/// The unpacked dimensions of a declaration, outermost first: the bounds of
+/// a fixed dimension, `None` for a dynamic, associative or queue dimension;
+/// and whether the element below them is a packed value, whose bits the
+/// declaration's packed range numbers. Only an array declaration has
+/// unpacked dimensions; one without a captured type descriptor is unknown.
+fn unpacked_dims(db: &Db, object: NodeId) -> Option<(Vec<FixedBounds>, bool)> {
+    if !matches!(db.node_kind(object), NodeKind::Array { .. }) {
+        return Some((Vec::new(), true));
+    }
+    let (dims, element) = unpacked_dimensions(db.type_descriptor(object)?);
+    let dims = dims
+        .into_iter()
+        .map(|dim| match dim {
+            UnpackedDim::Fixed(left, right) => Some((left, right)),
+            UnpackedDim::Container(_) => None,
+        })
+        .collect();
+    let packed = match &element.shape {
+        TypeShape::PackedAtom { .. } => true,
+        TypeShape::Aggregate(layout) => matches!(
+            layout.kind,
+            AggregateKind::PackedStruct | AggregateKind::PackedUnion
+        ),
+        _ => false,
+    };
+    Some((dims, packed))
 }
 
 /// Find one exact packed dimension for one exact elaborated scope/object
@@ -627,6 +650,96 @@ mod tests {
             "one W endpoint per exact instance range: {diags:?}"
         );
         assert!(diags.iter().all(|d| d.message.contains("is outside")));
+    }
+
+    /// Each index of a select reaches the dimension the declaration's type
+    /// puts at its position, in every mix of fixed, dynamic, associative and
+    /// queue dimensions: keys and container indices are never checked
+    /// against a fixed or packed range, unpacked slices stay quiet, and the
+    /// fixed dimensions and packed element behind containers keep theirs.
+    #[test]
+    fn container_dimensions_take_their_own_indices() {
+        let diags = rule_diags(
+            "module sr5;\n\
+             logic [7:0] laq[int][$];\n\
+             logic [7:0] fq[2][$];\n\
+             logic [7:0] qf[$][3];\n\
+             logic [7:0] da[];\n\
+             logic [7:0] dfa[][2];\n\
+             logic [7:0] afq[int][2][$];\n\
+             logic [7:0] sa[string];\n\
+             logic [7:0] q[$];\n\
+             logic [3:0] m[0:15];\n\
+             logic [3:0] m4[0:3];\n\
+             string ss[2];\n\
+             logic [7:0] b;\n\
+             byte c;\n\
+             initial begin\n\
+             b = laq[9][0];\n\
+             b = laq[9][0][7];\n\
+             b = laq[9][0][8];\n\
+             b = fq[1][9];\n\
+             b = fq[2][0];\n\
+             b = fq[1][9][8];\n\
+             b = qf[9][2];\n\
+             b = qf[9][3];\n\
+             b = qf[9][2][8];\n\
+             b = da[9];\n\
+             b = da[9][8];\n\
+             b = dfa[5][1];\n\
+             b = dfa[5][2];\n\
+             b = afq[100][1][50];\n\
+             b = afq[100][2][0];\n\
+             b = afq[100][1][50][3 +: 6];\n\
+             b = sa[\"key\"][8];\n\
+             b = q[9];\n\
+             q = q[5:9];\n\
+             m4 = m[9:12];\n\
+             c = ss[1][5];\n\
+             b = laq[9][0][9:8];\n\
+             end\n\
+             endmodule\n",
+            "sr5",
+        );
+        let mut found: Vec<(u32, String)> =
+            diags.iter().map(|d| (d.line, d.message.clone())).collect();
+        found.sort();
+        let expected = [
+            (18, "bit select index 8 is outside declared bounds [7:0]"),
+            (
+                20,
+                "array select index 2 (dimension 1) is outside declared bounds [0:1]",
+            ),
+            (21, "bit select index 8 is outside declared bounds [7:0]"),
+            (
+                23,
+                "array select index 3 (dimension 2) is outside declared bounds [0:2]",
+            ),
+            (24, "bit select index 8 is outside declared bounds [7:0]"),
+            (26, "bit select index 8 is outside declared bounds [7:0]"),
+            (
+                28,
+                "array select index 2 (dimension 2) is outside declared bounds [0:1]",
+            ),
+            (
+                30,
+                "array select index 2 (dimension 2) is outside declared bounds [0:1]",
+            ),
+            (
+                31,
+                "indexed part select range [3:8] (3 +: width 6) is outside declared bounds [7:0]",
+            ),
+            (32, "bit select index 8 is outside declared bounds [7:0]"),
+            (
+                37,
+                "part select range [9:8] is outside declared bounds [7:0]",
+            ),
+        ];
+        let expected: Vec<(u32, String)> = expected
+            .iter()
+            .map(|(line, message)| (*line, (*message).to_owned()))
+            .collect();
+        assert_eq!(found, expected);
     }
 
     #[test]
