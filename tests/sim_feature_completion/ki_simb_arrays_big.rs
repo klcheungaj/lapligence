@@ -59,67 +59,62 @@ fn row_patterns_and_row_folds_of_huge_arrays() {
 /// warning and dumps the other variables.
 #[test]
 fn dumped_scope_leaves_out_huge_arrays() {
-    let fixture = "huge_dump_scope";
     let warning = "huge_dump_scope.sv:5:15 array `tb.big` has 16777217 cells, more than the \
                    16777216 cells waveforms dump of one array (LLG_MAX_WAVE_ARRAY_CELLS): it is \
                    left out of waveform dumps";
     sim_cli::run_case_with_args(
         SUITE,
-        fixture,
+        "huge_dump_scope",
         include_str!("../fixtures/sim/feature_completion/ki_simb_arrays_big/huge_dump_scope.out"),
-        &finish(fixture, "15:9", 2),
+        &finish("huge_dump_scope", "15:9", 2),
         &[warning],
         &["--wave-tasks"],
     );
     for &optimized in crate::sim_harness::optimizer_modes() {
-        let (directory, output) =
-            sim_cli::run_case_keeping_dir(SUITE, fixture, optimized, &["--wave-tasks"], &[]);
-        assert!(output.status.success(), "{fixture}: {output:?}");
+        let (directory, output) = sim_cli::run_case_keeping_dir(
+            SUITE,
+            "huge_dump_scope",
+            optimized,
+            &["--wave-tasks"],
+            &[],
+        );
+        assert!(output.status.success(), "huge_dump_scope: {output:?}");
         let dump = std::fs::read_to_string(directory.path().join("huge_dump_scope.vcd"))
-            .unwrap_or_else(|error| panic!("{fixture}: {error}"));
-        assert!(dump.contains(" few$5B2$5D $end"), "{fixture}: {dump}");
-        assert!(dump.contains(" count $end"), "{fixture}: {dump}");
-        assert!(!dump.contains(" big"), "{fixture}: {dump}");
+            .unwrap_or_else(|error| panic!("huge_dump_scope: {error}"));
+        assert!(dump.contains(" few$5B2$5D $end"), "huge_dump_scope: {dump}");
+        assert!(dump.contains(" count $end"), "huge_dump_scope: {dump}");
+        assert!(!dump.contains(" big"), "huge_dump_scope: {dump}");
     }
 }
+
+const METHOD_LIMIT: &str = "takes 16777217 elements of a fixed array; llg supports array \
+                            manipulation methods other than reductions on at most 16777216 \
+                            elements (LLG_MAX_ARRAY_METHOD_CELLS)";
 
 /// Each named limit stops generation with its error.
 #[test]
 fn named_limits_reject_with_their_errors() {
-    for (fixture, diagnostic, args) in [
-        (
-            "neg_eager_real",
-            "fixed-array storage has 16777217 cells; llg supports at most 16777216 cells of an \
-             array allocated whole when the model starts (LLG_MAX_EAGER_ARRAY_CELLS)",
-            &[][..],
-        ),
-        (
-            "neg_event_array",
-            "has 16777217 elements; llg declares each element of a fixed event array separately \
-             and supports at most 16777216 (LLG_MAX_EVENT_ARRAY_ELEMENTS)",
-            &[][..],
-        ),
-        (
-            "neg_array_method",
-            "takes 16777217 elements of a fixed array; llg supports array manipulation methods \
-             other than reductions on at most 16777216 elements (LLG_MAX_ARRAY_METHOD_CELLS)",
-            &[][..],
-        ),
-        (
-            "neg_array_locator",
-            "takes 16777217 elements of a fixed array; llg supports array manipulation methods \
-             other than reductions on at most 16777216 elements (LLG_MAX_ARRAY_METHOD_CELLS)",
-            &[][..],
-        ),
-        (
-            "neg_dumpvars_huge",
-            "`$dumpvars` argument `tb.big` in `tb` names an array of 16777217 cells: llg dumps \
-             fixed arrays of at most 16777216 cells (LLG_MAX_WAVE_ARRAY_CELLS)",
-            &["--wave-tasks"][..],
-        ),
-    ] {
-        sim_cli::reject_case_with_args(SUITE, fixture, diagnostic, args);
-    }
+    sim_cli::reject_case(
+        SUITE,
+        "neg_eager_real",
+        "fixed-array storage has 16777217 cells; llg supports at most 16777216 cells of an array \
+         allocated whole when the model starts (LLG_MAX_EAGER_ARRAY_CELLS)",
+    );
+    sim_cli::reject_case(
+        SUITE,
+        "neg_event_array",
+        "has 16777217 elements; llg declares each element of a fixed event array separately and \
+         supports at most 16777216 (LLG_MAX_EVENT_ARRAY_ELEMENTS)",
+    );
+    sim_cli::reject_case(SUITE, "neg_array_method", METHOD_LIMIT);
+    sim_cli::reject_case(SUITE, "neg_array_locator", METHOD_LIMIT);
+    sim_cli::reject_case_with_args(
+        SUITE,
+        "neg_dumpvars_huge",
+        "`$dumpvars` argument `tb.big` in `tb` names an array of 16777217 cells: llg dumps fixed \
+         arrays of at most 16777216 cells (LLG_MAX_WAVE_ARRAY_CELLS)",
+        &["--wave-tasks"],
+    );
 }
 
 /// A `default:` key for queue and dynamic-array elements of associative
