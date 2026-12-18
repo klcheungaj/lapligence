@@ -3301,38 +3301,44 @@ processes or clock edges, at the cost of a few bytes per object.
   with no change on their path. Fixing the place costs padding that never
   runs: up to 4 KiB before and after the placed block and up to 4 KiB after
   the scheduler unit, plus 64-byte alignment of the placed functions
-  (`.text` +9.6 to +11.6 KB of about 2 MB on four perf rows), and a call
-  where a hot function used to inline a warm one.
+  (`.text` +7.4 to +10.4 KB of about 2 MB on five perf rows), and a call
+  where a hot function used to inline a warm entry.
 - **Decision:** [code placement](../src/sim/rt/readme.md#code-placement):
   hot and warm groups chosen by static facts, a page-aligned block ahead of
   the model, the scheduler unit ending on a page, the value units linked
   ahead of it.
-- **Evidence** (`d_prio_mux` is the most placement-sensitive row; ten
-  rounds per pair on one pinned core, median change, rounds the second
-  build won): the dev runtime against itself with 1,000 bytes of unused
-  code added in `storage.c` -4.81% (10/10); with 1,024 bytes of padding
-  between the model and the runtime -5.56% (10/10). With the placement the
-  same 1,000 bytes move no placed function, no model code and no value
-  unit: +0.88% (3/10, spreads 3.4%/3.0%), the other six rows of the pass
-  within their spreads. Of the 18 functions that take the most of its
-  time (model processes, value kernels and scheduler functions), the
-  1,000 bytes move 11 on dev and none with the placement, and 600 bytes
-  added to the concurrent assertion pass, which the row never runs, move
-  10 on dev and none with the placement (12 warm functions move). Against
-  the dev layout the block is 9.9% faster on `d_prio_mux` (10/10) and
-  within the spreads on the other six rows of that pass; outputs are
-  identical on all 19 rows.
+- **Evidence** (ten rounds per pair on one pinned core, median change,
+  rounds the second build won; `d_prio_mux` is the most placement-sensitive
+  row): the dev runtime against itself with 1,000 bytes of unused code
+  added in `storage.c` -4.81% (10/10), and with 600 bytes added to the
+  concurrent assertion pass, which the row never runs, +6.94% (0/10); with
+  1,024 bytes of padding between the model and the runtime -5.56% (10/10).
+  With the placement the same changes move no placed function, no model
+  code and no value unit: +0.30% (4/10) and +1.00% (1/10), the other six
+  rows of each pass within 1.0%. Of the 18 functions that take the most of
+  the row's time, the two changes move 11 and 10 on dev and none with the
+  placement. Against the dev layout of the final base, plain (and with
+  `-falign-functions=64`): `d_prio_mux` -1.5% (-1.3%), `c_many_masked`
+  -1.3% (0.0%), `v_rtl_narrow` +2.0% (+1.1%), `v_scheduler_x10` +1.4%
+  (+2.0%), `v_scheduler` +1.3% (+1.3%), `v_mul65` +0.8% (+1.6%),
+  `v_containers` +0.3% (+1.6%), `c_wide_values` -0.2% (+1.0%), the other
+  rows within 0.6%; outputs identical on all 19 rows; the scheduler unit
+  compiles in the same time. The same marks compiled without the sections
+  (no placement) cost the `v_scheduler` rows as much (+2.4% and +3.2%
+  aligned): the cost comes with the out-of-line entries and the unit's
+  changed inlining, not with the block.
 - **Not taken:** a block of functions picked from profiles (an earlier
   attempt took 27 functions; `m_clocking` took 2.3% longer): it fixed its
   own functions but not the model's code or the code after it, and its
   choice followed the profiled rows. Linker ordering files with
   `-ffunction-sections`: one file format per linker and a build input to
-  keep in step.
-- **Left open:** the layout of `g` (a new field moves the fields after it)
-  and GCC's unit-wide inlining budget (`--param inline-unit-growth`), which
-  the scheduler unit reaches: its size decides a few marginal inlines, some
-  into hot functions (663 call sites refused at the limit; 1,000 bytes of
-  unused code moved one of them).
+  keep in step. Warm functions never inlined anywhere: their helpers lost
+  their inlining into ordinary callers (`v_assertions` +2.2% aligned).
+- **Left open:** the 1-2% cost on the `v_` rows above; the layout of `g` (a
+  new field moves the fields after it); and GCC's unit-wide inlining budget
+  (`--param inline-unit-growth`), which the scheduler unit reaches: its size
+  decides a few marginal inlines, some into hot functions (678 call sites
+  refused at the limit).
 
 ## Rejected or deferred
 
