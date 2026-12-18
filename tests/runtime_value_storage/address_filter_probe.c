@@ -218,8 +218,8 @@ static int32_t shadow_plain(llg_nba_shadow_t* shadow) {
  * other keys. Each registration of a consumer outside the row ends it for the
  * target it names (clocking history, bound marker, sampled history, clock
  * signal, sampled array cells), a value-scope cell never has it, and a row of
- * the target, a force, a deferred trigger, a wide value or one of another
- * width take the publishing commit. */
+ * the target, an active force, a deferred trigger, a wide value or one of
+ * another width take the publishing commit. */
 static void exercise_shadow_plain_fact(void) {
     enum { TARGETS = 6, CELLS = 4 };
     llg_rt_init();
@@ -256,10 +256,14 @@ static void exercise_shadow_plain_fact(void) {
     uint64_t fact = 0;
     CHECK(!plain_store_learn(&fact, llg_value_scope_values(scope)) && (fact & 3u) == 1u);
     llg_value_scope_end(scope);
-    /* The gates of every commit. */
-    g.force_count = 1;
-    CHECK(!shadow_plain(&shadows[5]));
-    g.force_count = 0;
+    /* The gates of every commit: an active force closes it, and its release
+     * reopens it although the force table keeps the slot. */
+    sv4_t forced = sv4_from_u64(3, 8, 0);
+    llg_force(&signals[5], forced);
+    CHECK(g.forces_active == 1 && !shadow_plain(&shadows[5]));
+    llg_release(&signals[5]);
+    CHECK(g.force_count == 1 && g.forces_active == 0 && shadow_plain(&shadows[5]));
+    sv4_destroy(&forced);
     llg_deferred_trigger_t trigger;
     memset(&trigger, 0, sizeof trigger);
     g.deferred_triggers = &trigger;
