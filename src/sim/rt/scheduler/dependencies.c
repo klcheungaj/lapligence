@@ -947,11 +947,15 @@ static llg_change_t** change_free_list(uint32_t width) {
                                                                    : &g.change_free;
 }
 
-// A record for a value of `width` bits (0: no packed value).
+// A record for a value of `width` bits (0: no packed value): from the list of
+// its width, else from any other, so that the records never outnumber those
+// once open together, as with one list.
 static llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
     llg_change_t** list = change_free_list(width);
     llg_change_t* change = *list;
     if (!change && list != &g.change_free) change = *(list = &g.change_free);
+    for (size_t words = 2; !change && words <= LLG_CLASS_WIDE_MAX_BITS / 64u; ++words)
+        change = *(list = &g.change_free_wide[words]);
     if (change) *list = (llg_change_t*)change->cursor.next;
     else change = llg_checked_calloc(1, sizeof(*change), "value change");
     if (g.change_count == g.change_capacity) {

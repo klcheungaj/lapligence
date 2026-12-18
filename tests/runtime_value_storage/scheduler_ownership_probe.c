@@ -5,12 +5,10 @@
 #include "probe_co.h"
 
 /* The scheduler keeps the before values of closed change records (T1-D11)
- * and finished nonblocking records with their values for reuse: caches
- * bounded by the records once in use, not leaks. Drop them, when no change
- * record is pending, before counting live values. */
+ * for reuse: a cache bounded by the storages one check settles, not a leak.
+ * Drop it, when no record is pending, before counting live values. */
 static size_t probe_live_values(void) {
     if (!g.change_count) changes_release();
-    nba_pool_release();
     return value_test_live();
 }
 

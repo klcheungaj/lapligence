@@ -18,18 +18,8 @@ static llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
     // do (decision S01-D2).
     if (ticks > UINT64_MAX - g.now) ticks = 0;
     // Zeroed: a packed update with no target yet, mask, range or checks;
-    // the caller sets another kind before its payload. A record from the pool
-    // keeps the value it last held, whose words a value of the same width
-    // takes without an allocation (nba_destroy).
-    llg_nba_t* n = nba_pool;
-    if (LLG_CO_LIKELY(n != NULL)) {
-        nba_pool = n->queue_next;
-        sv4_t kept = n->value;
-        memset(n, 0, sizeof(*n));
-        n->value = kept;
-    } else {
-        n = (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
-    }
+    // the caller sets another kind before its payload.
+    llg_nba_t* n = (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
     n->locator = g.nba_locator;
     g.nba_locator = NULL;
     n->time = g.now + ticks;
@@ -198,8 +188,8 @@ static sv4_t nba_range_slice(uint32_t target_width, sv4_t value,
 static void nba_capture_range(llg_nba_t* n, uint32_t target_width,
                               sv4_t value, sv4_select_plan_t plan,
                               int32_t reverse) {
-    sv4_replace(&n->value, nba_range_slice(target_width, value, plan, reverse,
-                                           &n->range_offset, &n->range_width));
+    n->value = nba_range_slice(target_width, value, plan, reverse,
+                               &n->range_offset, &n->range_width);
     n->has_range = 1;
 }
 
@@ -246,7 +236,7 @@ static void nba_capture_masked(llg_nba_t* n, uint32_t target_width,
         sv4_select_plan_t plan = {
             target_width, llg_sv4_width(value), offset, offset, width,
         };
-        sv4_replace(&n->value, sv4_select_plan_slice(value, &plan, 0));
+        n->value = sv4_select_plan_slice(value, &plan, 0);
         return;
     }
     sv4_copy(&n->value, &value);
@@ -950,7 +940,7 @@ void llg_dyn_value_nba_after(llg_dyn_value_array_t* target, sv4_t dst_start,
         llg_dyn_value_copy_range(payload, zero, src, src_start, count);
         sv4_destroy(&zero);
         sv4_destroy(&size);
-        sv4_copy(&n->value, &dst_start);
+        n->value = sv4_clone(&dst_start);
     }
     n->kind = LLG_NBA_KIND_VALUES;
     n->native.values.target = target;

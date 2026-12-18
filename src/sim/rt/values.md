@@ -22,10 +22,10 @@ store reads or copies its value before it runs a callback, so no two trees
 use the scratch at once. The publication of a wide write reads pooled
 snapshot words (`sig_write_at`, `sig_write_selected`), a selected store of a
 wide variable updates its bits in place (`llg_ba_selected`,
-`llg_ba_local_selected`), change records and nonblocking update records
-are pooled (change records by word count, keeping their old-value words),
-and an alias view of nets compares its parts with its visible value and
-composes a wide rewritten value on plane words (`nets.c`,
+`llg_ba_local_selected`), change records wait on free lists by word count
+with their old-value words (a miss takes an idle record of another count
+before it allocates), and an alias view of nets compares its parts with its
+visible value and composes a wide rewritten value on plane words (`nets.c`,
 `llg_net_alias_compose_parts`).
 Storage and locals keep their type's width and sign after
 `llg_model_storage_defaults()` (the static shape): those entries store words
