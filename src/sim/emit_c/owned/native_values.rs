@@ -338,6 +338,17 @@ impl Frame<'_, '_> {
                 let element = self.chandle(element)?;
                 self.value_item(&format!("((llg_value_t*){element})"), path)
             }
+            IrValueItemRoot::AssocDefault(container) => {
+                let slot = format!(
+                    "llg_assoc_value_default_slot(&{})",
+                    self.container_name(*container)?
+                );
+                if path.is_empty() {
+                    Ok(slot)
+                } else {
+                    self.value_item(&format!("({slot})"), path)
+                }
+            }
         }
     }
 

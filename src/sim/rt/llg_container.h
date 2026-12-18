@@ -656,6 +656,16 @@ llg_value_t* llg_assoc_value_element_integral(llg_assoc_value_t* array,
 llg_value_t* llg_assoc_value_element_string(llg_assoc_value_t* array,
                                             const void* key, size_t length,
                                             int32_t create);
+/* The element a read selects, never NULL for a key: a key with no entry
+ * reads the array's default value (its `default:` value, or else the element
+ * type's default) with the warning of a read of a nonexistent entry
+ * (SV 7.8.6, 7.9.11). Read only: the default is no entry. The integral form
+ * follows `count` - 1 further indices into nested queues and arrays and is
+ * NULL past the end of one. */
+llg_value_t* llg_assoc_value_read_integral(llg_assoc_value_t* array,
+                                           const sv4_t* indices, size_t count);
+llg_value_t* llg_assoc_value_read_string(llg_assoc_value_t* array,
+                                         const void* key, size_t length);
 /* Make the nested element at `indices` (`count` >= 2) exist before a checked
  * `$cast` source runs (decision S11-D5): a missing associative entry is
  * created, and at each level a position one past the end appends an element
@@ -1152,6 +1162,9 @@ int32_t llg_assoc_value_set_nested_integral_chandle(
     void* value);
 int32_t llg_assoc_value_exists_integral(const llg_assoc_value_t* array, sv4_t key);
 int32_t llg_assoc_value_delete_integral(llg_assoc_value_t* array, sv4_t key);
+/* The default element value, marked set (a pattern's `default:`, SV 7.9.11):
+ * the caller builds it in place, as a lexical array's own storage. */
+llg_value_t* llg_assoc_value_default_slot(llg_assoc_value_t* array);
 void llg_assoc_value_set_default(llg_assoc_value_t* array, sv4_t value);
 void llg_assoc_value_set_default_real(llg_assoc_value_t* array, double value);
 void llg_assoc_value_set_default_string(llg_assoc_value_t* array,

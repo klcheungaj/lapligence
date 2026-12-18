@@ -581,6 +581,39 @@ the flattening cost, a 5,000-cell `int` array passed through a packed formal
 with `--gen-only`, then measure `model.c`.
 
 
+## Fixed arrays above 2^24 cells: costs that still follow the declared size
+
+**Status:** open; integral fixed arrays reach 2^44 cells and store only the
+cells written ([sim_features](sim_features.md#resource-limits)).
+
+### Symptom
+
+- A read of a cell that a pending range covers (after a row pattern, a row
+  copy or a copy of such an array) stores the cell, so a walk that reads
+  every such cell (`foreach`, `reverse`) costs memory per cell; reductions,
+  comparisons and `inside` do not.
+- `reverse`, `foreach` and a reduction whose `with` map reads the index or
+  calls a function visit every position.
+- Fixed arrays of strings, handles, queues, dynamic or associative arrays
+  are allocated whole when the model starts (about 40 bytes per element:
+  1.3 GB at 2^25 elements).
+- A fixed event array declares every element in the generated C (about
+  1.7 KiB of generator memory and 80 bytes of C per element).
+- `sort`, `rsort`, `shuffle`, `reverse` and the locator methods reject an
+  array above 2^24 elements (`LLG_MAX_ARRAY_METHOD_CELLS`).
+
+### Cause
+
+A cell read returns a stable address, so a range cell gets one when read.
+The listed walks and methods are written per element; container-element
+arrays and event arrays have no lazy storage form.
+
+### Intended direction
+
+Range values read without storing the cell; ordering and locator methods
+over runs of equal cells; lazy storage for container-element and event
+arrays.
+
 ## Whole parameter arrays of strings or reals
 
 **Status:** open. Each form rejects with a located diagnostic.
@@ -779,7 +812,10 @@ These legal forms reject with explicit diagnostics:
   container record element;
 - `%p` of a nested queue or dynamic array in a report formatted after its
   statement (`$strobe`, `$monitor`);
-- a `default:` key in a pattern for a nested container element;
+- a queue, dynamic or associative member of a fixed-array element of a
+  container selected with a run-time index (`afq[k][i]` or
+  `afq[k][i].push_back(v)` on `logic [7:0] afq[int][2][$]`, a non-constant
+  `i`); a constant index works;
 - a `ref` formal named in a plain `fork`/`join`.
 
 ### Cause

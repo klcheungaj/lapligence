@@ -22,6 +22,10 @@ const MAX_SHAPE_DEPTH: u32 = 64;
 /// the runtime's `vpi_handle_by_multi_index` names (`DYN_MAX_DIMS` in
 /// `llg_vpi_dynamic.c`). An array of more dimensions has no VPI form.
 const MAX_FIXED_DIMS: usize = 16;
+/// Most elements of a fixed-size array automatic that VPI reaches: its
+/// `vpiSize` is a `PLI_INT32`, and the runtime numbers its elements in 32
+/// bits.
+const MAX_VPI_AUTOMATIC_ARRAY_ELEMENTS: u64 = i32::MAX as u64;
 
 /// The declared ranges of a fixed-size array, leftmost first; `None` when
 /// there are none or more than [`MAX_FIXED_DIMS`].
@@ -622,17 +626,18 @@ impl Codegen<'_> {
         model: &mut IrModel,
         dynamic: &mut IrVpiDynamic,
         typespecs: &mut TypespecTable,
-    ) {
+    ) -> Result<(), String> {
         for index in 0..model.funcs.len() {
             if model.funcs[index].vpi_automatics.is_empty() {
                 continue;
             }
             let mut automatics = std::mem::take(&mut model.funcs[index].vpi_automatics);
             for automatic in &mut automatics {
-                self.vpi_automatic_type(model, index, automatic, dynamic, typespecs);
+                self.vpi_automatic_type(model, index, automatic, dynamic, typespecs)?;
             }
             model.funcs[index].vpi_automatics = automatics;
         }
+        Ok(())
     }
 
     fn vpi_automatic_type(
@@ -642,16 +647,16 @@ impl Codegen<'_> {
         automatic: &mut crate::sim::ir::IrVpiAutomatic,
         dynamic: &mut IrVpiDynamic,
         typespecs: &mut TypespecTable,
-    ) {
+    ) -> Result<(), String> {
         use crate::sim::ir::IrVpiAutoStorage;
         let node = NodeId::from_index(automatic.node as usize);
         if automatic.storage == IrVpiAutoStorage::This {
             let class = self.class_nodes.get(&node).copied();
             automatic.shape = Some(dynamic.intern(IrVpiShape::Class { class }));
-            return;
+            return Ok(());
         }
         let Some(descriptor) = self.db.type_descriptor(node) else {
-            return;
+            return Ok(());
         };
         let typedef = self.db.declared_typedef(node);
         automatic.typespec = self.vpi_typespec(typespecs, descriptor, typedef, 0);
@@ -663,8 +668,21 @@ impl Codegen<'_> {
                 automatic.signed = element.info.signed;
                 automatic.size = dimensions
                     .iter()
-                    .map(|(left, right)| left.abs_diff(*right).saturating_add(1))
-                    .fold(1u32, u32::saturating_mul);
+                    .map(|(left, right)| u64::from(left.abs_diff(*right)) + 1)
+                    .try_fold(1u64, u64::checked_mul)
+                    .filter(|elements| *elements <= MAX_VPI_AUTOMATIC_ARRAY_ELEMENTS)
+                    .and_then(|elements| u32::try_from(elements).ok())
+                    .ok_or_else(|| {
+                        self.locate_error(
+                            node,
+                            format!(
+                                "automatic array `{}` has more than {MAX_VPI_AUTOMATIC_ARRAY_ELEMENTS} \
+                                 elements, the limit of an automatic fixed-size array a VPI \
+                                 application reaches (its vpiSize is a PLI_INT32)",
+                                self.node(node).name
+                            ),
+                        )
+                    })?;
                 automatic.array_type = Some(IrVpiArrayType::Static.c_code());
                 automatic.element = self.vpi_fixed_element_shape(typespecs, element, dynamic);
                 // A fixed-size array of strings or handles is a container.
@@ -745,6 +763,7 @@ impl Codegen<'_> {
                 }),
         };
         automatic.shape = shape.map(|shape| dynamic.intern(shape));
+        Ok(())
     }
 
     /// The shape of an element of a fixed-size array whose leaf element

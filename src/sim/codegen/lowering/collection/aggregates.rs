@@ -1198,8 +1198,13 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
-        let total = fixed_values::fixed_array_cell_count(&dims)
-            .map_err(|error| format!("array `{name}` in `{path}`: {error}"))?;
+        // Only integral variable arrays have lazy cells.
+        let total = if real || meta.net_type().is_some() {
+            fixed_values::fixed_array_cell_count(&dims)
+        } else {
+            fixed_values::integral_array_cell_count(&dims)
+        }
+        .map_err(|error| format!("array `{name}` in `{path}`: {error}"))?;
         let init = match meta.init {
             Some(eid) => match self.array_init_consts(path, name, eid) {
                 Ok(values) => Some(values),

@@ -1256,9 +1256,7 @@ pub(super) fn render(
             let element = match (slot, kind) {
                 (IrValueSlot::Element { key: Some(key), .. }, _) => {
                     let key = key_operand(frame, strings, key)?;
-                    format!(
-                        "llg_assoc_value_element_string(&{target}, ({key}).data, ({key}).len, 0)"
-                    )
+                    format!("llg_assoc_value_read_string(&{target}, ({key}).data, ({key}).len)")
                 }
                 (IrValueSlot::Element { indices, .. }, kind) => {
                     let list = super::indices(frame, owners, indices)?;
@@ -1272,7 +1270,7 @@ pub(super) fn render(
                             indices.len()
                         ),
                         IrContainerKind::Associative { .. } => format!(
-                            "llg_assoc_value_element_integral(&{target}, {list}, {}, 0)",
+                            "llg_assoc_value_read_integral(&{target}, {list}, {})",
                             indices.len()
                         ),
                     }
@@ -1519,7 +1517,7 @@ pub(in crate::sim::emit_c::owned) fn locate_request(
                 indices.len()
             )
         }
-        IrValueItemRoot::Element(_) => {
+        IrValueItemRoot::Element(_) | IrValueItemRoot::AssocDefault(_) => {
             return Err("nonblocking item root must be a fixed-array element".into())
         }
     })

@@ -30,9 +30,12 @@ allocation or links of their own. An array is paged: a page holds 64 positions
 and is allocated at its first written cell. Up to 32,768 cells one table of
 pages finds it, so a cell is two loads away; a larger array has a top table
 of 4 KiB directories, allocated as their first pages are, and a cell is three
-loads away. Only an array above `LLG_FIXED_PAGED_CELLS` (2^27 cells, past the
-generated-model ceiling), whose top table would pass 32 KiB, fills blocks of
-hashed cells in order. Only blocks of arrays with a contents marker or
+loads away. Only an array above `LLG_FIXED_PAGED_CELLS` (2^27 cells), whose
+top table would pass 32 KiB, fills blocks of hashed cells in order; a page of
+positions hashes to consecutive buckets. Whole-array walks (reductions,
+comparisons, `inside`) read runs of equal cells (`llg_fixed_runs_*`): written
+cells in index order, with the unwritten cells between as runs of the default
+or of a pending range's value. Only blocks of arrays with a contents marker or
 sampled cells are filed by address, and a side table holds inertial sites.
 Model arrays are destroyed after
 scheduler cleanup; lexical descriptors are registered objects drained on scope

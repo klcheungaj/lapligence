@@ -422,6 +422,8 @@ mod ki_illegal_port_writes;
 #[path = "sim_feature_completion/ki_continuous_dynamic_reads.rs"]
 mod ki_continuous_dynamic_reads;
 
+#[path = "sim_feature_completion/ki_simb_arrays_big.rs"]
+mod ki_simb_arrays_big;
 #[path = "sim_feature_completion/ki_simb_cells.rs"]
 mod ki_simb_cells;
 #[path = "sim_feature_completion/ki_simb_class_values.rs"]

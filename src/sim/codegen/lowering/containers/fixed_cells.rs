@@ -139,6 +139,7 @@ impl Codegen<'_> {
         if !storage.sparse() && shape.count <= FIXED_CELL_UNROLL_LIMIT {
             return Ok(None);
         }
+        super::inline_methods::array_method_extent(path, shape.count)?;
         let item_name = self.new_fn_name(path, "order_item");
         let index_name = self.new_fn_name(path, "order_index");
         let key = match with_node {

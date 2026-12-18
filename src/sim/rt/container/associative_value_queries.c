@@ -50,6 +50,11 @@ static void llg_assoc_value_set_default_source(llg_assoc_value_t* array,
     *change |= changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0;
 }
 
+llg_value_t* llg_assoc_value_default_slot(llg_assoc_value_t* array) {
+    array->has_default_value = 1;
+    return &array->default_value;
+}
+
 void llg_assoc_value_set_default(llg_assoc_value_t* array, sv4_t value) {
     int32_t change = 0;
     llg_value_t source = llg_assoc_value_packed_source(array, value);
@@ -166,6 +171,16 @@ static size_t llg_assoc_value_string_position(const llg_assoc_value_t* array,
                                       array->entries[low].string_length,
                                       key, key_length) == 0;
     return low;
+}
+
+llg_value_t* llg_assoc_value_read_string(llg_assoc_value_t* array,
+                                         const void* key, size_t length) {
+    if (!array || array->key_kind != LLG_ASSOC_STRING) return NULL;
+    int32_t found = 0;
+    size_t position = llg_assoc_value_string_position(array, key, length, &found);
+    if (found) return &array->entries[position].value;
+    llg_assoc_read_miss(1, array->has_default_value);
+    return &array->default_value;
 }
 
 static void llg_assoc_value_check_string_key(const llg_assoc_value_t* array,

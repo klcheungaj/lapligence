@@ -145,10 +145,11 @@ fn fixed_array_reduction_nested_maps_shadow_only_after_capturing_the_outer_item(
     assert!(frame.slots.iter().all(|live| !live));
 }
 
-#[test]
-fn fixed_array_reduction_direct_storage_has_constant_emission_and_slot_cost() {
+/// A 2^31-cell memory (the most one dimension holds) and a fold that, with
+/// `reads_index`, reads the index besides the item.
+fn large_memory_fold(reads_index: bool) -> (IrModel, IrExpr, i32) {
     let mut model = IrModel::new("large_memory".into(), 1).unwrap();
-    let last = (crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS - 1) as i32;
+    let last = i32::MAX;
     model.arrays.push(
         IrArray::new(
             "G_memory".into(),
@@ -159,35 +160,58 @@ fn fixed_array_reduction_direct_storage_has_constant_emission_and_slot_cost() {
         )
         .unwrap(),
     );
-    let ctx = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Legacy,
-        model: &model,
-        effects: &crate::sim::execution::EffectSummaries::new(&model),
-        func: None,
-        sampled: false,
-        activation_label: None,
-        constants: None,
-        sampled_reads: &SampledReads::default(),
+    let value = if reads_index {
+        add(
+            IrExpr::convert_to(item(), 32, false),
+            IrExpr::new(IrExprKind::LocalRead("index".into()), 32, true, None),
+            32,
+        )
+    } else {
+        item()
     };
-    let mut expr = reduction(IrFixedArrayReductionSource::Array(0), item());
+    let mut expr = reduction(IrFixedArrayReductionSource::Array(0), value);
     let IrExprKind::FixedArrayReduce(plan) = &mut expr.kind else {
         unreachable!();
     };
     plan.left = last;
     plan.right = 0;
     model.validate_expr(&expr, None).unwrap();
-    let mut frame = Frame::new(&ctx);
-    let value = frame.expression(&expr).unwrap();
-    frame.discard(value);
-    assert!(frame
-        .body()
-        .contains(&format!("{}ULL", crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS)));
-    assert!(frame.body().contains(&format!("{last}LL - (int64_t)")));
-    assert!(!frame.body().contains("sv4_concat"));
-    assert!(!frame.body().contains("sv4_part_select"));
-    assert!(frame.body().len() < 5000);
-    assert!(frame.slots.len() < 10);
-    assert!(frame.slots.iter().all(|live| !live));
+    (model, expr, last)
+}
+
+#[test]
+fn fixed_array_reduction_direct_storage_has_constant_emission_and_slot_cost() {
+    for reads_index in [false, true] {
+        let (model, expr, last) = large_memory_fold(reads_index);
+        let ctx = RCtx {
+            value_backend: crate::sim::value_backend::ValueBackend::Legacy,
+            model: &model,
+            effects: &crate::sim::execution::EffectSummaries::new(&model),
+            func: None,
+            sampled: false,
+            activation_label: None,
+            constants: None,
+            sampled_reads: &SampledReads::default(),
+        };
+        let mut frame = Frame::new(&ctx);
+        let value = frame.expression(&expr).unwrap();
+        frame.discard(value);
+        let body = frame.body();
+        // The fold walks runs of equal cells, never the declared extent.
+        assert!(body.contains(&format!("{}ULL", 1u64 << 31)));
+        assert!(body.contains("llg_fixed_runs_begin("));
+        assert!(body.contains("llg_fixed_runs_end("));
+        assert!(!body.contains("llg_fixed_array_peek"));
+        // A map without the index folds a run in closed form; one with it
+        // is evaluated for each cell of the run.
+        assert_eq!(body.contains("llg_fold_repeat_to("), !reads_index);
+        assert_eq!(body.contains(&format!("{last}LL - (int64_t)")), reads_index);
+        assert!(!body.contains("sv4_concat"));
+        assert!(!body.contains("sv4_part_select"));
+        assert!(body.len() < 5000);
+        assert!(frame.slots.len() < 10);
+        assert!(frame.slots.iter().all(|live| !live));
+    }
 }
 
 #[test]
