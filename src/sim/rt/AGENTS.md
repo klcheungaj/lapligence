@@ -57,7 +57,8 @@ it is never linked into Rust binaries. Module overview and component map:
 - Registries and queues grow with checked allocation; no fixed ceilings.
 - A new per-event scheduler function takes `LLG_HOT` or `LLG_WARM` by the
   static rule in [code placement](readme.md#code-placement), never by perf
-  rows; a mechanism body a hot function calls is warm or `LLG_OUTLYING`.
+  rows; a mechanism body a hot function calls is warm and `LLG_NOINLINE`, or
+  `LLG_OUTLYING`.
 - Keep the original runtime and waveform self-tests active; component tests do
   not replace emitted-model, HDL, parity, sanitizer or native-platform gates.
 - Keep facade-only translation units and the flat embedding order in step.

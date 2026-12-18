@@ -46,7 +46,7 @@ static void sampled_history_record(llg_sampled_value_t* item, const sv4_t* value
     }
 }
 
-static LLG_WARM void sampled_record_write(sv4_t* signal) {
+static LLG_WARM LLG_NOINLINE void sampled_record_write(sv4_t* signal) {
     llg_sampled_value_t* item = find_sampled_value(signal);
     if (item) sampled_history_record(item, signal);
 }
@@ -544,7 +544,7 @@ static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users,
  * reaches only at its check. A change that ends on the clock's edge ended on a
  * write matching it, so the last matching write is the one that counts. Only
  * models with a gated edge clock call this, at every deferred write. */
-static LLG_WARM void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
+static LLG_WARM LLG_NOINLINE void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
     const llg_clock_signal_t* users = clock_signal_find(signal);
     if (!users) return;
     for (llg_sampled_clock_t* clock = users->sampled; clock; clock = clock->next_signal) {
@@ -635,7 +635,7 @@ LLG_WARM int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
     }
 }
 
-static LLG_WARM void sample_preponed_lists(void) {
+static LLG_WARM LLG_NOINLINE void sample_preponed_lists(void) {
     if (LLG_CO_UNLIKELY(g.sampled_cells != NULL)) sample_preponed_cells();
     for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next)
         item->value = *item->signal;

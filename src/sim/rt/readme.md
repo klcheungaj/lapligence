@@ -304,10 +304,10 @@ cannot move ([trade-offs](../../../docs/sim_performance_tradeoffs.md#code-placem
   nonblocking stores and commits, combinational members.
 - `LLG_WARM` marks one that runs on each event of a mechanism only some
   designs use (clock domains, named events, forks, value scopes,
-  activations, assertions, sampling, monitors, mailboxes). It is never
-  inlined, so a change to it never changes a hot function. A hot function
+  activations, assertions, sampling, monitors, mailboxes). A hot function
   tests for such a mechanism inline, predicted absent, and calls its warm
-  entry; rare and end-of-run paths are `LLG_OUTLYING`.
+  entry, which is also `LLG_NOINLINE`, so a change to it never changes a hot
+  function; rare and end-of-run paths are `LLG_OUTLYING`.
 - `LLG_PLACEMENT_BLOCK`, at the top of `llg_rt_prelude.c`, orders the
   sections. With GNU ld's default script on ELF, `.text` is: the cold parts
   and `main`, then from a 4 KiB boundary the hot functions and the warm
@@ -327,8 +327,8 @@ block crosses a page boundary. Marks follow these static facts, never perf
 rows. Two things stay outside: data layout (fields of `g`) and GCC's
 whole-unit inlining budget (`--param inline-unit-growth`), which the scheduler
 unit reaches, so its size decides a few marginal inlines anywhere in it.
-Mach-O and COFF ignore the sections; `LLG_WARM` still keeps its functions
-out of line. `sim_cmake::built_model_keeps_the_scheduler_hot_path_in_its_own_pages`
+Mach-O and COFF ignore the sections; warm entries stay out of line there
+too. `sim_cmake::built_model_keeps_the_scheduler_hot_path_in_its_own_pages`
 checks the layout of a built model on Linux.
 
 ## Platform notes

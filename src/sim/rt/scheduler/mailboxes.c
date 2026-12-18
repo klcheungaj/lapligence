@@ -241,7 +241,7 @@ static void mailbox_deliver(const llg_mailbox_value_t* value,
 
 // Deliver a matched message the caller owns: strings and same-descriptor values
 // move into the destination; everything else converts as mailbox_deliver.
-static LLG_WARM void mailbox_deliver_owned(llg_mailbox_value_t* value,
+static LLG_WARM LLG_NOINLINE void mailbox_deliver_owned(llg_mailbox_value_t* value,
                                   const llg_mailbox_target_t* target) {
     if (target->kind == LLG_MAILBOX_STRING && target->target.string) {
         llg_string_move(target->target.string, value->value.string);

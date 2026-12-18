@@ -99,7 +99,7 @@ static LLG_WARM void event_trigger_object_unchecked(llg_event_object_t* ev) {
 #endif
 }
 
-static LLG_WARM void event_trigger_object(llg_event_object_t* ev) {
+static LLG_WARM LLG_NOINLINE void event_trigger_object(llg_event_object_t* ev) {
     if (!region_can_mutate("event scheduling")) return;
     event_trigger_object_unchecked(ev);
 }
@@ -204,7 +204,7 @@ LLG_WARM llg_co_arm_t llg_arm_event(llg_proc_t* self, llg_event_t* ev) {
 }
 
 LLG_WARM llg_co_arm_t llg_arm_events(llg_proc_t* self,
-                            const llg_event_t* const* evs, int32_t n) {
+                                     const llg_event_t* const* evs, int32_t n) {
     llg_runtime_service_enter(self, "event wait");
     if (n <= 0 || !self || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -372,7 +372,7 @@ llg_co_arm_t llg_arm_clocking_cycle(llg_proc_t* self,
 }
 
 LLG_WARM llg_co_arm_t llg_arm_expressions(llg_proc_t* self,
-                                 const llg_expr_event_spec_t* specs, int32_t n) {
+                                          const llg_expr_event_spec_t* specs, int32_t n) {
     if (n < 0) abort();
     llg_runtime_service_enter(self, "expression wait");
     if (!self || !region_can_mutate("wait scheduling")) {

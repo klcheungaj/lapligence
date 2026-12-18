@@ -528,8 +528,8 @@ LLG_HOT void llg_nba_masked(sv4_t* target, sv4_t value, sv4_t mask, uint64_t tic
 }
 
 LLG_HOT void llg_nba_selected_after(sv4_t* target, sv4_t value,
-                            sv4_select_plan_t plan, int32_t reverse,
-                            uint64_t ticks) {
+                                    sv4_select_plan_t plan, int32_t reverse,
+                                    uint64_t ticks) {
     if (!target) return;
     llg_nba_t* n = new_nba(ticks);
     if (!n) return;
@@ -613,7 +613,7 @@ LLG_HOT void llg_nba_shadow_update(llg_nba_shadow_t* shadow, const sv4_t* value)
 }
 
 LLG_HOT void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
-                             sv4_select_plan_t plan, int32_t reverse) {
+                                     sv4_select_plan_t plan, int32_t reverse) {
     if (!region_can_mutate("nonblocking scheduling")) return;
     uint32_t offset;
     uint32_t width;

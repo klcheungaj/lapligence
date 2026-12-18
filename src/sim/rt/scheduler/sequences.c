@@ -185,7 +185,7 @@ static int32_t sequence_locals_same(const sv4_t* left, const sv4_t* right,
 }
 
 static LLG_WARM sv4_t* sequence_locals_clone(const llg_sequence_graph_t* graph,
-                                    const sv4_t* locals) {
+                                             const sv4_t* locals) {
     if (!graph || graph->local_count == 0) return NULL;
     if (!locals) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "missing sequence thread locals");
@@ -332,7 +332,7 @@ static uint64_t sequence_work_key(const uint32_t* rank, const llg_sequence_token
  * zero-delay path into it has arrived and merged, so its multiplicity is
  * complete. Equal pending threads merge as in sequence_token_push. */
 static LLG_WARM void sequence_work_push(const llg_sequence_graph_t* graph, const uint32_t* rank,
-                               llg_sequence_token_t** list, llg_sequence_token_t* token) {
+                                        llg_sequence_token_t** list, llg_sequence_token_t* token) {
     uint64_t key = sequence_work_key(rank, token);
     llg_sequence_token_t** link = list;
     while (*link && sequence_work_key(rank, *link) < key) link = &(*link)->next;

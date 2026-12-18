@@ -290,7 +290,7 @@ static void value_scope_cache_release(void) {
 
 /* Scope references protect descriptor addresses, not just their limb payloads.
  * A queued NBA may outlive both lexical scope exit and its issuing process. */
-static LLG_WARM void value_scope_release(llg_value_scope_t* scope) {
+static LLG_WARM LLG_NOINLINE void value_scope_release(llg_value_scope_t* scope) {
     if (!scope) return;
     if (scope->references == 0) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "value scope reference underflow");
@@ -321,7 +321,7 @@ static LLG_WARM void value_scope_release(llg_value_scope_t* scope) {
     }
 }
 
-static LLG_WARM llg_value_scope_t* value_scope_retain_target(const void* target) {
+static LLG_WARM LLG_NOINLINE llg_value_scope_t* value_scope_retain_target(const void* target) {
     if (!target) return NULL;
     llg_value_scope_t* scope = value_scope_index_find(target);
     if (scope) {
@@ -386,7 +386,7 @@ LLG_WARM llg_value_scope_t* llg_value_scope_begin_temporaries(size_t count) {
  * values) that never become write, NBA or clocking targets: nothing looks
  * them up by address, so they skip the address index and clocking history.
  * Node and cells share one allocation; unwind still destroys them. */
-static llg_value_scope_t* value_scope_begin_private(size_t count) {
+static LLG_WARM LLG_NOINLINE llg_value_scope_t* value_scope_begin_private(size_t count) {
     if (!LLG_GATE_FAST_PATH) return llg_value_scope_begin(count);
     llg_value_scope_t* scope = value_scope_allocate(count, sizeof(sv4_t), "value owner scope");
     scope->values = count ? (sv4_t*)value_scope_payload(scope) : NULL;
@@ -442,7 +442,9 @@ sv4_t* llg_value_scope_values(llg_value_scope_t* scope) {
     return scope ? scope->values : NULL;
 }
 
-LLG_WARM void llg_value_scope_end(llg_value_scope_t* scope) {
+// The end of a scope, inline in llg_value_scopes_end_since; hot functions
+// call llg_value_scope_end, which stays out of line.
+static inline void value_scope_end(llg_value_scope_t* scope) {
     if (!scope) return;
     if (scope->intrusive && scope->references != 1) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "frame value cell escaped its scope");
@@ -461,6 +463,8 @@ LLG_WARM void llg_value_scope_end(llg_value_scope_t* scope) {
     value_scope_release(scope);
 }
 
+LLG_WARM LLG_NOINLINE void llg_value_scope_end(llg_value_scope_t* scope) { value_scope_end(scope); }
+
 llg_value_scope_t* llg_value_scope_mark(void) {
     llg_proc_t* owner = llg_current();
     return owner ? owner->value_scopes : root_value_scopes;
@@ -478,7 +482,7 @@ LLG_WARM void llg_value_scopes_end_since(llg_value_scope_t* mark) {
             abort();
         }
     }
-    while (*head != mark) llg_value_scope_end(*head);
+    while (*head != mark) value_scope_end(*head);
 }
 
 static void value_scopes_unwind(llg_proc_t* proc) {
@@ -492,7 +496,7 @@ static LLG_WARM void value_target_pin_destroy(void* payload) {
     value_scope_release(*(llg_value_scope_t**)payload);
 }
 
-static LLG_WARM llg_value_scope_t* value_target_pin(const void* target) {
+static LLG_WARM LLG_NOINLINE llg_value_scope_t* value_target_pin(const void* target) {
     llg_value_scope_t* target_scope = value_scope_retain_target(target);
     if (!target_scope) return NULL;
     llg_value_scope_t* owner = llg_value_scope_begin_object(

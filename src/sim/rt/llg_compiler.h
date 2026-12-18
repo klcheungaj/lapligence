@@ -58,18 +58,18 @@
 // The scheduler unit's per-event path, placed so that no other code moves
 // it (rt/readme.md, "Code placement"). LLG_HOT marks a function every design
 // runs on each time step, process turn, store or wake; LLG_WARM one that runs
-// on each event of a mechanism only some designs use, always out of line, so
-// a change to it never changes a hot function. On ELF targets the marked
-// functions go to `.text.hot.` sections of their own: GNU ld puts those
-// ahead of the ordinary code, hot before warm, in a block that
-// LLG_PLACEMENT_BLOCK opens and closes on a 4 KiB boundary. Each function
+// on each event of a mechanism only some designs use. A warm function that a
+// hot function calls is also LLG_NOINLINE, so a change to it never changes a
+// hot function. On ELF targets the marked functions go to `.text.hot.`
+// sections of their own: GNU ld puts those ahead of the ordinary code, hot
+// before warm, in a block that LLG_PLACEMENT_BLOCK opens and closes on a
+// 4 KiB boundary. Each function
 // starts on a cache line and, where the compiler has `no_reorder` (GCC),
 // keeps its source order. So code added or changed elsewhere moves neither
 // these functions nor the model's code behind the block, and a warm change
 // moves no hot function. A function in a named section is not split into
 // hot and cold parts, so its rare branches stay at its end. Other object
-// formats name sections differently; there LLG_HOT has no effect and
-// LLG_WARM only keeps the function out of line.
+// formats name sections differently; there the attributes have no effect.
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
 #if defined(__has_attribute)
 #if __has_attribute(no_reorder)
@@ -80,7 +80,7 @@
 #define LLG_PLACED_ORDER_
 #endif
 #define LLG_HOT __attribute__((LLG_PLACED_ORDER_ section(".text.hot.llg_hot"), aligned(64)))
-#define LLG_WARM __attribute__((LLG_PLACED_ORDER_ noinline, section(".text.hot.llg_warm"), aligned(64)))
+#define LLG_WARM __attribute__((LLG_PLACED_ORDER_ section(".text.hot.llg_warm"), aligned(64)))
 // Creates the unit's placed sections before any function is emitted, so
 // that the linker meets them in this order: the hot and the empty end
 // section of the block aligned to 4 KiB, so the block starts on a boundary
@@ -96,7 +96,7 @@
             ".pushsection .text.llg_unit_end,\"ax\",@progbits\n\t.balign 4096\n\t.popsection");
 #else
 #define LLG_HOT
-#define LLG_WARM LLG_NOINLINE
+#define LLG_WARM
 #define LLG_PLACEMENT_BLOCK
 #endif
 

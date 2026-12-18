@@ -435,8 +435,8 @@ static llg_wait_retained_t* wait_retained_for(llg_proc_t* self,
 }
 
 LLG_WARM llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
-                                      const llg_wait_dependency_t* deps,
-                                      int32_t n) {
+                                               const llg_wait_dependency_t* deps,
+                                               int32_t n) {
     llg_runtime_service_enter(self, "dependency wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -530,8 +530,8 @@ int32_t llg_wait_refreshed(const llg_proc_t* self) {
     return self && self->wait_refreshed;
 }
 
-LLG_WARM llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
-                                const llg_event_spec_t* specs, int32_t n) {
+LLG_WARM LLG_NOINLINE llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
+                                                      const llg_event_spec_t* specs, int32_t n) {
     llg_runtime_service_enter(self, "edge wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;

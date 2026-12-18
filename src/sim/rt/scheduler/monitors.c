@@ -368,7 +368,7 @@ static void check_monitor(llg_monitor_state_t* m) {
 }
 
 // Registration order is the report order within one time slot.
-static LLG_WARM void check_monitors(void) {
+static LLG_WARM LLG_NOINLINE void check_monitors(void) {
     if (LLG_CO_LIKELY(!g.monitors)) return;
     g.monitors_sweeping = 1;
     for (llg_monitor_state_t* m = g.monitors; m && !g.finish; m = m->next) {
@@ -386,7 +386,7 @@ static inline int32_t postponed_reports_idle(void) {
 
 // Print queued $strobe lines after the current time step has settled, the
 // last issued first.
-static LLG_WARM void flush_strobes(void) {
+static LLG_WARM LLG_NOINLINE void flush_strobes(void) {
     while (LLG_CO_UNLIKELY(g.strobes != NULL) && !g.finish) {
         llg_strobe_t* e = g.strobes;
         g.strobes = e->next;

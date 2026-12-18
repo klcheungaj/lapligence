@@ -319,7 +319,7 @@ static inline int32_t comb_bits_same(sv4_t a, sv4_t b, uint32_t lsb, uint32_t wi
 // every reader when `old` is not the complete old value (NULL, or another
 // width than `value`), except member `writer` - 1 (none when `writer` is 0).
 static LLG_HOT void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
-                              const sv4_t* value, uint32_t writer) {
+                                      const sv4_t* value, uint32_t writer) {
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
     const llg_comb_reader_t* end = reader + fanout->count;
     int32_t complete = old && value && llg_sv4_width(*old) == llg_sv4_width(*value);
@@ -351,7 +351,7 @@ static LLG_HOT void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4
 // `old` is the value before the change (or NULL); `target` the packed
 // storage, or NULL for a real one.
 static LLG_HOT void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* target,
-                           const sv4_t* old, uint64_t serial) {
+                                   const sv4_t* old, uint64_t serial) {
     // The walk inserts its cursor right behind the subscription it returns,
     // so `prev_link` is that subscription's `next`, its first member; the
     // subscription is the fanout's first member.
@@ -489,7 +489,7 @@ static inline void comb_plain_store(llg_comb_fanout_t* fanout, sv4_t* target,
 // covers marked them (llg_change_t.comb_marked), unless another writer
 // changed the signal in this turn.
 static LLG_HOT LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* target,
-                                              sv4_t value) {
+                                                      sv4_t value) {
     llg_wait_source_t* row = fanout->node.source;
 #ifdef LLG_CO_DEBUG
     if (row->key != target) {
@@ -523,7 +523,7 @@ static LLG_HOT LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout,
 // wakes, keep the ordinary commit. Returns whether the commit is done. Out of
 // line, so that the commit loop and the functions behind it keep their layout.
 static LLG_HOT LLG_NOINLINE int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
-                                              const sv4_t* value) {
+                                                      const sv4_t* value) {
     llg_wait_subscription_t* head = row->head;
     if (!head || head->wait != &g.comb.sentinel || row->late || g.comb.hold) return 0;
     uint32_t width = llg_sv4_width(*target);
@@ -569,7 +569,7 @@ LLG_INTERNAL LLG_HOT void llg_comb_store(sv4_t* target, const sv4_t* value, uint
 // Mark the readers of `fanout` whose bits among [lsb, lsb + width of
 // `value`) differ between `target` and `value`, which is to be stored there.
 static LLG_HOT void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
-                                   uint32_t lsb, const sv4_t* value) {
+                                           uint32_t lsb, const sv4_t* value) {
     uint32_t end = lsb + llg_sv4_width(*value);
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
     const llg_comb_reader_t* last = reader + fanout->count;
