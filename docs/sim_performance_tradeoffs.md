@@ -3002,7 +3002,8 @@ processes or clock edges, at the cost of a few bytes per object.
   | 2^32 | random | 0.24 | 1.41 | 18 | 845 |
   | 2^32 | clusters | 0.19 | 0.11 | 18 | 12 |
 
-  The table wins dense patterns by a bounded constant factor; the hash wins
+  The table wins dense patterns by a bounded constant factor (2x against
+  the page-local buckets below); the hash wins
   scattered ones by 24-48x in memory and 3.6-5.9x in time, and memory then
   follows the cells written, not the positions touched. Page-local buckets
   against the per-cell hash: dense 2.84 → 1.23 s (2^28), 2.78 → 1.20 s
@@ -3034,5 +3035,5 @@ processes or clock edges, at the cost of a few bytes per object.
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
 | Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `attn_block` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `attn_block` within the A/A spread of the host (3 pairs), `seq_top` flat; peak RSS +768 kB (+4%) on `attn_block` and +512 kB on `seq_top` from a wait-source row and a fanout per shadow target | Rejected |
 | Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `sfu`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken: widens the runtime/model interface for one design |
-| A third page level above 2^27 cells (2^36 cells in all) | Dense writes 4.5x faster than the hash, scattered writes 3.6-5.9x slower and 24-48x more memory (a page and a directory per scattered cell) | Rejected: memory follows the cells written (Fixed arrays above 2^27 cells, above) |
+| A third page level above 2^27 cells (2^36 cells in all) | Dense writes 2x faster than the page-local hash (4.5x than a per-cell hash), scattered writes 3.6-5.9x slower and 24-48x more memory (a page and a directory per scattered cell) | Rejected: memory follows the cells written (Fixed arrays above 2^27 cells, above) |
 | Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `sfu` and their arms 0.8%, 1.3% of `attn_block` in all; a member still needs its own process record for its random stream, name and step budget | Taken without a second function form (simb-clocked, Clock domains above): a member keeps its coroutine and record, and its turn is one resume of its body with no arm, status change or waiter |
