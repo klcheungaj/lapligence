@@ -60,3 +60,23 @@ nonexistent entry, then a warning shall be issued; and the default initial
 value for the array type shall be returned, as shown in Table 7-1. A user
 specified default shall not issue a warning and returns the value specified in
 7.9.11."
+
+## 3. Byte selects of string elements (`string_element_bytes`)
+
+`sa[2][i]` on `string sa[$]` was rejected, read and write; so were bytes of
+elements of fixed arrays of strings (`fs[1][0]`, `f2[1][0][i]`) and of string
+member arrays (`r.s[1][2]`, `r.s[i][0]`). A read is the string query of the
+element. A write stores the byte in a copy of a container element and writes
+the copy back, which creates a missing entry (`sd[9][0] = "a"`) and appends at
+a queue level's size, as the industry-standard simulator does; a string with
+storage of its own (a fixed array of strings, a record leaf) takes the byte in
+place. A position past the end of the string and a zero byte change nothing.
+
+6.16 (L5779-5781): "Str[index] Indexing. Returns a byte, the ASCII code at the
+given index. Indices range from 0 to N-1, where N is the number of characters
+in the string. If given an index out of range, returns 0."
+
+7.10.1 (L9045-9047): "An invalid index (i.e., a 4-state expression with X's or
+Z's, or a value that lies outside 0...$+1) shall cause a write operation to be
+ignored and a run-time warning to be issued; however, writing to Q[$+1] is
+legal."

@@ -135,6 +135,17 @@ impl<'a> Codegen<'a> {
             }
             return self.lower_container_into(path, lhs, staged, rhs).map(Some);
         }
+        // A string with storage of its own takes the byte as a string
+        // variable does (`lower_object_assignment`).
+        if let Some((element, byte)) = self.container_string_byte(lhs) {
+            if self.is_container_string_expr(element)
+                || self.native_member_select(path, element)?.is_some()
+            {
+                return self
+                    .lower_container_string_byte_write(path, element, byte, rhs, blocking, op)
+                    .map(Some);
+            }
+        }
         if let Some(statement) =
             self.lower_stream_container_assignment(path, lhs, rhs, blocking, op)?
         {
@@ -1065,6 +1076,61 @@ impl<'a> Codegen<'a> {
         };
         statements.push(IrStmt::Container(Box::new(operation)));
         Ok((old, new))
+    }
+
+    /// `sa[k][i] = c`: a byte write into a string element of a resizable
+    /// container or a string leaf selected at run time. A copy of the string
+    /// takes the byte as a string variable does (SV 6.16: an index out of
+    /// range or a zero byte changes nothing) and is written back. A container
+    /// element write creates a missing entry and appends at a queue level's
+    /// size as any element write does; its indices are evaluated for the read
+    /// and again for the write.
+    fn lower_container_string_byte_write(
+        &mut self,
+        path: &str,
+        element: NodeId,
+        byte: NodeId,
+        rhs: NodeId,
+        blocking: bool,
+        op: Operation,
+    ) -> Result<IrStmt, String> {
+        if !blocking {
+            return Err(format!(
+                "nonblocking assignment to resizable container element in `{path}` is illegal"
+            ));
+        }
+        if op != Operation::Assignment {
+            return Err(format!(
+                "compound assignment to a byte of a string container element in `{path}` is not supported"
+            ));
+        }
+        if let Some(select) = self.native_member_select(path, element)? {
+            let position = self.object_index_argument(path, byte)?;
+            let value = self.object_int_argument(path, rhs, 8)?;
+            return self.native_member_select_string_byte(path, &select, position, value);
+        }
+        if !self.side_effect_free(element) {
+            return Err(format!(
+                "a byte write into a string container element in `{path}` requires indices without side effects"
+            ));
+        }
+        let name = format!("_llg_string_byte_{}", self.native_copy_sequence);
+        self.native_copy_sequence += 1;
+        let position = self.object_index_argument(path, byte)?;
+        let value = self.object_int_argument(path, rhs, 8)?;
+        let current = self.lower_string(path, element)?;
+        let store =
+            self.container_string_store(path, element, IrStringExpr::LocalRead(name.clone()))?;
+        Ok(IrStmt::Block(vec![
+            IrStmt::DeclString {
+                name: name.clone(),
+                init: Some(current),
+            },
+            IrStmt::Object(Box::new(crate::sim::ir::IrObjectStmt::StringPutcLocal(
+                name, position, value,
+            ))),
+            store,
+        ]))
     }
 
     /// The stored form of the updated value of a packed or real element.

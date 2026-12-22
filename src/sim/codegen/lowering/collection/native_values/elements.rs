@@ -1423,10 +1423,15 @@ impl Codegen<'_> {
         if let Some(leaf) = leaves.iter().find(|leaf| leaf.path == path) {
             return Ok(Some((selection, leaf.clone())));
         }
+        // A select inside a packed leaf, or a byte of a string leaf
+        // (`container_string_byte`).
         if leaves.iter().any(|leaf| {
             leaf.path.starts_with(&path)
                 || (path.starts_with(&leaf.path)
                     && matches!(leaf.ty, IrClassFieldType::Packed { .. }))
+                || (path.len() == leaf.path.len() + 1
+                    && path.starts_with(&leaf.path)
+                    && leaf.ty == IrClassFieldType::String)
         }) {
             return Ok(None);
         }

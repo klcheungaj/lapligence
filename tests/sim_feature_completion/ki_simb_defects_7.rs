@@ -59,3 +59,20 @@ fn nested_elements_take_increments_and_compound_assignments() {
     );
     sim_cli::run_case(SUITE, "prefix_increment_object_member", expected, "", &[]);
 }
+
+/// Byte reads and writes of string elements of resizable containers, of
+/// fixed arrays of strings and of string member arrays.
+#[test]
+fn string_elements_take_byte_selects() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_7/string_element_bytes.out"
+    );
+    let stderr = format!(
+        "WARNING: [SIM-012] associative-array read of a nonexistent entry returns the default\n\
+         {}INFO: [SIM-000] 0 error(s), 1 warning(s), 1 info(s)\n",
+        finish("string_element_bytes", "71:9", "0 ps")
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(SUITE, "string_element_bytes", expected, &stderr, &[], args);
+    }
+}
