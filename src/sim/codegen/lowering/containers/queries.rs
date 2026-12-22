@@ -53,6 +53,62 @@ impl<'a> Codegen<'a> {
         }))
     }
 
+    /// `sa[k][i]` of `string sa[$]` (or of a fixed array of strings, or of a
+    /// string member array): the frontend flattens a byte select of a string
+    /// element into the element's select and keeps the select of the element
+    /// itself as a child. Returns that element and the byte index.
+    pub(in super::super) fn container_string_byte(&self, node: NodeId) -> Option<(NodeId, NodeId)> {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return None;
+        };
+        let (&byte, prefix) = indices.split_last()?;
+        if prefix.is_empty() {
+            return None;
+        }
+        let element = self.node(node).children.iter().copied().find(|child| {
+            matches!(
+                self.kind(*child),
+                NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) if indices.as_slice() == prefix
+            )
+        })?;
+        self.query_descriptor(element)
+            .is_some_and(|descriptor| descriptor.shape == TypeShape::String)
+            .then_some((element, byte))
+    }
+
+    /// Store `value` in the string element of a resizable container that
+    /// `node` selects.
+    pub(in super::super) fn container_string_store(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        value: IrStringExpr,
+    ) -> Result<IrStmt, String> {
+        let operation = if let Some((container, key)) = self.associative_string_element(node) {
+            IrContainerStmt::SetStringString {
+                container,
+                key: self.lower_string(path, key)?,
+                value,
+            }
+        } else if let Some((container, index)) = self.element_select(node) {
+            IrContainerStmt::SetStringValue {
+                container: container.ir,
+                index: self.lower_container_top_index(path, container.ir, index)?,
+                value,
+            }
+        } else {
+            let (container, indices) = self.container_element_path(node).ok_or_else(|| {
+                format!("string element write in `{path}` has no container element path")
+            })?;
+            IrContainerStmt::SetNestedString {
+                container,
+                indices: self.lower_container_path_indices(path, container, indices)?,
+                value,
+            }
+        };
+        Ok(IrStmt::Container(Box::new(operation)))
+    }
+
     /// The identity stored in one element of a resizable event container.
     /// A missing or invalid element yields null (SV Table 7-1), which the
     /// runtime treats as the null event handle.
@@ -424,6 +480,10 @@ impl<'a> Codegen<'a> {
                     // A cell of a fixed-array element (`da[k][j]`).
                     if self.element_cell_select(node).is_some() {
                         return self.element_leaf_read(path, node);
+                    }
+                    // A byte of a string element is a string query.
+                    if self.container_string_byte(node).is_some() {
+                        return Ok(None);
                     }
                     return Err(format!(
                         "multidimensional resizable container access in `{path}` is not supported"

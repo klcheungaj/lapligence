@@ -532,6 +532,11 @@ impl Codegen<'_> {
             part_selects.push((base, select));
             leaf_node = base;
         }
+        // A byte of a string leaf is a string query or write of the leaf
+        // (`container_string_byte`).
+        if part_selects.is_empty() && self.container_string_byte(leaf_node).is_some() {
+            return Ok(None);
+        }
         let Some((root, steps)) = self.selected_steps(leaf_node) else {
             return Ok(None);
         };
@@ -1697,6 +1702,42 @@ impl Codegen<'_> {
     ) -> Result<IrStmt, String> {
         let mut statements = Vec::new();
         self.select_update(path, select, update, &mut statements)?;
+        Ok(IrStmt::Block(statements))
+    }
+
+    /// `r.s[k][i] = c`: a byte of a string leaf, stored in a copy of the
+    /// leaf (SV 6.16) that is written back; the selection is evaluated once.
+    pub(in crate::sim::codegen) fn native_member_select_string_byte(
+        &mut self,
+        path: &str,
+        select: &NativeMemberSelect,
+        position: IrExpr,
+        value: IrExpr,
+    ) -> Result<IrStmt, String> {
+        let mut statements = Vec::new();
+        let lowered = self.lower_select_indices(path, select, &mut statements)?;
+        let LeafValue::String(current) = self.select_value(path, select, &lowered)? else {
+            return Err(format!(
+                "byte select of a member in `{path}` is not of a string"
+            ));
+        };
+        let name = format!("_llg_member_select_{}", self.native_copy_sequence);
+        self.native_copy_sequence += 1;
+        statements.push(IrStmt::DeclString {
+            name: name.clone(),
+            init: Some(current),
+        });
+        statements.push(IrStmt::Object(Box::new(
+            crate::sim::ir::IrObjectStmt::StringPutcLocal(name.clone(), position, value),
+        )));
+        self.select_store(
+            path,
+            select,
+            &lowered,
+            LeafValue::String(IrStringExpr::LocalRead(name)),
+            false,
+            &mut statements,
+        )?;
         Ok(IrStmt::Block(statements))
     }
 

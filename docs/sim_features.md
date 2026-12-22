@@ -589,13 +589,18 @@ Macros, includes and their edition-specific behavior are counted in §11.
   run-time indices, also below record members; whole elements to and from
   fixed-array variables of integral or real cells and patterns; index rules
   in S07-D19), records (whole and member access, push/insert/pop), nested containers
-  (written from dynamic arrays, patterns or concatenations; nested `size()`)
+  (written from dynamic arrays, patterns or concatenations, records at any
+  depth, and `new[]` at any depth; nested `size()`; below an element of a
+  multidimensional fixed array of containers too)
   and identity handles. Associative reads through an X/Z key or of a missing
   entry warn and return the default unless an explicit default is set;
   invalid-key writes warn and do nothing (an X/Z key stops the run while
-  index checks are on, S07-D15); one element accepts compound
-  assignment and `++`/`--`
-  ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md)).
+  index checks are on, S07-D15); an element at any nesting depth accepts
+  compound assignment and `++`/`--` as statements and expressions, with
+  indices free of side effects, and a string element takes byte reads and
+  writes (`sa[k][i]`)
+  ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
+  [ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)).
   Dynamic arrays and queues assign to each other whole, and records holding
   queue, dynamic or associative members copy them whole, also into a selected
   record member (`w.inner = src`)
@@ -2760,10 +2765,12 @@ These are bounded implementations, not full verification-infrastructure support.
   Rows of multidimensional class properties of packed cells read into and
   write from array variables, rows, patterns and resizable arrays and print
   with `%p`; a whole one takes an array variable; a member of a packed element
-  of a class array property is written by an assignment statement.
+  of a class array property is written by an assignment statement; bit and
+  part selects of one of its elements read and write
+  ([ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)).
   Instance record properties with container members, a row of a
   multidimensional property as a fixed-array formal's actual or in an
-  equality, bit selects of its elements, and multidimensional properties of
+  equality, and multidimensional properties of
   non-packed elements,
   container
   properties selected through other handle expressions or outside procedural
@@ -3005,7 +3012,7 @@ These are bounded implementations, not full verification-infrastructure support.
 | Properties and instances | Every property operator of SV §16.13, singly or multiply clocked (SV §16.14.2, coincident and separate ticks of irregular clocks, [ADV-013](../tests/fixtures/sim/feature_completion/adv_013/readme.md), [decisions A13-D1-D8](lrm_decisions.md#multiclock-and-recursive-assertions-adv-013)): sequence properties with `strong`/`weak` and the assertion-kind default, `not`, `and`, `or`, `implies`, `iff`, `\|->`/`\|=>` with property consequents, `#-#`/`#=#`, `if`/`if-else`, `case`, `nexttime`/`s_nexttime [n]`, `always`/`always [m:n]`/`always [m:$]`, `s_always [m:n]`, `eventually [m:n]`, `s_eventually`/`s_eventually [m:n]`/`[m:$]`, `until`/`s_until`/`until_with`/`s_until_with` and nested aborts, evaluated per attempt by the runtime property engine with 16.15.8 vacuity. Recursive properties (SV §16.13.17), including mutual recursion, recursion across clocks and under aborts, run as calls of an earlier expansion with the same actuals (Annex F.7); local variable formals and declared locals with declaration assignments are passed by value, one copy per recursion level and per semantic leading clock (SV §§16.8.2, 16.10, 16.14.7, [A13-D8](lrm_decisions.md#multiclock-and-recursive-assertions-adv-013); remaining shapes in the [known issue](known_issues.md#multiclock-and-recursive-assertion-limits-after-adv-013)); locals flow through nested implications, and `if`/`case` conditions may read them; the four 16.13.17 restrictions are diagnosed. Single-clock results are checked against an Annex F interpreter on every two-signal trace of length 5, and multiclocked and recursive ones against an Annex F interpreter on randomized traces of two irregular clocks. Named sequence/property instances take positional/named/default arguments. |
 | Locals and match items | Local input, output and inout formals of sequences and local input formals of properties (SV §§16.8.2, 16.13.19), and declared locals with declaration assignments, initialized per attempt in the order of SV §16.10; an instance below the attempt's first tick or with an output/inout formal lowers as its §16.8.2 inlined form, copying back on every matching thread. Ordered assignment/increment items, selected-local targets (`v[3:0] = e`) and items of repeated bodies (`(a, x += d)[*3]`, `[*0:$]`) run on each thread's own locals. Subroutine calls attached to a match (tasks, void functions, system tasks, DPI-C imports) copy their by-value arguments into an owned frame when the match is evaluated and run in the Reactive region (SV §16.11). Property locals read only after the property attempt starts, e.g. inside `always`, are rejected ([SIM-039 fixtures](../tests/fixtures/sim/feature_completion/sim_039/readme.md), [decisions S39-D8, S39-D9](lrm_decisions.md#assertion-locals-match-items-end-points-and-action-controls-sim-039)). |
 | Procedural assertions | Concurrent assertions in procedural code (SV §16.15.6) queue one pending instance per execution on their process: a process resuming from an event control or wait, an `always_comb`/`always_latch` re-run and a disable of the outermost scope flush the queue, `disable` of the assertion label clears its instances, and matured instances begin one attempt each at their leading clock in the Observed region (at once when the clock ticked in the time step, also for instances queued after a clocking block event or by program code). The clock is inferred from the procedure (§16.15.6 a)-c), `iff` included) before default clocking. `$assertoff` stops new instances and `$assertkill` discards queued and matured ones (decisions S99-D1 to S99-D5). Each instance saves the values of the automatic variables (formals of automatic subroutines included) and `const'` casts it reads when it is queued, and its attempt and action blocks read them (SV §16.15.6.1); an `expect` saves those of its property when it starts. Assertion-only `initial` procedures start one attempt per assertion. |
-| Control | Bounded blocking `expect`; `$asserton/$assertoff/$assertkill` and the six action controls `$assertpasson/off`, `$assertfailon/off`, `$assertnonvacuouson` and `$assertvacuousoff` (SV §§20.11-20.12) at level 0, on concurrent, immediate, deferred and `expect` assertions, selected by module instance, generate block, named block, subroutine or assertion name; action controls never change the result counters; `$asserton` after a clock tick and before that time step's Observed region lets the tick begin an attempt, and a null pass statement is no action ([ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)). Sequence end points: `.triggered` in assertions (same ending clock) and procedural code, `.matched` across clocks, `@(seq)` and `wait(seq.triggered)`, with the Observed-region and time-step lifetimes of SV §§9.4.2.4, 9.4.4 and 16.14.6, also through DPI-C exports ([decisions S39-D1-D7](lrm_decisions.md#assertion-locals-match-items-end-points-and-action-controls-sim-039)). Levels other than 0 are a runtime error. Internal post-2009 level-0 ON/OFF/KILL `$assertcontrol` support is not admitted by either target edition. |
+| Control | Bounded blocking `expect`; `$asserton/$assertoff/$assertkill` and the six action controls `$assertpasson/off`, `$assertfailon/off`, `$assertnonvacuouson` and `$assertvacuousoff` (SV §§20.11-20.12) at level 0, on concurrent, immediate, deferred and `expect` assertions, selected by module instance, generate block, named block, subroutine or assertion name; action controls never change the result counters; `$asserton` or a VPI enable after a clock tick and before that time step's Observed region lets the tick begin an attempt, also on a gated clock, whose gate is evaluated at the enable, and a null pass statement is no action ([ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md), [ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)). Sequence end points: `.triggered` in assertions (same ending clock) and procedural code, `.matched` across clocks, `@(seq)` and `wait(seq.triggered)`, with the Observed-region and time-step lifetimes of SV §§9.4.2.4, 9.4.4 and 16.14.6, also through DPI-C exports ([decisions S39-D1-D7](lrm_decisions.md#assertion-locals-match-items-end-points-and-action-controls-sim-039)). Levels other than 0 are a runtime error. Internal post-2009 level-0 ON/OFF/KILL `$assertcontrol` support is not admitted by either target edition. |
 
 Local-variable assignments inside `and`/`intersect`/`throughout`/`within`
 operands, differently clocked operands of those operators, local variables

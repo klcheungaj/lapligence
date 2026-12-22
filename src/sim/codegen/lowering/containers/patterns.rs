@@ -338,7 +338,8 @@ impl<'a> Codegen<'a> {
 
     /// A lexical container of the type nested in `container`'s element. A
     /// queue is built as a dynamic array: element transfer copies either.
-    fn nested_pattern_temporary(&mut self, element: &IrContainerElement) -> usize {
+    fn nested_pattern_temporary(&mut self, container: usize) -> usize {
+        let element = &self.model.containers[container].element;
         let inner = match element {
             IrContainerElement::Container { element, .. } => *element.clone(),
             other => other.clone(),
@@ -353,7 +354,16 @@ impl<'a> Codegen<'a> {
             class_field: None,
             receiver: None,
         });
+        self.type_nested_temporary(temporary, container, 1);
         temporary
+    }
+
+    /// Record elements of a temporary standing for the container `depth`
+    /// levels inside `container` take their descriptor from its type.
+    fn type_nested_temporary(&mut self, temporary: usize, container: usize, depth: usize) {
+        if let Some(descriptor) = self.container_element_descriptor(container, depth) {
+            self.staged_container_types.insert(temporary, descriptor);
+        }
     }
 
     /// `aa = '{"x": '{1: 2}}`: every element is built in place in a fresh
@@ -363,7 +373,6 @@ impl<'a> Codegen<'a> {
         path: &str,
         container: usize,
         operands: Vec<NodeId>,
-        element: IrContainerElement,
     ) -> Result<IrStmt, String> {
         let string_key = matches!(
             self.model.containers[container].kind,
@@ -419,7 +428,7 @@ impl<'a> Codegen<'a> {
                     write: true,
                 })
             };
-            let temporary = self.nested_pattern_temporary(&element);
+            let temporary = self.nested_pattern_temporary(container);
             statements.push(IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root,
                 items: Vec::new(),
@@ -452,7 +461,6 @@ impl<'a> Codegen<'a> {
         container: usize,
         values: Vec<NodeId>,
     ) -> Result<IrStmt, String> {
-        let element = self.model.containers[container].element.clone();
         let queue = matches!(
             self.model.containers[container].kind,
             IrContainerKind::Queue { .. }
@@ -469,7 +477,7 @@ impl<'a> Codegen<'a> {
             })));
         }
         for (position, value) in values.into_iter().enumerate() {
-            let temporary = self.nested_pattern_temporary(&element);
+            let temporary = self.nested_pattern_temporary(container);
             if queue {
                 statements.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
                     temporary,
@@ -528,7 +536,7 @@ impl<'a> Codegen<'a> {
             return self.lower_associative_object_pattern(path, container, operands, element);
         }
         if let IrContainerElement::Container { .. } = element {
-            return self.lower_associative_nested_pattern(path, container, operands, element);
+            return self.lower_associative_nested_pattern(path, container, operands);
         }
         let mut seen_integral = Vec::<i128>::new();
         let mut seen_string = Vec::<Vec<u8>>::new();
@@ -1062,6 +1070,7 @@ impl<'a> Codegen<'a> {
             class_field: None,
             receiver: None,
         });
+        self.type_nested_temporary(temporary, container, depth);
         prelude.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
             temporary,
         ))));

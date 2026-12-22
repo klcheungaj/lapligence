@@ -22,7 +22,7 @@ impl Codegen<'_> {
         }
     }
 
-    pub(super) fn object_int_argument(
+    pub(in super::super) fn object_int_argument(
         &mut self,
         path: &str,
         node: NodeId,
@@ -36,7 +36,7 @@ impl Codegen<'_> {
     /// at its own width and X/Z bits so a wide or unknown index is out of range
     /// (SV 6.16.2, 6.16.3, 6.16.8) instead of being converted to the `int`
     /// formal's low 32 bits.
-    pub(super) fn object_index_argument(
+    pub(in super::super) fn object_index_argument(
         &mut self,
         path: &str,
         node: NodeId,

@@ -715,15 +715,17 @@ static void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
     assertion->clock_history_tail = saved;
 }
 
-/* $asserton of an assertion that was off: the leading-clock edge of this
- * time step that no Observed pass has seen yet reaches it as it would have
- * had the assertion been on at the edge, since an attempt begins in the
- * Observed region (4.4.2.5, 20.12). Procedural instances, `expect` and a gated
- * clock, whose condition at the edge is not kept, take no such edge. */
+/* $asserton (or a VPI enable) of an assertion that was off: the
+ * leading-clock edge of this time step that no Observed pass has seen yet
+ * reaches it as it would have had the assertion been on at the edge, since an
+ * attempt begins in the Observed region (4.4.2.5, 20.12). An edge skips an
+ * assertion that is off before its clock gate is evaluated, so a gated clock
+ * (`@(posedge clk iff en)`) evaluates the gate now, with the values of this
+ * moment. Procedural instances and `expect` take no such edge. */
 static void assertion_enable_pending_edge(llg_concurrent_assertion_t* assertion) {
     llg_assertion_hot_t* hot = assertion->hot;
     if (assertion->procedural || hot->kind == LLG_ASSERTION_EXPECT || !hot->clock ||
-        hot->clock_gate || hot->edge > LLG_EV_NEGEDGE)
+        hot->edge > LLG_EV_NEGEDGE)
         return;
     const llg_clocking_edge_t* edge = find_clocking_edge(hot->clock);
     llg_clock_signal_t* users = clock_signal_find(hot->clock);
@@ -731,6 +733,7 @@ static void assertion_enable_pending_edge(llg_concurrent_assertion_t* assertion)
         return;
     const uint64_t order = users->edge_order[hot->edge];
     if (order < llg_assertion_observed_order) return;
+    if (hot->clock_gate && !hot->clock_gate(NULL)) return;
     const size_t position = (size_t)(hot - g.assertion_hot);
     if (hot->batched) {
         for (uint32_t index = 0; index < users->batch_count; index++) {

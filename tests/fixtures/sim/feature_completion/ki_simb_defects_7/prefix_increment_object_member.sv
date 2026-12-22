@@ -1,6 +1,5 @@
 // A prefix increment of an associative array property of an object held in
-// an associative array, inside an expression: a located limit
-// (docs/known_issues.md, UVM example differences).
+// an associative array, inside an expression (IEEE 1800-2009 11.4.2).
 module tb;
   class counter;
     int count[string];
