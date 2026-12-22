@@ -41,3 +41,26 @@ that calls a function (`foreach (aq[next()][i])`,
 - 12.7.3 L18231-18232: "If the dimensions of a dynamically sized array are
   changed while iterating over a foreach-loop construct, the results are
   undefined and may cause invalid index values to be generated."
+
+## 2. An untyped assignment pattern as a `default` value
+
+`a = '{default: '{4'h7, 4'h1, 4'h2, 4'h3}}` on `quad_t a[3]` was accepted:
+the frontend binds such a pattern to each packed leaf (here to the bits of
+each `logic [3:0]`), so it gave wrong values. A default correspondence is not
+an assignment-like context and an untyped pattern needs one, so llg now
+rejects it with `SLANG-PatternUntypedDefault` at the value
+(`untyped_default_pattern.sv`), as the other simulator does. A typed pattern
+(`quad_t'{...}`) has a self-determined type and stays legal
+(`typed_default_patterns.sv`).
+
+- 10.8 L13533-13537: "No other contexts shall be considered assignment-like
+  contexts. In particular, none of the following shall be considered
+  assignment-like contexts: [...] A default correspondence between an
+  expression in an assignment pattern and a field or element in a data object
+  or data value"
+- 10.9 L13549-13551: "An assignment pattern has no self-determined data type,
+  but can be used as one of the sides in an assignment-like context (see 10.8)
+  when the other side has a self-determined data type."
+- 10.9 L13608-13610: "Unlike an assignment pattern, an assignment pattern
+  expression has a self-determined data type and is not restricted to being
+  one of the sides in an assignment-like context."

@@ -6,7 +6,7 @@ module tb;
     int target;
     initial begin
         a = '{8'h11, 8'h22}; b = '{8'h33, 8'h44};
-        result = '{default: 8'h00}; rows = '{default: '{default: 8'h00}};
+        result = '{default: 8'h00}; rows = '{default: 8'h00};
         selector = 1;
         result <= selector ? a : b;
         a = '{8'h55, 8'h66}; selector = 0;

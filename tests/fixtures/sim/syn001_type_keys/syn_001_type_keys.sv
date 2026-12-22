@@ -17,7 +17,7 @@ module tb;
     record_t records[0:1] = '{record_t: '{
         value: 8'hc1,
         bytes: '{default: 8'hc2}
-    }, default: '{value: 8'hd1, bytes: '{default: 8'hd2}}};
+    }, default: record_t'{value: 8'hd1, bytes: '{default: 8'hd2}}};
     lane_t reversed[-1:1] = '{-1: 8'he1, lane_t: 8'he2, default: 8'he3};
     wide65_t wide65[0:1] = '{wide65_t: 65'h1, default: '0};
     wide129_t wide129[0:1] = '{wide129_t: 129'h2, default: '0};

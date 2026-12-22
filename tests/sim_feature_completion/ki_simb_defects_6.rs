@@ -51,3 +51,26 @@ fn foreach_element_forms_without_support_reject() {
         "`foreach` over an element of `aq` in `tb` calls a subroutine in its index",
     );
 }
+
+/// An untyped assignment pattern as a `default` value stops at the value; a
+/// typed one fills every element it covers.
+#[test]
+fn default_values_need_a_typed_pattern() {
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "untyped_default_pattern",
+        "SLANG-PatternUntypedDefault",
+        Some("8:20"),
+        "the value of a default key is not an assignment-like context",
+    );
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_6/typed_default_patterns.out"
+    );
+    sim_cli::run_case(
+        SUITE,
+        "typed_default_patterns",
+        expected,
+        "INFO: typed_default_patterns.sv:22:5: [SIM-001] (tb @ 0 ns) $finish called\n",
+        &[],
+    );
+}

@@ -73,9 +73,12 @@ both cases. The stream asks no callback: its receiver aborts it.
   one record per node), never inferred from file names.
 - Diagnostics go through `DiagnosticEngine` mappings; `ReportedDiagnostic`
   records are copied synchronously, keeping intrinsic errors despite suppression
-  and effective error severities. Capture adds one located error of its own:
+  and effective error severities. Capture adds two located errors of its own:
   a structure pattern naming a member twice (`PatternStructDuplicateMember`,
-  decision S12-D2) keeps only the first entry, so the owned import stays valid.
+  decision S12-D2) keeps only the first entry, so the owned import stays valid;
+  an untyped assignment pattern as a `default` value (`PatternUntypedDefault`,
+  IEEE 1800-2009 10.8) keeps the frontend's per-leaf elements for the same
+  reason.
 - Library-unit recovery visits each module/generate body once, including
   referenced definitions and scopes, and captures declaration topology, direct
   references and named connections with exact type-dimension bindings.

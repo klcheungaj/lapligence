@@ -831,7 +831,9 @@ pub fn markdown() -> String {
                  reports them as errors, which stop the run. \
                  `SLANG-PatternStructDuplicateMember`, a structure pattern that names a \
                  member more than once, is an error llg adds in the same form (decision \
-                 S12-D2).\n\n",
+                 S12-D2), and so is `SLANG-PatternUntypedDefault`, an untyped assignment \
+                 pattern as the value of a `default` key, which IEEE 1800-2009 10.8 does \
+                 not count as an assignment-like context.\n\n",
             ),
             Tool::Lint => {
                 out.push_str(
