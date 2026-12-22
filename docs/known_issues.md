@@ -816,6 +816,10 @@ These legal forms reject with explicit diagnostics:
   container selected with a run-time index (`afq[k][i]` or
   `afq[k][i].push_back(v)` on `logic [7:0] afq[int][2][$]`, a non-constant
   `i`); a constant index works;
+- `foreach` over an element whose fixed level holds containers
+  (`foreach (af[3][j, i])` on `int af[int][2][$]`), and over an element
+  selected by a call (`foreach (aq[f()][i])`, which each bound test would
+  call again);
 - a `ref` formal named in a plain `fork`/`join`.
 
 ### Cause

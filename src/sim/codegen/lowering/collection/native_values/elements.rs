@@ -1811,6 +1811,12 @@ impl Codegen<'_> {
             .then_some((element, path))
     }
 
+    /// Whether `node` names a queue or dynamic-array member of a container
+    /// element (`q[i].m`, `af[k][1]` of `af[int][2][$]`), or a select of one.
+    pub(in crate::sim::codegen) fn is_element_member_container(&self, node: NodeId) -> bool {
+        self.element_member_container_parts(node).is_some()
+    }
+
     /// The diagnostic for a queue or dynamic-array member of a container
     /// record element (or a method call on one) used where no statement
     /// staged it.
@@ -2873,6 +2879,27 @@ impl Codegen<'_> {
         }
         nested.push((node, selection, false));
         true
+    }
+
+    /// Whether the flattened select `node` keeps, as its outer select, a
+    /// nested element of a string-keyed array (`sqq["a"]` of `sqq["a"][1]`).
+    pub(in crate::sim::codegen) fn selects_below_string_element(&self, node: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return false;
+        };
+        self.node(node)
+            .children
+            .iter()
+            .filter(|child| !indices.contains(child))
+            .any(|child| {
+                matches!(
+                    self.nested_element_selection(*child),
+                    Some(ElementSelection {
+                        selector: ElementSelector::Key(_),
+                        ..
+                    })
+                )
+            })
     }
 
     /// Whether `node` names a nested container element whole.

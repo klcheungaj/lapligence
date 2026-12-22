@@ -442,6 +442,8 @@ mod ki_simb_defects_3;
 mod ki_simb_defects_4;
 #[path = "sim_feature_completion/ki_simb_defects_5.rs"]
 mod ki_simb_defects_5;
+#[path = "sim_feature_completion/ki_simb_defects_6.rs"]
+mod ki_simb_defects_6;
 #[path = "sim_feature_completion/ki_simb_fuse.rs"]
 mod ki_simb_fuse;
 #[path = "sim_feature_completion/ki_simb_hybrid.rs"]

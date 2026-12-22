@@ -1078,7 +1078,10 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   Illegal iterator writes reject. Nested traversal takes associative levels
   at any position (`foreach (ad[k, j])`, `foreach (aa[k, j])`), fixed inner
   dimensions, omitted slots (`foreach (w[, j])`), and a selected element
-  (`foreach (aa["k"][j])`). A `join_none`/`join_any` branch nested in the
+  of any nested level (`foreach (aa["k"][j])`, `foreach (aq[5][i])`,
+  `foreach (aaq[1][4][i])`; a missing key iterates nothing,
+  [ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)).
+  A `join_none`/`join_any` branch nested in the
   loop body shares the loop's one iterator, an integral index or a string
   key, and reads the value the loop leaves; a loop inside a fork branch with
   no such fork keeps a local iterator (decision S12-D3,

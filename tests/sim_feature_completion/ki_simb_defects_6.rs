@@ -1,0 +1,53 @@
+//! Reduced cases of simb-defects-6, one group per item. The fixture readme
+//! says what each exercises and quotes the clauses; every `.out` is the output
+//! of an industry-standard simulator.
+use super::sim_cli;
+
+const SUITE: &str = "feature_completion/ki_simb_defects_6";
+
+/// `foreach` over an element of a nested container walks that element's
+/// dimensions, through every mix of outer levels, with and without the VPI
+/// catalog. A loop over the element of a missing key reads that key as a
+/// read of a nonexistent entry does, with its warning (seven in all).
+#[test]
+fn foreach_walks_the_selected_nested_element() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_6/foreach_nested_elements.out"
+    );
+    let warning =
+        "WARNING: [SIM-012] associative-array read of a nonexistent entry returns the default\n";
+    let stderr = format!(
+        "{}INFO: foreach_nested_elements.sv:110:5: [SIM-001] (tb @ 0 ns) $finish called\n\
+         INFO: [SIM-000] 0 error(s), 7 warning(s), 1 info(s)\n",
+        warning.repeat(7)
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "foreach_nested_elements",
+            expected,
+            &stderr,
+            &[],
+            args,
+        );
+    }
+}
+
+/// The element forms llg does not iterate stop with a located error.
+#[test]
+fn foreach_element_forms_without_support_reject() {
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "foreach_element_fixed_level",
+        "CODEGEN-001",
+        Some("8:5"),
+        "`foreach` over an element of `af` in `tb` is not supported for this element",
+    );
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "foreach_element_call_index",
+        "CODEGEN-009",
+        Some("13:5"),
+        "`foreach` over an element of `aq` in `tb` calls a subroutine in its index",
+    );
+}
