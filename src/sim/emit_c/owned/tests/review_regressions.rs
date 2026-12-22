@@ -67,7 +67,8 @@ fn reference_bit_write_passes_one_captured_native_index() {
     frame.release_target(target);
     let source = frame.body();
     assert_eq!(source.matches("sv4_to_index(").count(), 1);
-    assert!(source.contains(&format!("uint64_t {index} = sv4_to_index(")));
+    assert!(source.contains(&format!("uint64_t {index} = 0u;")));
+    assert!(source.contains(&format!("{index} = sv4_to_index(")));
     assert!(source.contains(&format!("llg_ref_write_bit(r0, {index}, _llg_t[")));
     assert!(!source.contains(&format!("sv4_from_u64({index},")));
     assert!(frame.slots.iter().all(|used| !used));

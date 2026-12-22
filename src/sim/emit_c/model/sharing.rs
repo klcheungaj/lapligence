@@ -750,6 +750,7 @@ fn normalize(
                     // The bits of a shared net group an instance's
                     // narrow contribution writes.
                     "sv4_select_plan_part" => (1..=2).contains(arg),
+                    "sv4_select_plan_part_to" => (2..=3).contains(arg),
                     _ => false,
                 })
             {

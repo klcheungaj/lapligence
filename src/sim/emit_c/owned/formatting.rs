@@ -33,7 +33,7 @@ impl Frame<'_, '_> {
         if args.is_empty() {
             return Ok("NULL".to_owned());
         }
-        let array = self.declare_array("llg_fmt_arg_t", "format_args", args.len());
+        let array = self.format_arguments_array(args.len());
         // Every user expression has finished. Transfer at the final consuming
         // boundary; no call which can yield runs with a partial output array.
         for (index, (arg, value)) in args.iter().zip(values).enumerate() {

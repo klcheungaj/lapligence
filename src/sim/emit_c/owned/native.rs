@@ -38,6 +38,9 @@ pub(super) struct NativeValue {
     pub(super) address: String,
     pub(super) scope: String,
     pub(super) kind: NativeKind,
+    /// The pooled scope and pointer of a temporary (`pooled.rs`), released
+    /// by `Frame::native_discard`.
+    pooled: [Option<usize>; 2],
 }
 impl NativeValue {
     pub(super) fn code(&self) -> String {
@@ -105,10 +108,40 @@ impl Frame<'_, '_> {
             address: pointer,
             scope,
             kind,
+            pooled: [None; 2],
+        }
+    }
+    /// A string temporary's scope and pointer come from the pools: a body of
+    /// many string operations then holds as many of them as are live at once.
+    pub(super) fn native_temporary(&mut self, kind: NativeKind) -> NativeValue {
+        if kind != NativeKind::String {
+            return self.native_reserve(kind);
+        }
+        let ty = kind.c_type();
+        let (scope_id, scope) = self.pooled_or_declared(
+            Pooled::Scope,
+            "native_scope",
+            format!(
+                "llg_value_scope_begin_object(sizeof({ty}), {})",
+                kind.destructor()
+            ),
+            true,
+        );
+        let (pointer_id, pointer) = self.pooled_or_declared(
+            Pooled::String,
+            "native",
+            format!("({ty}*)llg_value_scope_object({scope})"),
+            true,
+        );
+        NativeValue {
+            address: pointer,
+            scope,
+            kind,
+            pooled: [scope_id, pointer_id],
         }
     }
     pub(super) fn native_value(&mut self, kind: NativeKind, code: String) -> NativeValue {
-        let value = self.native_reserve(kind);
+        let value = self.native_temporary(kind);
         if kind == NativeKind::String {
             // Reserved objects are zero-initialized empty strings.
             if code != "(llg_string_t){0}" {
@@ -124,6 +157,9 @@ impl Frame<'_, '_> {
     }
     pub(super) fn native_discard(&mut self, value: NativeValue) {
         self.line(format!("llg_value_scope_end({});", value.scope));
+        for id in value.pooled.into_iter().flatten() {
+            self.release_pooled(id);
+        }
     }
     pub(super) fn native_local(&mut self, name: &str, kind: NativeKind) -> NativeBinding {
         let address = if self.cell_eligibility.permits(name) {

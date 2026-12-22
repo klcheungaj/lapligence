@@ -2216,19 +2216,21 @@ one receiver).
 ### Symptom
 
 A `$display`-style statement with many arguments needs a native frame that grows
-with its argument count. A 512-argument `$display` needs 159 KiB of stack at
-clang `-O0`, so the 640 KiB `LLG_HOST_STACK_ESTIMATE_BYTES` is a measured bound
+with its argument count. A 512-argument `$display` needs 24 KiB of stack at
+clang `-O0` (one 48-byte argument entry each), so the 640 KiB
+`LLG_HOST_STACK_ESTIMATE_BYTES` is a measured bound
 over the tested shapes rather than a proven one: a statement with enough
 arguments, or several such statements on one call chain, can exceed it.
 
 ### Cause
 
-The emitter declares each statement's format argument array
-(`llg_fmt_arg_t _llg_format_args_N[argc]`) and its temporaries as automatic
-variables of the generated function, so they live on the native stack for the
-whole statement and their size is proportional to `argc`. Constant-size frames
-and arena-backed recursion bound everything else; these arrays are the remaining
-argument-count-dependent stack use.
+A generated function has one format argument array
+(`llg_fmt_arg_t _llg_pfmt[argc]`, `owned/pooled.rs`), an automatic variable
+sized for its statement with the most arguments: statements no longer add up,
+but that statement's array lives on the native stack and its size is
+proportional to its `argc`. Constant-size frames and arena-backed recursion
+bound everything else; this array is the remaining argument-count-dependent
+stack use.
 
 ### Intended direction
 
@@ -2244,7 +2246,7 @@ Generate a design whose `initial` block calls `$display` with 512 integer
 arguments (for example `$display("%0d ... %0d", a0, ..., a511);`), build the
 model with clang at `-O0` (`--cc clang --cflags -O0`) and measure the frame size
 of the generated process function, for instance with `-fstack-usage` or
-`-Wframe-larger-than=`. The frame is about 159 KiB; halving `argc` roughly
+`-Wframe-larger-than=`. The frame is about 24 KiB; halving `argc` roughly
 halves it.
 
 ## Driven net-array cells emit per-cell electrical code

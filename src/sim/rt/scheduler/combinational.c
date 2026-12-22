@@ -647,24 +647,24 @@ LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32
     llg_nv_descriptor_end(&value);
 }
 
-LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, sv4_select_plan_t plan,
+LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, const sv4_select_plan_t* plan,
                                         int32_t reverse, uint32_t output) {
     if (!net || !region_can_mutate("net write")) return;
-    if (plan.storage_width != net->width) {
+    if (plan->storage_width != net->width) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid selected plain net store");
         abort();
     }
-    if (!plan.count) return;
+    if (!plan->count) return;
     // A constant part with the value's width, the common driver, is stored
     // as it is.
-    if (!reverse && plan.value_lsb == 0 && plan.count == llg_sv4_width(value)) {
-        llg_net_store_part(net, &value, plan.storage_lsb, output);
+    if (!reverse && plan->value_lsb == 0 && plan->count == llg_sv4_width(value)) {
+        llg_net_store_part(net, &value, plan->storage_lsb, output);
         return;
     }
     llg_value_scope_t* scope = value_scope_begin_private(1);
     sv4_t* owned = llg_value_scope_values(scope);
-    sv4_replace(owned, sv4_select_plan_slice(value, &plan, reverse));
-    if (llg_sv4_width(*owned)) llg_net_store_part(net, owned, plan.storage_lsb, output);
+    sv4_replace(owned, sv4_select_plan_slice(value, plan, reverse));
+    if (llg_sv4_width(*owned)) llg_net_store_part(net, owned, plan->storage_lsb, output);
     llg_value_scope_end(scope);
 }
 

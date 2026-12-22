@@ -307,8 +307,17 @@ fn selected_net_driver_preserves_member_state_conversion() {
     let write = rendered
         .find("llg_net_write_selected(&net, 0, _llg_t[")
         .unwrap();
-    let plan = rendered.find("sv4_select_plan_part(8, 7LL, 4LL)").unwrap();
-    assert!(fill < conversion && conversion < write && write < plan);
+    let plan = rendered.find("sv4_select_plan_part_to(&").unwrap();
+    // A plan the runtime takes by address lives in the root frame.
+    assert!(
+        rendered[plan..].starts_with("sv4_select_plan_part_to(&F->_llg_qsp_0, 8, 7LL, 4LL);"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("llg_net_write_selected(&net, 0, _llg_t[1], &F->_llg_qsp_0, 0);"));
+    assert!(
+        fill < conversion && conversion < plan && plan < write,
+        "{rendered}"
+    );
     assert!(!rendered.contains("sv4_part_select_set("));
     assert!(!rendered.contains("sv4_to_two_state(sv4_"));
 }

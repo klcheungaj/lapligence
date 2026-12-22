@@ -171,8 +171,10 @@ fn a_short_conditional_repeats_its_alternatives_for_an_ambiguous_predicate() {
 #[test]
 fn an_ambiguous_level_keeps_its_alternative_and_merges_after_the_chain() {
     let body = rendered(&priority_chain(4));
-    // The predicate is reduced to a state before any alternative runs.
-    assert_eq!(body.matches("? 1u : sv4_is_unknown(").count(), 4);
+    // The predicate is reduced to a state before any alternative runs, in
+    // statements without a conditional operator (`Frame::conditional_chain`).
+    assert_eq!(body.matches("== 0u && sv4_is_unknown(").count(), 4);
+    assert!(!body.contains("? 1u :"), "{body}");
     assert_eq!(body.matches("== 1u) break;").count(), 4);
     // The first ambiguous level keeps its alternative; each later one
     // combines with what is kept, and so does the end of the chain.

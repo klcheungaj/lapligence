@@ -223,9 +223,13 @@ sv4_rtoi	facade_compare_${mode}	facade_compare_bridge.c
 sv4_rtoi_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_same	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_bit	facade_compare_${mode}	facade_compare_bridge.c
+sv4_select_plan_bit_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_indexed	facade_compare_${mode}	facade_compare_bridge.c
+sv4_select_plan_indexed_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_init	facade_compare_${mode}	facade_compare_bridge.c
+sv4_select_plan_init_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_part	facade_compare_${mode}	facade_compare_bridge.c
+sv4_select_plan_part_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_read	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_read_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_set	facade_compare_${mode}	facade_compare_bridge.c

@@ -389,6 +389,8 @@ fn selected_store(
             false,
         ),
     };
+    // The stores take their plan by pointer.
+    let plan = format!("(sv4_select_plan_t[]){{{plan}}}");
     let call = net.map_or_else(
         || {
             if clocking {

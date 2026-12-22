@@ -359,7 +359,7 @@ pub(in super::super) fn render_assign(
                 _ => unreachable!("only selected net targets enter this branch"),
             };
             return Ok(format!(
-                "llg_net_write_selected(&{net}, {slot}, {value}, {plan}, {});",
+                "llg_net_write_selected(&{net}, {slot}, {value}, (sv4_select_plan_t[]){{{plan}}}, {});",
                 reverse as u8
             ));
         }

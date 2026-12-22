@@ -240,7 +240,7 @@ impl Frame<'_, '_> {
                 let format = self.string(format)?;
                 // Reserve before publishing formatter arguments: this is the
                 // last allocation before their consuming, non-yielding call.
-                let result = self.native_reserve(NativeKind::String);
+                let result = self.native_temporary(NativeKind::String);
                 let unit = match *time_unit_fs {
                     0 => self.ctx.model.precision_fs,
                     unit => unit,
@@ -339,7 +339,7 @@ impl Frame<'_, '_> {
                 // The removed string moves into a registered result owner
                 // before the queue notifies its readers.
                 let name = self.container_name(*container)?;
-                let result = self.native_reserve(NativeKind::String);
+                let result = self.native_temporary(NativeKind::String);
                 self.line(format!(
                     "llg_queue_value_pop_string_to({}, &{name}, {});",
                     result.address,

@@ -71,13 +71,13 @@ impl Frame<'_, '_> {
         let storage_width = zero_target.binding.width;
         let (plan, reverse) = match &zero_target.selection {
             Some(selection) => self.selection_plan(selection, storage_width),
-            None => (
-                format!(
-                    "sv4_select_plan_part({storage_width}, {}LL, 0LL)",
-                    storage_width - 1
-                ),
-                false,
-            ),
+            None => {
+                let plan = self.pooled_plan(
+                    "sv4_select_plan_part_to",
+                    format!("{storage_width}, {}LL, 0LL", storage_width - 1),
+                );
+                (format!("&{plan}"), false)
+            }
         };
         let handle = self.site_static("llg_inertial_t*", "inertial", None);
         self.line(format!(

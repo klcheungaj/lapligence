@@ -77,7 +77,7 @@ impl Frame<'_, '_> {
             return Ok(result);
         }
         let value = self.operand(expr)?;
-        let result = self.scalar("int", value.truth());
+        let result = self.pooled_scalar(Pooled::Int, value.truth());
         self.discard(value);
         Ok(result)
     }
@@ -147,12 +147,15 @@ impl Frame<'_, '_> {
     pub(super) fn statement(&mut self, statement: &IrStmt) -> Result<(), String> {
         self.check_stack()?;
         let touches = self.pending_touches.len();
+        let pooled = self.pools.mark();
         self.statement_depth += 1;
         let rendered = self.statement_body(statement);
         self.statement_depth -= 1;
-        rendered?;
-        self.publish_touches(touches);
-        Ok(())
+        if rendered.is_ok() {
+            self.publish_touches(touches);
+        }
+        self.pools.release_since(pooled);
+        rendered
     }
 
     /// Publish stores noted since `mark`, once each: element members written
@@ -1372,10 +1375,10 @@ impl Frame<'_, '_> {
                 &IrUniquePriorityCheck::None,
             );
         }
-        let matched = self.scalar("int", "0".to_owned());
+        let matched = self.pooled_scalar(Pooled::Int, "0".to_owned());
         for item in items.iter().filter(|item| !item.exprs.is_empty()) {
             self.line(format!("if (!{matched}) {{"));
-            let hit = self.scalar("int", "0".to_owned());
+            let (hit_id, hit) = self.pooled(Pooled::Int, "0".to_owned());
             for expression in &item.exprs {
                 self.line(format!("if (!{hit}) {{"));
                 let value = self.expression(expression)?;
@@ -1398,6 +1401,7 @@ impl Frame<'_, '_> {
                 self.line("}");
             }
             self.line(format!("if ({hit}) {{ {matched} = 1;"));
+            self.release_pooled(hit_id);
             self.block(&item.body)?;
             self.line("}");
             self.line("}");
@@ -1427,9 +1431,9 @@ impl Frame<'_, '_> {
         labels: &[(u64, usize, usize)],
         check: &IrUniquePriorityCheck,
     ) -> Result<(), String> {
-        let arm = self.scalar("int", "-1".to_owned());
-        let count =
-            (!check.is_none() && !check.is_priority()).then(|| self.scalar("int", "0".to_owned()));
+        let arm = self.pooled_scalar(Pooled::Int, "-1".to_owned());
+        let count = (!check.is_none() && !check.is_priority())
+            .then(|| self.pooled_scalar(Pooled::Int, "0".to_owned()));
         let leaf = format!(
             "&{}, {}, {}",
             selector.code,
@@ -1467,7 +1471,7 @@ impl Frame<'_, '_> {
                 continue;
             }
             // One candidate per item, however many of its values match.
-            let hit = self.scalar("int", "0".to_owned());
+            let (hit_id, hit) = self.pooled(Pooled::Int, "0".to_owned());
             for expression in &item.exprs {
                 self.line(format!("if (!{hit}) {{"));
                 let value = self.expression(expression)?;
@@ -1480,6 +1484,7 @@ impl Frame<'_, '_> {
             self.line(format!(
                 "if ({hit}) {{ ++{count}; if ({arm} < 0) {arm} = {index}; }}"
             ));
+            self.release_pooled(hit_id);
         }
         self.line("}");
         self.discard(selector);

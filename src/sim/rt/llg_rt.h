@@ -831,7 +831,7 @@ void llg_net_write_driven_part(llg_net_t* net, int32_t idx, sv4_t value, uint32_
 // releases its old contribution to Z. `value` has plan.width bits; reverse is
 // true for ascending ordinary part-selects.
 void llg_net_write_selected(llg_net_t* net, int32_t idx, sv4_t value,
-                            sv4_select_plan_t plan, int32_t reverse);
+                            const sv4_select_plan_t* plan, int32_t reverse);
 void llg_net_index_reset(llg_net_t* net);
 void llg_net_strength_reset(llg_net_t* net); /* startup view, no wakeups */
 /* VPI vpiStrengthVal (IEEE 1800-2009 38.15, 38.36.1): the net's strength
@@ -935,7 +935,7 @@ void llg_inertial_selected_net(llg_inertial_t** handle, llg_net_t* net,
 // those bits, so scheduling and committing cost the part's width, not the
 // group's. Same transition rules as llg_inertial_selected_net.
 void llg_inertial_part_net(llg_inertial_t** handle, llg_net_t* net, int32_t slot,
-                           sv4_t value, sv4_select_plan_t plan, int32_t reverse,
+                           sv4_t value, const sv4_select_plan_t* plan, int32_t reverse,
                            uint64_t rise, uint64_t fall, uint64_t turn_off);
 // The output of a delayed enable gate: `zero` for strength0-only slot
 // `zero_slot` and `one` for strength1-only slot `one_slot`, over the bits
@@ -944,7 +944,7 @@ void llg_inertial_part_net(llg_inertial_t** handle, llg_net_t* net, int32_t slot
 // delay, whatever the old output was. The net publishes them as one update.
 void llg_inertial_enable_net(llg_inertial_t** handle, llg_net_t* net, int32_t zero_slot,
                              int32_t one_slot, sv4_t zero, sv4_t one,
-                             sv4_select_plan_t plan, int32_t reverse, uint64_t rise,
+                             const sv4_select_plan_t* plan, int32_t reverse, uint64_t rise,
                              uint64_t fall, uint64_t turn_off);
 // Drop the pending update of the driver behind `handle`, and move a
 // pending update due later to the current time (no driver or none pending:
@@ -2945,7 +2945,7 @@ LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output);
 // The same for a narrow value, passed as its words `a`, `b` of the resolved
 // value's static shape (value/class.h).
 LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32_t output);
-LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, sv4_select_plan_t plan,
+LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, const sv4_select_plan_t* plan,
                                         int32_t reverse, uint32_t output);
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
@@ -3887,7 +3887,7 @@ void llg_nba_net_after(llg_net_t* net, int32_t slot, sv4_t value, uint64_t ticks
 void llg_nba_net_masked_after(llg_net_t* net, int32_t slot, sv4_t value,
                               sv4_t mask, uint64_t ticks);
 void llg_nba_net_selected_after(llg_net_t* net, int32_t slot, sv4_t value,
-                                sv4_select_plan_t plan, int32_t reverse,
+                                const sv4_select_plan_t* plan, int32_t reverse,
                                 uint64_t ticks);
 // Synchronous drives use the target clocking event. If the event has not
 // occurred in the current time slot, the runtime retains the captured value
@@ -3974,7 +3974,7 @@ void llg_dyn_value_nba_after(struct llg_dyn_value_array_t* target,
 // Selected writes retain only the plan's valid contiguous slice. Ascending
 // declared part-selects set reverse so queued bits remain in storage order.
 void llg_nba_selected_after(sv4_t* target, sv4_t value,
-                            sv4_select_plan_t plan, int32_t reverse,
+                            const sv4_select_plan_t* plan, int32_t reverse,
                             uint64_t ticks);
 // The static shadow of a variable whose every write is a zero-delay
 // nonblocking assignment of one module `always` procedure (codegen
@@ -4046,7 +4046,7 @@ static inline void llg_nba_shadow_v(llg_nba_shadow_t* shadow, uint64_t a, uint64
     llg_nba_shadow_update_v(shadow, a, b);
 }
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
-                             sv4_select_plan_t plan, int32_t reverse);
+                             const sv4_select_plan_t* plan, int32_t reverse);
 void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow);
 // The same for a cell of an unpacked array whose every write is such an
 // update: the model owns one zero-initialized shadow per cell, `shadow` is
@@ -4064,7 +4064,7 @@ static inline void llg_nba_element_shadow_v(llg_nba_shadow_t* shadow, sv4_t* cel
     llg_nba_shadow_v(shadow, a, b, width, is_signed);
 }
 void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
-                                     sv4_select_plan_t plan, int32_t reverse);
+                                     const sv4_select_plan_t* plan, int32_t reverse);
 void llg_nba_shadows_destroy(llg_nba_shadow_t* shadows, size_t count);
 // A tagged-member NBA (SV 11.9): the target and value are fixed at issue,
 // and the commit repeats each borrowed active-tag check against the target's
@@ -4073,7 +4073,7 @@ void llg_nba_shadows_destroy(llg_nba_shadow_t* shadows, size_t count);
 // leave a payload of another member's type. `checks` and `location` are
 // copied/borrowed static literals; `checks` itself need not outlive the call.
 void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,
-                                   sv4_select_plan_t plan, int32_t reverse,
+                                   const sv4_select_plan_t* plan, int32_t reverse,
                                    uint64_t ticks,
                                    const llg_ref_tag_check_t* checks,
                                    size_t check_count, const char* location);
@@ -4087,10 +4087,10 @@ void llg_clocking_nba_net_sync_masked_after(
     llg_net_t* net, int32_t slot, sv4_t value, sv4_t mask, uint64_t ticks,
     uint64_t cycles, const llg_wait_src_t* specs, int32_t n_specs);
 void llg_clocking_nba_sync_selected_after(
-    sv4_t* target, sv4_t value, sv4_select_plan_t plan, int32_t reverse,
+    sv4_t* target, sv4_t value, const sv4_select_plan_t* plan, int32_t reverse,
     uint64_t ticks, uint64_t cycles, const llg_wait_src_t* specs, int32_t n_specs);
 void llg_clocking_nba_net_sync_selected_after(
-    llg_net_t* net, int32_t slot, sv4_t value, sv4_select_plan_t plan, int32_t reverse,
+    llg_net_t* net, int32_t slot, sv4_t value, const sv4_select_plan_t* plan, int32_t reverse,
     uint64_t ticks, uint64_t cycles, const llg_wait_src_t* specs, int32_t n_specs);
 void llg_ba(sv4_t* target, sv4_t value);
 // llg_ba borrowing `value` by address. Generated stores use it so that
@@ -4102,7 +4102,7 @@ void llg_ba_from(sv4_t* target, const sv4_t* value);
 // it), with the effects of llg_ba of the whole updated value. A published
 // target wider than 64 bits is updated in place: no temporary holds the
 // whole value.
-void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+void llg_ba_selected(sv4_t* target, const sv4_t* value, const sv4_select_plan_t* plan,
                      int32_t reverse);
 // A blocking whole write to a packed local in a frame cell that the emitter
 // proved unobservable: no wait, reference, fork capture, monitor, force,
@@ -4115,7 +4115,7 @@ void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
 void llg_ba_local(sv4_t* target, const sv4_t* value);
 void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b);
 // llg_ba_selected for such a local: the selected bits are stored in place.
-void llg_ba_local_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
+void llg_ba_local_selected(sv4_t* target, const sv4_t* value, const sv4_select_plan_t* plan,
                            int32_t reverse);
 // Commit a write through a canonical `ref` descriptor immediately. Selected
 // aliases update the original storage once, preserving normal wakeups and

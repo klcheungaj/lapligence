@@ -103,6 +103,20 @@ void sv4_select_plan_slice_to(sv4_t* dst, const sv4_t* source,
                               const sv4_select_plan_t* plan, int32_t reverse) {
     sv4_replace(dst, sv4_select_plan_slice(*source, plan, reverse));
 }
+void sv4_select_plan_init_to(sv4_select_plan_t* dst, uint32_t storage_width) {
+    *dst = sv4_select_plan_init(storage_width);
+}
+void sv4_select_plan_bit_to(sv4_select_plan_t* dst, uint32_t storage_width, uint64_t index) {
+    *dst = sv4_select_plan_bit(storage_width, index);
+}
+void sv4_select_plan_part_to(sv4_select_plan_t* dst, uint32_t storage_width, int64_t left,
+                             int64_t right) {
+    *dst = sv4_select_plan_part(storage_width, left, right);
+}
+void sv4_select_plan_indexed_to(sv4_select_plan_t* dst, uint32_t storage_width,
+                                const sv4_t* base, uint32_t width, int32_t negative) {
+    *dst = sv4_select_plan_indexed(storage_width, *base, width, negative);
+}
 
 /* Add/sub/mul and the bitwise forms keep their same-width payload reuse
  * through the `_into` forms, which support exact destination/operand aliases. */

@@ -788,6 +788,11 @@ static void selection_writes(void) {
                     sv4_destroy(&sized);
                     printf("sv4_select_plan_part|%u [%" PRId64 ":%" PRId64 "]|", width, ranges[r][0], ranges[r][1]);
                     put_plan(&plan);
+                    sv4_select_plan_t plan_to;
+                    sv4_select_plan_part_to(&plan_to, width, ranges[r][0], ranges[r][1]);
+                    printf("\nsv4_select_plan_part_to|%u [%" PRId64 ":%" PRId64 "]|", width, ranges[r][0],
+                           ranges[r][1]);
+                    put_plan(&plan_to);
                     printf("\nsv4_select_plan_set|%u %u %zu [%" PRId64 ":%" PRId64 "]|", width, pattern, v,
                            ranges[r][0], ranges[r][1]);
                     put_owner(&target);
@@ -814,10 +819,21 @@ static void selection_writes(void) {
                         sv4_select_plan_step(&stepped, base, value_widths[v]);
                         sv4_select_plan_step(&stepped, base, 2);
                         sv4_select_plan_t whole = sv4_select_plan_init(width);
+                        sv4_select_plan_t plan_to, bit_plan_to, whole_to;
+                        sv4_select_plan_indexed_to(&plan_to, width, &base, value_widths[v], neg);
+                        sv4_select_plan_bit_to(&bit_plan_to, width, bases[b]);
+                        sv4_select_plan_init_to(&whole_to, width);
                         printf("\nsv4_select_plan_indexed|%u %" PRIu64 " %u %d|", width, bases[b], value_widths[v], neg);
                         put_plan(&plan);
+                        printf("\nsv4_select_plan_indexed_to|%u %" PRIu64 " %u %d|", width, bases[b],
+                               value_widths[v], neg);
+                        put_plan(&plan_to);
                         printf("\nsv4_select_plan_bit|%u %" PRIu64 "|", width, bases[b]);
                         put_plan(&bit_plan);
+                        printf("\nsv4_select_plan_bit_to|%u %" PRIu64 "|", width, bases[b]);
+                        put_plan(&bit_plan_to);
+                        printf("\nsv4_select_plan_init_to|%u|", width);
+                        put_plan(&whole_to);
                         printf("\nsv4_select_plan_step|%u %" PRIu64 " %u|", width, bases[b], value_widths[v]);
                         put_plan(&stepped);
                         printf("\nsv4_select_plan_init|%u|", width);
