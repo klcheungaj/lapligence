@@ -1171,6 +1171,9 @@ void llg_assoc_value_set_default_string(llg_assoc_value_t* array,
                                         llg_string_t value);
 void llg_assoc_value_set_default_chandle(llg_assoc_value_t* array, void* value);
 void llg_assoc_value_reset_default(llg_assoc_value_t* array);
+/* Give `dst` the default of `src`, set or not, leaving both arrays' entries. */
+void llg_assoc_value_copy_default(llg_assoc_value_t* dst,
+                                  const llg_assoc_value_t* src);
 int32_t llg_assoc_value_first_integral(const llg_assoc_value_t* array, sv4_t* key);
 int32_t llg_assoc_value_last_integral(const llg_assoc_value_t* array, sv4_t* key);
 int32_t llg_assoc_value_next_integral(const llg_assoc_value_t* array, sv4_t* key);
@@ -1434,6 +1437,8 @@ int32_t llg_assoc_exists_integral(const llg_assoc_t* array, sv4_t key);
 int32_t llg_assoc_delete_integral(llg_assoc_t* array, sv4_t key);
 void llg_assoc_set_default(llg_assoc_t* array, sv4_t value);
 void llg_assoc_reset_default(llg_assoc_t* array);
+/* Give `dst` the default of `src`, set or not, leaving both arrays' entries. */
+void llg_assoc_copy_default(llg_assoc_t* dst, const llg_assoc_t* src);
 int32_t llg_assoc_first_integral(const llg_assoc_t* array, sv4_t* key);
 int32_t llg_assoc_last_integral(const llg_assoc_t* array, sv4_t* key);
 int32_t llg_assoc_next_integral(const llg_assoc_t* array, sv4_t* key);

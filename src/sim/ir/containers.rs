@@ -968,6 +968,12 @@ pub enum IrContainerStmt {
     },
     /// Restore the element-type default used for missing associative keys.
     ResetDefault(usize),
+    /// Give associative array `dst` the default of `src` (set or not)
+    /// without touching either's entries.
+    CopyDefault {
+        dst: usize,
+        src: usize,
+    },
     SetString {
         container: usize,
         key: IrStringExpr,
@@ -2943,6 +2949,20 @@ impl IrContainerStmt {
             Self::ResetDefault(container) => {
                 container_kind(model, *container, Some("associative")).map(|_| ())
             }
+            Self::CopyDefault { dst, src } => {
+                let dst = container_kind(model, *dst, Some("associative"))?;
+                let src = container_kind(model, *src, Some("associative"))?;
+                if dst.kind != src.kind
+                    || dst.element.is_packed() != src.element.is_packed()
+                    || !dst.element.copies_from(&src.element)
+                {
+                    return Err(IrValidationError::new(
+                        "container",
+                        "associative default copy type mismatch",
+                    ));
+                }
+                Ok(())
+            }
             Self::Declare(container) | Self::SharedDeclare(container) => {
                 if !container_kind(model, *container, None)?.activation {
                     return Err(IrValidationError::new(
@@ -3302,6 +3322,7 @@ impl IrContainerStmt {
             | Self::Method { .. }
             | Self::Delete(_)
             | Self::ResetDefault(_)
+            | Self::CopyDefault { .. }
             | Self::Declare(_)
             | Self::SharedDeclare(_)
             | Self::TouchContents(_) => {}
@@ -3468,6 +3489,7 @@ impl IrContainerStmt {
             | Self::Method { .. }
             | Self::Delete(_)
             | Self::ResetDefault(_)
+            | Self::CopyDefault { .. }
             | Self::Declare(_)
             | Self::SharedDeclare(_)
             | Self::TouchContents(_) => {}

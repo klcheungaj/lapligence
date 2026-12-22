@@ -375,6 +375,7 @@ impl<'a> Codegen<'a> {
         let mut statements = vec![IrStmt::Container(Box::new(IrContainerStmt::Declare(
             building,
         )))];
+        let mut has_default = false;
         for operand in operands {
             let NodeKind::Expr(ExprKind::TaggedPattern {
                 key: Some(key),
@@ -389,6 +390,7 @@ impl<'a> Codegen<'a> {
             };
             let (key, value) = (key.clone(), *value);
             let root = if key == "default" {
+                has_default = true;
                 crate::sim::ir::IrValueItemRoot::AssocDefault(building)
             } else if string_key {
                 let bytes = parse_pattern_string_key(&key).ok_or_else(|| {
@@ -425,6 +427,15 @@ impl<'a> Codegen<'a> {
                 live: false,
             })));
             statements.push(self.lower_container_into(path, value, temporary, value)?);
+        }
+        // Without `default:` the array keeps its default (SV 7.9.11). It is
+        // taken after the elements are built: each is a new value of its
+        // own, not one made from the array's default.
+        if !has_default {
+            statements.push(IrStmt::Container(Box::new(IrContainerStmt::CopyDefault {
+                dst: building,
+                src: container,
+            })));
         }
         statements.push(IrStmt::Container(Box::new(IrContainerStmt::Copy {
             dst: container,
@@ -678,13 +689,12 @@ impl<'a> Codegen<'a> {
                 _ => unreachable!(),
             }
         }
-        // Assignment patterns replace an associative array.  Evaluate all
-        // element expressions into temporaries before clearing the destination
-        // so side effects and overlapping source reads retain one evaluation.
+        // Assignment patterns replace an associative array's entries.
+        // Evaluate all element expressions into temporaries before clearing
+        // the destination so side effects and overlapping source reads retain
+        // one evaluation. A pattern without `default:` keeps the array's
+        // default (SV 7.9.11 binds the default to the array, not its entries).
         captures.push(IrStmt::Container(Box::new(IrContainerStmt::Delete(
-            container,
-        ))));
-        captures.push(IrStmt::Container(Box::new(IrContainerStmt::ResetDefault(
             container,
         ))));
         if let Some(value) = default_value {
@@ -824,10 +834,10 @@ impl<'a> Codegen<'a> {
             };
             writes.push(IrStmt::Container(Box::new(operation)));
         }
-        let mut captures = vec![
-            IrStmt::Container(Box::new(IrContainerStmt::Delete(container))),
-            IrStmt::Container(Box::new(IrContainerStmt::ResetDefault(container))),
-        ];
+        // Without `default:` the array keeps its default, as above.
+        let mut captures = vec![IrStmt::Container(Box::new(IrContainerStmt::Delete(
+            container,
+        )))];
         if let Some(value) = default {
             captures.push(IrStmt::Container(match &element {
                 IrContainerElement::String => Box::new(IrContainerStmt::SetDefaultString {

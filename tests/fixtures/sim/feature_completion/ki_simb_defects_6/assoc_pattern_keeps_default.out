@@ -1,0 +1,13 @@
+a: num=2 a[1]=10 a[3]=7
+a: num=1 a[6]=60 a[5]=9
+a: deleted num=0 a[3]=9
+w: num=1 w[0]=00000000000000005 w[9]=10000000000000003
+r: num=1 r[1]=1.500000 r[7]=2.500000
+s: num=1 s[k]=v s[z]=dflt
+dq: num=1 dq[1].size=1 dq[4].size=2 dq[4][1]=22
+na: num=1 na[1][2]=20 na[1][3]=0 na[8][3]=5
+na[1]: num=1 na[1][4]=40 na[1][3]=6
+sa[x]: num=1 sa[x][1]=1 sa[x][2]=3
+fa[1]: num=1 fa[1][0]=0 fa[1][9]=4
+c.m: num=1 c.m[2]=8
+rr.m: num=1 rr.m[b]=12

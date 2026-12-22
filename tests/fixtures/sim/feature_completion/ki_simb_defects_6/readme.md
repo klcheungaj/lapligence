@@ -64,3 +64,32 @@ rejects it with `SLANG-PatternUntypedDefault` at the value
 - 10.9 L13608-13610: "Unlike an assignment pattern, an assignment pattern
   expression has a self-determined data type and is not restricted to being
   one of the sides in an assignment-like context."
+
+## 3. A whole-array pattern keeps an associative array's default
+
+`a = '{1: 10}` after `a = '{default: 7}` reset the default: a read of a
+missing key gave 0. Every whole-array pattern lowered to "delete the entries,
+reset the default, set the new default if any". The default now changes only
+when the pattern has a `default:` key, as in the other simulator: for packed,
+65-bit, real and string elements, nested queue and associative elements,
+nested elements as targets, class properties and record members
+(`assoc_pattern_keeps_default.sv`). A nested pattern builds the new array
+apart and copies the old default into it (`CopyDefault`) only after its
+elements, which are new values of their own: `na = '{1: '{2: 20}}` gives
+`na[1]` no default. `delete()` and a copy of another array (`a = b`, which
+takes `b`'s default or its absence) behave as before. A nonblocking
+assignment of a whole associative array, which the other simulator does not
+accept, keeps the default the same way.
+
+- 7.9.11 L8954-8956: "Associative array literals use the '{index:value}
+  syntax with an optional default index. Like all other arrays, an
+  associative array can be written one entry at a time, or the whole array
+  contents can be replaced using an array literal."
+- 7.9.11 L8967-8968: "If a default value is specified, then reading a
+  nonexistent element shall yield the specified default value, and no warning
+  shall be issued."
+- 7.9.11 L8970: "Defining a default value shall not affect the operation of
+  the associative array methods (see 7.9)."
+
+The text does not say whether a literal without a default index replaces the
+default; llg follows the other simulator.

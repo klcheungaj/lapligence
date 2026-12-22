@@ -74,3 +74,25 @@ fn default_values_need_a_typed_pattern() {
         &[],
     );
 }
+
+/// A whole-array pattern without `default:` keeps an associative array's
+/// default, for packed, wide, real, string and nested elements, nested
+/// elements, class properties and record members; `delete()` keeps it too.
+#[test]
+fn associative_patterns_keep_the_default() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_6/assoc_pattern_keeps_default.out"
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "assoc_pattern_keeps_default",
+            expected,
+            "WARNING: [SIM-012] associative-array read of a nonexistent entry returns the default\n\
+             INFO: assoc_pattern_keeps_default.sv:61:5: [SIM-001] (tb @ 0 ns) $finish called\n\
+             INFO: [SIM-000] 0 error(s), 1 warning(s), 1 info(s)\n",
+            &[],
+            args,
+        );
+    }
+}

@@ -904,6 +904,18 @@ pub(super) fn render(
             };
             format!("    {function}(&{});\n", name(frame, *container)?)
         }
+        IrContainerStmt::CopyDefault { dst, src } => {
+            let function = if ctx.model.containers[*dst].element.is_packed() {
+                "llg_assoc_copy_default"
+            } else {
+                "llg_assoc_value_copy_default"
+            };
+            format!(
+                "    {function}(&{}, &{});\n",
+                name(frame, *dst)?,
+                name(frame, *src)?
+            )
+        }
         IrContainerStmt::SetString {
             container,
             key,
