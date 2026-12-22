@@ -219,8 +219,11 @@ typedef struct {
 } llg_nba_pool_t;
 static llg_nba_pool_t nba_pool;
 
-// A zeroed record, from the pool when it holds one.
-static llg_nba_t* nba_take(void) {
+// A zeroed record, from the pool when it holds one. Out of line, as is
+// nba_give: the update entry points that inline new_nba_in_region and
+// nba_destroy call one function where they called the allocator, so the
+// unit's other functions keep their inlining and their place.
+static LLG_OUTLYING llg_nba_t* nba_take(void) {
     llg_nba_t* n = nba_pool.free;
     if (LLG_CO_UNLIKELY(n == NULL))
         return (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
@@ -230,7 +233,13 @@ static llg_nba_t* nba_take(void) {
     return n;
 }
 
-static LLG_OUTLYING void nba_pool_trim(void) {
+static LLG_OUTLYING void nba_give(llg_nba_t* n) {
+    n->queue_next = nba_pool.free;
+    nba_pool.free = n;
+    ++nba_pool.count;
+}
+
+static LLG_COLD LLG_OUTLYING void nba_pool_trim(void) {
     for (size_t idle = nba_pool.low; idle; --idle) {
         llg_nba_t* n = nba_pool.free;
         nba_pool.free = n->queue_next;
@@ -283,9 +292,7 @@ static void nba_destroy(llg_nba_t* nba) {
     default: break;
     }
     value_scope_release(nba->target_scope);
-    nba->queue_next = nba_pool.free;
-    nba_pool.free = nba;
-    ++nba_pool.count;
+    nba_give(nba);
 }
 
 // Further scheduled transitions of a module path destination bit after the
