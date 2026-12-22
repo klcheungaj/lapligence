@@ -8,21 +8,23 @@
 //! at once, not one per site. The formatter argument array is one per frame
 //! for the same reason, sized for its longest use.
 //!
-//! A slot is released explicitly (`Frame::release_pooled`) or when the
-//! statement that reserved it ends (`Frame::statement`), unless it is sticky
-//! (a native temporary, released when it is discarded): every pooled name is
-//! named only by code emitted before then. Slots of a C-stack frame are C
-//! locals at the top of the body. In a coroutine frame a slot's variable is a
-//! C local while no suspension lies between its reservation and its release,
-//! and a root frame field otherwise, so its value survives the resume; the
-//! name is a placeholder until the frame's body is finished. An address-taken
-//! slot is always a frame field there, as the frame lint requires of storage
-//! whose address a coroutine body takes. An array cell's address, which the
-//! collector map must list while a suspension can see it
-//! (`frame_layout::gc_slot_kind`), is declared per site in a coroutine:
-//! pooled fields are declared once the body is finished, after every resume
-//! state, so the map would not list them. A string temporary addresses
-//! value-scope storage, which the map never lists.
+//! A slot is released explicitly (`Frame::release_pooled`, a condition right
+//! after its one test: `Frame::release_scalar`) or when the statement that
+//! reserved it ends (`Frame::statement`), unless it is sticky (a native
+//! temporary, released when it is discarded): every pooled name is named
+//! only by code emitted before then. Slots of a C-stack frame are C locals at
+//! the top of the body. In a coroutine frame a slot's variable is a C local
+//! while no suspension lies between its reservation and its release, and a
+//! root frame field otherwise, so its value survives the resume; the name is
+//! a placeholder until the frame's body is finished. A C local's address is
+//! taken only within that range, so nothing can keep it across a suspension
+//! (the frame lint accepts pooled names for that reason), and a hot loop
+//! keeps its index and plan in registers rather than in the frame. An array
+//! cell's address, which the collector map must list while a suspension can
+//! see it (`frame_layout::gc_slot_kind`), is declared per site in a
+//! coroutine: pooled fields are declared once the body is finished, after
+//! every resume state, so the map would not list them. A string temporary
+//! addresses value-scope storage, which the map never lists.
 
 use super::*;
 
@@ -98,10 +100,6 @@ impl Pooled {
     fn zero(self) -> &'static str {
         self.spelling().1
     }
-    /// Whether generated code takes the variable's address.
-    fn addressed(self) -> bool {
-        matches!(self, Self::I64 | Self::SelectPlan)
-    }
     /// Whether a coroutine frame's collector map must list the variable
     /// while a suspension can see it (`frame_layout::gc_slot_kind`): a
     /// coroutine frame declares such a type per site instead (module docs).
@@ -138,9 +136,6 @@ struct Reservation {
     sticky: bool,
     /// A suspension lies between the reservation and its release.
     crossing: bool,
-    /// The code takes its address: a frame field in a coroutine, as the
-    /// frame lint requires (module docs).
-    addressed: bool,
 }
 
 /// The pools of one frame.
@@ -186,7 +181,6 @@ impl ScalarPools {
             held: true,
             sticky,
             crossing: false,
-            addressed: false,
         });
         (self.reservations.len() - 1, slot)
     }
@@ -262,17 +256,6 @@ impl ScalarPools {
     /// crossing when a suspension followed it.
     pub(super) fn resolve(&mut self, code: &str) -> Result<String, String> {
         let epoch = self.epoch;
-        // A placeholder whose address the code takes, `&name` or `&(name)`.
-        for (start, _) in code.match_indices(PLACEHOLDER) {
-            let before = code[..start].strip_suffix('(').unwrap_or(&code[..start]);
-            if before.ends_with('&') && !before.ends_with("&&") {
-                if let Some(reservation) =
-                    placeholder_id(&code[start..]).and_then(|id| self.reservations.get_mut(id))
-                {
-                    reservation.addressed = true;
-                }
-            }
-        }
         let mut output = String::with_capacity(code.len());
         let mut copied = 0;
         for (start, _) in code.match_indices(PLACEHOLDER) {
@@ -288,12 +271,11 @@ impl ScalarPools {
                 .get(id)
                 .ok_or_else(|| format!("unknown pooled scalar {id}"))?;
             let (kind, slot) = (reservation.kind, reservation.slot);
-            let crossing = reservation.addressed
-                || if reservation.held {
-                    reservation.epoch != epoch
-                } else {
-                    reservation.crossing
-                };
+            let crossing = if reservation.held {
+                reservation.epoch != epoch
+            } else {
+                reservation.crossing
+            };
             let name = if crossing {
                 let count = &mut self.fields[kind.index()];
                 *count = (*count).max(slot + 1);
@@ -362,16 +344,14 @@ impl Frame<'_, '_> {
         self.line(format!("{name} = {init};"));
         (Some(id), name)
     }
-    fn reserve_pooled(&mut self, kind: Pooled, sticky: bool) -> (usize, String) {
+    /// A pooled scalar of type `kind` that the caller assigns before any
+    /// read, with the id `release_pooled` takes.
+    pub(super) fn reserve_pooled(&mut self, kind: Pooled, sticky: bool) -> (usize, String) {
         let (id, slot) = self.pools.reserve(kind, sticky);
         let name = if self.layout.storage() == FrameStorage::CStack {
             let count = &mut self.pools.locals[kind.index()];
             *count = (*count).max(slot + 1);
             kind.local(slot)
-        } else if kind.addressed() {
-            let count = &mut self.pools.fields[kind.index()];
-            *count = (*count).max(slot + 1);
-            kind.field(slot)
         } else {
             placeholder(id)
         };
@@ -380,6 +360,21 @@ impl Frame<'_, '_> {
     /// Give back the slot of reservation `id` once nothing names it again.
     pub(super) fn release_pooled(&mut self, id: usize) {
         self.pools.release(id);
+    }
+    /// [`Self::release_pooled`] for the pooled scalar `name` names, if it
+    /// is one: a condition read once, before a branch whose code may suspend,
+    /// stays a C local of a coroutine.
+    pub(super) fn release_scalar(&mut self, name: &str) {
+        let id = placeholder_id(name).or_else(|| {
+            self.pools.reservations.iter().rposition(|reservation| {
+                reservation.held
+                    && (reservation.kind.local(reservation.slot) == name
+                        || reservation.kind.field(reservation.slot) == name)
+            })
+        });
+        if let Some(id) = id {
+            self.pools.release(id);
+        }
     }
     /// The frame's formatter argument array with its first `count` entries
     /// zeroed, as a fresh array would be. Every user of it fills the entries
@@ -452,20 +447,14 @@ mod tests {
     }
 
     #[test]
-    fn an_address_taken_reservation_resolves_to_a_field() {
+    fn an_address_taken_reservation_without_a_suspension_stays_local() {
         let mut pools = ScalarPools::default();
-        let (taken, _) = pools.reserve(Pooled::Double, false);
+        let (taken, _) = pools.reserve(Pooled::I64, false);
+        let code = format!("{PLACEHOLDER}{taken}__ = 0; f(&{PLACEHOLDER}{taken}__);");
         pools.release(taken);
-        let (parenthesized, _) = pools.reserve(Pooled::Double, false);
-        let (conjunct, _) = pools.reserve(Pooled::Double, false);
-        let code = format!(
-            "{p}{taken}__ = 0.0; f(&{p}{taken}__); g(&({p}{parenthesized}__)); \
-             h(1 &&{p}{conjunct}__);",
-            p = PLACEHOLDER
-        );
         assert_eq!(
             pools.resolve(&code).unwrap(),
-            "_llg_qd_0 = 0.0; f(&_llg_qd_0); g(&(_llg_qd_0)); h(1 &&_llg_pd_1);"
+            "_llg_pi64_0 = 0; f(&_llg_pi64_0);"
         );
     }
 }

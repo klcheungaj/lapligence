@@ -196,6 +196,7 @@ impl Frame<'_, '_> {
                 }
                 let condition = self.condition(cond)?;
                 self.line(format!("if ({condition})"));
+                self.release_scalar(&condition);
                 self.block(then_)?;
                 if let Some(body) = els {
                     self.line("else");
@@ -207,6 +208,7 @@ impl Frame<'_, '_> {
                 let condition = self.condition(cond)?;
                 self.poison_loop_exit(&format!("!{condition}"));
                 self.line(format!("if (!{condition}) break;"));
+                self.release_scalar(&condition);
                 self.budget();
                 self.block(body)?;
                 self.line("}");
@@ -229,6 +231,7 @@ impl Frame<'_, '_> {
                 let condition = self.condition(cond)?;
                 self.poison_loop_exit(&format!("!{condition}"));
                 self.line(format!("if (!{condition}) break;"));
+                self.release_scalar(&condition);
                 self.budget();
                 self.block(body)?;
                 self.block(incr)?;
@@ -254,6 +257,7 @@ impl Frame<'_, '_> {
                 let condition = self.condition(cond)?;
                 self.poison_loop_exit(&condition);
                 self.line(format!("if ({condition}) break;"));
+                self.release_scalar(&condition);
                 self.wait_any(sens, None, SuspensionOperation::ConditionWait)?;
                 self.line("}");
                 self.block(body)?;

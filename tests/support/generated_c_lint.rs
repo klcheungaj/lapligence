@@ -671,12 +671,19 @@ fn overlay_blocks(access: &str) -> Vec<usize> {
 /// `_llg_array_cell_<array>_<element>` and `_ls<instance>_<node>` are generated
 /// global lvalue selectors. `_llg_inertial_<site>` and `_llg_ret_<index>` are
 /// function-static state; `_llg_inertial_index` is a macro-internal temporary
-/// contained by one `do { ... } while (0)` expansion. `_llg_pfmt` is the
-/// body's formatter argument array, filled once every argument has been
-/// evaluated and read by the formatter call of the same statement, so no
-/// suspension lies between taking an entry's address and its last use
-/// (`owned/pooled.rs`). Numeric components must match the generator exactly;
-/// lookalike prefixes are not accepted.
+/// contained by one `do { ... } while (0)` expansion. `_llg_p<stem>_<slot>`
+/// names a pooled scalar's C local, which the generator uses only while no
+/// suspension lies between its reservation and its release (a reservation
+/// that spans one is a frame field), and `_llg_pfmt` the body's formatter
+/// argument array, filled once every argument has been evaluated and read by
+/// the formatter call of the same statement (`owned/pooled.rs`, whose stems
+/// `POOLED_STEMS` lists). Numeric components must match the generator
+/// exactly; lookalike prefixes are not accepted.
+/// The name stems of `owned/pooled.rs`'s scalar pools.
+const POOLED_STEMS: [&str; 13] = [
+    "u32", "i", "i32", "i64", "u64", "d", "sp", "vs", "s", "c", "cc", "r", "cr",
+];
+
 fn allowed_address_operand(body: &str, operand_start: usize) -> Result<(), String> {
     let rest = body[operand_start..].trim_start();
     let operand = rest
@@ -714,6 +721,9 @@ fn allowed_address_operand(body: &str, operand_start: usize) -> Result<(), Strin
         || numbered_identifier(ident, "_llg_inertial_", 1)
         || ident == "_llg_inertial_index"
         || ident == "_llg_pfmt"
+        || POOLED_STEMS
+            .into_iter()
+            .any(|stem| numbered_identifier(ident, &format!("_llg_p{stem}_"), 1))
         || numbered_identifier(ident, "_llg_ret_", 1)
         || numbered_identifier(ident, "_ls", 2)
     {

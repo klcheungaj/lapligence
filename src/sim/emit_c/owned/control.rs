@@ -511,27 +511,25 @@ impl Frame<'_, '_> {
                 self.discard(selector);
                 test
             } else {
-                // Statements without a conditional operator: Clang at -O0
-                // keeps a value live across a branch in a stack slot of
-                // its own at every site.
-                let code = if known {
-                    format!("(uint32_t)(({}) != 0)", selector.truth())
-                } else {
-                    format!("(uint32_t)(sv4_to_bool({}) != 0)", selector.code)
-                };
                 let state = match &state {
-                    Some((_, state)) => {
-                        self.line(format!("{state} = {code};"));
-                        state.clone()
-                    }
-                    None => state.insert(self.pooled(Pooled::U32, code)).1.clone(),
+                    Some((_, state)) => state.clone(),
+                    None => state
+                        .insert(self.reserve_pooled(Pooled::U32, false))
+                        .1
+                        .clone(),
                 };
-                if !known {
-                    self.line(format!(
-                        "if ({state} == 0u && sv4_is_unknown({})) {state} = 2u;",
-                        selector.code
-                    ));
-                }
+                // Each branch assigns the state, not a conditional operator:
+                // Clang at -O0 keeps a value live across a branch in a stack
+                // slot of its own at every site.
+                self.line(if known {
+                    format!("{state} = (uint32_t)(({}) != 0);", selector.truth())
+                } else {
+                    let value = &selector.code;
+                    format!(
+                        "if (sv4_to_bool({value})) {state} = 1u; \
+                         else if (sv4_is_unknown({value})) {state} = 2u; else {state} = 0u;"
+                    )
+                });
                 self.discard(selector);
                 format!("{state} != 0u")
             };

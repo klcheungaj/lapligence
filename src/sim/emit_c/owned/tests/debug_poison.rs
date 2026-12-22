@@ -107,12 +107,12 @@ fn debug_loop_break_and_common_return_poison_without_rereading_dead_fields() {
         "{source}"
     );
     // The condition a loop exit tests lives outside the overlay it poisons:
-    // a pooled root field, read before the poison.
+    // a pooled C local, read once before the body suspends.
     for line in source
         .lines()
         .filter(|line| line.contains("LLG_CO_DEBUG_POISON_LOOP_EXIT("))
     {
-        assert!(line.contains("(!F->_llg_qi_0, &F->u"), "{line}");
+        assert!(line.contains("(!_llg_pi_0, &F->u"), "{line}");
     }
     let returned = source.find("return LLG_CO_DONE;").unwrap();
     let prefix = &source[..returned];

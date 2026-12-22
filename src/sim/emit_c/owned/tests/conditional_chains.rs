@@ -173,7 +173,7 @@ fn an_ambiguous_level_keeps_its_alternative_and_merges_after_the_chain() {
     let body = rendered(&priority_chain(4));
     // The predicate is reduced to a state before any alternative runs, in
     // statements without a conditional operator (`Frame::conditional_chain`).
-    assert_eq!(body.matches("== 0u && sv4_is_unknown(").count(), 4);
+    assert_eq!(body.matches("= 1u; else if (sv4_is_unknown(").count(), 4);
     assert!(!body.contains("? 1u :"), "{body}");
     assert_eq!(body.matches("== 1u) break;").count(), 4);
     // The first ambiguous level keeps its alternative; each later one
