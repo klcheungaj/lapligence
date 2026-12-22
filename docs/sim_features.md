@@ -2765,10 +2765,12 @@ These are bounded implementations, not full verification-infrastructure support.
   Rows of multidimensional class properties of packed cells read into and
   write from array variables, rows, patterns and resizable arrays and print
   with `%p`; a whole one takes an array variable; a member of a packed element
-  of a class array property is written by an assignment statement.
+  of a class array property is written by an assignment statement; bit and
+  part selects of one of its elements read and write
+  ([ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)).
   Instance record properties with container members, a row of a
   multidimensional property as a fixed-array formal's actual or in an
-  equality, bit selects of its elements, and multidimensional properties of
+  equality, and multidimensional properties of
   non-packed elements,
   container
   properties selected through other handle expressions or outside procedural

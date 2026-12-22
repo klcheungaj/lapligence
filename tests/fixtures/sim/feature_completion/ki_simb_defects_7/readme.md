@@ -104,6 +104,11 @@ dynamic array (`xFD`, `xFQ` with `v[k0][k1][k2]`); both are listed in
 nesting boundaries" and "Unpacked records with string, real, chandle or
 class-handle leaves").
 
+`class_property_cell_bits`: a bit or part select of one element of a
+multidimensional class property (`o.g[i][j][3]`) takes the same view path,
+read and written; it was a located SIM-011 limit
+(`sim_011/neg_multidim_property_cell_select`).
+
 7.10.1 (L9024-9026): "Queues shall support the same operations that can be
 performed on unpacked arrays. In addition, queues shall support the following
 operations: A queue shall resize itself to accommodate any queue value that is
