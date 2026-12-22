@@ -486,6 +486,9 @@ typedef struct llg_clock_signal {
     // Bit `1 << kind` for each LLG_EV_* edge an assertion takes from the
     // signal: a change matching none of them reaches no assertion.
     uint8_t assertion_edges;
+    // The event order of the latest change matching each LLG_EV_* kind
+    // that reached the assertions (assertion_enable_pending_edge).
+    uint64_t edge_order[3];
 } llg_clock_signal_t;
 
 /* A batch of compiled predicate assertions (llg_assertion_batch in
@@ -957,6 +960,9 @@ static void end_assertion_attempts(llg_concurrent_assertion_t* assertion, int32_
  * changed, and the drop of its pending leading edge (concurrent_assertions.c). */
 static void assertion_batch_refresh(const llg_concurrent_assertion_t* assertion);
 static void assertion_edge_drop(llg_concurrent_assertion_t* assertion);
+/* The leading edge of this step an assertion turned on now still takes
+ * (concurrent_assertions.c). */
+static void assertion_enable_pending_edge(llg_concurrent_assertion_t* assertion);
 /* Saved values of matured procedural instances (concurrent_assertions.c). */
 static void queued_values_push(llg_concurrent_assertion_t* assertion, llg_frame_t* frame);
 static void queued_values_clear(llg_concurrent_assertion_t* assertion);
@@ -1542,6 +1548,9 @@ static uint64_t llg_assertion_failure_counts[4];
 static uint64_t llg_assertion_cover_count;
 static uint64_t llg_assertion_vacuous_total;
 static uint64_t llg_assertion_event_order;
+// The event order the latest Observed pass of the assertions began at: the
+// clock events before it were seen by an Observed pass.
+static uint64_t llg_assertion_observed_order;
 // Event objects are generated as file-scope storage and therefore survive
 // `llg_rt_cleanup`. Bump this generation at each teardown so their persistent
 // same-slot state cannot leak into a later runtime initialization without

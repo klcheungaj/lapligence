@@ -1536,7 +1536,7 @@ LLG_CO_INLINE void clock_consumers_changed(sv4_t* target, sv4_t old, sv4_t value
                                           int32_t deferred) {
     if (LLG_CO_UNLIKELY(g.clocking_drives != NULL) && clocking_drive_source_pending(target))
         clocking_drive_signal_match(target, old, value);
-    const llg_clock_signal_t* users =
+    llg_clock_signal_t* users =
         LLG_CO_UNLIKELY(g.clock_signals.count != 0) ? clock_signal_find(target) : NULL;
     if (LLG_CO_UNLIKELY(users != NULL) && users->sampled)
         sampled_domain_clock_signal_changed(users, old, value, deferred);

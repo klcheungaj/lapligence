@@ -137,3 +137,31 @@ packed path.
   aggregate expressions such as unpacked structures, arrays, and unions."
 - 21.2.1.7 L36415: "All other singular data types shall print their values as
   they would unformatted."
+
+## 6. `$asserton` after a tick in the same time step
+
+`asserton_after_tick.sv`: `$asserton` that runs in the Active region after a
+leading clock tick, before that step's Observed region, lets the tick begin
+an attempt, as the other simulator does; llg dropped the edge, which reached
+only assertions that were on when the clock changed. `$assertkill` then
+`$asserton` keeps the attempt the tick begins (`a_kill`: the kill finds no
+attempt of this tick yet, since attempts begin in Observed). The edge counts
+once after `$assertoff; $asserton` (`a_offon`), on a negedge clock (`a_neg`),
+for a sequence and a repetition (`a_seq`, `a_rep`) and with a pass action
+(`a_pass`); `$asserton` one time unit later (`a_late`) or from a program's
+Reactive code after the Observed region (`a_prog`) leaves the tick alone.
+The default run evaluates the predicate assertions in a compiled batch and
+`--no-opt` in the generic evaluator; both take the edge. A clock with an
+`iff` gate takes no such edge: its condition at the edge is not kept (see
+the report).
+
+- 4.4.2.5 L3168-3169: "The Observed region is for evaluation of property
+  expressions when they are triggered. During property evaluation, pass/fail
+  code shall be scheduled in the Reactive region of the current time slot."
+- 20.12 L35048: "$assertoff shall stop the checking of all specified
+  assertions until a subsequent $asserton."
+- 20.12 L35054-35055: "$assertkill shall abort execution of any currently
+  executing specified assertions and then stop the checking of all specified
+  assertions until a subsequent $asserton."
+- 20.12 L35058: "$asserton shall reenable the execution of all specified
+  assertions."

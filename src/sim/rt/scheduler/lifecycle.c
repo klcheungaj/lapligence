@@ -646,6 +646,7 @@ void llg_rt_init_with_args_and_precision(int32_t argc, char** argv,
     llg_assertion_cover_count = 0;
     llg_assertion_vacuous_total = 0;
     llg_assertion_event_order = 0;
+    llg_assertion_observed_order = 0;
     finals_release(); // a fresh run never inherits final registrations
     llg_n_finals = 0;
     if (precision_fs == 0) {

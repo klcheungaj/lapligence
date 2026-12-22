@@ -132,6 +132,27 @@ fn nested_writes_create_the_levels_they_pass() {
     }
 }
 
+/// `$asserton` after a tick and before the Observed region of that time step
+/// lets the tick begin an attempt, also after `$assertkill`, for compiled
+/// batches (optimized), the generic evaluator (`--no-opt`) and sequence
+/// engines; a later step or the Reactive region does not.
+#[test]
+fn asserton_after_a_tick_checks_that_tick() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_6/asserton_after_tick.out"
+    );
+    for args in [&[][..], &["--no-opt"][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "asserton_after_tick",
+            expected,
+            "INFO: asserton_after_tick.sv:41:9: [SIM-001] (tb @ 105 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
 /// `%p` of a whole descriptor array, or of a row or sub-array of one, too
 /// wide for a packed value prints from its cells: signed and enum elements,
 /// packed structures, a descending range, a runtime row index.

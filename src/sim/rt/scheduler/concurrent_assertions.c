@@ -715,9 +715,57 @@ static void assertion_clock_event_append(llg_concurrent_assertion_t* assertion,
     assertion->clock_history_tail = saved;
 }
 
+/* $asserton of an assertion that was off: the leading-clock edge of this
+ * time step that no Observed pass has seen yet reaches it as it would have
+ * had the assertion been on at the edge, since an attempt begins in the
+ * Observed region (4.4.2.5, 20.12). Procedural instances, `expect` and a gated
+ * clock, whose condition at the edge is not kept, take no such edge. */
+static void assertion_enable_pending_edge(llg_concurrent_assertion_t* assertion) {
+    llg_assertion_hot_t* hot = assertion->hot;
+    if (assertion->procedural || hot->kind == LLG_ASSERTION_EXPECT || !hot->clock ||
+        hot->clock_gate || hot->edge > LLG_EV_NEGEDGE)
+        return;
+    const llg_clocking_edge_t* edge = find_clocking_edge(hot->clock);
+    llg_clock_signal_t* users = clock_signal_find(hot->clock);
+    if (!edge || !users || edge->time != g.now || !(edge->occurred & (1u << hot->edge)))
+        return;
+    const uint64_t order = users->edge_order[hot->edge];
+    if (order < llg_assertion_observed_order) return;
+    const size_t position = (size_t)(hot - g.assertion_hot);
+    if (hot->batched) {
+        for (uint32_t index = 0; index < users->batch_count; index++) {
+            llg_assertion_batch_t* batch = users->batches[index];
+            if (batch->edge != hot->edge) continue;
+            for (uint32_t member = 0; member < batch->members; member++) {
+                if (batch->positions[member] != position) continue;
+                g.assertion_state[position] |= LLG_ASSERTION_BATCH_EDGE;
+                if (!batch->pending) {
+                    batch->pending = 1;
+                    batch->pending_next = g.assertion_batches_pending;
+                    g.assertion_batches_pending = batch;
+                }
+                g.assertion_edges_pending = 1;
+                return;
+            }
+        }
+        return;
+    }
+    if (hot->events) {
+        for (const llg_assertion_clock_event_t* event = assertion->clock_events; event;
+             event = event->next)
+            if (event->order == order && event->signal == hot->clock && event->edge == hot->edge)
+                return;
+        assertion_clock_event_append(assertion, hot->clock, hot->edge, order);
+    } else {
+        hot->edge_pending = 1;
+    }
+    assertion_mark(position);
+    g.assertion_edges_pending = 1;
+}
+
 // `users` is the record of what `signal` clocks, or NULL when it clocks
 // nothing.
-static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_t* signal,
+static void assertion_clock_signal_changed(llg_clock_signal_t* users, sv4_t* signal,
                                            sv4_t old, sv4_t value) {
     if (!signal) return;
     if (llg_assertion_event_order == UINT64_MAX) {
@@ -736,10 +784,15 @@ static void assertion_clock_signal_changed(const llg_clock_signal_t* users, sv4_
     // for the Observed pass.
     if (!users) return;
     const uint8_t edges = users->assertion_edges;
-    if (!(edges & (1u << LLG_EV_ANY)) &&
-        !((edges & (1u << LLG_EV_POSEDGE)) && ev_matches(old, value, LLG_EV_POSEDGE)) &&
-        !((edges & (1u << LLG_EV_NEGEDGE)) && ev_matches(old, value, LLG_EV_NEGEDGE)))
+    const int32_t posedge = ev_matches(old, value, LLG_EV_POSEDGE);
+    const int32_t negedge = ev_matches(old, value, LLG_EV_NEGEDGE);
+    if (!(edges & (1u << LLG_EV_ANY)) && !((edges & (1u << LLG_EV_POSEDGE)) && posedge) &&
+        !((edges & (1u << LLG_EV_NEGEDGE)) && negedge))
         return;
+    // Kept for an assertion that a control task turns on later in this step.
+    users->edge_order[LLG_EV_ANY] = order;
+    if (posedge) users->edge_order[LLG_EV_POSEDGE] = order;
+    if (negedge) users->edge_order[LLG_EV_NEGEDGE] = order;
     for (uint32_t index = 0; index < users->batch_count; index++) {
         llg_assertion_batch_t* batch = users->batches[index];
         if (ev_matches_changed(old, value, batch->edge)) assertion_batch_edge(batch);
@@ -1269,6 +1322,7 @@ static int32_t run_concurrent_assertions_pass(void) {
     procedural_assertions_mature();
     if (g.finish) return 0;
     g.assertion_edges_pending = 0;
+    llg_assertion_observed_order = llg_assertion_event_order;
 #ifdef LLG_CO_DEBUG
     assertion_batches_check();
     if (g.finish) return 0;
