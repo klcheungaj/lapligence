@@ -1,6 +1,7 @@
 //! Reduced cases of simb-defects-6, one group per item. The fixture readme
-//! says what each exercises and quotes the clauses; every `.out` is the output
-//! of an industry-standard simulator.
+//! says what each exercises and quotes the clauses; every `.out` but
+//! `null_pass_statement.out` (readme section 7) is the output of an
+//! industry-standard simulator.
 use super::sim_cli;
 
 const SUITE: &str = "feature_completion/ki_simb_defects_6";
@@ -151,6 +152,29 @@ fn asserton_after_a_tick_checks_that_tick() {
             args,
         );
     }
+}
+
+/// A null pass statement is no action: the assertions that have one are
+/// evaluated by a compiled batch and register no pass action, and the
+/// action controls act on the explicit pass action alone.
+#[test]
+fn null_pass_statement_is_no_action() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_6/null_pass_statement.out"
+    );
+    let finish = "INFO: null_pass_statement.sv:25:9: [SIM-001] (tb @ 75 ns) $finish called\n";
+    sim_cli::run_case(SUITE, "null_pass_statement", expected, finish, &[]);
+    let (directory, output) =
+        sim_cli::run_case_keeping_dir(SUITE, "null_pass_statement", true, &[], &[]);
+    assert!(output.status.success(), "{output:?}");
+    let model = std::fs::read_to_string(directory.path().join("build/sim/tb/model.c"))
+        .expect("generated model");
+    assert_eq!(model.matches("llg_assertion_register_batched(").count(), 2);
+    let cover = model
+        .lines()
+        .find(|line| line.contains("llg_assertion_register(") && line.contains("\"c_null\""))
+        .expect("cover registration");
+    assert!(cover.contains("_consequent, NULL, NULL, NULL,"), "{cover}");
 }
 
 /// `%p` of a whole descriptor array, or of a row or sub-array of one, too

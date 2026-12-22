@@ -1,7 +1,8 @@
 # simb-defects-6: differences from an industry-standard simulator
 
-Reduced cases, one group per item. Every `.out` file is the output of an
-industry-standard simulator on the same source; the negative cases are
+Reduced cases, one group per item. Every `.out` file but the one of
+section 7 is the output of an industry-standard simulator on the same
+source; the negative cases are
 rejected there too unless their section says otherwise. The sources run
 through the public CLI in both optimizer modes
 ([suite](../../../../sim_feature_completion/ki_simb_defects_6.rs)). Line
@@ -165,3 +166,23 @@ the report).
   assertions until a subsequent $asserton."
 - 20.12 L35058: "$asserton shall reenable the execution of all specified
   assertions."
+
+## 7. A null pass statement is no action
+
+`null_pass_statement.sv`: `assert property (p);` and `cover property (p);`
+have a null pass statement. It made a pass action process, spawned on every
+pass, and kept the assertion out of the compiled batches. Now it is no action,
+as a missing one is (and as VPI already reported it, A17-D4): the two
+asserts are batch members and the cover registers no pass action (the test
+reads the generated model). A null fail statement (`else ;`) still replaces
+the default `$error`. The output, with `$assertpassoff`, `$assertpasson` and
+`$assertfailoff` on the assertion with an explicit pass action, is what it
+was. The other simulator does not accept the action control tasks in its
+SystemVerilog 2009 mode, so the `.out` follows the 20.12 text; it is also
+llg's output before the change.
+
+- 16.15.1 L26455-26456: "When no action is needed, a null statement (i.e., ; )
+  is specified. If no statement is specified for else, then $error is used as
+  the statement when the assertion fails."
+- 20.12 L35116-35117: "$assertpassoff shall stop execution of the pass action
+  for vacuous and nonvacuous success of all the specified assertions."

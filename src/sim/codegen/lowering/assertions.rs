@@ -2642,6 +2642,11 @@ impl Codegen<'_> {
             }) => (*if_true, *if_false),
             other => return Err(format!("node is not a concurrent assertion: {other:?}")),
         };
+        // A null pass statement does nothing on any pass, so it is no action
+        // (as for VPI, A17-D4); a null fail statement still replaces the
+        // default `$error` (16.15.1).
+        let if_true =
+            if_true.filter(|id| !matches!(self.kind(*id), NodeKind::Stmt(StmtKind::Empty)));
         let previous_clock = self.sampled_clock.replace(clock);
         let actions = (|| {
             let pass = self.lower_assertion_action(inst, path, assertion, "pass", if_true)?;
