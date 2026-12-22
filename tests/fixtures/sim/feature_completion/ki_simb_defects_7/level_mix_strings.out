@@ -1,0 +1,142 @@
+FF r ff11 ff11 f f 0
+FF w Xf00 ffZ1
+FD r fd11 fd11 f d 0
+FD w Xd00 fdZ1
+FQ r fq11 fq11 f q 0
+FQ w Xq00 fqZ1
+FA r fa17 fa17 f a 0
+FA w Xa03 faZ7
+DF r df11 df11 d f 0
+DF w Xf00 dfZ1
+DD r dd11 dd11 d d 0
+DD w Xd00 ddZ1
+DQ r dq11 dq11 d q 0
+DQ w Xq00 dqZ1
+DA r da17 da17 d a 0
+DA w Xa03 daZ7
+QF r qf11 qf11 q f 0
+QF w Xf00 qfZ1
+QD r qd11 qd11 q d 0
+QD w Xd00 qdZ1
+QQ r qq11 qq11 q q 0
+QQ w Xq00 qqZ1
+QA r qa17 qa17 q a 0
+QA w Xa03 qaZ7
+AF r af71 af71 a f 0
+AF w Xf30 afZ1
+AD r ad71 ad71 a d 0
+AD w Xd30 adZ1
+AQ r aq71 aq71 a q 0
+AQ w Xq30 aqZ1
+AA r aa77 aa77 a a 0
+AA w Xa33 aaZ7
+FFF r fff111 fff111 f f 0
+FFF w Xff000 ffZ111
+FFD r ffd111 ffd111 f f 0
+FFD w Xfd000 ffZ111
+FFQ r ffq111 ffq111 f f 0
+FFQ w Xfq000 ffZ111
+FFA r ffa117 ffa117 f f 0
+FFA w Xfa003 ffZ117
+FDF r fdf111 fdf111 f d 0
+FDF w Xdf000 fdZ111
+FDD r fdd111 fdd111 f d 0
+FDD w Xdd000 fdZ111
+FDQ r fdq111 fdq111 f d 0
+FDQ w Xdq000 fdZ111
+FDA r fda117 fda117 f d 0
+FDA w Xda003 fdZ117
+FQF r fqf111 fqf111 f q 0
+FQF w Xqf000 fqZ111
+FQD r fqd111 fqd111 f q 0
+FQD w Xqd000 fqZ111
+FQQ r fqq111 fqq111 f q 0
+FQQ w Xqq000 fqZ111
+FQA r fqa117 fqa117 f q 0
+FQA w Xqa003 fqZ117
+FAF r faf171 faf171 f a 0
+FAF w Xaf030 faZ171
+FAD r fad171 fad171 f a 0
+FAD w Xad030 faZ171
+FAQ r faq171 faq171 f a 0
+FAQ w Xaq030 faZ171
+FAA r faa177 faa177 f a 0
+FAA w Xaa033 faZ177
+DFF r dff111 dff111 d f 0
+DFF w Xff000 dfZ111
+DDF r ddf111 ddf111 d d 0
+DDF w Xdf000 ddZ111
+DDD r ddd111 ddd111 d d 0
+DDD w Xdd000 ddZ111
+DDQ r ddq111 ddq111 d d 0
+DDQ w Xdq000 ddZ111
+DDA r dda117 dda117 d d 0
+DDA w Xda003 ddZ117
+DQF r dqf111 dqf111 d q 0
+DQF w Xqf000 dqZ111
+DQD r dqd111 dqd111 d q 0
+DQD w Xqd000 dqZ111
+DQQ r dqq111 dqq111 d q 0
+DQQ w Xqq000 dqZ111
+DQA r dqa117 dqa117 d q 0
+DQA w Xqa003 dqZ117
+DAF r daf171 daf171 d a 0
+DAF w Xaf030 daZ171
+DAD r dad171 dad171 d a 0
+DAD w Xad030 daZ171
+DAQ r daq171 daq171 d a 0
+DAQ w Xaq030 daZ171
+DAA r daa177 daa177 d a 0
+DAA w Xaa033 daZ177
+QFF r qff111 qff111 q f 0
+QFF w Xff000 qfZ111
+QDF r qdf111 qdf111 q d 0
+QDF w Xdf000 qdZ111
+QDD r qdd111 qdd111 q d 0
+QDD w Xdd000 qdZ111
+QDQ r qdq111 qdq111 q d 0
+QDQ w Xdq000 qdZ111
+QDA r qda117 qda117 q d 0
+QDA w Xda003 qdZ117
+QQF r qqf111 qqf111 q q 0
+QQF w Xqf000 qqZ111
+QQD r qqd111 qqd111 q q 0
+QQD w Xqd000 qqZ111
+QQQ r qqq111 qqq111 q q 0
+QQQ w Xqq000 qqZ111
+QQA r qqa117 qqa117 q q 0
+QQA w Xqa003 qqZ117
+QAF r qaf171 qaf171 q a 0
+QAF w Xaf030 qaZ171
+QAD r qad171 qad171 q a 0
+QAD w Xad030 qaZ171
+QAQ r qaq171 qaq171 q a 0
+QAQ w Xaq030 qaZ171
+QAA r qaa177 qaa177 q a 0
+QAA w Xaa033 qaZ177
+AFF r aff711 aff711 a f 0
+AFF w Xff300 afZ711
+ADF r adf711 adf711 a d 0
+ADF w Xdf300 adZ711
+ADD r add711 add711 a d 0
+ADD w Xdd300 adZ711
+ADQ r adq711 adq711 a d 0
+ADQ w Xdq300 adZ711
+ADA r ada717 ada717 a d 0
+ADA w Xda303 adZ717
+AQF r aqf711 aqf711 a q 0
+AQF w Xqf300 aqZ711
+AQD r aqd711 aqd711 a q 0
+AQD w Xqd300 aqZ711
+AQQ r aqq711 aqq711 a q 0
+AQQ w Xqq300 aqZ711
+AQA r aqa717 aqa717 a q 0
+AQA w Xqa303 aqZ717
+AAF r aaf771 aaf771 a a 0
+AAF w Xaf330 aaZ771
+AAD r aad771 aad771 a a 0
+AAD w Xad330 aaZ771
+AAQ r aaq771 aaq771 a a 0
+AAQ w Xaq330 aaZ771
+AAA r aaa777 aaa777 a a 0
+AAA w Xaa333 aaZ777

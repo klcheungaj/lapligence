@@ -235,10 +235,24 @@ impl<'a> Codegen<'a> {
                         })
                         .map(Some);
                 }
-                let indices = self.lower_container_path_indices(path, container, source_indices)?;
+                let depth = source_indices.len();
                 let element = self
-                    .container_element_type(container, indices.len())
+                    .container_element_type(container, depth)
                     .ok_or_else(|| format!("invalid nested container write in {path}"))?;
+                if let IrContainerElement::Container { .. } = element {
+                    let indices =
+                        self.lower_container_path_indices(path, container, source_indices)?;
+                    let mut prelude = Vec::new();
+                    let source =
+                        self.nested_container_source(path, container, depth, rhs, &mut prelude)?;
+                    prelude.push(IrStmt::Container(Box::new(IrContainerStmt::SetContainer {
+                        container,
+                        indices,
+                        source,
+                    })));
+                    return Ok(Some(IrStmt::Block(prelude)));
+                }
+                let indices = self.lower_container_path_indices(path, container, source_indices)?;
                 let operation = match &element {
                     IrContainerElement::Packed { .. } => IrContainerStmt::SetNested {
                         container,
@@ -260,24 +274,6 @@ impl<'a> Codegen<'a> {
                         indices,
                         value: self.lower_container_handle(path, element, rhs)?,
                     },
-                    IrContainerElement::Container { .. } => {
-                        let source = self.container_of(rhs).ok_or_else(|| {
-                            format!("nested container assignment in {path} requires a dynamic array")
-                        })?;
-                        if !matches!(
-                            self.model.containers[source.ir].kind,
-                            IrContainerKind::Dynamic
-                        ) {
-                            return Err(format!(
-                                "nested container assignment in {path} requires a dynamic array"
-                            ));
-                        }
-                        IrContainerStmt::SetContainer {
-                            container,
-                            indices,
-                            source: source.ir,
-                        }
-                    }
                     _ => {
                         return Err(format!(
                             "nested resizable container write in {path} has an unsupported element type"

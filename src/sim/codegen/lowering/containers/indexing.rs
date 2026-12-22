@@ -972,8 +972,8 @@ impl<'a> Codegen<'a> {
         if self.multidimensional_element(node) == Some(container.ir) {
             return Some((container.ir, vec![node]));
         }
-        if self.fixed_view_dims.contains_key(&container.ir) {
-            return None;
+        if let Some(dimensions) = self.fixed_view_dims.get(&container.ir) {
+            return self.view_element_path(node, container.ir, dimensions.len());
         }
         // The frontend flattens `d[i][b]` into one select; indices beyond the
         // container depth select bits of a packed element.
@@ -993,6 +993,61 @@ impl<'a> Codegen<'a> {
                 key: IrAssocKey::String,
             } => None,
         }
+    }
+
+    /// `v[i][j][k]` of `int v[2][3][$]`: below an element of a
+    /// multidimensional fixed view of containers. The element select of
+    /// every dimension, which the flattened select keeps as a child, is the
+    /// element's one logical index.
+    fn view_element_path(
+        &self,
+        node: NodeId,
+        container: usize,
+        dimensions: usize,
+    ) -> Option<(usize, Vec<NodeId>)> {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return None;
+        };
+        if indices.len() <= dimensions
+            || !matches!(
+                self.container_element_type(container, 1),
+                Some(IrContainerElement::Container { .. })
+            )
+        {
+            return None;
+        }
+        let element = self.view_element_select(node, container, dimensions)?;
+        let mut path = vec![element];
+        path.extend_from_slice(&indices[dimensions..]);
+        (path.len() <= self.container_index_depth(container)
+            && !self.crosses_associative(container, path.len()))
+        .then_some((container, path))
+    }
+
+    /// The element select of every dimension of the view `container` in
+    /// the chain of outer selects the flattened select `node` keeps as
+    /// children.
+    pub(super) fn view_element_select(
+        &self,
+        node: NodeId,
+        container: usize,
+        dimensions: usize,
+    ) -> Option<NodeId> {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return None;
+        };
+        if indices.len() == dimensions {
+            return (self.multidimensional_element(node) == Some(container)).then_some(node);
+        }
+        let prefix = indices.get(..indices.len() - 1)?;
+        let outer = self.node(node).children.iter().copied().find(|child| {
+            matches!(
+                self.kind(*child),
+                NodeKind::Expr(ExprKind::ArraySelect { indices: outer, .. })
+                    if outer.as_slice() == prefix
+            )
+        })?;
+        self.view_element_select(outer, container, dimensions)
     }
 
     fn associative_integral_element(&self, node: NodeId) -> Option<(usize, NodeId)> {

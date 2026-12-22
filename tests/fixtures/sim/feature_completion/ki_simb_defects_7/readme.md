@@ -80,3 +80,31 @@ in the string. If given an index out of range, returns 0."
 Z's, or a value that lies outside 0...$+1) shall cause a write operation to be
 ignored and a run-time warning to be issued; however, writing to Q[$+1] is
 legal."
+
+## 4. Level mixes (`level_mixes`, `level_mix_strings`)
+
+Every mix of fixed (F), dynamic (D), queue (Q) and associative (A) levels at
+depth 2 and 3, one variable per mix: whole reads and writes with constant and
+run-time indices, bit, part and indexed part selects (read and write),
+increments and compound assignments, sizes, and the same for a string element
+with byte reads and writes. Before the change 20 of the 80 integral mixes
+failed: `new[]` of a dynamic level at depth 3 (`v[0][0] = new[2]`), every
+access below an element of a multidimensional fixed array of containers
+(`fq2[1][2][i]` on `int fq2[2][3][$]`, `v[2][2][$]`, `v[2][2][]`), and
+`v[2][2][int]`, which overflowed llg's stack.
+
+Nine mixes are left out: a fixed level inside a container element that holds
+an associative array (`xFA`: "the element value has no nested associative
+form"), and a run-time index at such a fixed level when it holds a queue or
+dynamic array (`xFD`, `xFQ` with `v[k0][k1][k2]`); both are listed in
+`docs/known_issues.md` ("Resizable containers at subroutine, object and
+nesting boundaries" and "Unpacked records with string, real, chandle or
+class-handle leaves").
+
+7.10.1 (L9024-9026): "Queues shall support the same operations that can be
+performed on unpacked arrays. In addition, queues shall support the following
+operations: A queue shall resize itself to accommodate any queue value that is
+written to it".
+
+7.4.5 (L8149): "In a list of dimensions, the rightmost one varies most
+rapidly, as in C."

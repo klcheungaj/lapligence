@@ -76,3 +76,32 @@ fn string_elements_take_byte_selects() {
         sim_cli::run_case_with_args(SUITE, "string_element_bytes", expected, &stderr, &[], args);
     }
 }
+
+/// Every mix of fixed, dynamic, queue and associative levels at depth 2 and
+/// 3 that llg admits: reads, writes, selects and updates of an integral
+/// element, and whole and byte accesses of a string element.
+#[test]
+fn level_mixes_read_write_and_select() {
+    let integral =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_7/level_mixes.out");
+    let strings =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_7/level_mix_strings.out");
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "level_mixes",
+            integral,
+            &finish("level_mixes", "2114:5", "0 ps"),
+            &[],
+            args,
+        );
+        sim_cli::run_case_with_args(
+            SUITE,
+            "level_mix_strings",
+            strings,
+            &finish("level_mix_strings", "1401:5", "0 ps"),
+            &[],
+            args,
+        );
+    }
+}

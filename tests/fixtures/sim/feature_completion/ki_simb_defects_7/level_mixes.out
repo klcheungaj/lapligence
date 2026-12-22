@@ -1,0 +1,284 @@
+FF r 3ff3 3ff3 0 1 ff 3f
+FF w a91f 3fb3
+FF u a8c0 9582 00009583 9582
+FF s 2 2
+FD r 3ff3 3ff3 0 1 ff 3f
+FD w a91f 3fb3
+FD u a8c0 9582 00009583 9582
+FD s 2 2
+FQ r 3ff3 3ff3 0 1 ff 3f
+FQ w a91f 3fb3
+FQ u a8c0 9582 00009583 9582
+FQ s 2 2
+FA r 4305 4305 0 0 30 18
+FA w aaac 4385
+FA u aef4 e837 0000e838 e837
+FA s 2 2
+DF r 3ff3 3ff3 0 1 ff 3f
+DF w a91f 3fb3
+DF u a8c0 9582 00009583 9582
+DF s 2 2
+DD r 3ff3 3ff3 0 1 ff 3f
+DD w a91f 3fb3
+DD u a8c0 9582 00009583 9582
+DD s 2 2
+DQ r 3ff3 3ff3 0 1 ff 3f
+DQ w a91f 3fb3
+DQ u a8c0 9582 00009583 9582
+DQ s 2 2
+DA r 4305 4305 0 0 30 18
+DA w aaac 4385
+DA u aef4 e837 0000e838 e837
+DA s 2 2
+QF r 3ff3 3ff3 0 1 ff 3f
+QF w a91f 3fb3
+QF u a8c0 9582 00009583 9582
+QF s 2 2
+QD r 3ff3 3ff3 0 1 ff 3f
+QD w a91f 3fb3
+QD u a8c0 9582 00009583 9582
+QD s 2 2
+QQ r 3ff3 3ff3 0 1 ff 3f
+QQ w a91f 3fb3
+QQ u a8c0 9582 00009583 9582
+QQ s 2 2
+QA r 4305 4305 0 0 30 18
+QA w aaac 4385
+QA u aef4 e837 0000e838 e837
+QA s 2 2
+AF r 85d9 85d9 1 0 5d 2e
+AF w ac16 85a9
+AF u b49c a88d 0000288e a88d
+AF s 2 2
+AD r 85d9 85d9 1 0 5d 2e
+AD w ac16 85a9
+AD u b49c a88d 0000288e a88d
+AD s 2 2
+AQ r 85d9 85d9 1 0 5d 2e
+AQ w ac16 85a9
+AQ u b49c a88d 0000288e a88d
+AQ s 2 2
+AA r 88eb 88eb 1 1 8e 07
+AA w ad9f 88bb
+AA u bac0 a60a 0000260b a60a
+AA s 2 2
+FFF r bcc4 bcc4 0 0 cc 26
+FFF w a5e5 bc94
+FFF u 9bd8 9a61 00001a62 9a61
+FFF s 2 2
+FFD r bcc4 bcc4 0 0 cc 26
+FFD w a5e5 bc94
+FFD u 9bd8 9a61 00001a62 9a61
+FFD s 2 2
+FFQ r bcc4 bcc4 0 0 cc 26
+FFQ w a5e5 bc94
+FFQ u 9bd8 9a61 00001a62 9a61
+FFQ s 2 2
+FFA r bfd6 bfd6 0 0 fd 3e
+FFA w a76e bfa6
+FFA u a1fc 97d8 000017d9 97d8
+FFA s 2 2
+FDF r bcc4 bcc4 0 0 cc 26
+FDF w a5e5 bc94
+FDF u 9bd8 9a61 00001a62 9a61
+FDF s 2 2
+FDD r bcc4 bcc4 0 0 cc 26
+FDD w a5e5 bc94
+FDD u 9bd8 9a61 00001a62 9a61
+FDD s 2 2
+FDQ r bcc4 bcc4 0 0 cc 26
+FDQ w a5e5 bc94
+FDQ u 9bd8 9a61 00001a62 9a61
+FDQ s 2 2
+FDA r bfd6 bfd6 0 0 fd 3e
+FDA w a76e bfa6
+FDA u a1fc 97d8 000017d9 97d8
+FDA s 2 2
+FQF r bcc4 bcc4 0 0 cc 26
+FQF w a5e5 bc94
+FQF u 9bd8 9a61 00001a62 9a61
+FQF s 2 2
+FQD r bcc4 bcc4 0 0 cc 26
+FQD w a5e5 bc94
+FQD u 9bd8 9a61 00001a62 9a61
+FQD s 2 2
+FQQ r bcc4 bcc4 0 0 cc 26
+FQQ w a5e5 bc94
+FQQ u 9bd8 9a61 00001a62 9a61
+FQQ s 2 2
+FQA r bfd6 bfd6 0 0 fd 3e
+FQA w a76e bfa6
+FQA u a1fc 97d8 000017d9 97d8
+FQA s 2 2
+FAF r 02aa 02aa 1 1 2a 15
+FAF w a8dc 028a
+FAF u a7b4 ab66 0000ab67 ab66
+FAF s 2 2
+FAD r 02aa 02aa 1 1 2a 15
+FAD w a8dc 028a
+FAD u a7b4 ab66 0000ab67 ab66
+FAD s 2 2
+FAQ r 02aa 02aa 1 1 2a 15
+FAQ w a8dc 028a
+FAQ u a7b4 ab66 0000ab67 ab66
+FAQ s 2 2
+FAA r 05bc 05bc 1 1 5b 2d
+FAA w aa65 059c
+FAA u add8 aee9 0000aeea aee9
+FAA s 2 2
+DFF r bcc4 bcc4 0 0 cc 26
+DFF w a5e5 bc94
+DFF u 9bd8 9a61 00001a62 9a61
+DFF s 2 2
+DDF r bcc4 bcc4 0 0 cc 26
+DDF w a5e5 bc94
+DDF u 9bd8 9a61 00001a62 9a61
+DDF s 2 2
+DDD r bcc4 bcc4 0 0 cc 26
+DDD w a5e5 bc94
+DDD u 9bd8 9a61 00001a62 9a61
+DDD s 2 2
+DDQ r bcc4 bcc4 0 0 cc 26
+DDQ w a5e5 bc94
+DDQ u 9bd8 9a61 00001a62 9a61
+DDQ s 2 2
+DDA r bfd6 bfd6 0 0 fd 3e
+DDA w a76e bfa6
+DDA u a1fc 97d8 000017d9 97d8
+DDA s 2 2
+DQF r bcc4 bcc4 0 0 cc 26
+DQF w a5e5 bc94
+DQF u 9bd8 9a61 00001a62 9a61
+DQF s 2 2
+DQD r bcc4 bcc4 0 0 cc 26
+DQD w a5e5 bc94
+DQD u 9bd8 9a61 00001a62 9a61
+DQD s 2 2
+DQQ r bcc4 bcc4 0 0 cc 26
+DQQ w a5e5 bc94
+DQQ u 9bd8 9a61 00001a62 9a61
+DQQ s 2 2
+DQA r bfd6 bfd6 0 0 fd 3e
+DQA w a76e bfa6
+DQA u a1fc 97d8 000017d9 97d8
+DQA s 2 2
+DAF r 02aa 02aa 1 1 2a 15
+DAF w a8dc 028a
+DAF u a7b4 ab66 0000ab67 ab66
+DAF s 2 2
+DAD r 02aa 02aa 1 1 2a 15
+DAD w a8dc 028a
+DAD u a7b4 ab66 0000ab67 ab66
+DAD s 2 2
+DAQ r 02aa 02aa 1 1 2a 15
+DAQ w a8dc 028a
+DAQ u a7b4 ab66 0000ab67 ab66
+DAQ s 2 2
+DAA r 05bc 05bc 1 1 5b 2d
+DAA w aa65 059c
+DAA u add8 aee9 0000aeea aee9
+DAA s 2 2
+QFF r bcc4 bcc4 0 0 cc 26
+QFF w a5e5 bc94
+QFF u 9bd8 9a61 00001a62 9a61
+QFF s 2 2
+QDF r bcc4 bcc4 0 0 cc 26
+QDF w a5e5 bc94
+QDF u 9bd8 9a61 00001a62 9a61
+QDF s 2 2
+QDD r bcc4 bcc4 0 0 cc 26
+QDD w a5e5 bc94
+QDD u 9bd8 9a61 00001a62 9a61
+QDD s 2 2
+QDQ r bcc4 bcc4 0 0 cc 26
+QDQ w a5e5 bc94
+QDQ u 9bd8 9a61 00001a62 9a61
+QDQ s 2 2
+QDA r bfd6 bfd6 0 0 fd 3e
+QDA w a76e bfa6
+QDA u a1fc 97d8 000017d9 97d8
+QDA s 2 2
+QQF r bcc4 bcc4 0 0 cc 26
+QQF w a5e5 bc94
+QQF u 9bd8 9a61 00001a62 9a61
+QQF s 2 2
+QQD r bcc4 bcc4 0 0 cc 26
+QQD w a5e5 bc94
+QQD u 9bd8 9a61 00001a62 9a61
+QQD s 2 2
+QQQ r bcc4 bcc4 0 0 cc 26
+QQQ w a5e5 bc94
+QQQ u 9bd8 9a61 00001a62 9a61
+QQQ s 2 2
+QQA r bfd6 bfd6 0 0 fd 3e
+QQA w a76e bfa6
+QQA u a1fc 97d8 000017d9 97d8
+QQA s 2 2
+QAF r 02aa 02aa 1 1 2a 15
+QAF w a8dc 028a
+QAF u a7b4 ab66 0000ab67 ab66
+QAF s 2 2
+QAD r 02aa 02aa 1 1 2a 15
+QAD w a8dc 028a
+QAD u a7b4 ab66 0000ab67 ab66
+QAD s 2 2
+QAQ r 02aa 02aa 1 1 2a 15
+QAQ w a8dc 028a
+QAQ u a7b4 ab66 0000ab67 ab66
+QAQ s 2 2
+QAA r 05bc 05bc 1 1 5b 2d
+QAA w aa65 059c
+QAA u add8 aee9 0000aeea aee9
+QAA s 2 2
+AFF r 3d06 3d06 0 0 d0 28
+AFF w a606 3da6
+AFF u 9c5c 9ab0 00009ab1 9ab0
+AFF s 2 2
+ADF r 3d06 3d06 0 0 d0 28
+ADF w a606 3da6
+ADF u 9c5c 9ab0 00009ab1 9ab0
+ADF s 2 2
+ADD r 3d06 3d06 0 0 d0 28
+ADD w a606 3da6
+ADD u 9c5c 9ab0 00009ab1 9ab0
+ADD s 2 2
+ADQ r 3d06 3d06 0 0 d0 28
+ADQ w a606 3da6
+ADQ u 9c5c 9ab0 00009ab1 9ab0
+ADQ s 2 2
+ADA r 4018 4018 1 0 01 00
+ADA w a78f 40b8
+ADA u a280 e817 0000e818 e817
+ADA s 2 2
+AQF r 3d06 3d06 0 0 d0 28
+AQF w a606 3da6
+AQF u 9c5c 9ab0 00009ab1 9ab0
+AQF s 2 2
+AQD r 3d06 3d06 0 0 d0 28
+AQD w a606 3da6
+AQD u 9c5c 9ab0 00009ab1 9ab0
+AQD s 2 2
+AQQ r 3d06 3d06 0 0 d0 28
+AQQ w a606 3da6
+AQQ u 9c5c 9ab0 00009ab1 9ab0
+AQQ s 2 2
+AQA r 4018 4018 1 0 01 00
+AQA w a78f 40b8
+AQA u a280 e817 0000e818 e817
+AQA s 2 2
+AAF r 82ec 82ec 1 1 2e 17
+AAF w a8fd 829c
+AAF u a838 a891 00002892 a891
+AAF s 2 2
+AAD r 82ec 82ec 1 1 2e 17
+AAD w a8fd 829c
+AAD u a838 a891 00002892 a891
+AAD s 2 2
+AAQ r 82ec 82ec 1 1 2e 17
+AAQ w a8fd 829c
+AAQ u a838 a891 00002892 a891
+AAQ s 2 2
+AAA r 85fe 85fe 1 1 5f 2f
+AAA w aa86 85ae
+AAA u ae5c ae38 00002e39 ae38
+AAA s 2 2
