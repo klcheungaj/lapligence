@@ -1,0 +1,15 @@
+dq: num=1 size=1 v=05
+dq: num=2 size9=2 v=05 06 first=1
+dqd: num=1 size=3 v=11 05 33
+dqd4: num=2 exists=1 size=3
+dqd5: size=4 last=44
+dd: num=1 exists=1 size=0
+ddd: num=1 size=2 v=1 8
+qs: num=1 size=1 v=3
+qsd: num=1 size=2 v=1 9
+ss: num=1 size=1 v=s
+rr: num=1 size=1 v=2.500000
+ww: num=1 size=1 v=10000000000000002
+wwd: num=2 00000000000000003 size8=2 1ffffffffffffffff
+aqq: num=1 size=1
+rcq: num=1 size=1

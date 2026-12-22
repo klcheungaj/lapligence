@@ -18,6 +18,29 @@ llg_value_t* llg_queue_value_element(llg_queue_value_array_t* queue,
     return queue ? llg_queue_value_nested_at(queue, indices, count) : NULL;
 }
 
+llg_value_t* llg_dyn_value_element_write(llg_dyn_value_array_t* array,
+                                         const sv4_t* indices, size_t count) {
+    if (!array) return NULL;
+    int32_t change = 0;
+    llg_value_t* value = llg_dyn_value_write_path(array, indices, count, &change);
+    if (change)
+        llg_notify(array->notify, array->contents_dependency,
+                   array->shape_dependency, change);
+    return value;
+}
+
+llg_value_t* llg_queue_value_element_write(llg_queue_value_array_t* queue,
+                                           const sv4_t* indices, size_t count) {
+    if (!queue) return NULL;
+    int32_t change = 0;
+    llg_value_t* value =
+        llg_queue_value_nested_target(queue, indices, count, &change);
+    if (change)
+        llg_notify(queue->notify, queue->contents_dependency,
+                   queue->shape_dependency, change);
+    return value;
+}
+
 /* An index of a queue or dynamic array of unpacked arrays that selects no
  * element; `size` is the array's. Out of line: no other path calls it. These
  * functions are cold too (LLG_COLD), so they stay out of the inliner budget of
@@ -132,8 +155,15 @@ llg_value_t* llg_assoc_value_element_integral(llg_assoc_value_t* array,
         }
     }
     sv4_destroy(&normalized);
+    /* A write passes through nested queue levels as
+     * llg_queue_value_element_write does. */
+    int32_t change = 0;
     for (size_t i = 1; value && i < count; ++i)
-        value = llg_nested_seq_value_at(value, indices[i]);
+        value = create ? llg_nested_seq_write_at(value, indices[i], &change)
+                       : llg_nested_seq_value_at(value, indices[i]);
+    if (change)
+        llg_notify(array->notify, array->contents_dependency,
+                   array->shape_dependency, change);
     return value;
 }
 

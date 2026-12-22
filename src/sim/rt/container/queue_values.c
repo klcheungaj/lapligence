@@ -100,24 +100,35 @@ static llg_value_t* llg_queue_value_nested_target(
     llg_queue_value_array_t* queue, const sv4_t* indices, size_t count,
     int32_t* change) {
     if (!indices || count == 0) return NULL;
-    if (count < 2) {
-        /* At the queue's own size: a new element with its initial value. */
-        size_t native;
-        if (llg_index(indices[0], queue->size, 1, &native) &&
-            native == queue->size) {
-            llg_value_t initial = {0};
-            if (!llg_value_try_default_mode(&initial, queue->element, 1))
-                llg_msg_abort_allocation("container", 0, 0);
-            int32_t appended =
-                llg_queue_value_set_source(queue, indices[0], &initial, change);
-            llg_value_drop(&initial);
-            if (!appended) return NULL;
-        }
-        return llg_queue_value_nested_at(queue, indices, count);
+    /* At the queue's own size: a new element with its initial value. Every
+     * level below takes its size the same way, so the write creates the
+     * levels it passes through. */
+    size_t native;
+    if (llg_index(indices[0], queue->size, 1, &native) &&
+        native == queue->size) {
+        llg_value_t initial = {0};
+        if (!llg_value_try_default_mode(&initial, queue->element, 1))
+            llg_msg_abort_allocation("container", 0, 0);
+        int32_t appended =
+            llg_queue_value_set_source(queue, indices[0], &initial, change);
+        llg_value_drop(&initial);
+        if (!appended) return NULL;
     }
-    return llg_nested_seq_write_at(
-        llg_queue_value_nested_at(queue, indices, count - 1),
-        indices[count - 1], change);
+    llg_value_t* value = llg_queue_value_at(queue, indices[0]);
+    for (size_t i = 1; value && i < count; ++i)
+        value = llg_nested_seq_write_at(value, indices[i], change);
+    return value;
+}
+
+/* The slot holding the packed sequence that the last of `count` indices
+ * selects in for a write (llg_queue_value_nested_target), or NULL. */
+static llg_value_t* llg_queue_value_write_owner(
+    llg_queue_value_array_t* queue, const sv4_t* indices, size_t count,
+    int32_t* change) {
+    if (!indices || count < 2) return NULL;
+    llg_value_t* owner =
+        llg_queue_value_nested_target(queue, indices, count - 1, change);
+    return llg_nested_seq_holds_packed(owner) ? owner : NULL;
 }
 
 /* The slot holding the packed sequence that the last of `count` indices
@@ -536,7 +547,7 @@ static int32_t llg_queue_value_set_nested_source(
 int32_t llg_queue_value_set_nested(llg_queue_value_array_t* queue,
                                const sv4_t* indices, size_t count, sv4_t value) {
     int32_t change = 0;
-    llg_value_t* owner = llg_queue_value_packed_owner(queue, indices, count);
+    llg_value_t* owner = llg_queue_value_write_owner(queue, indices, count, &change);
     if (owner) {
         int32_t result = llg_nested_seq_set_packed(owner, indices[count - 1],
                                                value, &change);
@@ -545,7 +556,11 @@ int32_t llg_queue_value_set_nested(llg_queue_value_array_t* queue,
         return result;
     }
     llg_value_t* target = llg_queue_value_nested_at(queue, indices, count);
-    if (!target || target->desc->kind != LLG_VALUE_PACKED) return 0;
+    if (!target || target->desc->kind != LLG_VALUE_PACKED) {
+        llg_notify(queue->notify, queue->contents_dependency,
+                   queue->shape_dependency, change);
+        return 0;
+    }
     llg_value_t source = llg_value_from_packed(target->desc, value);
     int32_t result = llg_queue_value_set_nested_source(queue, indices, count, &source, &change);
     llg_value_drop(&source);

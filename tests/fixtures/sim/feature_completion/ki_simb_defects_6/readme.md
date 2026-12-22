@@ -93,3 +93,28 @@ accept, keeps the default the same way.
 
 The text does not say whether a literal without a default index replaces the
 default; llg follows the other simulator.
+
+## 4. Nested writes create the levels they pass through
+
+`dq[9][0] = 8'h5` on `logic [7:0] dq[int][$]` without an entry at 9 wrote
+nothing: the nested write paths stopped at the missing key, and at any queue
+level whose index was its size. A write through a missing key now creates the
+entry from the array's default (its `default:` value, or the element's
+initial value), and a queue level at any depth, the array's own included,
+takes a write at its size as an append of an element with its initial value,
+for whole element, packed, real, string, record member and nested writes
+(`nested_write_creates.sv`, `queue_write_creates.sv`). The entry is created
+even when the rest of the path then selects nothing (`dqd[4][7]`, `dd[3][0]`
+on an empty dynamic element), as in the other simulator. A dynamic level
+takes no new element. An index past a queue's size is ignored with the
+invalid-write warning; the other simulator stops the run at such an index of
+a record member's queue or of an outer dynamic level, so the cases use one
+only where it does not.
+
+- 7.10.1 L9044-9047: "An invalid index (i.e., a 4-state expression with X's or
+  Z's, or a value that lies outside 0...$+1) shall cause a write operation to
+  be ignored and a run-time warning to be issued; however, writing to
+  Q[$+1] is legal."
+- 7.8.6 L8722-8723: "If an invalid index (i.e., 4-state expression has X's) is
+  used during a read operation or an attempt is made to read a nonexistent
+  entry, then a warning shall be issued"

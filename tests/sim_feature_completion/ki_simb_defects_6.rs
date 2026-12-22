@@ -96,3 +96,38 @@ fn associative_patterns_keep_the_default() {
         );
     }
 }
+
+/// A write through a missing key creates the entry from the array's default,
+/// and a write through a queue level at its size appends the element it
+/// passes through, for whole, member and nested writes.
+#[test]
+fn nested_writes_create_the_levels_they_pass() {
+    let warning = "WARNING: [SIM-012] invalid queue write index\n";
+    for (fixture, expected, finish, warnings) in [
+        (
+            "nested_write_creates",
+            include_str!(
+                "../fixtures/sim/feature_completion/ki_simb_defects_6/nested_write_creates.out"
+            ),
+            "nested_write_creates.sv:62:5",
+            1,
+        ),
+        (
+            "queue_write_creates",
+            include_str!(
+                "../fixtures/sim/feature_completion/ki_simb_defects_6/queue_write_creates.out"
+            ),
+            "queue_write_creates.sv:41:5",
+            2,
+        ),
+    ] {
+        let stderr = format!(
+            "{}INFO: {finish}: [SIM-001] (tb @ 0 ns) $finish called\n\
+             INFO: [SIM-000] 0 error(s), {warnings} warning(s), 1 info(s)\n",
+            warning.repeat(warnings)
+        );
+        for args in [&[][..], &["--vpi"][..]] {
+            sim_cli::run_case_with_args(SUITE, fixture, expected, &stderr, &[], args);
+        }
+    }
+}

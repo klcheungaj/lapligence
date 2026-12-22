@@ -269,10 +269,14 @@ cleanup_key:
     return result_value;
 }
 
-/* The element `count` >= 1 indices select: the entry at the key, then
- * through the sequences nested below it. */
-static llg_value_t* llg_assoc_value_path_integral(
-    const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
+/* The element a write through `count` >= 1 indices stores into: the entry
+ * at the key, then through the sequences nested below it. A key with no
+ * entry gets one made from the array's default (its `default:` value, or the
+ * element type's), as a one-level write makes its entry, whether or not the
+ * rest of the path then selects an element (SV 7.8, 7.9.11). */
+static llg_value_t* llg_assoc_value_write_path_integral(
+    llg_assoc_value_t* array, const sv4_t* indices, size_t count,
+    int32_t* change) {
     sv4_t normalized = SV4_EMPTY;
     llg_value_t* result_value;
 
@@ -283,10 +287,24 @@ static llg_value_t* llg_assoc_value_path_integral(
         do { result_value = NULL; goto cleanup_key; } while (0);
     size_t position = llg_assoc_value_integral_position(array, normalized,
                                                          &found);
-    if (!found) do { result_value = NULL; goto cleanup_key; } while (0);
+    if (!found) {
+        /* As llg_assoc_value_create_entry: the `default:` value, else the
+         * element's initial value. */
+        llg_value_t initial = {0};
+        if (!array->has_default_value &&
+            !llg_value_try_default_mode(&initial, array->element, 1))
+            llg_msg_abort_allocation("container", 0, 0);
+        llg_assoc_value_set_source(
+            array, &normalized, NULL, 0,
+            array->has_default_value ? &array->default_value : &initial, change);
+        llg_value_drop(&initial);
+        position = llg_assoc_value_integral_position(array, normalized, &found);
+        if (!found) do { result_value = NULL; goto cleanup_key; } while (0);
+    }
+    /* A nested queue level takes a position at its size as an append. */
     llg_value_t* value = &array->entries[position].value;
     for (size_t index = 1; value && index < count; ++index)
-        value = llg_nested_seq_value_at(value, indices[index]);
+        value = llg_nested_seq_write_at(value, indices[index], change);
     do { result_value = value; goto cleanup_key; } while (0);
 cleanup_key:
     sv4_destroy(&normalized);
@@ -294,9 +312,11 @@ cleanup_key:
 }
 
 static llg_value_t* llg_assoc_value_nested_at_integral(
-    const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
+    llg_assoc_value_t* array, const sv4_t* indices, size_t count,
+    int32_t* change) {
     return count < 2 ? NULL
-                     : llg_assoc_value_path_integral(array, indices, count);
+                     : llg_assoc_value_write_path_integral(array, indices, count,
+                                                           change);
 }
 
 /* The element a read through `count` >= 1 indices selects. A key with no
@@ -341,21 +361,22 @@ static const llg_value_t* llg_assoc_value_nested_read_integral(
  * nested queue takes a write at its size as an append
  * (llg_nested_seq_write_at). */
 static llg_value_t* llg_assoc_value_nested_target_integral(
-    const llg_assoc_value_t* array, const sv4_t* indices, size_t count,
+    llg_assoc_value_t* array, const sv4_t* indices, size_t count,
     int32_t* change) {
     if (count < 2) return NULL;
     return llg_nested_seq_write_at(
-        llg_assoc_value_path_integral(array, indices, count - 1),
+        llg_assoc_value_write_path_integral(array, indices, count - 1, change),
         indices[count - 1], change);
 }
 
 /* The slot holding the packed sequence that the last of `count` indices
- * selects in, or NULL when the path ends elsewhere. */
+ * selects in for a write, or NULL when the path ends elsewhere. */
 static llg_value_t* llg_assoc_value_packed_owner_integral(
-    const llg_assoc_value_t* array, const sv4_t* indices, size_t count) {
+    llg_assoc_value_t* array, const sv4_t* indices, size_t count,
+    int32_t* change) {
     if (count < 2) return NULL;
     llg_value_t* owner =
-        llg_assoc_value_path_integral(array, indices, count - 1);
+        llg_assoc_value_write_path_integral(array, indices, count - 1, change);
     return llg_nested_seq_holds_packed(owner) ? owner : NULL;
 }
 
@@ -579,29 +600,33 @@ cleanup_key:
 int32_t llg_assoc_value_set_nested_integral(
     llg_assoc_value_t* array, const sv4_t* indices, size_t count,
     sv4_t value) {
+    int32_t change = 0;
+    int32_t result = 0;
     llg_value_t* owner =
-        llg_assoc_value_packed_owner_integral(array, indices, count);
+        llg_assoc_value_packed_owner_integral(array, indices, count, &change);
     if (owner) {
-        int32_t change = 0;
-        int32_t result = llg_nested_seq_set_packed(owner, indices[count - 1],
-                                               value, &change);
-        llg_notify(array->notify, array->contents_dependency,
-                   array->shape_dependency, change);
-        return result;
+        result = llg_nested_seq_set_packed(owner, indices[count - 1], value,
+                                           &change);
+    } else {
+        llg_value_t* target =
+            llg_assoc_value_nested_at_integral(array, indices, count, &change);
+        if (target && target->desc->kind == LLG_VALUE_PACKED) {
+            sv4_t assigned = sv4_cast(value, target->desc->packed_width,
+                                      target->desc->packed_signed);
+            if (target->desc->packed_two_state)
+                sv4_replace(&assigned, sv4_to_two_state(assigned));
+            if (!sv4_same(target->value.packed, assigned)) {
+                sv4_move(&target->value.packed, &assigned);
+                change |= LLG_CONTAINER_CHANGED_CONTENTS;
+            }
+            sv4_destroy(&assigned);
+            result = 1;
+        }
     }
-    llg_value_t* target = llg_assoc_value_nested_at_integral(array, indices, count);
-    if (!target || target->desc->kind != LLG_VALUE_PACKED) return 0;
-    sv4_t assigned = sv4_cast(value, target->desc->packed_width,
-                              target->desc->packed_signed);
-    if (target->desc->packed_two_state) sv4_replace(&assigned, sv4_to_two_state(assigned));
-    if (sv4_same(target->value.packed, assigned)) {
-        sv4_destroy(&assigned);
-        return 1;
-    }
-    sv4_move(&target->value.packed, &assigned);
+    /* No temporary owner may remain live across the callback. */
     llg_notify(array->notify, array->contents_dependency,
-               array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);
-    return 1;
+               array->shape_dependency, change);
+    return result;
 }
 
 int32_t llg_assoc_value_set_nested_integral_real(

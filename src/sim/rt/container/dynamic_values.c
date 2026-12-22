@@ -15,17 +15,24 @@ static llg_value_t* llg_dyn_value_nested_at(
     return value;
 }
 
-/* The element a whole write through `count` indices stores into: below the
- * array's own level a nested queue takes a write at its size as an append
- * (llg_nested_seq_write_at). */
+/* The element a write through `count` indices stores into: below the
+ * array's own level a nested queue at any level takes a position at its size
+ * as an append of an element with its initial value (llg_nested_seq_write_at,
+ * SV 7.10.1), so the write creates the levels it passes through. */
+static llg_value_t* llg_dyn_value_write_path(
+    const llg_dyn_value_array_t* array, const sv4_t* indices, size_t count,
+    int32_t* change) {
+    if (!indices || count == 0) return NULL;
+    llg_value_t* value = llg_dyn_value_at(array, indices[0]);
+    for (size_t i = 1; value && i < count; ++i)
+        value = llg_nested_seq_write_at(value, indices[i], change);
+    return value;
+}
+
 static llg_value_t* llg_dyn_value_nested_target(
     const llg_dyn_value_array_t* array, const sv4_t* indices, size_t count,
     int32_t* change) {
-    if (!indices || count < 2)
-        return llg_dyn_value_nested_at(array, indices, count);
-    return llg_nested_seq_write_at(
-        llg_dyn_value_nested_at(array, indices, count - 1), indices[count - 1],
-        change);
+    return llg_dyn_value_write_path(array, indices, count, change);
 }
 
 /* The slot holding the packed sequence that the last of `count` indices
@@ -34,6 +41,16 @@ static llg_value_t* llg_dyn_value_packed_owner(
     const llg_dyn_value_array_t* array, const sv4_t* indices, size_t count) {
     if (!indices || count < 2) return NULL;
     llg_value_t* owner = llg_dyn_value_nested_at(array, indices, count - 1);
+    return llg_nested_seq_holds_packed(owner) ? owner : NULL;
+}
+
+/* As llg_dyn_value_packed_owner, for a write (llg_dyn_value_write_path). */
+static llg_value_t* llg_dyn_value_write_owner(
+    const llg_dyn_value_array_t* array, const sv4_t* indices, size_t count,
+    int32_t* change) {
+    if (!indices || count < 2) return NULL;
+    llg_value_t* owner =
+        llg_dyn_value_write_path(array, indices, count - 1, change);
     return llg_nested_seq_holds_packed(owner) ? owner : NULL;
 }
 
@@ -462,29 +479,31 @@ int32_t llg_dyn_value_store_chandle_at(llg_dyn_value_array_t* array, llg_value_t
 
 int32_t llg_dyn_value_set_nested(llg_dyn_value_array_t* array,
                              const sv4_t* indices, size_t count, sv4_t value) {
-    llg_value_t* owner = llg_dyn_value_packed_owner(array, indices, count);
+    int32_t change = 0;
+    int32_t result = 0;
+    llg_value_t* owner = llg_dyn_value_write_owner(array, indices, count, &change);
     if (owner) {
-        int32_t change = 0;
-        int32_t result = llg_nested_seq_set_packed(owner, indices[count - 1],
-                                               value, &change);
-        llg_notify(array->notify, array->contents_dependency,
-                   array->shape_dependency, change);
-        return result;
+        result = llg_nested_seq_set_packed(owner, indices[count - 1], value,
+                                           &change);
+    } else {
+        llg_value_t* target =
+            llg_dyn_value_write_path(array, indices, count, &change);
+        if (target && target->desc->kind == LLG_VALUE_PACKED) {
+            sv4_t assigned = sv4_cast(value, target->desc->packed_width,
+                                      target->desc->packed_signed);
+            if (target->desc->packed_two_state)
+                sv4_replace(&assigned, sv4_to_two_state(assigned));
+            if (!sv4_same(target->value.packed, assigned)) {
+                sv4_move(&target->value.packed, &assigned);
+                change |= LLG_CONTAINER_CHANGED_CONTENTS;
+            }
+            sv4_destroy(&assigned);
+            result = 1;
+        }
     }
-    llg_value_t* target = llg_dyn_value_nested_at(array, indices, count);
-    if (!target || target->desc->kind != LLG_VALUE_PACKED) return 0;
-    sv4_t assigned = sv4_cast(value, target->desc->packed_width,
-                              target->desc->packed_signed);
-    if (target->desc->packed_two_state)
-        sv4_replace(&assigned, sv4_to_two_state(assigned));
-    if (sv4_same(target->value.packed, assigned)) {
-        sv4_destroy(&assigned);
-        return 1;
-    }
-    sv4_move(&target->value.packed, &assigned);
     llg_notify(array->notify, array->contents_dependency,
-               array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);
-    return 1;
+               array->shape_dependency, change);
+    return result;
 }
 
 int32_t llg_dyn_value_set_nested_real(llg_dyn_value_array_t* array,
