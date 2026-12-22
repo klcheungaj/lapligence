@@ -760,6 +760,17 @@ impl<'a> Codegen<'a> {
                 );
             }
         }
+        if !overloaded && op != Operation::Assignment {
+            let post = matches!(op, Operation::PostIncrement | Operation::PostDecrement);
+            if let Some(mutation) = self.container_element_mutation(
+                scope_path,
+                lhs_node,
+                post,
+                &mut |codegen, path, current| codegen.mutation_value(path, op, operands, current),
+            )? {
+                return Ok(mutation);
+            }
+        }
         let lhs = self.lower_lhs(scope_path, lhs_node)?;
         // An overload's target is an ordinary typed lvalue (an unpacked
         // record's members form a `Stream` of leaves), never a streaming

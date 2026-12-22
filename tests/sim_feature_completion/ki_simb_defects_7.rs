@@ -29,3 +29,33 @@ fn patterns_of_nested_record_queues() {
         );
     }
 }
+
+/// Increments, decrements and compound assignments of nested elements, as
+/// statements and expressions; a missing key reads the default, with the
+/// warning of a read of a nonexistent entry, and the write creates it.
+#[test]
+fn nested_elements_take_increments_and_compound_assignments() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_7/nested_element_updates.out"
+    );
+    let stderr = format!(
+        "{}{}INFO: [SIM-000] 0 error(s), 5 warning(s), 1 info(s)\n",
+        "WARNING: [SIM-012] associative-array read of a nonexistent entry returns the default\n"
+            .repeat(5),
+        finish("nested_element_updates", "99:9", "0 ps")
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "nested_element_updates",
+            expected,
+            &stderr,
+            &[],
+            args,
+        );
+    }
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_7/prefix_increment_object_member.out"
+    );
+    sim_cli::run_case(SUITE, "prefix_increment_object_member", expected, "", &[]);
+}

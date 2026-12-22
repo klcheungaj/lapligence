@@ -22,3 +22,41 @@ when the other side has a self-determined data type."
 the braces shall match the array dimensions. Each expression item shall be
 evaluated in the context of an assignment to the type of the corresponding
 element in the array."
+
+## 2. Increments and compound assignments of nested elements (`nested_element_updates`)
+
+`dq[10][0]++` and `dqd[11][0] += 1` were rejected. Statement and expression
+forms now read the element, compute the value and write it back through the
+nested write path, at any depth and for queue, dynamic and associative levels,
+packed (also 66-bit) and real elements, a string-keyed outer level, a record
+member, and a fixed outer level. The expression forms (`x = q[0][1]++`,
+`x = (q[1][0] += 100)`) also cover one-level containers, which were rejected
+too, and an associative array property of an object held in an associative
+array (`v = ++t["a"].count["x"]`, `prefix_increment_object_member`, formerly
+a located limit in `ki_audit`). Each index is evaluated for the read and again for the write, so an index
+must be free of side effects (the statement form of a one-level element
+already required that).
+
+A missing key reads the default and the write creates the entry. Without a
+user default llg reports the read of a nonexistent entry, as for a one-level
+`aa[k]++` (five warnings in the fixture); the industry-standard simulator
+prints none.
+
+11.4.1 (L14479-14480): "An assignment operator is semantically equivalent to a
+blocking assignment, with the exception that any left-hand index expression is
+only evaluated once."
+
+11.4.2 (L14496-14498): "SystemVerilog includes the C increment and decrement
+assignment operators ++i, --i, i++, and i--. These do not need parentheses when
+used in expressions. These increment and decrement assignment operators behave
+as blocking assignments."
+
+11.4.2 (L14510-14511): "The increment and decrement operators, when applied to
+real operands, increment or decrement the operand by 1.0."
+
+7.8.6 (L8722-8723, L8735-8736): "If an invalid index (i.e., 4-state expression
+has X's) is used during a read operation or an attempt is made to read a
+nonexistent entry, then a warning shall be issued; and the default initial
+value for the array type shall be returned, as shown in Table 7-1. A user
+specified default shall not issue a warning and returns the value specified in
+7.9.11."

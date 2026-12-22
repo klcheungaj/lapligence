@@ -4179,19 +4179,6 @@ in a `--config` file) generation continues.
 **Cause.** Always-on lint with blocking errors is a product decision
 (2026-10-06).
 
-### Prefix increment of a member of a container element's object
-
-**Symptom.** `v = ++t["a"].count["x"];`, where `t` is an associative array
-of class handles and `count` an associative array property, stops generation
-with "select `t["a"].count["x"]` ... is not supported: llg cannot resolve
-its array base". The statement forms
-`t["a"].count["x"]++;` and plain reads and writes work.
-
-**Intended direction.** Lower the prefix-increment expression through the
-same element reference as the statement form.
-
-**Reproduce.** `tests/fixtures/sim/feature_completion/ki_audit/neg_prefix_increment_container_member.sv`.
-
 ### Sequence declared in a clocking block
 
 **Symptom.** `if (!sigs.mck.at_posedge.triggered) @(sigs.mck);`, where
