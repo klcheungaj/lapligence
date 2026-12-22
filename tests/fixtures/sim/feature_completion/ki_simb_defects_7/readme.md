@@ -2,7 +2,10 @@
 
 Reduced cases of the simb-defects-7 items, run by
 `tests/sim_feature_completion/ki_simb_defects_7.rs`. Every `.out` is the
-output of an industry-standard simulator for the fixture of the same name. Each test fails before its item's change. Clause lines are from
+output of an industry-standard simulator for the fixture of the same name;
+`asserton_vpi.out` is that of `asserton_gated_clock.sv`, whose `$asserton`
+calls `asserton_vpi.c` replaces by `vpi_control(vpiAssertionEnable)` at the
+same moments. Each test fails before its item's change. Clause lines are from
 `docs/specification/SystemVerilog-1800-2009.txt`.
 
 ## 1. Patterns of queues of queues of records (`nested_record_patterns`)
@@ -108,3 +111,31 @@ written to it".
 
 7.4.5 (L8149): "In a list of dimensions, the rightmost one varies most
 rapidly, as in C."
+
+## 5. `$asserton` after a tick of a gated clock (`asserton_gated_clock`, `asserton_vpi`)
+
+An edge skips an assertion that is off before its clock gate is evaluated, so
+a later `$asserton` in that time step had no gate value for the tick and llg
+left the tick unchecked. `$asserton`, and now also a VPI enable, evaluates the
+gate when it turns the assertion on, with the values of that moment, and the
+tick then begins an attempt as on an ungated clock. A gate that is closed at
+the `$asserton` takes no attempt (`a_closed`); one opened between the edge and
+the `$asserton` does (`a_opened`), as in the industry-standard simulator. A
+sequence, a negedge clock and a later time step (no attempt) are covered.
+
+4.4.2.5 (L3168): "The Observed region is for evaluation of property
+expressions when they are triggered."
+
+20.12 (L35058): "$asserton shall reenable the execution of all specified
+assertions."
+
+39.5.2 (L65908-65909): "vpiAssertionEnable enables starting new attempts for
+this assertion. This has no effect on any existing attempts or if the
+assertion is already enabled."
+
+9.4.2.3 (L11987-11988): "The event expression only triggers if the expression
+after the iff is true, in this case when enable is equal to 1. This type of
+expression is evaluated when a changes and not when enable changes." For an
+assertion that is off at the change, llg evaluates the expression at the
+enable instead; the `a_opened` case shows that the industry-standard simulator
+does the same.

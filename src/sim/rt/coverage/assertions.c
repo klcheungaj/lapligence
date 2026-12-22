@@ -290,7 +290,16 @@ static void llg_acov_record_control(llg_concurrent_assertion_t* assertion, int32
                                     uint64_t start) {
     switch (operation) {
         case LLG_ACOV_OP_DISABLE: assertion->hot->enabled = 0; break;
-        case LLG_ACOV_OP_ENABLE: assertion->hot->enabled = (uint8_t)!g.assertions_ended; break;
+        case LLG_ACOV_OP_ENABLE:
+            // As `$asserton`: an edge of this step no Observed pass has seen
+            // reaches an assertion turned on now.
+            if (g.assertions_ended) {
+                assertion->hot->enabled = 0;
+            } else if (!assertion->hot->enabled) {
+                assertion->hot->enabled = 1;
+                assertion_enable_pending_edge(assertion);
+            }
+            break;
         case LLG_ACOV_OP_KILL:
             if (assertion->future_clock) future_assertion_kill_at(assertion, start);
             else assertion_kill_attempts_at(assertion, start);

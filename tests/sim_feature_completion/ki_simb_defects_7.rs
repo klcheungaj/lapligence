@@ -105,3 +105,41 @@ fn level_mixes_read_write_and_select() {
         );
     }
 }
+
+/// `$asserton` after a tick of a gated clock evaluates the gate and lets
+/// the tick begin an attempt, for compiled and generic evaluation and
+/// sequence engines.
+#[test]
+fn asserton_after_a_gated_tick_checks_that_tick() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_7/asserton_gated_clock.out"
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "asserton_gated_clock",
+            expected,
+            &finish("asserton_gated_clock", "41:9", "96 ns"),
+            &[],
+            args,
+        );
+    }
+}
+
+/// `vpi_control(vpiAssertionEnable)` after a tick acts as `$asserton`, on
+/// gated and ungated clocks.
+#[test]
+fn vpi_enable_after_a_tick_checks_that_tick() {
+    let directory = super::sim_harness::TempDir::new("sd7-vpi").expect("temporary directory");
+    let Some(library) = super::sim_040::plugin_library(SUITE, &directory, "asserton_vpi", &[])
+    else {
+        return;
+    };
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "asserton_vpi",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_7/asserton_vpi.out"),
+        &["--define-system-task", "task $vpi_enable(input integer n)"],
+        &[("LLG_VPI_PLUGIN", &library)],
+    );
+}
