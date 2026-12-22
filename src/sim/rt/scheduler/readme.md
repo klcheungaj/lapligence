@@ -546,6 +546,12 @@ A queued update (`llg_nba_t`, `storage.c`) is a header every kind has (queue
 links, time, sequence, region, kind, locator, value-scope pin, packed value)
 and the payload of its kind in a union: `kind` alone selects what the commit,
 the release and the collector's trace read. A mask, rare, is held out of line.
+A committed record, its payload released, waits in a pool for the next update
+(`nba_take`); the records that stayed in the pool for a whole trim window of
+`LLG_NBA_POOL_TRIM_STEPS` time steps go back to the allocator when it ends
+(`nba_pool_trim`), so the records, open and pooled, never outnumber the most
+open at once within the current and the previous window, and a burst's
+records are freed two windows after it.
 Tagged-member NBAs own a copy of their tag checks and re-check the target's tags
 at commit; a mismatch reports a runtime error and stores nothing.
 Inertial sites own pending Active events: changed pending values cancel, unchanged

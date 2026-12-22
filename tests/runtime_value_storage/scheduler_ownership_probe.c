@@ -143,6 +143,75 @@ static void check_nba_fifo_after_kill(void) {
     CHECK(probe_live_values() == 0);
 }
 
+static size_t probe_max(size_t a, size_t b) { return a > b ? a : b; }
+
+// The record pool (storage.c, nba_take): a committed record serves the next
+// update without an allocation; the records, open and pooled, never
+// outnumber the most open at once within the current and the previous trim
+// window; a burst's records go back to the allocator within two windows, and
+// cleanup frees the rest.
+static void check_nba_pool(void) {
+    enum { BURST = 100000, DUE = 4, STEPS = 20 * LLG_NBA_POOL_TRIM_STEPS };
+    llg_rt_init();
+    g.current_region = LLG_REGION_ACTIVE;
+    CHECK(nba_pool.free == NULL && nba_pool.count == 0);
+    sv4_t* cells = (sv4_t*)calloc(BURST, sizeof(sv4_t));
+    CHECK(cells != NULL);
+    for (size_t i = 0; i < BURST; ++i) cells[i] = sv4_zero(8, 0);
+    for (uint64_t round = 1; round <= 2; ++round) {
+        sv4_t value = sv4_from_u64(round, 8, 0);
+        for (size_t i = 0; i < BURST; ++i) llg_nba_after(&cells[i], value, 0);
+        CHECK(nba_pool.count == 0);
+        commit_nbas(LLG_REGION_NBA);
+        CHECK(nba_pool.count == BURST);
+        CHECK(PROBE_BITS(cells[0], 0) == round && PROBE_BITS(cells[BURST - 1], 0) == round);
+        sv4_destroy(&value);
+    }
+    uint32_t idle = 0;
+    while (nba_pool.count) {
+        nba_pool_step();
+        CHECK(++idle <= 2u * LLG_NBA_POOL_TRIM_STEPS);
+    }
+    CHECK(nba_pool.free == NULL);
+
+    // Random demand, due 0 to DUE - 1 steps after issue, with a rare burst.
+    sv4_t value = sv4_from_u64(5, 8, 0);
+    uint64_t seed = UINT64_C(0x9e3779b97f4a7c15);
+    size_t due[DUE] = {0};
+    size_t open = 0, peak = 0, previous = 0;
+    for (uint32_t step = 0; step < STEPS; ++step) {
+        seed = seed * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+        uint32_t draw = (uint32_t)(seed >> 33);
+        size_t issue = draw % 512u == 0 ? 2000u + draw % 20000u : draw % 300u;
+        for (size_t i = 0; i < issue; ++i) {
+            seed = seed * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
+            uint32_t pick = (uint32_t)(seed >> 33);
+            llg_nba_after(&cells[pick % BURST], value, pick % DUE);
+            ++due[(g.now + pick % DUE) % DUE];
+        }
+        open += issue;
+        peak = probe_max(peak, open);
+        CHECK(open + nba_pool.count <= probe_max(peak, previous));
+        commit_nbas(LLG_REGION_NBA);
+        open -= due[g.now % DUE];
+        due[g.now % DUE] = 0;
+        ++g.now;
+        nba_pool_step();
+        if (nba_pool.steps == 0) {
+            previous = peak;
+            peak = open;
+        }
+        CHECK(open + nba_pool.count <= probe_max(peak, previous));
+    }
+    CHECK(open > 0 || nba_pool.count > 0);
+    llg_rt_cleanup();
+    CHECK(nba_pool.free == NULL && nba_pool.count == 0 && nba_pool.steps == 0);
+    for (size_t i = 0; i < BURST; ++i) sv4_destroy(&cells[i]);
+    free(cells);
+    sv4_destroy(&value);
+    CHECK(probe_live_values() == 0);
+}
+
 static void check_narrow_selected_nbas(void) {
     llg_rt_init();
     g.current_region = LLG_REGION_ACTIVE;
@@ -577,6 +646,7 @@ int main(void) {
     check_value_scope_index();
     check_nba_and_scopes();
     check_nba_fifo_after_kill();
+    check_nba_pool();
     check_narrow_selected_nbas();
     check_frames();
     check_inertial_and_force();

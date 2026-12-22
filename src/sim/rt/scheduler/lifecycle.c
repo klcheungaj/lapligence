@@ -608,6 +608,7 @@ void llg_rt_cleanup(void) {
         g.wait_source_free = next;
     }
     words_release();
+    nba_pool_release();
     memset(&g, 0, sizeof(g));
     memset(&llg_nba_order, 0, sizeof(llg_nba_order));
     while (llg_dependency_bindings) {

@@ -19,7 +19,7 @@ static llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
     if (ticks > UINT64_MAX - g.now) ticks = 0;
     // Zeroed: a packed update with no target yet, mask, range or checks;
     // the caller sets another kind before its payload.
-    llg_nba_t* n = (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
+    llg_nba_t* n = nba_take();
     n->locator = g.nba_locator;
     g.nba_locator = NULL;
     n->time = g.now + ticks;
