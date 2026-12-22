@@ -106,7 +106,9 @@ fn level_mixes_read_write_and_select() {
     }
 }
 
-/// Bit and part selects of an element of a multidimensional class property.
+/// Bit and part selects of an element of a multidimensional class property;
+/// a staged alias the statement does not read (its C is checked by
+/// `generated_c_frame_lint`).
 #[test]
 fn class_property_cells_and_unread_aliases() {
     let cells = include_str!(
@@ -117,6 +119,16 @@ fn class_property_cells_and_unread_aliases() {
         "class_property_cell_bits",
         cells,
         &finish("class_property_cell_bits", "18:9", "0 ps"),
+        &[],
+    );
+    let alias = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_7/staged_alias_unread.out"
+    );
+    sim_cli::run_case(
+        SUITE,
+        "staged_alias_unread",
+        alias,
+        &finish("staged_alias_unread", "13:9", "0 ps"),
         &[],
     );
 }

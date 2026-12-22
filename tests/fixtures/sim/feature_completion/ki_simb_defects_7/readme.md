@@ -108,6 +108,10 @@ class-handle leaves").
 multidimensional class property (`o.g[i][j][3]`) takes the same view path,
 read and written; it was a located SIM-011 limit
 (`sim_011/neg_multidim_property_cell_select`).
+`staged_alias_unread`: a statement that names a nested associative element
+only in a constant `$size` of a fixed level below it stages an alias it does
+not read, and the generated C had an unused variable (`-Wall`), found by the
+generated-C lint on `level_mixes`; the alias is now marked as read.
 
 7.10.1 (L9024-9026): "Queues shall support the same operations that can be
 performed on unpacked arrays. In addition, queues shall support the following
