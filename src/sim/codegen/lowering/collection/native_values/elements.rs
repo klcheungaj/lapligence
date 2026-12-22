@@ -289,7 +289,7 @@ impl Codegen<'_> {
 
     /// The record type descriptor of a container's element `depth` levels
     /// deep, from the container declaration.
-    pub(super) fn container_element_descriptor(
+    pub(in crate::sim::codegen::lowering) fn container_element_descriptor(
         &self,
         container: usize,
         depth: usize,
