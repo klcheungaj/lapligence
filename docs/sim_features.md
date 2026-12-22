@@ -589,13 +589,18 @@ Macros, includes and their edition-specific behavior are counted in §11.
   run-time indices, also below record members; whole elements to and from
   fixed-array variables of integral or real cells and patterns; index rules
   in S07-D19), records (whole and member access, push/insert/pop), nested containers
-  (written from dynamic arrays, patterns or concatenations; nested `size()`)
+  (written from dynamic arrays, patterns or concatenations, records at any
+  depth, and `new[]` at any depth; nested `size()`; below an element of a
+  multidimensional fixed array of containers too)
   and identity handles. Associative reads through an X/Z key or of a missing
   entry warn and return the default unless an explicit default is set;
   invalid-key writes warn and do nothing (an X/Z key stops the run while
-  index checks are on, S07-D15); one element accepts compound
-  assignment and `++`/`--`
-  ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md)).
+  index checks are on, S07-D15); an element at any nesting depth accepts
+  compound assignment and `++`/`--` as statements and expressions, with
+  indices free of side effects, and a string element takes byte reads and
+  writes (`sa[k][i]`)
+  ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
+  [ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)).
   Dynamic arrays and queues assign to each other whole, and records holding
   queue, dynamic or associative members copy them whole, also into a selected
   record member (`w.inner = src`)
