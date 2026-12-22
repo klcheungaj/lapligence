@@ -118,3 +118,22 @@ only where it does not.
 - 7.8.6 L8722-8723: "If an invalid index (i.e., 4-state expression has X's) is
   used during a read operation or an attempt is made to read a nonexistent
   entry, then a warning shall be issued"
+
+## 5. `%p` of a wide row of a descriptor array
+
+`pattern_cells.sv`: `%p` of a row of a descriptor array (`w[1]`), of the whole
+array (`dn`) or of a sub-array (`g[1]`) wider than a packed value (2^20 bits)
+was rejected ("its storage cannot be read as one value here"): the pattern
+walker read only a packed image. Such a value now prints from the array's
+cells in place (`IrPatternSource::Cells`), unwritten cells unmaterialized,
+with an invalid row index printing the default cell. The elements are signed
+vectors, enums and packed structures of signed members, which both
+simulators print alike; the other simulator prints unsigned elements as
+`'h` values and integral associative keys as `0x` values, which llg does
+not follow (decision S24-D2, see the report). Narrower values keep their
+packed path.
+
+- 21.2.1.7 L36387-36388: "The %p format specifier may be used to print
+  aggregate expressions such as unpacked structures, arrays, and unions."
+- 21.2.1.7 L36415: "All other singular data types shall print their values as
+  they would unformatted."

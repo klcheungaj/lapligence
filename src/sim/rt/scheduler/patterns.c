@@ -321,6 +321,30 @@ static void llg_pattern_packed_items(llg_pattern_out_t* out,
     llg_pattern_close_array(out, dim == 0 ? type : NULL, extent != 0);
 }
 
+// Cells of a fixed array read in place, one brace level per dimension:
+// descriptor cells are peeked, so unwritten ones stay unmaterialized.
+static uint64_t llg_pattern_cell_items(llg_pattern_out_t* out,
+                                       const llg_pattern_type_t* type, size_t dim,
+                                       const llg_pattern_cells_t* cells, uint64_t at) {
+    uint64_t extent = llg_pattern_extent(type->bounds[2 * dim], type->bounds[2 * dim + 1]);
+    const llg_pattern_type_t* element = llg_pattern_at(out, type->element);
+    llg_pattern_put(out, "'{", 2);
+    for (uint64_t i = 0; i < extent && !out->truncated; ++i) {
+        if (i) llg_pattern_separator(out);
+        if (dim + 1 < type->count) {
+            at = llg_pattern_cell_items(out, type, dim + 1, cells, at);
+            continue;
+        }
+        const sv4_t* cell = cells->fallback
+                                ? cells->fallback
+                                : llg_fixed_array_peek(cells->array, cells->base + at);
+        llg_pattern_flat(out, element, *cell, 0);
+        at++;
+    }
+    llg_pattern_close_array(out, dim == 0 ? type : NULL, extent != 0);
+    return at;
+}
+
 static void llg_pattern_value(llg_pattern_out_t* out,
                               const llg_pattern_type_t* type,
                               const llg_value_t* value) {
@@ -552,6 +576,9 @@ static void llg_pattern_field(llg_pattern_out_t* out,
         return;
     case LLG_PATTERN_FROM_VALUE:
         llg_pattern_value(out, llg_pattern_at(out, field->type), storage);
+        return;
+    case LLG_PATTERN_FROM_FIXED_CELLS:
+        (void)llg_pattern_cell_items(out, llg_pattern_at(out, field->type), 0, storage, 0);
         return;
     default:
         llg_pattern_container(out, llg_pattern_at(out, field->type), field->storage, storage);

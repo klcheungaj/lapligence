@@ -131,3 +131,22 @@ fn nested_writes_create_the_levels_they_pass() {
         }
     }
 }
+
+/// `%p` of a whole descriptor array, or of a row or sub-array of one, too
+/// wide for a packed value prints from its cells: signed and enum elements,
+/// packed structures, a descending range, a runtime row index.
+#[test]
+fn pattern_of_a_wide_array_row_reads_its_cells() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_6/pattern_cells.out");
+    for args in [&[][..], &["--no-opt"][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "pattern_cells",
+            expected,
+            "INFO: pattern_cells.sv:31:8: [SIM-001] (tb @ 1 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}

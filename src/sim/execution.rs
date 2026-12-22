@@ -3034,6 +3034,9 @@ fn collect_string_effects(
                 collect_chandle_effects(ir, value, effects, visited_calls)
             }
             crate::sim::ir::IrPatternSource::Container(_) => {}
+            crate::sim::ir::IrPatternSource::Cells(cells) => cells.expressions(&mut |child| {
+                collect_expression_effects(ir, child, effects, visited_calls)
+            }),
         },
         IrStringExpr::Substr(value, first, last) => {
             collect_string_effects(ir, value, effects, visited_calls);

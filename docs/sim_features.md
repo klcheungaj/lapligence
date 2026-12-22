@@ -2247,6 +2247,8 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   and depth-64 markers), and `null`/`chandle`/`event`/`interface`/`process`
   for other handles; output is capped at 1 MiB with a warning
   ([sim_024](../tests/fixtures/sim/feature_completion/sim_024/readme.md)).
+  A whole descriptor array, or a row of one, wider than a packed value prints
+  from its cells in place ([ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)).
   A non-empty array pattern may be followed by one space after its closing
   brace, as industry-standard output places it ([S24-D2](lrm_decisions.md#display-formatting-sim-024)).
   A class pattern leaves embedded covergroup instances out ([ki_uvm_run](../tests/fixtures/sim/feature_completion/ki_uvm_run/readme.md)).
