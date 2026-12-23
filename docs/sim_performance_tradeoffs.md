@@ -3208,6 +3208,65 @@ processes or clock edges, at the cost of a few bytes per object.
   position of the runtime's code. `v_assertions` (every assertion has a
   pass action) is -0.2% and +1.1% aligned (0/10).
 
+### Registration from constant tables
+
+- **Trade-off:** a model registered each sampled signal, cell image, sampled
+  clock, history domain, assertion batch, concurrent assertion (and each of
+  its rarer roles) and free checker variable set with its own call in
+  `llg_model_assertions_init`. At 100,000 assertions that one function kept
+  its unit compiling for 19 to 40 minutes and the LTO link from finishing in
+  72 minutes. Tables of rows put the registration data in `.data.rel.ro`
+  instead, where each pointer of a row costs a dynamic relocation in a
+  position-independent executable: about 140 bytes of resident memory per
+  assertion more than the calls took.
+- **Decision:**
+  - Registration data are `static const` tables of
+    `REGISTRATION_TABLE_ROWS` (1024) rows of designated initializers, one
+    table of tables per category, and one runtime call per category
+    (`rt/llg_rt.h`, registration tables). The registration function keeps a
+    fixed size and the unit split spreads the tables like other data. The
+    row count keeps a table below the model unit size (1024 assertion rows
+    are 440 KB of C; `DEFAULT_UNIT_BYTES` is 512 KB); registration runs
+    once, so the count does not reach the simulation.
+  - Each call registers its rows in order through the checks of a single
+    registration, so registration order, VPI iteration, controls and
+    messages are those of the calls. A batch member takes the position of
+    its row, which the runtime records, so the model emits no positions.
+  - Registration is linear in its rows: end points grow by doubling, free
+    variable sets append at a kept tail, and the cell image index grows by
+    doubling and is searched by base. Its code is in the outlying section
+    (`LLG_OUTLYING`), behind the hot runtime code. The frontend finds a type
+    by its dense identity instead of searching the snapshot's types for
+    each cast, which had made the import of 100,000 generate blocks
+    quadratic.
+- **Evidence:** the synthetic design of the section above, release `llg`,
+  models built with 13 jobs and no compiler cache:
+  - Generation in alternating pairs on one CPU: at 10,000 assertions tip
+    faster 4/4, median -1.6%, peak RSS 771 MB against 772 MB; at 100,000
+    99.7 s to 77.0 s (2/2), peak RSS 7.40 GB to 7.26 and 7.37 GB. The
+    import of 100,000 takes 41.6 s against 18.6 s (stage profile).
+  - C build at 10,000: 75 s to 38 s without LTO (longest unit 72.7 s, the
+    one with the registration function, to 13.0 s), 97 s to 53 s with it
+    (link 72.8 s to 28.8 s); at 1,000 about 30 s in both, most of it the
+    runtime. At 100,000 the tip builds in 325 s without LTO (32 units of 96
+    to 113 s, link 3.3 s) and 314 s with it (unit front ends about 17 s,
+    link 264 s). The largest emitted object is a table of 1024 assertion
+    rows (439 KB of C), the largest function a batch chunk (13 KB).
+  - Run at 10,000: 0.426 s to 0.430 s with LTO (1/6), 0.444 s to 0.440 s
+    without (6/6), peak RSS 25.6 MB to 27.0 MB (`.text` -5.8%,
+    `.rela.dyn` +1.2 MB, `.data.rel.ro` +1.4 MB); at 100,000 the tip runs
+    in 14.1 s with LTO and 13.9 s without, with the same output.
+  - The 19 perf rows (10 pairs each) move by -4.1% to +1.9%, mean -0.1%.
+    The six above +0.5% (`d_prio_mux` +1.9%, `c_tasks` +1.3%,
+    `c_many_registers` +0.9%, `d_gen64` +0.8%, `c_wide_values` +0.7%,
+    `v_assertions` +0.5%) are within their spread; all but `v_assertions`
+    register nothing and their generated C is the base's, so they move with
+    the runtime's code (`d_prio_mux` is -2.1% with both sides built with
+    `-falign-functions=64`). `v_assertions` registers 160 predicate and
+    sequence assertions, each with a pass action; its smaller model C now
+    fits one unit instead of two, and with both built as one unit the tip
+    is -1.5% (8/10).
+
 ### Fixed arrays above 2^27 cells: hashed cells
 
 - **Trade-off:** fixed integral arrays now reach 2^44 cells. Up to 2^27 cells
