@@ -3,7 +3,8 @@
 //! levels deep with known, X and Z predicates at each position. `fin_002e/readme.md` states where
 //! each expected transcript comes from. Fixtures cover packed priority chains, evaluation order,
 //! wide, signed, real, string and packed-structure types, conditionals nested in each position,
-//! `deep_nesting`, and call and task diamonds that reach the last function along 2^30 call paths.
+//! `deep_nesting`, a frame that overlays more scopes than C nests definitions, and call and task
+//! diamonds that reach the last function along 2^30 call paths.
 use super::{sim_cli, sim_harness};
 use std::path::Path;
 use std::process::Command;
@@ -19,6 +20,8 @@ const MODEL_SOURCE_LIMIT: usize = 1 << 20;
 /// The fixtures end when no process remains; this is the run-time report.
 const ENDED_AT_0: &str =
     "INFO: [SIM-022] simulation ended without $finish (no processes remain) at time 0\n";
+const ENDED_AT_160: &str =
+    "INFO: [SIM-022] simulation ended without $finish (no processes remain) at time 160\n";
 const ENDED_AT_312: &str =
     "INFO: [SIM-022] simulation ended without $finish (no processes remain) at time 312\n";
 
@@ -101,6 +104,18 @@ fn deeply_nested_constructs_build_and_run() {
     );
 }
 
+/// The frame that names its overlaid structs runs.
+#[test]
+fn deep_frame_overlays_run() {
+    sim_cli::run_case(
+        SUITE,
+        "deep_frame_overlays",
+        expected!("deep_frame_overlays"),
+        ENDED_AT_160,
+        &[],
+    );
+}
+
 /// The deepest nesting of structure and union definitions in C `source`,
 /// counting the outermost.
 fn definition_depth(source: &str) -> usize {
@@ -168,39 +183,46 @@ fn definition_depth(source: &str) -> usize {
     deepest
 }
 
-/// Blocks nest deeper in `deep_nesting` than C nests definitions on every
-/// compiler (MSVC refuses the 65th level, C1046), so its frame names the
-/// structs that would go past the portable limit; both optimizer modes keep
-/// within it.
+/// The overlaid frame scopes of `deep_frame_overlays` nest deeper than C nests
+/// definitions on every compiler (MSVC refuses the 65th level, C1046), so its
+/// frame names the structs that would go past the portable limit; neither it
+/// nor `deep_nesting` goes past the limit in either optimizer mode.
 #[test]
 fn deeply_nested_blocks_keep_frames_within_the_portable_definition_depth() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim")
-        .join(SUITE)
-        .join("deep_nesting.sv");
-    for optimized in [true, false] {
-        let directory = sim_harness::TempDir::new("deep-frames").expect("scratch");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
-        command
-            .args(["--gen-only", "--top", "tb", "--out-dir"])
-            .arg(directory.path());
-        if !optimized {
-            command.arg("--no-opt");
+        .join(SUITE);
+    for (fixture, names_parts) in [("deep_frame_overlays", true), ("deep_nesting", false)] {
+        let source = fixtures.join(format!("{fixture}.sv"));
+        for optimized in [true, false] {
+            let directory = sim_harness::TempDir::new("deep-frames").expect("scratch");
+            let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
+            command
+                .args(["--gen-only", "--top", "tb", "--out-dir"])
+                .arg(directory.path());
+            if !optimized {
+                command.arg("--no-opt");
+            }
+            let output = sim_harness::run_command(command.arg(&source), Duration::from_secs(120))
+                .expect("generate the deep model");
+            assert!(
+                output.status.success(),
+                "{fixture}, optimized={optimized}: {output:?}"
+            );
+            let model = sim_harness::generated_model_c(&directory.path().join("sim/tb"));
+            if names_parts {
+                assert!(
+                    model.contains("typedef struct {\n    llg_co_frame_t co;\n")
+                        && model.contains("} llg_frame_part_0_t;\n"),
+                    "{fixture}, optimized={optimized}: no frame names a struct"
+                );
+            }
+            let depth = definition_depth(&model);
+            assert!(
+                depth <= llg::sim::emit_c::MAX_NESTED_DEFINITIONS,
+                "{fixture}, optimized={optimized}: definitions nest {depth} deep"
+            );
         }
-        let output = sim_harness::run_command(command.arg(&source), Duration::from_secs(120))
-            .expect("generate the deep model");
-        assert!(output.status.success(), "optimized={optimized}: {output:?}");
-        let model = sim_harness::generated_model_c(&directory.path().join("sim/tb"));
-        assert!(
-            model.contains("typedef struct {\n    llg_co_frame_t co;\n")
-                && model.contains("} llg_frame_part_0_t;\n"),
-            "optimized={optimized}: no frame names a struct"
-        );
-        let depth = definition_depth(&model);
-        assert!(
-            depth <= llg::sim::emit_c::MAX_NESTED_DEFINITIONS,
-            "optimized={optimized}: definitions nest {depth} deep"
-        );
     }
 }
 
