@@ -222,7 +222,7 @@ impl Frame<'_, '_> {
                 let keys = self.expression(keys)?;
                 let status = self.method_value(
                     &handle,
-                    "int",
+                    "int32_t",
                     format!(
                         "llg_semaphore_try_get((llg_semaphore_t*){handle}, {})",
                         keys.code
@@ -250,7 +250,7 @@ impl Frame<'_, '_> {
                 let message = self.mailbox_message(value)?;
                 let status = self.method_value(
                     &handle,
-                    "int",
+                    "int32_t",
                     format!(
                         "llg_mailbox_try_put_value((llg_mailbox_t*){handle}, {})",
                         message.code
@@ -268,7 +268,7 @@ impl Frame<'_, '_> {
                 let target = self.mailbox_destination(target)?;
                 let status = self.method_value(
                     &handle,
-                    "int",
+                    "int32_t",
                     format!(
                         "llg_mailbox_try_get_value((llg_mailbox_t*){handle}, {target}, {})",
                         u8::from(*peek)

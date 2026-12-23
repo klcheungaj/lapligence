@@ -95,10 +95,10 @@ fn render_with_frame(
     // Helpers can be detached from the subprogram that defined them. They do
     // not inherit a C stack-local recursion-depth variable from that caller.
     if coroutine {
-        let depth = frame.declare_named("int", "depth", "0".to_owned());
+        let depth = frame.declare_named("int32_t", "depth", "0".to_owned());
         frame.line(format!("(void){depth};"));
     } else {
-        frame.line("int depth = 0; (void)depth;");
+        frame.line("int32_t depth = 0; (void)depth;");
     }
     match pre {
         IrPreFn::Branch { c_name, body } | IrPreFn::CapturedBranch { c_name, body, .. } => {

@@ -91,7 +91,7 @@ impl Frame<'_, '_> {
                     };
                     let future = self.sampled_expression(&call.argument)?;
                     let result = self.scalar(
-                        "int",
+                        "int32_t",
                         format!(
                             "llg_assertion_future_status({status}, {}u, {})",
                             call.ticks,

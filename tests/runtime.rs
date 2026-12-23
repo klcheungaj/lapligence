@@ -7,6 +7,8 @@
 
 #[path = "support/c_compiler.rs"]
 mod c_compiler;
+#[path = "support/c_integer_types.rs"]
+mod c_integer_types;
 #[path = "support/sim.rs"]
 mod sim_harness;
 #[path = "support/vpi_catalog.rs"]

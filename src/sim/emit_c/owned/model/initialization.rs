@@ -623,7 +623,7 @@ fn net_storage_lifecycle(
         pool("sv4_t", "llg_net_cell_pool", drivers),
         pool("sv4_t*", "llg_net_driver_pool", drivers),
         pool("llg_net_driver_index_t", "llg_net_index_pool", drivers),
-        pool("int", "llg_net_overlap_pool", drivers),
+        pool("int32_t", "llg_net_overlap_pool", drivers),
         pool("llg_inertial_t*", "llg_net_path_bit_pool", path_bits),
         pool("llg_inertial_t*", "llg_net_segment_pool", segments),
     ];
@@ -639,7 +639,7 @@ fn net_storage_lifecycle(
     // own, so the shape rows of every other model stay as they were.
     if !silent.is_empty() {
         tables.source.push_str(&format!(
-            "static const struct {{ llg_net_t* net; int slots; }} llg_net_silent[] = {{\n{silent}}};\n"
+            "static const struct {{ llg_net_t* net; int32_t slots; }} llg_net_silent[] = {{\n{silent}}};\n"
         ));
         initialize.push_str(&format!(
             "    {}\n        llg_net_silent[_llg_n].net->silent_slots = llg_net_silent[_llg_n].slots;\n",
@@ -647,10 +647,10 @@ fn net_storage_lifecycle(
         ));
     }
     initialize.push_str(&format!(
-        "    {each} {{\n        llg_net_t* net = llg_net_storage[_llg_n].net;\n        for (int slot = 0; slot < net->n_drivers; ++slot)\n            sv4_fill_to(net->drivers[slot], 3, net->width, net->is_signed);\n        llg_net_index_reset(net);\n        sv4_fill_to(&net->resolved, llg_net_shapes[llg_net_storage[_llg_n].shape].fill, net->width, net->is_signed);\n        net->n_aliases = 0;\n        llg_net_strength_reset(net);\n    }}\n"
+        "    {each} {{\n        llg_net_t* net = llg_net_storage[_llg_n].net;\n        for (int32_t slot = 0; slot < net->n_drivers; ++slot)\n            sv4_fill_to(net->drivers[slot], 3, net->width, net->is_signed);\n        llg_net_index_reset(net);\n        sv4_fill_to(&net->resolved, llg_net_shapes[llg_net_storage[_llg_n].shape].fill, net->width, net->is_signed);\n        net->n_aliases = 0;\n        llg_net_strength_reset(net);\n    }}\n"
     ));
     destroy.push_str(&format!(
-        "    {each} {{\n        llg_net_t* net = llg_net_storage[_llg_n].net;\n        for (int slot = 0; slot < net->n_drivers; ++slot)\n            sv4_destroy(net->drivers[slot]);\n        sv4_destroy(&net->resolved);\n        llg_net_start_release(net);\n        net->propagation = NULL;\n    }}\n"
+        "    {each} {{\n        llg_net_t* net = llg_net_storage[_llg_n].net;\n        for (int32_t slot = 0; slot < net->n_drivers; ++slot)\n            sv4_destroy(net->drivers[slot]);\n        sv4_destroy(&net->resolved);\n        llg_net_start_release(net);\n        net->propagation = NULL;\n    }}\n"
     ));
     // Start the driven bits of every undelayed driven net at X until its
     // first driver write (decision T0-D3), in net order.

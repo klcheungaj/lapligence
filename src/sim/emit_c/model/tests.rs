@@ -133,11 +133,16 @@ fn dpi_byte_is_plain_char_and_sign_extended_explicitly() {
     ));
     let prototype = dpi_external_prototype(&function).unwrap();
     assert!(
-        prototype.contains("extern char foreign_byte(char p0, char *p1, unsigned char *p2);"),
+        prototype.contains("extern char foreign_byte(char p0, char *p1, uint8_t *p2);"),
         "{prototype}"
     );
     let thunk = render_dpi_thunk(&IrModel::new("t".to_owned(), 1).unwrap(), &function).unwrap();
-    assert!(!thunk.contains("int8_t"), "{thunk}");
+    assert!(
+        !thunk
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|word| word == "int8_t"),
+        "{thunk}"
+    );
     assert!(
         !thunk.contains("(int64_t)_dpi"),
         "a foreign char must not be widened by its own signedness: {thunk}"
@@ -155,7 +160,7 @@ fn dpi_byte_is_plain_char_and_sign_extended_explicitly() {
     let helpers = dpi_helpers();
     assert!(
         helpers.contains("static int64_t llg_dpi_byte_value(char value) {")
-            && helpers.contains("return (int64_t)((unsigned char)value ^ 0x80u) - 0x80;"),
+            && helpers.contains("return (int64_t)((uint8_t)value ^ 0x80u) - 0x80;"),
         "{helpers}"
     );
 }
@@ -315,9 +320,9 @@ fn non_waveform_model_has_no_waveform_integration() {
     assert!(c.contains("llg_rt_init_with_args_and_precision(argc, argv, 1ULL)"));
     assert!(c.contains("#define LLG_MODEL_PROCESS_ABI 3"));
     assert!(!c.contains("LLG_MODEL_STACK_VALUES"));
-    assert!(c.contains("int llg_model_start(int argc, char** argv)"));
-    assert!(c.contains("int llg_model_advance(void)"));
-    assert!(c.contains("int llg_model_close(void)"));
+    assert!(c.contains("int32_t llg_model_start(int32_t argc, char** argv)"));
+    assert!(c.contains("int32_t llg_model_advance(void)"));
+    assert!(c.contains("int32_t llg_model_close(void)"));
     assert!(c.contains("if (llg_model_close() != 0) status = 1;"));
     assert!(c.ends_with("    return status;\n}\n#endif\n"));
 }

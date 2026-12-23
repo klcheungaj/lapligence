@@ -237,7 +237,7 @@ pub(super) fn frame_param_fields(f: &IrFunc) -> Vec<(String, String)> {
             caller_capture_param(capture.storage().slot()),
         ));
     }
-    params.push(("int".to_owned(), "depth".to_owned()));
+    params.push(("int32_t".to_owned(), "depth".to_owned()));
     params
 }
 

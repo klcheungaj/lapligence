@@ -302,13 +302,13 @@ pub(super) fn render_vpi_dynamic(
     } else {
         // Objects LLG_GC_VERIFY keeps after reclamation report no layout.
         out.push_str(
-            r#"static int llg_class_vpi_object(void* handle, uint32_t* class_id) {
+            r#"static int32_t llg_class_vpi_object(void* handle, uint32_t* class_id) {
     const llg_class_object_t* object = (const llg_class_object_t*)handle;
     if (object->class_id == LLG_CLASS_RECLAIMED) return 0;
     *class_id = object->class_id;
     return 1;
 }
-static void* llg_class_vpi_field(void* handle, uint32_t index, unsigned* kind) {
+static void* llg_class_vpi_field(void* handle, uint32_t index, uint32_t* kind) {
     llg_class_object_t* object = (llg_class_object_t*)handle;
     if (index >= object->count) return NULL;
     llg_class_field_t* field = &object->fields[index];

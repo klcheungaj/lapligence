@@ -92,7 +92,7 @@ fn a_bound_write_stays_bound_in_an_outlined_run() {
             .flat_map(|_| bound(sum(LLG_OUTLINE_MIN_RUN_WEIGHT / 2)))
             .collect(),
     );
-    let helpers = source.matches("static int p_run_llg_run_").count();
+    let helpers = source.matches("static int32_t p_run_llg_run_").count();
     assert!(helpers > 0, "{source}");
     assert_eq!(source.matches(BEGIN).count(), 12);
     for (begin, _) in source.match_indices(BEGIN) {
