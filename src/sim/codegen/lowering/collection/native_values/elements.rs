@@ -146,7 +146,14 @@ struct StagedMember {
     mutated: bool,
     /// The first node naming the member.
     node: NodeId,
+    /// A member a run-time index selects is its select's own: `path` holds
+    /// the lowest index of each run-time dimension.
+    run_time: bool,
 }
+
+/// The key suffix of the member a run-time select stages (keyed by the
+/// select node, never by an item path).
+const RUN_TIME_MEMBER: &str = "#";
 
 /// One queue, dynamic or associative array nested in a container element
 /// (`qq[i]`, `sq[k]`) that a statement names whole, and whether the statement
@@ -1809,10 +1816,13 @@ impl Codegen<'_> {
         let (_, _, leaves) = self
             .element_leaves(selection.container, selection.depth())
             .ok()?;
-        leaves
-            .containers
-            .iter()
-            .any(|leaf| leaf.path == path)
+        if leaves.containers.iter().any(|leaf| leaf.path == path) {
+            return Some((element, path));
+        }
+        // A cell of a member array of containers (`r[0].q[1]` of a member
+        // `int q[2][$]`) is named whole with its constant indices.
+        let (cell, _, path) = self.element_member_parts(node)?;
+        (cell == element && leaves.containers.iter().any(|leaf| leaf.path == path))
             .then_some((element, path))
     }
 
@@ -1820,6 +1830,7 @@ impl Codegen<'_> {
     /// element (`q[i].m`, `af[k][1]` of `af[int][2][$]`), or a select of one.
     pub(in crate::sim::codegen) fn is_element_member_container(&self, node: NodeId) -> bool {
         self.element_member_container_parts(node).is_some()
+            || self.element_member_run_select(node).is_some()
     }
 
     /// The diagnostic for a queue or dynamic-array member of a container
@@ -1834,13 +1845,24 @@ impl Codegen<'_> {
             _ => node,
         };
         self.element_member_container_parts(node)
-            .map(|(_, path)| unstaged_member_error(&path))
+            .map(|(_, path)| path)
+            .or_else(|| {
+                self.element_member_run_select(node)
+                    .map(|(_, path, _)| path)
+            })
+            .map(|path| unstaged_member_error(&path))
     }
 
     /// The staged container of the element member that `node` names.
     pub(in crate::sim::codegen) fn staged_element_member(&self, node: NodeId) -> Option<usize> {
         if self.staged_element_members.is_empty() {
             return None;
+        }
+        if let Some(staged) = self
+            .staged_element_members
+            .get(&(node, RUN_TIME_MEMBER.to_owned()))
+        {
+            return Some(*staged);
         }
         let (element, _, path) = self.element_member_parts(node)?;
         self.staged_element_members
@@ -1896,10 +1918,12 @@ impl Codegen<'_> {
                 return;
             }
         }
-        if let Some((element, path)) = self.element_member_container_parts(node) {
+        // `afq[k][i]`: a run-time index selects the member; the element's
+        // selector and the indices are read before it is bound.
+        if let Some((element, path, indices)) = self.element_member_run_select(node) {
             if let Some(member) = out
                 .iter_mut()
-                .find(|member| member.element == element && member.path == path)
+                .find(|member| member.run_time && member.node == node)
             {
                 member.mutated |= mutated;
             } else {
@@ -1908,6 +1932,34 @@ impl Codegen<'_> {
                     path,
                     mutated,
                     node,
+                    run_time: true,
+                });
+            }
+            if let Some(selection) = self.record_element_of(element) {
+                if let ElementSelector::Indices(selectors) = &selection.selector {
+                    for index in self.selection_index_reads(selectors) {
+                        self.collect_staged_members(index, false, out, nested);
+                    }
+                }
+            }
+            for index in indices {
+                self.collect_staged_members(index, false, out, nested);
+            }
+            return;
+        }
+        if let Some((element, path)) = self.element_member_container_parts(node) {
+            if let Some(member) = out
+                .iter_mut()
+                .find(|member| !member.run_time && member.element == element && member.path == path)
+            {
+                member.mutated |= mutated;
+            } else {
+                out.push(StagedMember {
+                    element,
+                    path,
+                    mutated,
+                    node,
+                    run_time: false,
                 });
             }
             // A select's indices are read before the member is written.
@@ -2104,10 +2156,11 @@ impl Codegen<'_> {
                 }
             }
             // A nested element printed whole (`%p`) is read through its
-            // alias. A report formatted after its statement (`$strobe`,
-            // `$monitor`) has no statement to bind one.
+            // alias; a report formatted after its statement (`$strobe`,
+            // `$monitor`) binds it where it prints.
             NodeKind::SysCall { name }
-                if crate::sim::codegen::lowering::statements::immediate_display_task(name) =>
+                if crate::sim::codegen::lowering::statements::immediate_display_task(name)
+                    || crate::sim::codegen::lowering::statements::deferred_display_task(name) =>
             {
                 for child in children {
                     if !self.stage_whole_read(child, out, nested) {
@@ -2673,8 +2726,11 @@ impl Codegen<'_> {
             if let Some(typed) = typed {
                 self.staged_container_types.insert(ir, typed);
             }
-            self.staged_element_members
-                .insert((member.element, aggregate_path_suffix(&member.path)), ir);
+            let key = match member.run_time {
+                true => (member.node, RUN_TIME_MEMBER.to_owned()),
+                false => (member.element, aggregate_path_suffix(&member.path)),
+            };
+            self.staged_element_members.insert(key, ir);
             let locator = |this: &mut Self, write: bool| -> Result<IrValueItemRoot, String> {
                 let IrValueSlot::Element { indices, key } =
                     this.lower_element_slot(path, &selection)?
@@ -2688,12 +2744,22 @@ impl Codegen<'_> {
                     write,
                 }))
             };
-            // The member is used in place: the element is located once.
+            // The member is used in place: the element is located once. A
+            // task's `ref` formal binds it live, as a nested element.
+            let live = member.mutated && self.task_ref_actual(member.node);
+            let (root, items) = match member.run_time {
+                true => {
+                    let (locator, items) =
+                        self.element_member_run_locator(path, member.node, member.mutated)?;
+                    (IrValueItemRoot::Element(locator), items)
+                }
+                false => (locator(self, member.mutated)?, leaf.items.clone()),
+            };
             let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
-                root: locator(self, member.mutated)?,
-                items: leaf.items.clone(),
+                root,
+                items,
                 container: ir,
-                live: false,
+                live,
             }));
             match start {
                 Some(start) => {
@@ -3167,41 +3233,6 @@ impl Codegen<'_> {
             for node in [rhs, inner] {
                 self.hoisted_values.remove(&node);
             }
-        }
-    }
-
-    /// Whether `node` names a queue or dynamic array nested in an element:
-    /// an alias a statement binds, which no `ref` formal takes
-    /// (docs/known_issues.md).
-    pub(in crate::sim::codegen) fn names_nested_sequence(&self, node: NodeId) -> bool {
-        if let Some(staged) = self.staged_nested_element(node) {
-            return !matches!(
-                self.model.containers[staged].kind,
-                IrContainerKind::Associative { .. }
-            );
-        }
-        self.nested_element_selection(node)
-            .is_some_and(|selection| !self.selects_associative(&selection))
-    }
-
-    /// Whether `node` names a queue or dynamic array that is a cell of a
-    /// fixed-size array (`q[1]` of `int q[2][$]`), staged for the statement.
-    /// No operation removes such a cell, and a write to its pinned sequence
-    /// keeps the alias's storage (`llg_value_replace_in_place`), so the
-    /// alias stands for the cell itself while the statement runs.
-    pub(in crate::sim::codegen) fn staged_fixed_cell(&self, node: NodeId) -> bool {
-        if self.staged_nested_element(node).is_none() {
-            return false;
-        }
-        let NodeKind::Expr(ExprKind::ArraySelect { base, indices }) = self.kind(node) else {
-            return false;
-        };
-        let Some(outer) = self.container_of(*base) else {
-            return false;
-        };
-        match self.fixed_view_dims.get(&outer.ir) {
-            Some(dimensions) => indices.len() == dimensions.len(),
-            None => self.fixed_view_ranges.contains_key(&outer.ir) && indices.len() == 1,
         }
     }
 

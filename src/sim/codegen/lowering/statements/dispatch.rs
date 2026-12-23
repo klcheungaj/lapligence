@@ -284,15 +284,18 @@ impl EmitCtx<'_, '_> {
             }
         }
         // Queue and dynamic-array members of container record elements are
-        // staged around statements that evaluate their operands once.
-        let staging = matches!(
-            self.cg.kind(h),
-            NodeKind::Stmt(StmtKind::Assign { delay: None, .. })
-                | NodeKind::SysCall { .. }
-                | NodeKind::FuncCall { .. }
-                | NodeKind::MethodCall { .. }
-                | NodeKind::Expr(ExprKind::Operation { .. })
-        ) && self.cg.staged_element_members.is_empty()
+        // staged around statements that evaluate their operands once; a
+        // deferred report stages them where it prints.
+        let staging = !deferred
+            && matches!(
+                self.cg.kind(h),
+                NodeKind::Stmt(StmtKind::Assign { delay: None, .. })
+                    | NodeKind::SysCall { .. }
+                    | NodeKind::FuncCall { .. }
+                    | NodeKind::MethodCall { .. }
+                    | NodeKind::Expr(ExprKind::Operation { .. })
+            )
+            && self.cg.staged_element_members.is_empty()
             && self.cg.staged_nested_elements.is_empty();
         // The value of a write through a nested associative array runs
         // before the array is bound.

@@ -416,15 +416,19 @@ impl EmitCtx<'_, '_> {
     /// The index of `ref` formal `target` of the enclosing subroutine when a
     /// `join` branch names it through its descriptor (`rN`): a packed, real,
     /// string, event or handle formal the subroutine reads through its
-    /// parameter. Containers and records are aliased through shared frames
-    /// instead. A process handle formal binds like other handle formals: the
-    /// branch addresses the caller's counted slot and publishes its marker.
+    /// parameter, or a container formal through its address (`oN`). Other
+    /// containers and records are aliased through shared frames instead. A
+    /// process handle formal binds like other handle formals: the branch
+    /// addresses the caller's counted slot and publishes its marker.
     fn ref_formal_descriptor(&self, target: NodeId) -> Option<RefFormalBinding> {
         if !self.cg.is_ref_formal(target) {
             return None;
         }
         if let Some((index, slots)) = self.cg.native_ref_formal_slots(target) {
             return Some(RefFormalBinding::Record(index, slots));
+        }
+        if let Some(index) = self.cg.ref_container_formal(target) {
+            return Some(RefFormalBinding::Descriptor(index));
         }
         if self.cg.capture_source(target).is_some_and(|source| {
             matches!(source.kind, StorageKind::Container | StorageKind::Native)
