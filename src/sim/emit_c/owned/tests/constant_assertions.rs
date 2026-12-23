@@ -97,7 +97,7 @@ fn registered(source: &str) -> Vec<u64> {
     registration_rows(source, "llg_reg_assertion")
         .into_iter()
         .map(|row| {
-            row_field(row, "identity")
+            row_field(&row, "identity")
                 .unwrap()
                 .trim_end_matches("ULL")
                 .parse()
@@ -119,7 +119,7 @@ fn constant_properties_that_hold_unseen_are_not_registered() {
     // A batch evaluates the failing asserts; the cover keeps its predicate.
     let forms = registration_rows(&source, "llg_reg_assertion")
         .into_iter()
-        .map(|row| row_field(row, "form").unwrap())
+        .map(|row| row_field(&row, "form").unwrap().to_owned())
         .collect::<Vec<_>>();
     assert_eq!(
         forms,

@@ -484,9 +484,7 @@ int32_t llg_sampled_domain_register(uint64_t identity, uint64_t clock_identity,
 }
 
 // Registration tables (llg_rt.h): each row goes through the registration it
-// stands for. Registration runs once, before any hot path, so its code sits
-// in the outlying section (LLG_OUTLYING) like the other code only some
-// designs reach.
+// stands for.
 
 // A malformed table is refused at the first row that cannot be registered.
 static LLG_OUTLYING int32_t sampled_table_refused(uint32_t row) {
@@ -494,74 +492,85 @@ static LLG_OUTLYING int32_t sampled_table_refused(uint32_t row) {
     return 0;
 }
 
-LLG_OUTLYING int32_t llg_sampled_register_signals(const llg_sampled_signal_row_t* const* tables,
-                                                  uint32_t rows, uint32_t count) {
-    if (!count || !tables || !rows) return sampled_table_refused(0);
-    for (uint32_t index = 0; index < count; index++) {
-        const llg_sampled_signal_row_t* table = tables[index / rows];
-        const llg_sampled_signal_row_t* row = table ? &table[index % rows] : NULL;
-        if (!row || (row->value ? !row->value_image || row->real || row->real_image
-                                : !row->real || !row->real_image || row->value_image))
-            return sampled_table_refused(index);
-        if (row->value) {
-            *row->value_image = llg_sampled_register_value(row->value);
-            if (!*row->value_image) return 0;
-        } else {
-            *row->real_image = llg_sampled_register_real(row->real);
-            if (!*row->real_image) return 0;
-        }
+static LLG_OUTLYING int32_t sampled_signal_row(llg_reg_reader_t* reader, const void* data,
+                                               uint32_t index, void* context) {
+    const llg_sampled_signal_row_t* row = (const llg_sampled_signal_row_t*)data;
+    (void)context;
+    sv4_t* value = (sv4_t*)reg_object(reader, row->value);
+    const sv4_t** value_image = (const sv4_t**)reg_object(reader, row->value_image);
+    double* real = (double*)reg_object(reader, row->real);
+    const double** real_image = (const double**)reg_object(reader, row->real_image);
+    if (reader->bad ||
+        (value ? !value_image || real || real_image : !real || !real_image || value_image))
+        return sampled_table_refused(index);
+    if (value) {
+        *value_image = llg_sampled_register_value(value);
+        return *value_image != NULL;
     }
-    return 1;
+    *real_image = llg_sampled_register_real(real);
+    return *real_image != NULL;
 }
 
-LLG_OUTLYING int32_t llg_sampled_register_cell_images(
-    const llg_sampled_cells_row_t* const* tables, uint32_t rows, uint32_t count) {
-    if (!count || !tables || !rows) return sampled_table_refused(0);
-    for (uint32_t index = 0; index < count; index++) {
-        const llg_sampled_cells_row_t* table = tables[index / rows];
-        const llg_sampled_cells_row_t* row = table ? &table[index % rows] : NULL;
-        if (!row || (row->cells ? !row->image || row->real_cells || row->real_image
-                                : !row->real_cells || !row->real_image || row->image))
-            return sampled_table_refused(index);
-        if (row->cells) {
-            *row->image = llg_sampled_cells(row->cells, row->count);
-            if (!*row->image) return 0;
-        } else {
-            *row->real_image = llg_sampled_real_cells(row->real_cells, row->count);
-            if (!*row->real_image) return 0;
-        }
-    }
-    return 1;
+LLG_OUTLYING int32_t llg_sampled_register_signals(const llg_reg_table_t* tables, uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_signal_row_t),
+                               sampled_signal_row, NULL, sampled_table_refused);
 }
 
-LLG_OUTLYING int32_t llg_sampled_register_clocks(const llg_sampled_clock_row_t* const* tables,
-                                                 uint32_t rows, uint32_t count) {
-    if (!count || !tables || !rows) return sampled_table_refused(0);
-    for (uint32_t index = 0; index < count; index++) {
-        const llg_sampled_clock_row_t* table = tables[index / rows];
-        const llg_sampled_clock_row_t* row = table ? &table[index % rows] : NULL;
-        if (!row || (!row->signal && row->edge)) return sampled_table_refused(index);
-        if (!(row->signal
-                  ? llg_sampled_clock_register_edge(row->clock, row->signal, row->edge, row->gate,
-                                                    NULL)
-                  : llg_sampled_clock_register_event(row->clock, row->gate, NULL)))
-            return 0;
+static LLG_OUTLYING int32_t sampled_cells_row(llg_reg_reader_t* reader, const void* data,
+                                              uint32_t index, void* context) {
+    const llg_sampled_cells_row_t* row = (const llg_sampled_cells_row_t*)data;
+    (void)context;
+    const sv4_t* cells = (const sv4_t*)reg_object(reader, row->cells);
+    const sv4_t** image = (const sv4_t**)reg_object(reader, row->image);
+    const double* real_cells = (const double*)reg_object(reader, row->real_cells);
+    const double** real_image = (const double**)reg_object(reader, row->real_image);
+    if (reader->bad ||
+        (cells ? !image || real_cells || real_image : !real_cells || !real_image || image))
+        return sampled_table_refused(index);
+    if (cells) {
+        *image = llg_sampled_cells(cells, row->count);
+        return *image != NULL;
     }
-    return 1;
+    *real_image = llg_sampled_real_cells(real_cells, row->count);
+    return *real_image != NULL;
 }
 
-LLG_OUTLYING int32_t llg_sampled_register_domains(const llg_sampled_domain_row_t* const* tables,
-                                                  uint32_t rows, uint32_t count) {
-    if (!count || !tables || !rows) return sampled_table_refused(0);
-    for (uint32_t index = 0; index < count; index++) {
-        const llg_sampled_domain_row_t* table = tables[index / rows];
-        const llg_sampled_domain_row_t* row = table ? &table[index % rows] : NULL;
-        if (!row) return sampled_table_refused(index);
-        if (!llg_sampled_domain_register(row->identity, row->clock, row->value, NULL,
-                                         row->history_ticks))
-            return 0;
-    }
-    return 1;
+LLG_OUTLYING int32_t llg_sampled_register_cell_images(const llg_reg_table_t* tables,
+                                                      uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_cells_row_t),
+                               sampled_cells_row, NULL, sampled_table_refused);
+}
+
+static LLG_OUTLYING int32_t sampled_clock_row(llg_reg_reader_t* reader, const void* data,
+                                              uint32_t index, void* context) {
+    const llg_sampled_clock_row_t* row = (const llg_sampled_clock_row_t*)data;
+    (void)context;
+    sv4_t* signal = (sv4_t*)reg_object(reader, row->signal);
+    llg_sampled_gate_fn gate = (llg_sampled_gate_fn)reg_function(reader, row->gate);
+    if (reader->bad || (!signal && row->edge)) return sampled_table_refused(index);
+    return signal ? llg_sampled_clock_register_edge(row->clock, signal, row->edge, gate, NULL)
+                  : llg_sampled_clock_register_event(row->clock, gate, NULL);
+}
+
+LLG_OUTLYING int32_t llg_sampled_register_clocks(const llg_reg_table_t* tables, uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_clock_row_t), sampled_clock_row,
+                               NULL, sampled_table_refused);
+}
+
+static LLG_OUTLYING int32_t sampled_domain_row(llg_reg_reader_t* reader, const void* data,
+                                               uint32_t index, void* context) {
+    const llg_sampled_domain_row_t* row = (const llg_sampled_domain_row_t*)data;
+    (void)context;
+    llg_sampled_domain_eval_fn value =
+        (llg_sampled_domain_eval_fn)reg_function(reader, row->value);
+    if (reader->bad) return sampled_table_refused(index);
+    return llg_sampled_domain_register(row->identity, row->clock, value, NULL,
+                                       row->history_ticks);
+}
+
+LLG_OUTLYING int32_t llg_sampled_register_domains(const llg_reg_table_t* tables, uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_domain_row_t),
+                               sampled_domain_row, NULL, sampled_table_refused);
 }
 
 // Make room for one more time step, oldest first in the new storage. Growth

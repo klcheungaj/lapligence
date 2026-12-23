@@ -41,19 +41,72 @@ static int abort_sync_of(unsigned index) { return index % 8u == 5u; }
 static int sequence_of(unsigned index) { return index % 7u == 3u; }
 #define EXTRA_CLOCK 2u
 
-/* One row through the registration table call (llg_assertion_register_table). */
-static int register_row(const llg_assertion_row_t* row) {
-    const llg_assertion_row_t* const tables[1] = {row};
-    return llg_assertion_register_table(tables, 1, 1);
+/* The references of the probe's registration tables (llg_rt.h): every
+ * table shares them, so a table is built just before its call, once its
+ * rows have taken every reference they name. Each distinct one is kept
+ * once. */
+#define PROBE_REFS 64u
+static llg_reg_ref_t probe_refs[PROBE_REFS];
+static int probe_ref_functions[PROBE_REFS];
+static uint32_t probe_ref_count;
+/* The text every row names: "a" (1), "l" (3) and "s" (5). */
+static const llg_reg_pool_t probe_pool[6] = "a\0l\0s";
+#define PROBE_LABEL 1u
+#define PROBE_LOCATION 3u
+#define PROBE_SCOPE 5u
+
+static void probe_store(volatile llg_reg_ref_t* refs) {
+    for (uint32_t index = 0; index < probe_ref_count; index++) refs[index] = probe_refs[index];
 }
+
+static uint16_t probe_reference(llg_reg_ref_t ref, int function) {
+    for (uint32_t index = 0; index < probe_ref_count; index++)
+        if (probe_ref_functions[index] == function &&
+            (function ? probe_refs[index].function == ref.function
+                      : probe_refs[index].object == ref.object))
+            return (uint16_t)(index + 1u);
+    CHECK(probe_ref_count < PROBE_REFS);
+    probe_refs[probe_ref_count] = ref;
+    probe_ref_functions[probe_ref_count] = function;
+    return (uint16_t)++probe_ref_count;
+}
+
+static uint16_t probe_object(void* object) {
+    if (!object) return 0;
+    llg_reg_ref_t ref = {.object = object};
+    return probe_reference(ref, 0);
+}
+
+static uint16_t probe_function(llg_reg_fn function) {
+    if (!function) return 0;
+    llg_reg_ref_t ref;
+    ref.function = function;
+    return probe_reference(ref, 1);
+}
+
+/* A table of `count` rows over the references taken so far. */
+static llg_reg_table_t probe_table(const void* rows, uint32_t count) {
+    return (llg_reg_table_t){.rows = rows, .pool = probe_pool, .refs = probe_store,
+                             .count = count, .pool_bytes = sizeof(probe_pool),
+                             .ref_count = probe_ref_count};
+}
+
+/* `count` rows through one table (llg_assertion_register_table). */
+static int register_rows(const llg_assertion_row_t* rows, uint32_t count) {
+    const llg_reg_table_t table = probe_table(rows, count);
+    return llg_assertion_register_table(&table, 1);
+}
+
+static int register_row(const llg_assertion_row_t* row) { return register_rows(row, 1); }
 
 /* A plain predicate assertion with no actions. */
 static llg_assertion_row_t predicate_row(sv4_t* clock, llg_concurrent_assertion_predicate_fn
                                          antecedent, llg_concurrent_assertion_predicate_fn
                                          consequent, int overlapped, uint64_t identity) {
     return (llg_assertion_row_t){
-        .clock = clock, .antecedent = antecedent, .consequent = consequent, .label = "a",
-        .location = "l", .scope = "s", .identity = identity,
+        .clock = probe_object(clock), .antecedent = probe_function((llg_reg_fn)antecedent),
+        .consequent = probe_function((llg_reg_fn)consequent), .label = PROBE_LABEL,
+        .location = PROBE_LOCATION, .scope = PROBE_SCOPE, .identity = identity,
         .form = LLG_ASSERTION_FORM_PREDICATE, .kind = LLG_ASSERTION_ASSERT,
         .edge = LLG_EV_POSEDGE, .flags = overlapped ? LLG_ASSERTION_ROW_OVERLAPPED : 0u};
 }
@@ -209,6 +262,7 @@ static void check_abort_walk(unsigned off) {
 
 static void exercise(void) {
     llg_rt_init();
+    probe_ref_count = 0;
     sv4_t* clocks = probe_clocks;
     for (unsigned index = 0; index < CLOCKS; index++) clocks[index] = sv4_zero(1, 0);
     sv4_t disable = sv4_zero(1, 0);
@@ -219,17 +273,18 @@ static void exercise(void) {
         int sync = has_abort(index) && abort_sync_of(index);
         int reject = has_abort(index) && index % 3u == 0u && !sequence_of(index);
         llg_assertion_row_t row = {
-            .clock = clock_of(clocks, index), .disable = condition, .abort_condition = control,
-            .label = "a", .location = "l", .scope = "s", .identity = 100u + index,
+            .clock = probe_object(clock_of(clocks, index)), .disable = probe_object(condition),
+            .abort_condition = probe_function((llg_reg_fn)control), .label = PROBE_LABEL,
+            .location = PROBE_LOCATION, .scope = PROBE_SCOPE, .identity = 100u + index,
             .kind = (uint8_t)kind_of(index), .edge = (uint8_t)edge_of(index),
             .flags = LLG_ASSERTION_ROW_OVERLAPPED | (reject ? LLG_ASSERTION_ROW_ABORT_REJECT : 0u) |
                      (sync ? LLG_ASSERTION_ROW_ABORT_SYNC : 0u)};
         if (sequence_of(index)) {
             row.form = LLG_ASSERTION_FORM_SEQUENCE;
-            row.consequent_sequence = &extra_clocked;
+            row.consequent = probe_object((void*)&extra_clocked);
         } else {
             row.form = LLG_ASSERTION_FORM_PREDICATE;
-            row.consequent = predicate_false;
+            row.consequent = probe_function((llg_reg_fn)predicate_false);
         }
         CHECK(register_row(&row) == 1);
         /* The array grows at 8, 16 and 32 entries and moves each time. */
@@ -299,6 +354,7 @@ static int attempt_antecedent(void* data) {
 
 static void exercise_attempts(void) {
     llg_rt_init();
+    probe_ref_count = 0;
     sv4_t clock = sv4_zero(1, 0);
     const llg_assertion_row_t row =
         predicate_row(&clock, attempt_antecedent, many_predicate_true, 0, 1u);
@@ -334,13 +390,17 @@ static void exercise_attempts(void) {
 
 static void exercise_marks(void) {
     llg_rt_init();
+    probe_ref_count = 0;
     sv4_t clock = sv4_zero(1, 0);
     static llg_assertion_row_t rows[MANY];
-    const llg_assertion_row_t* tables[MANY_TABLES];
+    llg_reg_table_t tables[MANY_TABLES];
     for (unsigned index = 0; index < MANY; index++)
         rows[index] = predicate_row(&clock, NULL, many_predicate_true, 1, index);
-    for (unsigned table = 0; table < MANY_TABLES; table++) tables[table] = &rows[table * MANY_ROWS];
-    CHECK(llg_assertion_register_table(tables, MANY_ROWS, MANY) == 1);
+    for (unsigned table = 0; table < MANY_TABLES; table++)
+        tables[table] = probe_table(&rows[table * MANY_ROWS],
+                                    table + 1u < MANY_TABLES ? MANY_ROWS
+                                                             : MANY - table * MANY_ROWS);
+    CHECK(llg_assertion_register_table(tables, MANY_TABLES) == 1);
     /* Row i of table t is assertion t * rows + i, in registration order. */
     CHECK(g.assertion_count == MANY);
     for (unsigned index = 0; index < MANY; index++)
@@ -452,26 +512,33 @@ static uint64_t batch_chunk_neg(const uint8_t* state) {
     return batch_member(state, 4, 1, 1);
 }
 
-static const llg_assertion_batch_fn batch_chunks[BATCH_CHUNKS] = {batch_chunk_0, batch_chunk_1};
-static const llg_assertion_batch_fn batch_neg_chunks[] = {batch_chunk_neg};
-
-/* Batches 0 (three members, posedge) and 1 (one member, negedge). */
-static int register_batches(sv4_t* clock) {
+/* Batches 0 (three members, posedge) and 1 (one member, negedge), their
+ * chunk functions `chunks` rows across two tables, the last `missing` of
+ * them left out. */
+static int register_batches_but(sv4_t* clock, uint32_t members, uint32_t missing) {
     static llg_assertion_batch_row_t rows[2];
-    rows[0] = (llg_assertion_batch_row_t){.clock = clock, .chunks = batch_chunks, .members = 3,
+    static llg_assertion_chunk_row_t chunks[3];
+    rows[0] = (llg_assertion_batch_row_t){.clock = probe_object(clock), .members = members,
                                           .chunk_count = BATCH_CHUNKS, .edge = LLG_EV_POSEDGE};
-    rows[1] = (llg_assertion_batch_row_t){.clock = clock, .chunks = batch_neg_chunks,
-                                          .members = 1, .chunk_count = 1,
-                                          .edge = LLG_EV_NEGEDGE};
-    /* One row per table: row b is table b. */
-    const llg_assertion_batch_row_t* const tables[2] = {&rows[0], &rows[1]};
-    return llg_assertion_register_batches(tables, 1, 2);
+    rows[1] = (llg_assertion_batch_row_t){.clock = probe_object(clock), .members = 1,
+                                          .chunk_count = 1, .edge = LLG_EV_NEGEDGE};
+    chunks[0].chunk = probe_function((llg_reg_fn)batch_chunk_0);
+    chunks[1].chunk = probe_function((llg_reg_fn)batch_chunk_1);
+    chunks[2].chunk = probe_function((llg_reg_fn)batch_chunk_neg);
+    /* One batch per table; the chunks of batch 0 straddle two tables. */
+    const llg_reg_table_t tables[2] = {probe_table(&rows[0], 1), probe_table(&rows[1], 1)};
+    const llg_reg_table_t chunk_tables[2] = {probe_table(&chunks[0], 1),
+                                             probe_table(&chunks[1], 2u - missing)};
+    return llg_assertion_register_batches(tables, 2, chunk_tables, 2);
 }
+
+static int register_batches(sv4_t* clock) { return register_batches_but(clock, 3, 0); }
 
 static llg_assertion_row_t batched_row(uint32_t batch, int has_antecedent, int32_t kind,
                                        int overlapped, uint64_t identity) {
     return (llg_assertion_row_t){
-        .label = "a", .location = "l", .scope = "s", .identity = identity, .batch = batch,
+        .label = PROBE_LABEL, .location = PROBE_LOCATION, .scope = PROBE_SCOPE,
+        .identity = identity, .batch = batch,
         .form = LLG_ASSERTION_FORM_BATCHED, .kind = (uint8_t)kind,
         .flags = (overlapped ? LLG_ASSERTION_ROW_OVERLAPPED : 0u) |
                  (has_antecedent ? LLG_ASSERTION_ROW_ANTECEDENT : 0u)};
@@ -489,6 +556,7 @@ static void batch_edge(sv4_t* clock, int rising) {
 
 static void exercise_batches(void) {
     llg_rt_init();
+    probe_ref_count = 0;
     sv4_t clock = sv4_zero(1, 0);
     CHECK(register_batches(&clock) == 1);
     /* Five rows in tables of two: the last table has one row. */
@@ -498,10 +566,13 @@ static void exercise_batches(void) {
     const llg_assertion_row_t second[2] = {batched_row(0, 1, LLG_ASSERTION_ASSERT, 0, 12u),
                                            batched_row(0, 0, LLG_ASSERTION_ASSUME, 1, 13u)};
     const llg_assertion_row_t third[1] = {batched_row(1, 1, LLG_ASSERTION_ASSERT, 1, 14u)};
-    const llg_assertion_row_t* const tables[3] = {first, second, third};
-    CHECK(llg_assertion_register_table(tables, 2, 5) == 1);
-    /* Each member's position is its row's. */
+    const llg_reg_table_t tables[3] = {probe_table(first, 2), probe_table(second, 2),
+                                       probe_table(third, 1)};
+    CHECK(llg_assertion_register_table(tables, 3) == 1);
+    /* Each member's position is its row's; each batch owns its chunks. */
     const llg_assertion_batch_t* batch = &g.assertion_batches[0];
+    CHECK(batch->chunks[0] == batch_chunk_0 && batch->chunks[1] == batch_chunk_1);
+    CHECK(g.assertion_batches[1].chunks[0] == batch_chunk_neg);
     CHECK(batch->registered == 3 && batch->positions[0] == 1 && batch->positions[1] == 2 &&
           batch->positions[2] == 3);
     CHECK(g.assertion_batches[1].registered == 1 && g.assertion_batches[1].positions[0] == 4);
@@ -579,20 +650,18 @@ static void exercise_batches(void) {
 
 /* Every batch registers in one call before any assertion; each table call
  * ends with every batch complete, its members asserts or assumes of a
- * known batch, and a row of a known form with known roles. Anything else is
+ * known batch, and a row of a known form with known roles. A table is well
+ * formed and its fields name its references and text. Anything else is
  * refused. */
 static void exercise_batch_refusals(void) {
     sv4_t clock = sv4_zero(1, 0);
-    for (int variant = 0; variant < 8; variant++) {
+    for (int variant = 0; variant < 13; variant++) {
         llg_rt_init();
+        probe_ref_count = 0;
         int ok = 1;
         const llg_assertion_row_t plain = predicate_row(&clock, NULL, plain_consequent, 1, 1u);
         if (variant == 0) {
-            const llg_assertion_batch_row_t empty = {
-                .clock = &clock, .chunks = batch_chunks, .members = 0, .chunk_count = 1,
-                .edge = LLG_EV_POSEDGE};
-            const llg_assertion_batch_row_t* const tables[1] = {&empty};
-            ok = llg_assertion_register_batches(tables, 1, 1);
+            ok = register_batches_but(&clock, 0, 0);
         } else if (variant == 1) {
             CHECK(register_row(&plain) == 1);
             ok = register_batches(&clock);
@@ -613,25 +682,49 @@ static void exercise_batch_refusals(void) {
             if (variant == 3) rows[1].kind = LLG_ASSERTION_COVER;
             if (variant == 4) rows[3].batch = 2;
             if (variant == 5) count = 5;
-            const llg_assertion_row_t* const tables[1] = {rows};
-            ok = llg_assertion_register_table(tables, 5, count);
+            ok = register_rows(rows, count);
             if (variant == 5) {
                 CHECK(ok == 0);
                 llg_last_failure = 0;
                 llg_rt_cleanup();
                 llg_rt_init();
                 CHECK(register_batches(&clock) == 1);
-                ok = llg_assertion_register_table(tables, 5, 3);
+                ok = register_rows(rows, 3);
             }
         } else if (variant == 6) {
             llg_assertion_row_t unknown = plain;
             unknown.form = 9;
             ok = register_row(&unknown);
-        } else {
-            const llg_assertion_extra_t extra = {.flags = 8u};
+        } else if (variant == 7) {
+            static const llg_assertion_extra_t extra = {.flags = 8u};
             llg_assertion_row_t row = plain;
-            row.extra = &extra;
+            row.extra = probe_object((void*)&extra);
             ok = register_row(&row);
+        } else if (variant == 8) {
+            /* A reference the table does not hold. */
+            llg_assertion_row_t row = plain;
+            row.disable = (uint16_t)(probe_ref_count + 1u);
+            ok = register_row(&row);
+        } else if (variant == 9) {
+            /* Text past the pool. */
+            llg_assertion_row_t row = plain;
+            row.scope = (uint16_t)(sizeof(probe_pool) + 1u);
+            ok = register_row(&row);
+        } else if (variant == 10) {
+            /* A pool that does not end with a NUL. */
+            static const llg_reg_pool_t open_pool[2] = {'a', 'b'};
+            llg_reg_table_t table = probe_table(&plain, 1);
+            table.pool = open_pool;
+            table.pool_bytes = sizeof(open_pool);
+            ok = llg_assertion_register_table(&table, 1);
+        } else if (variant == 11) {
+            /* References without the function that stores them. */
+            llg_reg_table_t table = probe_table(&plain, 1);
+            table.refs = NULL;
+            ok = llg_assertion_register_table(&table, 1);
+        } else {
+            /* A batch left without one of its chunk functions. */
+            ok = register_batches_but(&clock, 3, 1);
         }
         CHECK(ok == 0 && g.finish && llg_last_failure);
         llg_last_failure = 0;

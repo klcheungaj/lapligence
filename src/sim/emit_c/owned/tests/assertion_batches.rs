@@ -155,20 +155,23 @@ fn registrations(source: &str) -> (Vec<u64>, Vec<(u64, u32, usize)>) {
         .into_iter()
         .enumerate()
     {
-        let identity = row_field(row, "identity")
+        let identity = row_field(&row, "identity")
             .unwrap()
             .trim_end_matches("ULL")
             .parse()
             .unwrap();
-        if row_field(row, "form") == Some("LLG_ASSERTION_FORM_BATCHED") {
-            let batch = row_field(row, "batch").unwrap();
+        if row_field(&row, "form") == Some("LLG_ASSERTION_FORM_BATCHED") {
+            let batch = row_field(&row, "batch").unwrap();
             batched.push((
                 identity,
                 batch.trim_end_matches('u').parse().unwrap(),
                 position,
             ));
         } else {
-            assert_eq!(row_field(row, "form"), Some("LLG_ASSERTION_FORM_PREDICATE"));
+            assert_eq!(
+                row_field(&row, "form"),
+                Some("LLG_ASSERTION_FORM_PREDICATE")
+            );
             plain.push(identity);
         }
     }
@@ -200,12 +203,10 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
         registration_rows(&source, "llg_reg_assertion_batch"),
         vec![
             format!(
-                ".clock = &G_clk, .chunks = llg_assertion_batch_0_fns, .members = {members}u, \
-                 .chunk_count = 2u, .edge = LLG_EV_POSEDGE"
+                ".clock = &G_clk, .members = {members}u, .chunk_count = 2u, \
+                 .edge = LLG_EV_POSEDGE"
             ),
-            ".clock = &G_clk2, .chunks = llg_assertion_batch_1_fns, .members = 1u, \
-             .chunk_count = 1u, .edge = LLG_EV_NEGEDGE"
-                .to_owned(),
+            ".clock = &G_clk2, .members = 1u, .chunk_count = 1u, .edge = LLG_EV_NEGEDGE".to_owned(),
         ],
         "{source}"
     );
@@ -215,10 +216,14 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
             < source.find("llg_assertion_register_table(").unwrap(),
         "{source}"
     );
-    assert!(
-        source.contains(
-            "llg_assertion_batch_0_fns[2] = { llg_assertion_batch_0_0, llg_assertion_batch_0_1 };"
-        ),
+    // The chunk rows list every batch's chunk functions in batch order.
+    assert_eq!(
+        registration_rows(&source, "llg_reg_assertion_chunk"),
+        [
+            ".chunk = llg_assertion_batch_0_0",
+            ".chunk = llg_assertion_batch_0_1",
+            ".chunk = llg_assertion_batch_1_0",
+        ],
         "{source}"
     );
     // Batched predicates live in the chunk functions only.
@@ -248,4 +253,55 @@ fn coverage_tables_keep_every_assertion_in_the_predicate_engine() {
     assert_eq!(plain, (0..7).collect::<Vec<_>>(), "{source}");
     assert!(batched.is_empty(), "{source}");
     assert!(!source.contains("llg_assertion_batch"), "{source}");
+}
+
+/// Registration rows hold no address, so no row needs a load-time
+/// relocation: every field of every row is an integer or an `LLG_` constant,
+/// and the addresses are stores, one at a time through a volatile pointer,
+/// in each table's reference function.
+#[test]
+fn registration_rows_hold_no_address() {
+    let source =
+        render_with_sharing_threshold(&model(ASSERTION_BATCH_CHUNK + 3, false), 4).unwrap();
+    let constant = |value: &str| {
+        value
+            .trim_end_matches("ULL")
+            .trim_end_matches('u')
+            .parse::<u64>()
+            .is_ok()
+            || value.split(" | ").all(|name| {
+                name.starts_with("LLG_")
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+            })
+    };
+    let mut rows = 0;
+    let mut inside = false;
+    for line in source.lines() {
+        if line.starts_with("static const llg_") && line.contains("_rows_") && line.ends_with("= {")
+        {
+            inside = true;
+        } else if inside && line == "};" {
+            inside = false;
+        } else if inside {
+            rows += 1;
+            let fields = line.trim().trim_start_matches("{ ").trim_end_matches(" },");
+            for field in fields.split(", ") {
+                let (_, value) = field.split_once(" = ").expect(field);
+                assert!(constant(value), "{line}");
+            }
+        }
+    }
+    // The sampled signals, batches, chunks and assertions of the model.
+    assert!(rows > ASSERTION_BATCH_CHUNK + 6, "{source}");
+    let functions = source
+        .matches("_refs_0(volatile llg_reg_ref_t* refs) {")
+        .count();
+    assert!(functions >= 3, "{source}");
+    assert_eq!(
+        source.matches("_refs_0(llg_reg_ref_t*").count(),
+        0,
+        "{source}"
+    );
 }

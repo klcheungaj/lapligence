@@ -100,45 +100,70 @@ impl AssertionBatches {
         model: &IrModel,
         out: &mut String,
     ) -> Result<String, String> {
-        let mut rows = Vec::with_capacity(self.batches.len());
-        for (batch_index, batch) in self.batches.iter().enumerate() {
-            let chunks = (0..batch.members.len().div_ceil(ASSERTION_BATCH_CHUNK))
-                .map(|chunk_index| chunk_name(batch_index, chunk_index))
-                .collect::<Vec<_>>();
-            out.push_str(&format!(
-                "static const llg_assertion_batch_fn {}[{}] = {{ {} }};\n\n",
-                chunks_name(batch_index),
-                chunks.len(),
-                chunks.join(", "),
-            ));
-            rows.push(format!(
-                ".clock = &{}, .chunks = {}, .members = {}u, .chunk_count = {}u, .edge = {}",
-                super::registration::signal_name(model, batch.clock),
-                chunks_name(batch_index),
-                batch.members.len(),
-                chunks.len(),
-                if batch.posedge {
-                    "LLG_EV_POSEDGE"
-                } else {
-                    "LLG_EV_NEGEDGE"
-                },
-            ));
-        }
-        super::registration::table(
+        use super::registration::{Field, Tables};
+        let chunk_counts = self
+            .batches
+            .iter()
+            .map(|batch| batch.members.len().div_ceil(ASSERTION_BATCH_CHUNK))
+            .collect::<Vec<_>>();
+        let mut rows = Tables::new(
             out,
             "llg_assertion_batch_row_t",
             "llg_reg_assertion_batch",
-            &rows,
-            "llg_assertion_register_batches",
-        )
+            self.batches.len(),
+        );
+        for (batch, chunks) in self.batches.iter().zip(&chunk_counts) {
+            rows.row(vec![
+                (
+                    "clock",
+                    Field::Object(format!(
+                        "&{}",
+                        super::registration::signal_name(model, batch.clock)
+                    )),
+                ),
+                ("members", Field::Value(format!("{}u", batch.members.len()))),
+                ("chunk_count", Field::Value(format!("{chunks}u"))),
+                (
+                    "edge",
+                    Field::Value(
+                        if batch.posedge {
+                            "LLG_EV_POSEDGE"
+                        } else {
+                            "LLG_EV_NEGEDGE"
+                        }
+                        .to_owned(),
+                    ),
+                ),
+            ])?;
+        }
+        let Some((batches, batch_tables)) = rows.finish()? else {
+            return Ok(String::new());
+        };
+        let mut chunks = Tables::new(
+            out,
+            "llg_assertion_chunk_row_t",
+            "llg_reg_assertion_chunk",
+            chunk_counts.iter().sum(),
+        );
+        for (batch_index, count) in chunk_counts.iter().enumerate() {
+            for chunk_index in 0..*count {
+                chunks.row(vec![(
+                    "chunk",
+                    Field::Function(chunk_name(batch_index, chunk_index)),
+                )])?;
+            }
+        }
+        let (chunks, chunk_tables) = chunks
+            .finish()?
+            .ok_or_else(|| "assertion batches without chunks".to_owned())?;
+        Ok(format!(
+            "    if (!llg_assertion_register_batches({batches}, {batch_tables}u, {chunks}, {chunk_tables}u)) return 0;\n"
+        ))
     }
 }
 
 fn chunk_name(batch: usize, chunk: usize) -> String {
     format!("llg_assertion_batch_{batch}_{chunk}")
-}
-fn chunks_name(batch: usize) -> String {
-    format!("llg_assertion_batch_{batch}_fns")
 }
 
 /// What a member's in-line evaluation shows when its state is exactly

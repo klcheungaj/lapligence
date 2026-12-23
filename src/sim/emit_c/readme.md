@@ -29,9 +29,12 @@ electrical bit correspondence and driver semantics. Consecutive spawns, finals
 and waveform registrations run from constant
 argument tables in their original order. Sampled values, assertion batches,
 concurrent assertions and free checker variable sets register from constant
-tables of `REGISTRATION_TABLE_ROWS` rows (`owned/assertions/registration.rs`),
-one runtime call per category, so `llg_model_assertions_init` stays a few
-lines and the unit split spreads the tables like other data.
+tables of at most `REGISTRATION_TABLE_ROWS` rows
+(`owned/assertions/registration.rs`), one runtime call per category, so
+`llg_model_assertions_init` stays a few lines and the unit split spreads the
+tables like other data. Rows hold indices into their table's pool and
+references, which a `LLG_COLD` function per table stores in code, so they
+need no load-time relocation.
 
 A model whose function text exceeds one unit (`LLG_MODEL_UNIT_BYTES`, 512 KiB
 by default) is built from several translation units compiled in parallel: a

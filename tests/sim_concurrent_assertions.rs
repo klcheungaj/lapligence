@@ -3,7 +3,9 @@
 //! assertion controls, and attempt
 //! scheduling. Each fixture is run through both optimizer modes.
 
-use crate::sim_cli;
+use crate::{sim_cli, sim_harness};
+use std::process::Command;
+use std::time::Duration;
 
 #[test]
 fn concurrent_assertions_sample_before_nba_updates() {
@@ -465,6 +467,85 @@ fn concurrent_assertions_register_from_several_tables() {
             args,
         );
     }
+}
+
+/// Registration rows hold no address (`llg_rt.h`, registration tables): on
+/// Linux hosts with binutils, the model of 1100 assertions over sampled
+/// values has no load-time relocation in a registration table, and few in
+/// data no symbol names, where a compiler gathering a table's stored
+/// addresses into constants would put one per address.
+#[test]
+fn registration_tables_need_no_relocation_per_row() {
+    let (directory, output) = sim_cli::run_case_keeping_dir(
+        "concurrent_assertions",
+        "registration_relocations",
+        true,
+        &[],
+        &[],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "120 done\n");
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let binary = directory.path().join("build/sim/tb/build/bin/sim");
+    let listing = |tool: &str, args: &[&str]| {
+        let mut command = Command::new(tool);
+        command.args(args).arg(&binary);
+        let output = sim_harness::run_command(&mut command, Duration::from_secs(120)).ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let (Some(symbols), Some(relocations)) = (
+        listing("nm", &["-S", "--defined-only"]),
+        listing("readelf", &["-rW"]),
+    ) else {
+        eprintln!("SKIP: no nm or readelf");
+        return;
+    };
+    let mut objects = symbols
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let address = u64::from_str_radix(parts.next()?, 16).ok()?;
+            let size = u64::from_str_radix(parts.next()?, 16).ok()?;
+            let name = parts.nth(1)?;
+            Some((address, size.max(1), name))
+        })
+        .collect::<Vec<_>>();
+    objects.sort_unstable();
+    let (mut registration, mut unnamed, mut dynamic) = (0, 0, false);
+    for line in relocations.lines() {
+        if line.starts_with("Relocation section") {
+            dynamic = line.contains("'.rela.dyn'");
+            continue;
+        }
+        let offset = line
+            .split_whitespace()
+            .next()
+            .and_then(|offset| u64::from_str_radix(offset, 16).ok());
+        let Some(offset) = offset.filter(|_| dynamic) else {
+            continue;
+        };
+        let at = objects.partition_point(|(address, _, _)| *address <= offset);
+        match at
+            .checked_sub(1)
+            .map(|index| objects[index])
+            .filter(|(address, size, _)| offset < address + size)
+        {
+            Some((_, _, name)) if name.starts_with("llg_reg_") => registration += 1,
+            Some(_) => {}
+            None => unnamed += 1,
+        }
+    }
+    // A pointer per row would put at least one relocation per assertion
+    // there.
+    assert!(
+        registration + unnamed < 128,
+        "{registration} relocations in registration tables, {unnamed} in unnamed data"
+    );
 }
 
 /// Control tasks reach assertions inside loop generate instances: the kill ends `g[1].a_gen`'s

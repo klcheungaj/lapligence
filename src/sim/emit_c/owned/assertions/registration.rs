@@ -5,12 +5,23 @@
 //! registers, so `llg_model_assertions_init` stays a few lines however many
 //! signals, clocks and assertions it registers.
 use super::*;
+use crate::sim::emit_c::model::vpi::pack::{escape_into, PIECE};
+use std::collections::HashMap;
 
 /// Rows per registration table. The unit split moves whole objects: tables
-/// of this many rows spread a large model's registrations over its units,
-/// and no object or function grows with the design. Smaller tables only
-/// add table pointers.
+/// of at most this many rows spread a large model's registrations over its
+/// units, and no object or function grows with the design. Smaller tables
+/// only add table descriptors.
 pub(in crate::sim::emit_c) const REGISTRATION_TABLE_ROWS: usize = 1024;
+
+/// References per table, which bounds the function that stores them: a
+/// table ends before a row that would pass it.
+const REGISTRATION_TABLE_REFS: usize = 4096;
+
+/// Pool bytes per table, below the 65,535 that 16-bit text fields address
+/// and that MSVC takes in one concatenated string literal (C1091); each
+/// piece stays below its 16,380 characters for one literal (C2026).
+const REGISTRATION_POOL_BYTES: usize = 65_000;
 
 pub(super) fn signal_name(model: &IrModel, index: usize) -> String {
     let signal = model.signal(index);
@@ -21,19 +32,154 @@ pub(super) fn signal_name(model: &IrModel, index: usize) -> String {
     }
 }
 
-/// The rows of one registration call, written in place into `static const`
-/// tables of [`REGISTRATION_TABLE_ROWS`] rows, then the table of tables the
-/// call takes.
-struct Tables<'a> {
+/// A field of a registration row (`rt/llg_rt.h`, registration tables).
+pub(super) enum Field {
+    /// A constant C expression.
+    Value(String),
+    /// An object address, a reference of the table.
+    Object(String),
+    /// A function, a reference of the table.
+    Function(String),
+    /// A string of the table pool.
+    Text(String),
+    /// Consecutive object references: the field names the first.
+    Objects(Vec<String>),
+    /// The constant object `name` of type `ty` and `fields`, whose
+    /// references index the same table: the field is a reference to it.
+    Nested {
+        ty: &'static str,
+        name: String,
+        fields: Fields,
+    },
+}
+
+pub(super) type Fields = Vec<(&'static str, Field)>;
+
+/// The references and pool bytes a row may add to its table.
+fn bounds(fields: &Fields) -> (usize, usize) {
+    fields
+        .iter()
+        .fold((0, 0), |(refs, bytes), (_, field)| match field {
+            Field::Value(_) => (refs, bytes),
+            Field::Object(_) | Field::Function(_) => (refs + 1, bytes),
+            Field::Text(text) => (refs, bytes + text.len() + 1),
+            Field::Objects(addresses) => (refs + addresses.len(), bytes),
+            Field::Nested { fields, .. } => {
+                let (nested_refs, nested_bytes) = bounds(fields);
+                (refs + nested_refs + 1, bytes + nested_bytes)
+            }
+        })
+}
+
+/// The table being filled: its rows, the stores of its references, its
+/// pool, and the nested objects its rows name.
+#[derive(Default)]
+struct Table {
+    rows: String,
+    count: usize,
+    stores: Vec<String>,
+    store_index: HashMap<String, usize>,
+    pool: Vec<u8>,
+    text_index: HashMap<String, usize>,
+    nested: String,
+}
+
+/// A 16-bit field value: 0 for none, else index + 1. Only a single row with
+/// more references or text than a table holds passes the range.
+fn field_value(index: usize) -> Result<String, String> {
+    let value = u16::try_from(index + 1)
+        .map_err(|_| "registration row too large for one table".to_owned())?;
+    Ok(format!("{value}u"))
+}
+
+impl Table {
+    /// One reference per distinct store.
+    fn reference(&mut self, store: String) -> Result<String, String> {
+        let index = match self.store_index.get(&store) {
+            Some(index) => *index,
+            None => {
+                let index = self.stores.len();
+                self.store_index.insert(store.clone(), index);
+                self.stores.push(store);
+                index
+            }
+        };
+        field_value(index)
+    }
+
+    /// One pool entry per distinct string.
+    fn text(&mut self, text: &str) -> Result<String, String> {
+        let offset = match self.text_index.get(text) {
+            Some(offset) => *offset,
+            None => {
+                let offset = self.pool.len();
+                self.pool.extend_from_slice(text.as_bytes());
+                self.pool.push(0);
+                self.text_index.insert(text.to_owned(), offset);
+                offset
+            }
+        };
+        field_value(offset)
+    }
+
+    /// Designated initializers of `fields`, their references and text
+    /// added to the table.
+    fn initializers(&mut self, fields: &Fields) -> Result<String, String> {
+        let mut parts = Vec::with_capacity(fields.len());
+        for (name, field) in fields {
+            let value = match field {
+                Field::Value(value) => value.clone(),
+                Field::Object(address) => self.reference(format!("object = (void*){address}"))?,
+                Field::Function(function) => {
+                    self.reference(format!("function = (llg_reg_fn){function}"))?
+                }
+                Field::Text(text) => self.text(text)?,
+                Field::Objects(addresses) if addresses.is_empty() => continue,
+                Field::Objects(addresses) => {
+                    let first = self.stores.len();
+                    // Kept apart from `store_index`: a run is never shared.
+                    self.stores.extend(
+                        addresses
+                            .iter()
+                            .map(|address| format!("object = (void*){address}")),
+                    );
+                    field_value(first)?
+                }
+                Field::Nested { ty, name, fields } => {
+                    // Its reference before those of its fields, which may
+                    // be a long run.
+                    let value = self.reference(format!("object = (void*)&{name}"))?;
+                    let initializers = self.initializers(fields)?;
+                    self.nested.push_str(&format!(
+                        "static const {ty} {name} = {{ {initializers} }};\n\n"
+                    ));
+                    value
+                }
+            };
+            parts.push(format!(".{name} = {value}"));
+        }
+        Ok(parts.join(", "))
+    }
+}
+
+/// The rows of one registration call, in tables of at most
+/// [`REGISTRATION_TABLE_ROWS`] rows, [`REGISTRATION_TABLE_REFS`] references
+/// and [`REGISTRATION_POOL_BYTES`] pool bytes (a single larger row has a
+/// table of its own), then the table descriptors the call takes. A table
+/// is its rows, its pool and the function that stores its references, in
+/// code: rows hold no address, so they need no load-time relocation.
+pub(super) struct Tables<'a> {
     out: &'a mut String,
     row_type: &'static str,
     prefix: &'static str,
     count: usize,
     written: usize,
+    descriptors: Vec<String>,
+    table: Table,
 }
 
 impl<'a> Tables<'a> {
-    fn new(
+    pub(super) fn new(
         out: &'a mut String,
         row_type: &'static str,
         prefix: &'static str,
@@ -45,32 +191,95 @@ impl<'a> Tables<'a> {
             prefix,
             count,
             written: 0,
+            descriptors: Vec::new(),
+            table: Table::default(),
         }
     }
 
-    /// One row of designated initializers.
-    fn row(&mut self, fields: &str) {
-        if self.written.is_multiple_of(REGISTRATION_TABLE_ROWS) {
-            if self.written > 0 {
-                self.out.push_str("};\n\n");
-            }
-            let length = (self.count - self.written).min(REGISTRATION_TABLE_ROWS);
-            self.out.push_str(&format!(
-                "static const {} {}_rows_{}[{length}] = {{\n",
-                self.row_type,
-                self.prefix,
-                self.written / REGISTRATION_TABLE_ROWS
-            ));
+    pub(super) fn row(&mut self, fields: Fields) -> Result<(), String> {
+        let (refs, bytes) = bounds(&fields);
+        let table = &self.table;
+        if table.count == REGISTRATION_TABLE_ROWS
+            || (table.count > 0
+                && (table.stores.len() + refs > REGISTRATION_TABLE_REFS
+                    || table.pool.len() + bytes > REGISTRATION_POOL_BYTES))
+        {
+            self.flush()?;
         }
-        self.out.push_str("    { ");
-        self.out.push_str(fields);
-        self.out.push_str(" },\n");
+        let initializers = self.table.initializers(&fields)?;
+        self.table.rows.push_str("    { ");
+        self.table.rows.push_str(&initializers);
+        self.table.rows.push_str(" },\n");
+        self.table.count += 1;
         self.written += 1;
+        Ok(())
     }
 
-    /// Close the tables and return the line of `function` that registers
-    /// them, or nothing for no rows.
-    fn finish(self, function: &str) -> Result<String, String> {
+    /// Write the filled table: its nested objects, pool, reference stores
+    /// and rows, and keep its descriptor.
+    fn flush(&mut self) -> Result<(), String> {
+        let table = std::mem::take(&mut self.table);
+        let index = self.descriptors.len();
+        let prefix = self.prefix;
+        self.out.push_str(&table.nested);
+        let pool = if table.pool.is_empty() {
+            "NULL".to_owned()
+        } else {
+            // The literal's own NUL ends the last string.
+            let name = format!("{prefix}_pool_{index}");
+            self.out.push_str(&format!(
+                "static const llg_reg_pool_t {name}[{}] =\n",
+                table.pool.len()
+            ));
+            let text = &table.pool[..table.pool.len() - 1];
+            if text.is_empty() {
+                self.out.push_str("    \"\"");
+            }
+            for (at, piece) in text.chunks(PIECE).enumerate() {
+                if at > 0 {
+                    self.out.push('\n');
+                }
+                self.out.push_str("    \"");
+                escape_into(piece, self.out);
+                self.out.push('"');
+            }
+            self.out.push_str(";\n\n");
+            name
+        };
+        let refs = if table.stores.is_empty() {
+            "NULL".to_owned()
+        } else {
+            let name = format!("{prefix}_refs_{index}");
+            self.out.push_str(&format!(
+                "static LLG_COLD void {name}(volatile llg_reg_ref_t* refs) {{\n"
+            ));
+            for (at, store) in table.stores.iter().enumerate() {
+                self.out.push_str(&format!("    refs[{at}].{store};\n"));
+            }
+            self.out.push_str("}\n\n");
+            name
+        };
+        self.out.push_str(&format!(
+            "static const {} {prefix}_rows_{index}[{}] = {{\n{}}};\n\n",
+            self.row_type, table.count, table.rows
+        ));
+        let count = |value: usize, what: &str| {
+            u32::try_from(value)
+                .map_err(|_| format!("too many {what} in the {prefix} registration"))
+        };
+        self.descriptors.push(format!(
+            "{{ .rows = {prefix}_rows_{index}, .pool = {pool}, .refs = {refs}, .count = {}u, \
+             .pool_bytes = {}u, .ref_count = {}u }}",
+            count(table.count, "rows")?,
+            count(table.pool.len(), "pool bytes")?,
+            count(table.stores.len(), "references")?,
+        ));
+        Ok(())
+    }
+
+    /// Close the tables: the name and count of their descriptors, or
+    /// nothing for no rows.
+    pub(super) fn finish(mut self) -> Result<Option<(String, usize)>, String> {
         if self.written != self.count {
             return Err(format!(
                 "{} registration has {} rows of {}",
@@ -78,41 +287,31 @@ impl<'a> Tables<'a> {
             ));
         }
         if self.count == 0 {
-            return Ok(String::new());
+            return Ok(None);
         }
-        let count = u32::try_from(self.count)
-            .map_err(|_| format!("too many rows in the {} registration", self.prefix))?;
-        self.out.push_str("};\n\n");
-        let tables = (0..self.count.div_ceil(REGISTRATION_TABLE_ROWS))
-            .map(|table| format!("{}_rows_{table}", self.prefix))
-            .collect::<Vec<_>>();
+        self.flush()?;
+        let name = format!("{}_tables", self.prefix);
         self.out.push_str(&format!(
-            "static const {}* const {}_tables[{}] = {{ {} }};\n\n",
-            self.row_type,
-            self.prefix,
-            tables.len(),
-            tables.join(", ")
+            "static const llg_reg_table_t {name}[{}] = {{\n",
+            self.descriptors.len()
         ));
-        Ok(format!(
-            "    if (!{function}({}_tables, {REGISTRATION_TABLE_ROWS}u, {count}u)) return 0;\n",
-            self.prefix
-        ))
+        for descriptor in &self.descriptors {
+            self.out.push_str(&format!("    {descriptor},\n"));
+        }
+        self.out.push_str("};\n\n");
+        Ok(Some((name, self.descriptors.len())))
     }
-}
 
-/// The registration of `rows` (designated initializers) collected first.
-pub(super) fn table(
-    out: &mut String,
-    row_type: &'static str,
-    prefix: &'static str,
-    rows: &[String],
-    function: &str,
-) -> Result<String, String> {
-    let mut tables = Tables::new(out, row_type, prefix, rows.len());
-    for row in rows {
-        tables.row(row);
+    /// Close the tables and return the line of `function` that registers
+    /// them, or nothing for no rows.
+    fn finish_call(self, function: &str) -> Result<String, String> {
+        Ok(match self.finish()? {
+            Some((tables, count)) => {
+                format!("    if (!{function}({tables}, {count}u)) return 0;\n")
+            }
+            None => String::new(),
+        })
     }
-    tables.finish(function)
 }
 
 fn edge_name(posedge: bool) -> &'static str {
@@ -138,6 +337,7 @@ pub(in crate::sim::emit_c) fn render(
     sampled_reads: &SampledReads,
     batches: &super::AssertionBatches,
 ) -> Result<String, String> {
+    use Field::{Function, Object, Text, Value};
     let mut out = String::new();
     let mut calls = String::new();
     // The Preponed snapshot holds exactly the signals rendered code reads
@@ -154,20 +354,23 @@ pub(in crate::sim::emit_c) fn render(
     );
     for index in sampled_reads.signals() {
         let signal = model.signal(index);
-        let image = crate::sim::emit_c::context::image_name(index);
-        if matches!(signal.ty, IrType::Real { .. }) {
-            signals.row(&format!(
-                ".real = &{}, .real_image = &{image}",
-                signal.c_name
-            ));
+        let image = Object(format!(
+            "&{}",
+            crate::sim::emit_c::context::image_name(index)
+        ));
+        signals.row(if matches!(signal.ty, IrType::Real { .. }) {
+            vec![
+                ("real", Object(format!("&{}", signal.c_name))),
+                ("real_image", image),
+            ]
         } else {
-            signals.row(&format!(
-                ".value = &{}, .value_image = &{image}",
-                signal_name(model, index)
-            ));
-        }
+            vec![
+                ("value", Object(format!("&{}", signal_name(model, index)))),
+                ("value_image", image),
+            ]
+        })?;
     }
-    calls.push_str(&signals.finish("llg_sampled_register_signals")?);
+    calls.push_str(&signals.finish_call("llg_sampled_register_signals")?);
     // Cell images precede the domains, whose initial values read them.
     let images = model.arrays.iter().filter(|array| array.sampled_image);
     let mut cells = Tables::new(
@@ -177,23 +380,19 @@ pub(in crate::sim::emit_c) fn render(
         images.clone().count(),
     );
     for array in images {
-        if array.real {
-            cells.row(&format!(
-                ".real_cells = {}, .real_image = &{}, .count = {}ULL",
-                array.c_name,
-                array.sampled_image_name(),
-                array.total
-            ));
+        let image = Object(format!("&{}", array.sampled_image_name()));
+        let (cells_field, image_field) = if array.real {
+            ("real_cells", "real_image")
         } else {
-            cells.row(&format!(
-                ".cells = {}, .image = &{}, .count = {}ULL",
-                array.c_name,
-                array.sampled_image_name(),
-                array.total
-            ));
-        }
+            ("cells", "image")
+        };
+        cells.row(vec![
+            ("count", Value(format!("{}ULL", array.total))),
+            (cells_field, Object(array.c_name.clone())),
+            (image_field, image),
+        ])?;
     }
-    calls.push_str(&cells.finish("llg_sampled_register_cell_images")?);
+    calls.push_str(&cells.finish_call("llg_sampled_register_cell_images")?);
     // Clocks precede the domains sampled on them; identities are IR indices.
     let mut clocks = Tables::new(
         &mut out,
@@ -202,21 +401,20 @@ pub(in crate::sim::emit_c) fn render(
         model.sampled_clocks().len(),
     );
     for (index, clock) in model.sampled_clocks().iter().enumerate() {
-        let gate = clock
-            .gate
-            .as_ref()
-            .map(|_| format!(", .gate = {}", sampled_clock_gate_name(index)))
-            .unwrap_or_default();
-        match &clock.kind {
-            IrSampledClockKind::Edge { signal, posedge } => clocks.row(&format!(
-                ".clock = {index}ULL, .signal = &{}{gate}, .edge = {}",
-                signal_name(model, *signal),
-                edge_name(*posedge)
-            )),
-            IrSampledClockKind::Event => clocks.row(&format!(".clock = {index}ULL{gate}")),
+        let mut fields = vec![("clock", Value(format!("{index}ULL")))];
+        if let IrSampledClockKind::Edge { signal, posedge } = &clock.kind {
+            fields.push((
+                "signal",
+                Object(format!("&{}", signal_name(model, *signal))),
+            ));
+            fields.push(("edge", Value(edge_name(*posedge).to_owned())));
         }
+        if clock.gate.is_some() {
+            fields.push(("gate", Function(sampled_clock_gate_name(index))));
+        }
+        clocks.row(fields)?;
     }
-    calls.push_str(&clocks.finish("llg_sampled_register_clocks")?);
+    calls.push_str(&clocks.finish_call("llg_sampled_register_clocks")?);
     let histories = model
         .sampled_domains()
         .iter()
@@ -229,14 +427,17 @@ pub(in crate::sim::emit_c) fn render(
         histories.clone().count(),
     );
     for (index, domain) in histories {
-        domains.row(&format!(
-            ".identity = {index}ULL, .clock = {}ULL, .value = {}, .history_ticks = {}ULL",
-            domain.clock,
-            sampled_domain_callback_name(index),
-            domain.history_ticks,
-        ));
+        domains.row(vec![
+            ("identity", Value(format!("{index}ULL"))),
+            ("clock", Value(format!("{}ULL", domain.clock))),
+            (
+                "history_ticks",
+                Value(format!("{}ULL", domain.history_ticks)),
+            ),
+            ("value", Function(sampled_domain_callback_name(index))),
+        ])?;
     }
-    calls.push_str(&domains.finish("llg_sampled_register_domains")?);
+    calls.push_str(&domains.finish_call("llg_sampled_register_domains")?);
     // Batches precede their members, whose rows keep their place.
     calls.push_str(&batches.registrations(model, &mut out)?);
     calls.push_str(&assertion_tables(model, batches, &mut out)?);
@@ -262,19 +463,15 @@ pub(in crate::sim::emit_c) fn render(
         model.free_sets().len(),
     );
     for (index, set) in model.free_sets().iter().enumerate() {
-        let assumes = if set.assumes().is_empty() {
-            String::new()
-        } else {
-            format!(", .assumes = {}", free_set_assumes_name(index))
-        };
-        sets.row(&format!(
-            ".solve = {}{assumes}, .label = {}, .count = {}u",
-            set.solve(),
-            c_string_literal(set.label()),
-            set.assumes().len(),
-        ));
+        let mut fields = vec![("solve", Function(set.solve().to_owned()))];
+        if !set.assumes().is_empty() {
+            fields.push(("assumes", Object(free_set_assumes_name(index))));
+        }
+        fields.push(("label", Text(set.label().to_owned())));
+        fields.push(("count", Value(format!("{}u", set.assumes().len()))));
+        sets.row(fields)?;
     }
-    calls.push_str(&sets.finish("llg_checker_register_free_sets")?);
+    calls.push_str(&sets.finish_call("llg_checker_register_free_sets")?);
     // A run-time error a static initializer reported earlier is not a
     // registration failure: the run goes on as after the same error in a
     // process. Registration failures that only mark the run also end it.
@@ -293,7 +490,7 @@ fn assertion_extra_name(index: usize) -> String {
 }
 
 /// The rows of every registered assertion in registration order, after the
-/// objects of their rarer roles.
+/// objects their rarer roles name.
 fn assertion_tables(
     model: &IrModel,
     batches: &super::AssertionBatches,
@@ -306,11 +503,13 @@ fn assertion_tables(
             .enumerate()
             .filter(|(index, _)| model.assertion_evaluated(*index))
     };
-    let mut extras = std::collections::HashSet::new();
+    let mut extras = HashMap::new();
     // A batch member has none of the rarer roles (`IrAssertion::batchable`).
     for (index, assertion) in evaluated() {
-        if batches.member(index).is_none() && extra(model, index, assertion, out) {
-            extras.insert(index);
+        if batches.member(index).is_none() {
+            if let Some(fields) = extra(model, index, assertion, out) {
+                extras.insert(index, fields);
+            }
         }
     }
     let mut rows = Tables::new(
@@ -322,49 +521,49 @@ fn assertion_tables(
     for (index, assertion) in evaluated() {
         let row = match batches.member(index) {
             Some(batch) => batched(model, assertion, batch),
-            None => assertion_row(model, index, assertion, extras.contains(&index))
+            None => assertion_row(model, index, assertion, extras.remove(&index))
                 .map_err(|error| crate::sim::located::locate_at(assertion.location(), error))?,
         };
-        rows.row(&row);
+        rows.row(row)?;
     }
-    rows.finish("llg_assertion_register_table")
+    rows.finish_call("llg_assertion_register_table")
 }
 
-/// The object of an assertion's rarer roles (`llg_assertion_extra_t`) and
-/// the clocks of its endpoint, if it has any of them.
-fn extra(model: &IrModel, index: usize, assertion: &IrAssertion, out: &mut String) -> bool {
+/// The fields of an assertion's rarer roles (`llg_assertion_extra_t`), if
+/// it has any; the edges of its endpoint's clocks go to `out`.
+fn extra(
+    model: &IrModel,
+    index: usize,
+    assertion: &IrAssertion,
+    out: &mut String,
+) -> Option<Fields> {
+    use Field::{Function, Object, Objects, Value};
     let mut fields = Vec::new();
     let mut flags = Vec::new();
     if let Some(clock) = assertion.clock_gate() {
-        fields.push(format!(".clock_gate = {}", sampled_clock_gate_name(clock)));
+        fields.push(("clock_gate", Function(sampled_clock_gate_name(clock))));
     }
     if let Some(future) = assertion.future() {
         flags.push("LLG_ASSERTION_EXTRA_FUTURE");
         if future.slots() != 0 {
-            fields.push(format!(
-                ".future_capture = {}",
-                super::assertion_capture_name(index)
+            fields.push((
+                "future_capture",
+                Function(super::assertion_capture_name(index)),
             ));
         }
-        fields.push(format!(".future_clock = {}ULL", future.clock()));
-        fields.push(format!(".future_slots = {}u", future.slots()));
+        fields.push(("future_clock", Value(format!("{}ULL", future.clock()))));
+        fields.push(("future_slots", Value(format!("{}u", future.slots()))));
     }
     if let Some(endpoint) = assertion.endpoint() {
-        fields.push(format!(
-            ".endpoint_event = &{}",
-            model.event(endpoint.event()).c_name()
+        fields.push((
+            "endpoint_event",
+            Object(format!("&{}", model.event(endpoint.event()).c_name())),
         ));
         let clocks = endpoint.matched_clocks();
         if !clocks.is_empty() {
+            let edges = format!("llg_assertion_{index}_edges");
             out.push_str(&format!(
-                "static sv4_t* const llg_assertion_{index}_clocks[{}] = {{ {} }};\n\
-                 static const int32_t llg_assertion_{index}_edges[{}] = {{ {} }};\n",
-                clocks.len(),
-                clocks
-                    .iter()
-                    .map(|(signal, _)| format!("&{}", signal_name(model, *signal)))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                "static const int32_t {edges}[{}] = {{ {} }};\n",
                 clocks.len(),
                 clocks
                     .iter()
@@ -372,52 +571,55 @@ fn extra(model: &IrModel, index: usize, assertion: &IrAssertion, out: &mut Strin
                     .collect::<Vec<_>>()
                     .join(", "),
             ));
-            fields.push(format!(".endpoint_clocks = llg_assertion_{index}_clocks"));
-            fields.push(format!(".endpoint_edges = llg_assertion_{index}_edges"));
+            fields.push((
+                "endpoint_clocks",
+                Objects(
+                    clocks
+                        .iter()
+                        .map(|(signal, _)| format!("&{}", signal_name(model, *signal)))
+                        .collect(),
+                ),
+            ));
+            fields.push(("endpoint_edges", Object(edges)));
         }
-        fields.push(format!(".endpoint_index = {}u", endpoint.index()));
-        fields.push(format!(".endpoint_slots = {}u", clocks.len()));
+        fields.push(("endpoint_index", Value(format!("{}u", endpoint.index()))));
+        fields.push(("endpoint_slots", Value(format!("{}u", clocks.len()))));
     }
     if assertion.single_attempt() {
         flags.push("LLG_ASSERTION_EXTRA_SINGLE_ATTEMPT");
     }
     if let Some(procedural) = assertion.procedural() {
         flags.push("LLG_ASSERTION_EXTRA_PROCEDURAL");
-        fields.push(format!(".procedural_index = {procedural}u"));
+        fields.push(("procedural_index", Value(format!("{procedural}u"))));
     }
     if fields.is_empty() && flags.is_empty() {
-        return false;
+        return None;
     }
     if !flags.is_empty() {
-        fields.push(format!(".flags = {}", flags.join(" | ")));
+        fields.push(("flags", Value(flags.join(" | "))));
     }
-    out.push_str(&format!(
-        "static const llg_assertion_extra_t {} = {{ {} }};\n\n",
-        assertion_extra_name(index),
-        fields.join(", ")
-    ));
-    true
+    Some(fields)
 }
 
-/// The fields every row ends with: actions, names and identity.
-fn common_fields(assertion: &IrAssertion, fields: &mut Vec<String>) {
+/// The fields every row ends with: actions and names.
+fn common_fields(assertion: &IrAssertion, fields: &mut Fields) {
     if let Some(action) = assertion.pass_action() {
-        fields.push(format!(".pass_desc = &{action}_desc"));
+        fields.push(("pass_desc", Field::Object(format!("&{action}_desc"))));
     }
     if let Some(action) = assertion.fail_action() {
-        fields.push(format!(".fail_desc = &{action}_desc"));
+        fields.push(("fail_desc", Field::Object(format!("&{action}_desc"))));
     }
-    fields.push(format!(".label = {}", c_string_literal(assertion.label())));
-    fields.push(format!(
-        ".location = {}",
-        c_string_literal(assertion.location())
-    ));
-    fields.push(format!(".scope = {}", c_string_literal(assertion.scope())));
+    fields.push(("label", Field::Text(assertion.label().to_owned())));
+    fields.push(("location", Field::Text(assertion.location().to_owned())));
+    fields.push(("scope", Field::Text(assertion.scope().to_owned())));
 }
 
-fn disable_field(model: &IrModel, assertion: &IrAssertion, fields: &mut Vec<String>) {
+fn disable_field(model: &IrModel, assertion: &IrAssertion, fields: &mut Fields) {
     if let Some(signal) = assertion.disable_signal() {
-        fields.push(format!(".disable = &{}", signal_name(model, signal)));
+        fields.push((
+            "disable",
+            Field::Object(format!("&{}", signal_name(model, signal))),
+        ));
     }
 }
 
@@ -426,26 +628,31 @@ fn assertion_row(
     model: &IrModel,
     index: usize,
     assertion: &IrAssertion,
-    has_extra: bool,
-) -> Result<String, String> {
-    let mut fields = vec![format!(
-        ".clock = &{}",
-        signal_name(model, assertion.clock_signal())
+    extra: Option<Fields>,
+) -> Result<Fields, String> {
+    use Field::{Function, Object, Value};
+    let mut fields = vec![(
+        "clock",
+        Object(format!("&{}", signal_name(model, assertion.clock_signal()))),
     )];
     disable_field(model, assertion, &mut fields);
     let abort = assertion.abort_condition().is_some();
     let form = if assertion.property().is_some() {
+        fields.push((
+            "consequent",
+            Object(format!("&{}", super::property::program_name(index))),
+        ));
         "LLG_ASSERTION_FORM_PROPERTY"
     } else if assertion.consequent_sequence().is_some() {
         if assertion.antecedent_sequence().is_some() {
-            fields.push(format!(
-                ".antecedent_sequence = &{}",
-                assertion_sequence_name(index, "antecedent")
+            fields.push((
+                "antecedent",
+                Object(format!("&{}", assertion_sequence_name(index, "antecedent"))),
             ));
         }
-        fields.push(format!(
-            ".consequent_sequence = &{}",
-            assertion_sequence_name(index, "consequent")
+        fields.push((
+            "consequent",
+            Object(format!("&{}", assertion_sequence_name(index, "consequent"))),
         ));
         "LLG_ASSERTION_FORM_SEQUENCE"
     } else {
@@ -453,52 +660,54 @@ fn assertion_row(
             return Err(format!("assertion {index} has no consequent"));
         }
         if assertion.antecedent().is_some() {
-            fields.push(format!(
-                ".antecedent = {}",
-                assertion_predicate_name(index, "antecedent")
+            fields.push((
+                "antecedent",
+                Function(assertion_predicate_name(index, "antecedent")),
             ));
         }
-        fields.push(format!(
-            ".consequent = {}",
-            assertion_predicate_name(index, "consequent")
+        fields.push((
+            "consequent",
+            Function(assertion_predicate_name(index, "consequent")),
         ));
         "LLG_ASSERTION_FORM_PREDICATE"
     };
     let property = form == "LLG_ASSERTION_FORM_PROPERTY";
-    if property {
-        fields.push(format!(
-            ".program = &{}",
-            super::property::program_name(index)
-        ));
-    } else if abort {
-        fields.push(format!(
-            ".abort_condition = {}",
-            assertion_predicate_name(index, "abort")
+    if abort && !property {
+        fields.push((
+            "abort_condition",
+            Function(assertion_predicate_name(index, "abort")),
         ));
     }
     common_fields(assertion, &mut fields);
-    if has_extra {
-        fields.push(format!(".extra = &{}", assertion_extra_name(index)));
+    if let Some(extra) = extra {
+        fields.push((
+            "extra",
+            Field::Nested {
+                ty: "llg_assertion_extra_t",
+                name: assertion_extra_name(index),
+                fields: extra,
+            },
+        ));
     }
-    fields.push(format!(".identity = {}ULL", assertion.identity()));
-    fields.push(format!(".form = {form}"));
-    fields.push(format!(".kind = {}", kind_name(assertion)));
-    fields.push(format!(".edge = {}", edge_name(assertion.posedge())));
+    fields.push(("identity", Value(format!("{}ULL", assertion.identity()))));
+    fields.push(("form", Value(form.to_owned())));
+    fields.push(("kind", Value(kind_name(assertion).to_owned())));
+    fields.push(("edge", Value(edge_name(assertion.posedge()).to_owned())));
     // A property program has its own operators; the others take `|->` and
     // the kind and domain of an accept_on/reject_on.
     if !property {
-        fields.push(format!(
-            ".flags = {}",
-            flags([
+        fields.push((
+            "flags",
+            Value(flags([
                 assertion
                     .overlapped()
                     .then_some("LLG_ASSERTION_ROW_OVERLAPPED"),
                 (abort && assertion.abort_reject()).then_some("LLG_ASSERTION_ROW_ABORT_REJECT"),
                 (abort && assertion.abort_sync()).then_some("LLG_ASSERTION_ROW_ABORT_SYNC"),
-            ])
+            ])),
         ));
     }
-    Ok(fields.join(", "))
+    Ok(fields)
 }
 
 fn kind_name(assertion: &IrAssertion) -> &'static str {
@@ -517,24 +726,25 @@ fn kind_name(assertion: &IrAssertion) -> &'static str {
 }
 
 /// The row of a batch member: its clock is its batch's.
-fn batched(model: &IrModel, assertion: &IrAssertion, batch: u32) -> String {
+fn batched(model: &IrModel, assertion: &IrAssertion, batch: u32) -> Fields {
+    use Field::Value;
     let mut fields = Vec::new();
     disable_field(model, assertion, &mut fields);
     common_fields(assertion, &mut fields);
-    fields.push(format!(".identity = {}ULL", assertion.identity()));
-    fields.push(format!(".batch = {batch}u"));
-    fields.push(".form = LLG_ASSERTION_FORM_BATCHED".to_owned());
-    fields.push(format!(".kind = {}", kind_name(assertion)));
-    fields.push(format!(
-        ".flags = {}",
-        flags([
+    fields.push(("identity", Value(format!("{}ULL", assertion.identity()))));
+    fields.push(("batch", Value(format!("{batch}u"))));
+    fields.push(("form", Value("LLG_ASSERTION_FORM_BATCHED".to_owned())));
+    fields.push(("kind", Value(kind_name(assertion).to_owned())));
+    fields.push((
+        "flags",
+        Value(flags([
             assertion
                 .overlapped()
                 .then_some("LLG_ASSERTION_ROW_OVERLAPPED"),
             assertion
                 .antecedent()
                 .map(|_| "LLG_ASSERTION_ROW_ANTECEDENT"),
-        ])
+        ])),
     ));
-    fields.join(", ")
+    fields
 }

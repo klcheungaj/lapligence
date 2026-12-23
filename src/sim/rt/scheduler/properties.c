@@ -1112,7 +1112,7 @@ static int32_t valid_property_program(const llg_property_program_t* program, sv4
 }
 
 /* A row of LLG_ASSERTION_FORM_PROPERTY (llg_assertion_register_table). */
-static LLG_OUTLYING int32_t assertion_register_property(const llg_assertion_row_t* row) {
+static LLG_OUTLYING int32_t assertion_register_property(const assertion_entry_t* row) {
     sv4_t* clock = row->clock;
     const int32_t edge = row->edge;
     const int32_t kind = row->kind;

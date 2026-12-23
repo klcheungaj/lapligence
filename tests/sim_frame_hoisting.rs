@@ -319,9 +319,13 @@ endmodule
         .lines()
         .find(|line| line.contains(".form = LLG_ASSERTION_FORM_PREDICATE"))
         .expect("concurrent assertion registration");
-    assert!(registration.contains(".pass_desc = &"), "{registration}");
-    assert!(registration.contains("_desc"), "{registration}");
-    assert!(!registration.contains("llg_libaco_desc"), "{registration}");
+    assert!(registration.contains(".pass_desc = "), "{registration}");
+    // The descriptor is a reference its table stores.
+    let opening = "llg_reg_assertion_refs_0(volatile llg_reg_ref_t* refs) {";
+    let refs = &c[c.find(opening).expect("assertion references")..];
+    let refs = &refs[..refs.find("\n}\n").expect("end of the references")];
+    assert!(refs.contains("_desc;"), "{refs}");
+    assert!(!refs.contains("llg_libaco_desc"), "{refs}");
 }
 
 #[test]

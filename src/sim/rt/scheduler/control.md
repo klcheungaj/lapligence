@@ -164,14 +164,18 @@ no assertion result, counter or control.
 
 Models register from constant tables of rows (`llg_rt.h`, registration
 tables), one call per category in a fixed order: sampled signals, cell
-images, clocks, domains, batches, assertions, free variable sets. A call
-registers its rows in order through the same checks as one row at a time,
-and refuses a malformed row as a run-time error that ends the run. An
-assertion row names its form (predicate, sequence, property or batch
-member) and points at an `llg_assertion_extra_t` for its rarer roles (clock
-gate, future values, end point, single attempt, procedural index), which
-register right after it in that order. Batches register before every
-assertion; each member takes the position of its row, so the runtime fills
+images, clocks, domains, batches with their chunk functions, assertions,
+free variable sets. Rows hold no address: their fields index the table's
+references, which the table's function stores into an array the runtime
+owns while the table registers (`registration.c`), and its string pool. A
+call registers its rows in order through the same checks as one row at a
+time, and refuses a malformed table or row, or a field naming no reference
+or text of its table, as a run-time error that ends the run. An assertion
+row names its form (predicate, sequence, property or batch member) and an
+`llg_assertion_extra_t` for its rarer roles (clock gate, future values, end
+point, single attempt, procedural index), which register right after it in
+that order. Batches register before every assertion and copy their chunk
+functions; each member takes the position of its row, so the runtime fills
 the batch's member positions, and every batch must be complete when the
 assertion table ends.
 

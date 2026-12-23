@@ -351,10 +351,17 @@ fn component_only_sampled_arrays_keep_a_cell_image() {
         assert!(output.status.success(), "{output:?}");
         let model = std::fs::read_to_string(directory.path().join("build/sim/tb/model.c"))
             .expect("generated model");
-        assert_eq!(model.matches(".image = &").count(), 1, "{model}");
+        assert_eq!(model.matches(".image = ").count(), 1, "{model}");
         assert!(!model.contains("G_tb_plain_llg_sampled"), "{model}");
         assert!(
-            model.contains("{ .cells = G_tb_arr, .image = &G_tb_arr_llg_sampled, .count = 4ULL },"),
+            model.contains("{ .count = 4ULL, .cells = 1u, .image = 2u },"),
+            "{model}"
+        );
+        assert!(
+            model.contains(
+                "refs[0].object = (void*)G_tb_arr;\n    \
+                 refs[1].object = (void*)&G_tb_arr_llg_sampled;\n"
+            ),
             "{model}"
         );
         let image = model

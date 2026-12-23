@@ -134,6 +134,7 @@ pub fn runtime_sources() -> (&'static str, &'static str) {
             include_str!("scheduler/lifecycle.c"),
             include_str!("scheduler/plusargs.c"),
             include_str!("scheduler/simulation_control.c"),
+            include_str!("scheduler/registration.c"),
             include_str!("scheduler/sampling.c"),
             include_str!("scheduler/time.c"),
             include_str!("scheduler/process_waits.c"),

@@ -259,3 +259,22 @@ of a batch takes the position of its row. Lines of
   reenable the execution of all specified assertions." The assertions of
   blocks 1024 and 1025, turned off by name, report again only after
   `$asserton`.
+
+`registration_relocations.sv` (expected output: the reference run of the
+same file) declares 1100 loop generate blocks, each with an assert or a
+cover without an action block over sampled values of its own signal; no
+assert fails. Its registration tables hold no address, so on Linux the
+model has no load-time relocation in them
+(`registration_tables_need_no_relocation_per_row`). Lines of
+`SystemVerilog-1800-2009.txt`:
+- 27.4 L46110: "A loop generate construct permits a generate block to be
+  instantiated multiple times".
+- 16.9.3 L22692 and L22694: "$rose returns true if the least significant
+  bit of the expression changed to 1", "$fell returns true if the least
+  significant bit of the expression changed to 0". No signal rises and falls
+  at once, so the asserts hold.
+- 16.15.1 L26432-26433: "When the property for the assert statement is
+  evaluated to be disabled, no action_block statement is executed." The
+  asserts are disabled while `rst` is high.
+- 16.15.3 L26593: "A cover statement may have an optional pass statement."
+  The covers have none.

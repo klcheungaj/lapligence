@@ -180,10 +180,11 @@ fn null_pass_statement_is_no_action() {
     let cover = model
         .lines()
         .find(|line| {
-            line.contains(".form = LLG_ASSERTION_FORM_PREDICATE") && line.contains("\"c_null\"")
+            line.contains(".form = LLG_ASSERTION_FORM_PREDICATE")
+                && line.contains(".kind = LLG_ASSERTION_COVER")
         })
         .expect("cover registration");
-    assert!(cover.contains("_consequent, .label = "), "{cover}");
+    assert!(!cover.contains("_desc = "), "{cover}");
 }
 
 /// `%p` of a whole descriptor array, or of a row or sub-array of one, too

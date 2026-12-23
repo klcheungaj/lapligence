@@ -3732,102 +3732,147 @@ int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind);
 
 /* ── Registration tables ──────────────────────────────────────────────────
  *
- * The constant registration data of a model comes in tables of rows, which a
- * call reads only while it registers them: `count` rows in tables of `rows`
- * rows each, the last one possibly shorter, so row i is row i % rows of
- * table i / rows. Registration precedes run, and a call refuses a malformed
- * table or row as the registration it stands for refuses its arguments: it
- * reports a run-time error, ends the run and returns 0. A model makes the
- * calls in the order of the declarations below. Rows add to those earlier
- * calls registered, except that one llg_assertion_register_batches call
- * takes every batch, and each llg_assertion_register_table call ends with
- * every batch complete. */
+ * The constant registration data of a model come in tables, which a call
+ * reads only while it registers them. Rows hold no address, so no row needs
+ * a load-time relocation and the rows stay in clean read-only pages. Their
+ * 16-bit fields index the table, which holds at most 65,535 references and
+ * pool bytes:
+ * - a reference field holds 0 for none, or r + 1 for reference r of its
+ *   table, which the table's `refs` function stores: code, not data, holds
+ *   the addresses;
+ * - a text field holds 0 for none, or o + 1 for the NUL-terminated string
+ *   at byte o of the table's `pool`.
+ * A call registers the rows of its `count` tables in order. Registration
+ * precedes run, and a call refuses a malformed table or row as the
+ * registration it stands for refuses its arguments: it reports a run-time
+ * error, ends the run and returns 0. A model makes the calls in the order
+ * of the declarations below. Rows add to those earlier calls registered,
+ * except that one llg_assertion_register_batches call takes every batch,
+ * and each llg_assertion_register_table call ends with every batch
+ * complete. */
+
+/* A function reference: any function pointer converts to it and back
+ * (C11 6.3.2.3p8); each field says the type it converts back to. */
+typedef void (*llg_reg_fn)(void);
+typedef union {
+    void* object;
+    llg_reg_fn function;
+} llg_reg_ref_t;
+/* Stores the `ref_count` references of a table into `refs`: an object
+ * reference to `object`, converted to `void*`, a function reference to
+ * `function`. Volatile, so each address is stored on its own: compilers
+ * otherwise gather some into vector constants, which need relocations. */
+typedef void (*llg_reg_refs_fn)(volatile llg_reg_ref_t* refs);
+/* The bytes of a table pool. */
+typedef char llg_reg_pool_t;
+/* `count` rows of the call's row type; a pool of `pool_bytes` bytes, the
+ * last a NUL (NULL and 0 when no row has text); `refs` (NULL when
+ * `ref_count` is 0). */
+typedef struct {
+    const void* rows;
+    const llg_reg_pool_t* pool;
+    llg_reg_refs_fn refs;
+    uint32_t count;
+    uint32_t pool_bytes;
+    uint32_t ref_count;
+} llg_reg_table_t;
 
 /* Signals whose Preponed images sampled reads find through `*value_image`
  * (llg_sampled_register_value) or, for a real, `*real_image`
- * (llg_sampled_register_real): exactly one of `value` and `real` is set. */
+ * (llg_sampled_register_real): exactly one of `value` and `real` is set.
+ * References: `value` sv4_t*, `value_image` const sv4_t**, `real` double*,
+ * `real_image` const double**. */
 typedef struct {
-    sv4_t* value;
-    const sv4_t** value_image;
-    double* real;
-    const double** real_image;
+    uint16_t value;
+    uint16_t value_image;
+    uint16_t real;
+    uint16_t real_image;
 } llg_sampled_signal_row_t;
-int32_t llg_sampled_register_signals(const llg_sampled_signal_row_t* const* tables,
-                                     uint32_t rows, uint32_t count);
+int32_t llg_sampled_register_signals(const llg_reg_table_t* tables, uint32_t count);
 /* The `count` cells of a dense unpacked array whose Preponed image sampled
  * reads index through `*image` (llg_sampled_cells) or, for reals,
  * `*real_image` (llg_sampled_real_cells): exactly one of `cells` and
  * `real_cells` is set. Rows precede the domains, whose initial values read
- * the images. */
+ * the images. References: `cells` const sv4_t*, `image` const sv4_t**,
+ * `real_cells` const double*, `real_image` const double**. */
 typedef struct {
-    const sv4_t* cells;
-    const sv4_t** image;
-    const double* real_cells;
-    const double** real_image;
     uint64_t count;
+    uint16_t cells;
+    uint16_t image;
+    uint16_t real_cells;
+    uint16_t real_image;
 } llg_sampled_cells_row_t;
-int32_t llg_sampled_register_cell_images(const llg_sampled_cells_row_t* const* tables,
-                                         uint32_t rows, uint32_t count);
+int32_t llg_sampled_register_cell_images(const llg_reg_table_t* tables, uint32_t count);
 /* Sampled-value clock `clock`: an `edge` clock of `signal`
  * (llg_sampled_clock_register_edge) or, with no `signal` and no `edge`, an
- * event clock (llg_sampled_clock_register_event); `gate` may be NULL. */
+ * event clock (llg_sampled_clock_register_event); `gate` may be 0.
+ * References: `signal` sv4_t*, `gate` llg_sampled_gate_fn. */
 typedef struct {
     uint64_t clock;
-    sv4_t* signal;
-    llg_sampled_gate_fn gate;
     int32_t edge;
+    uint16_t signal;
+    uint16_t gate;
 } llg_sampled_clock_row_t;
-int32_t llg_sampled_register_clocks(const llg_sampled_clock_row_t* const* tables,
-                                    uint32_t rows, uint32_t count);
+int32_t llg_sampled_register_clocks(const llg_reg_table_t* tables, uint32_t count);
 /* History domain `identity` of sampled clock `clock`
- * (llg_sampled_domain_register). */
+ * (llg_sampled_domain_register). Reference: `value`
+ * llg_sampled_domain_eval_fn. */
 typedef struct {
     uint64_t identity;
     uint64_t clock;
-    llg_sampled_domain_eval_fn value;
     uint64_t history_ticks;
+    uint16_t value;
 } llg_sampled_domain_row_t;
-int32_t llg_sampled_register_domains(const llg_sampled_domain_row_t* const* tables,
-                                     uint32_t rows, uint32_t count);
+int32_t llg_sampled_register_domains(const llg_reg_table_t* tables, uint32_t count);
 
-/* Batch b (row b) of `members` predicate assertions led by `edge` of
- * `clock`, evaluated by the `chunk_count` chunk functions `chunks` (model
- * storage). Batches precede every assertion; their members follow in
- * llg_assertion_register_table, which must register all of them. */
+/* Batch b (row b of `tables`) of `members` predicate assertions led by
+ * `edge` of `clock` (reference: sv4_t*), evaluated by `chunk_count` chunk
+ * functions. The rows of `chunks` are the chunk functions of every batch
+ * in batch order, in `chunk_tables` tables (reference:
+ * llg_assertion_batch_fn). Batches precede
+ * every assertion; their members follow in llg_assertion_register_table,
+ * which must register all of them. */
 typedef struct {
-    sv4_t* clock;
-    const llg_assertion_batch_fn* chunks;
     uint32_t members;
     uint32_t chunk_count;
     int32_t edge;
+    uint16_t clock;
 } llg_assertion_batch_row_t;
-int32_t llg_assertion_register_batches(const llg_assertion_batch_row_t* const* tables,
-                                       uint32_t rows, uint32_t count);
+typedef struct {
+    uint16_t chunk;
+} llg_assertion_chunk_row_t;
+int32_t llg_assertion_register_batches(const llg_reg_table_t* tables, uint32_t count,
+                                       const llg_reg_table_t* chunks, uint32_t chunk_tables);
 
-/* The rarer roles of a concurrent assertion, taken right after its row:
- * - `clock_gate`: its clocking event `@(edge clk iff cond)` occurs only when
- *   the gate (reading current values, called with NULL) is true at the clock
- *   write (IEEE 1800-2009 9.4.2.3).
+/* The rarer roles of a concurrent assertion, taken right after its row,
+ * whose table its references index:
+ * - `clock_gate` (llg_sampled_gate_fn): its clocking event
+ *   `@(edge clk iff cond)` occurs only when the gate (reading current
+ *   values, called with NULL) is true at the clock write (IEEE 1800-2009
+ *   9.4.2.3).
  * - LLG_ASSERTION_EXTRA_FUTURE: global clocking future sampled value
  *   functions (16.9.4). Its evaluation needs sampled values of the next tick
  *   of sampled clock `future_clock` (the global clock): each Observed pass
- *   with its clock events calls `future_capture` (with the assertion's data;
- *   NULL only when `future_slots` is 0) to store the `future_slots`
- *   operands the attempt reads at those events into an owned array, and
- *   queues the events. At the first global clock tick strictly after their
- *   time step the events are evaluated in order, the predicates reading the
- *   captured operands through llg_assertion_captured and the future values
- *   as current sampled values, so actions run at that tick. Disable iff and
+ *   with its clock events calls `future_capture`
+ *   (llg_assertion_capture_fn, with the assertion's data; 0 only when
+ *   `future_slots` is 0) to store the `future_slots` operands the attempt
+ *   reads at those events into an owned array, and queues the events. At
+ *   the first global clock tick strictly after their time step the events
+ *   are evaluated in order, the predicates reading the captured operands
+ *   through llg_assertion_captured and the future values as current
+ *   sampled values, so actions run at that tick. Disable iff and
  *   $assertkill discard the attempts running at their own point of the
- *   queue. Events after the last global clock tick are never evaluated. The
- *   queue counts against LLG_SEQUENCE_THREAD_LIMIT.
- * - `endpoint_event`: the assertion, a cover of every match of a sequence
- *   instance, is sequence endpoint `endpoint_index`, numbered from zero in
- *   registration order (16.9.11, 16.14.5-16.14.6, 9.4.2.4). Each match
- *   triggers the event in the Observed region and latches the `.matched`
- *   status of each of the `endpoint_slots` destination clocks
- *   `endpoint_clocks`/`endpoint_edges` (copied). Endpoints have no counters
- *   or actions and ignore assertion control tasks.
+ *   queue. Events after the last global clock tick are never evaluated.
+ *   The queue counts against LLG_SEQUENCE_THREAD_LIMIT.
+ * - `endpoint_event` (llg_event_t*): the assertion, a cover of every match
+ *   of a sequence instance, is sequence endpoint `endpoint_index`, numbered
+ *   from zero in registration order (16.9.11, 16.14.5-16.14.6, 9.4.2.4).
+ *   Each match triggers the event in the Observed region and latches the
+ *   `.matched` status of each of the `endpoint_slots` destination clocks:
+ *   the references from `endpoint_clocks` on (sv4_t*), their edges the
+ *   `endpoint_slots` values of `endpoint_edges` (const int32_t*; both
+ *   copied). Endpoints have no counters or actions and ignore assertion
+ *   control tasks.
  * - LLG_ASSERTION_EXTRA_SINGLE_ATTEMPT: one evaluation attempt, begun at its
  *   first leading clock event (an assertion that is the whole body of an
  *   initial procedure, 16.15.6).
@@ -3839,36 +3884,41 @@ int32_t llg_assertion_register_batches(const llg_assertion_batch_row_t* const* t
 #define LLG_ASSERTION_EXTRA_SINGLE_ATTEMPT 2u
 #define LLG_ASSERTION_EXTRA_PROCEDURAL 4u
 typedef struct {
-    llg_sampled_gate_fn clock_gate;
-    llg_assertion_capture_fn future_capture;
-    llg_event_t* endpoint_event;
-    sv4_t* const* endpoint_clocks;
-    const int32_t* endpoint_edges;
     uint64_t future_clock;
     uint32_t future_slots;
     uint32_t endpoint_index;
     uint32_t endpoint_slots;
     uint32_t procedural_index;
     uint32_t flags;
+    uint16_t clock_gate;
+    uint16_t future_capture;
+    uint16_t endpoint_event;
+    uint16_t endpoint_clocks;
+    uint16_t endpoint_edges;
 } llg_assertion_extra_t;
 
-/* A concurrent assertion of `kind` led by `edge` of `clock`, its position
- * its row index; `disable` is its disable iff condition (or NULL). Each
- * present action is spawned as a Reactive process through its descriptor.
- * `form` says how its attempts evaluate:
+/* A concurrent assertion of `kind` led by `edge` of `clock` (sv4_t*), its
+ * position its row index; `disable` (sv4_t*) is its disable iff condition
+ * (or 0). Each present action is spawned as a Reactive process through its
+ * descriptor `pass_desc`, `fail_desc` (const llg_co_desc_t*). `extra`
+ * (const llg_assertion_extra_t*) holds its rarer roles; `label`,
+ * `location` and `scope` are text. `form` says how its attempts evaluate:
  * - LLG_ASSERTION_FORM_PREDICATE: the sampled predicates `antecedent` (or
- *   NULL) and `consequent`, `|->` with LLG_ASSERTION_ROW_OVERLAPPED.
- *   `abort_condition`, the bounded accept_on (reject_on with
- *   LLG_ASSERTION_ROW_ABORT_REJECT), reads the live values, or the sampled
- *   ones with LLG_ASSERTION_ROW_ABORT_SYNC.
- * - LLG_ASSERTION_FORM_SEQUENCE: the sequence graphs `antecedent_sequence`
- *   (or NULL) and `consequent_sequence`, the flags and `abort_condition` as
- *   for a predicate; LLG_ASSERTION_COVER_SEQUENCE reports every match.
- * - LLG_ASSERTION_FORM_PROPERTY: the property program `program`.
+ *   0) and `consequent` (llg_concurrent_assertion_predicate_fn), `|->` with
+ *   LLG_ASSERTION_ROW_OVERLAPPED. `abort_condition` (the same type), the
+ *   bounded accept_on (reject_on with LLG_ASSERTION_ROW_ABORT_REJECT),
+ *   reads the live values, or the sampled ones with
+ *   LLG_ASSERTION_ROW_ABORT_SYNC.
+ * - LLG_ASSERTION_FORM_SEQUENCE: the sequence graphs `antecedent` (or 0)
+ *   and `consequent` (const llg_sequence_graph_t*), the flags and
+ *   `abort_condition` as for a predicate; LLG_ASSERTION_COVER_SEQUENCE
+ *   reports every match.
+ * - LLG_ASSERTION_FORM_PROPERTY: the property program `consequent` (const
+ *   llg_property_program_t*).
  * - LLG_ASSERTION_FORM_BATCHED: a member of batch `batch`, an assert or
  *   assume with no pass action and no assertion coverage item, whose
  *   predicates its batch's chunk functions evaluate; its clock is the
- *   batch's (`clock` NULL, `edge` 0), LLG_ASSERTION_ROW_ANTECEDENT says it
+ *   batch's (`clock` and `edge` 0), LLG_ASSERTION_ROW_ANTECEDENT says it
  *   has an antecedent.
  * Fields a form does not use are zero. */
 #define LLG_ASSERTION_FORM_PREDICATE 0u
@@ -3880,46 +3930,42 @@ typedef struct {
 #define LLG_ASSERTION_ROW_ABORT_SYNC 4u
 #define LLG_ASSERTION_ROW_ANTECEDENT 8u
 typedef struct {
-    sv4_t* clock;
-    sv4_t* disable;
-    llg_concurrent_assertion_predicate_fn antecedent;
-    llg_concurrent_assertion_predicate_fn consequent;
-    llg_concurrent_assertion_predicate_fn abort_condition;
-    const llg_sequence_graph_t* antecedent_sequence;
-    const llg_sequence_graph_t* consequent_sequence;
-    const llg_property_program_t* program;
-    const llg_co_desc_t* pass_desc;
-    const llg_co_desc_t* fail_desc;
-    const char* label;
-    const char* location;
-    const char* scope;
-    const llg_assertion_extra_t* extra;
     uint64_t identity;
     uint32_t batch;
+    uint16_t clock;
+    uint16_t disable;
+    uint16_t antecedent;
+    uint16_t consequent;
+    uint16_t abort_condition;
+    uint16_t pass_desc;
+    uint16_t fail_desc;
+    uint16_t extra;
+    uint16_t label;
+    uint16_t location;
+    uint16_t scope;
     uint8_t form;
     uint8_t kind;
     uint8_t edge;
     uint8_t flags;
 } llg_assertion_row_t;
-int32_t llg_assertion_register_table(const llg_assertion_row_t* const* tables, uint32_t rows,
-                                     uint32_t count);
+int32_t llg_assertion_register_table(const llg_reg_table_t* tables, uint32_t count);
 
 /* Free checker variables (IEEE 1800-2009 17.7.2), one set per checker
- * instance in solving order. `solve` assigns the active free variables of
- * the instance; the runtime calls it with a NULL frame just before the
- * Observed region, once per time step when `count` is 0 (implicitly clocked
- * variables) and otherwise whenever a leading clock event of one of the
- * `count` assume statements `assumes` (identities, copied) waits for that
- * Observed pass. `label` names a process of the checker instance and selects
- * the instance stream the set draws from. Sets follow the assertions. */
+ * instance in solving order. `solve` (llg_free_solve_fn) assigns the active
+ * free variables of the instance; the runtime calls it with a NULL frame
+ * just before the Observed region, once per time step when `count` is 0
+ * (implicitly clocked variables) and otherwise whenever a leading clock
+ * event of one of the `count` assume statements `assumes` (const
+ * uint64_t*: identities, copied) waits for that Observed pass. The text
+ * `label` names a process of the checker instance and selects the instance
+ * stream the set draws from. Sets follow the assertions. */
 typedef struct {
-    llg_free_solve_fn solve;
-    const uint64_t* assumes;
-    const char* label;
     uint32_t count;
+    uint16_t solve;
+    uint16_t assumes;
+    uint16_t label;
 } llg_free_set_row_t;
-int32_t llg_checker_register_free_sets(const llg_free_set_row_t* const* tables, uint32_t rows,
-                                       uint32_t count);
+int32_t llg_checker_register_free_sets(const llg_reg_table_t* tables, uint32_t count);
 // Clocking input copies. Each publishes a changed sample to its waiters.
 // llg_clocking_sample copies the Preponed (#1step) value; observed copies are
 // queued into the current time slot's observed region; history copies read the
