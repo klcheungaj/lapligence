@@ -167,7 +167,10 @@ impl Table {
 /// and [`REGISTRATION_POOL_BYTES`] pool bytes (a single larger row has a
 /// table of its own), then the table descriptors the call takes. A table
 /// is its rows, its pool and the function that stores its references, in
-/// code: rows hold no address, so they need no load-time relocation.
+/// code: rows hold no address, so they need no load-time relocation. The
+/// pools follow all rows, since registration reads the rows but not the
+/// text, which is read only when it is reported; units keep the model's
+/// data in source order, so the text does not share pages with the rows.
 pub(super) struct Tables<'a> {
     out: &'a mut String,
     row_type: &'static str,
@@ -175,6 +178,7 @@ pub(super) struct Tables<'a> {
     count: usize,
     written: usize,
     descriptors: Vec<String>,
+    pools: String,
     table: Table,
 }
 
@@ -192,6 +196,7 @@ impl<'a> Tables<'a> {
             count,
             written: 0,
             descriptors: Vec::new(),
+            pools: String::new(),
             table: Table::default(),
         }
     }
@@ -215,8 +220,8 @@ impl<'a> Tables<'a> {
         Ok(())
     }
 
-    /// Write the filled table: its nested objects, pool, reference stores
-    /// and rows, and keep its descriptor.
+    /// Write the filled table: its nested objects, reference stores and
+    /// rows; keep its pool and descriptor for [`Tables::finish`].
     fn flush(&mut self) -> Result<(), String> {
         let table = std::mem::take(&mut self.table);
         let index = self.descriptors.len();
@@ -227,23 +232,23 @@ impl<'a> Tables<'a> {
         } else {
             // The literal's own NUL ends the last string.
             let name = format!("{prefix}_pool_{index}");
-            self.out.push_str(&format!(
+            self.pools.push_str(&format!(
                 "static const llg_reg_pool_t {name}[{}] =\n",
                 table.pool.len()
             ));
             let text = &table.pool[..table.pool.len() - 1];
             if text.is_empty() {
-                self.out.push_str("    \"\"");
+                self.pools.push_str("    \"\"");
             }
             for (at, piece) in text.chunks(PIECE).enumerate() {
                 if at > 0 {
-                    self.out.push('\n');
+                    self.pools.push('\n');
                 }
-                self.out.push_str("    \"");
-                escape_into(piece, self.out);
-                self.out.push('"');
+                self.pools.push_str("    \"");
+                escape_into(piece, &mut self.pools);
+                self.pools.push('"');
             }
-            self.out.push_str(";\n\n");
+            self.pools.push_str(";\n\n");
             name
         };
         let refs = if table.stores.is_empty() {
@@ -290,6 +295,7 @@ impl<'a> Tables<'a> {
             return Ok(None);
         }
         self.flush()?;
+        self.out.push_str(&self.pools);
         let name = format!("{}_tables", self.prefix);
         self.out.push_str(&format!(
             "static const llg_reg_table_t {name}[{}] = {{\n",

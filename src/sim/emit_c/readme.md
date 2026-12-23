@@ -34,7 +34,8 @@ tables of at most `REGISTRATION_TABLE_ROWS` rows
 `llg_model_assertions_init` stays a few lines and the unit split spreads the
 tables like other data. Rows hold indices into their table's pool and
 references, which a `LLG_COLD` function per table stores in code, so they
-need no load-time relocation.
+need no load-time relocation. The pools follow all rows of their call:
+registration reads rows, not text.
 
 A model whose function text exceeds one unit (`LLG_MODEL_UNIT_BYTES`, 512 KiB
 by default) is built from several translation units compiled in parallel: a

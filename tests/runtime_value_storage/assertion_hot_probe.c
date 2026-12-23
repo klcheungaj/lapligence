@@ -711,11 +711,9 @@ static void exercise_batch_refusals(void) {
             row.scope = (uint16_t)(sizeof(probe_pool) + 1u);
             ok = register_row(&row);
         } else if (variant == 10) {
-            /* A pool that does not end with a NUL. */
-            static const llg_reg_pool_t open_pool[2] = {'a', 'b'};
+            /* A pool of no bytes. */
             llg_reg_table_t table = probe_table(&plain, 1);
-            table.pool = open_pool;
-            table.pool_bytes = sizeof(open_pool);
+            table.pool_bytes = 0;
             ok = llg_assertion_register_table(&table, 1);
         } else if (variant == 11) {
             /* References without the function that stores them. */

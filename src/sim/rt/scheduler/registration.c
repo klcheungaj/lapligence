@@ -17,9 +17,9 @@ static LLG_OUTLYING int32_t reg_reader_open(llg_reg_reader_t* reader,
     reader->table = table;
     reader->refs = NULL;
     reader->bad = 0;
+    // The pool is not read: its text is read only when it is reported.
     if (!table->rows || !table->count || !table->refs != !table->ref_count ||
-        !table->pool != !table->pool_bytes ||
-        (table->pool && table->pool[table->pool_bytes - 1u] != '\0'))
+        !table->pool != !table->pool_bytes)
         return 0;
     if (table->ref_count) {
         // Zeroed, so a reference the table's function left out reads as none.

@@ -4,7 +4,7 @@
 //! its predicate functions and plain registration.
 use super::*;
 use crate::sim::emit_c::model::render_with_sharing_threshold;
-use crate::sim::emit_c::owned::assertions::ASSERTION_BATCH_CHUNK;
+use crate::sim::emit_c::owned::assertions::{ASSERTION_BATCH_CHUNK, REGISTRATION_TABLE_ROWS};
 use crate::sim::ir::{IrAssertionCoverage, IrRuntimeQuery};
 
 const CLOCK: usize = 0;
@@ -304,4 +304,27 @@ fn registration_rows_hold_no_address() {
         0,
         "{source}"
     );
+}
+
+/// Registration reads the rows of a call, not their text, which is read only
+/// when it is reported: the pools of every table follow all rows of the
+/// call, so units, which keep the model's data in source order, do not put
+/// the text on the pages registration reads.
+#[test]
+fn registration_text_follows_every_row() {
+    let source =
+        render_with_sharing_threshold(&model(REGISTRATION_TABLE_ROWS + 8, false), 4).unwrap();
+    let at = |name: &str| {
+        source
+            .find(&format!(" {name}["))
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    let order = [
+        at("llg_reg_assertion_rows_0"),
+        at("llg_reg_assertion_rows_1"),
+        at("llg_reg_assertion_pool_0"),
+        at("llg_reg_assertion_pool_1"),
+        at("llg_reg_assertion_tables"),
+    ];
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
 }

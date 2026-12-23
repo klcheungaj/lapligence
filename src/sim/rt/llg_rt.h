@@ -3766,8 +3766,9 @@ typedef void (*llg_reg_refs_fn)(volatile llg_reg_ref_t* refs);
 /* The bytes of a table pool. */
 typedef char llg_reg_pool_t;
 /* `count` rows of the call's row type; a pool of `pool_bytes` bytes, the
- * last a NUL (NULL and 0 when no row has text); `refs` (NULL when
- * `ref_count` is 0). */
+ * last a NUL (NULL and 0 when no row has text), which registration does
+ * not read: a text field is checked against `pool_bytes` only, and its text
+ * is read when it is reported; `refs` (NULL when `ref_count` is 0). */
 typedef struct {
     const void* rows;
     const llg_reg_pool_t* pool;
