@@ -819,8 +819,7 @@ These legal forms reject with explicit diagnostics:
 - `foreach` over an element whose fixed level holds containers
   (`foreach (af[3][j, i])` on `int af[int][2][$]`), and over an element
   selected by a call (`foreach (aq[f()][i])`, which each bound test would
-  call again);
-- a `ref` formal named in a plain `fork`/`join`.
+  call again).
 
 ### Cause
 
@@ -837,7 +836,7 @@ another name) is not decided, and the actual rejects.
 ### Intended direction
 
 A `ref` to a nested queue or dynamic array through the in-place alias, with
-the pin held by the formal (SIM-008); fork capture pins (SIM-010).
+the pin held by the formal (SIM-008).
 
 ### Reproduce
 
