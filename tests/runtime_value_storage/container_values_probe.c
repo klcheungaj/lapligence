@@ -581,13 +581,15 @@ static void check_nested_sequences(void) {
     CHECK(llg_nested_seq_value_at(&texts, one) == NULL);
 
     /* Whole writes at a queue's size append, for value elements one level
-     * down and for a nested queue at the outer queue's own size; a write
-     * further out stores nothing. */
+     * down and for a nested queue at the outer queue's own size, also both
+     * in one write (SV 7.10.1); a write further out stores nothing. */
     llg_queue_value_array_t lines;
     llg_queue_value_init(&lines, &text_queue_desc, UINT64_MAX);
     path[0] = zero;
     path[1] = zero;
-    CHECK(!llg_queue_value_set_nested_string(&lines, path, 2, llg_string_bytes("x", 1)));
+    CHECK(llg_queue_value_set_nested_string(&lines, path, 2, llg_string_bytes("x", 1)));
+    stored = llg_queue_value_element(&lines, &zero, 1);
+    CHECK(llg_queue_value_size(&lines) == 1 && stored && llg_value_container_size(stored) == 1);
     llg_dyn_value_array_t no_words;
     llg_dyn_value_init(&no_words, &text_desc);
     CHECK(llg_queue_value_set_nested_container(&lines, &zero, 1, &no_words));

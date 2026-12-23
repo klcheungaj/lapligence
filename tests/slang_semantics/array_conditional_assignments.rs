@@ -198,8 +198,8 @@ fn array_conditional_assignment_shared_default_operands_keep_every_slot() {
     for extent in [1, 2, 3, 17] {
         let source = format!(
             "// llg-test-fixture: tests/slang_semantics/array_conditional_assignments.rs/shared-default-slots\n\
-             module tb; logic [7:0] rows [1:0][-1:{}];\n\
-             initial begin rows = '{{default: '{{default: 1'b0}}}}; $finish(0); end\n\
+             module tb; typedef logic [7:0] byte_t; logic [7:0] rows [1:0][-1:{}];\n\
+             initial begin rows = '{{byte_t: 1'b0}}; $finish(0); end\n\
              endmodule\n",
             extent - 2,
         );

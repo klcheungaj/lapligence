@@ -82,15 +82,30 @@ impl Codegen<'_> {
         {
             let temporary = self.container_temporary_like(container);
             self.model.containers[temporary].initial_size = None;
-            return Ok(Some(IrStmt::Block(vec![
-                IrStmt::Container(Box::new(IrContainerStmt::Declare(temporary))),
-                self.lower_container_into(path, lhs, temporary, rhs)?,
-                IrStmt::Container(Box::new(IrContainerStmt::ContainerNonblocking {
+            let mut statements = vec![IrStmt::Container(Box::new(IrContainerStmt::Declare(
+                temporary,
+            )))];
+            // The value replaces the whole array; a pattern without
+            // `default:` keeps the array's default (SV 7.9.11), as a blocking
+            // assignment does.
+            if matches!(
+                self.model.containers[container].kind,
+                IrContainerKind::Associative { .. }
+            ) {
+                statements.push(IrStmt::Container(Box::new(IrContainerStmt::CopyDefault {
+                    dst: temporary,
+                    src: container,
+                })));
+            }
+            statements.push(self.lower_container_into(path, lhs, temporary, rhs)?);
+            statements.push(IrStmt::Container(Box::new(
+                IrContainerStmt::ContainerNonblocking {
                     target: Some(container),
                     src: temporary,
                     delay,
-                })),
-            ])));
+                },
+            )));
+            return Ok(Some(IrStmt::Block(statements)));
         }
         let member = self.p30_unwrap_cast(lhs);
         if let Some(statement) = self.lower_native_member_nba(path, member, rhs, delay.clone())? {

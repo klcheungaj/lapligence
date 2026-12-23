@@ -441,13 +441,6 @@ fn randomization_forms_are_located_limits() {
 fn uvm_example_difference_forms_are_located_limits() {
     sim_cli::reject_case_with_id(
         SUITE,
-        "neg_prefix_increment_container_member",
-        "CODEGEN-001",
-        Some("13:11"),
-        "select `t[\"a\"].count[\"x\"]` in `tb` is not supported: llg cannot resolve its array base",
-    );
-    sim_cli::reject_case_with_id(
-        SUITE,
         "neg_clocking_block_sequence",
         "CODEGEN-009",
         Some("13:10"),

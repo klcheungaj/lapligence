@@ -177,6 +177,13 @@ consult through `llg_immediate_assertion_controls` and
 `llg_deferred_assertion_enabled`. `assertion_result` records every result and
 counter before it gates the action, so controls never change statistics; a
 suppressed default failure still counts (`llg_assertion_failure_quiet`).
+A leading edge skips an assertion that is off. `$asserton` or a VPI enable
+of such an assertion hands it the edge of this time step that no Observed
+pass has seen yet (`assertion_enable_pending_edge`). The clock record keeps
+the event order of its latest edge of each kind, and an Observed pass notes
+the order it began at. A gated clock evaluates its gate at the enable, with
+the values of that moment. Procedural instances and `expect` take no such
+edge.
 Sequence end points (`llg_assertion_endpoint`) are hidden covers skipped by
 controls and counters; match visibility (S39-D5, `also_next`):
 `sequence_endpoint_matched` comment in `concurrent_assertions.c`.

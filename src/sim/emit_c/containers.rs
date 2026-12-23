@@ -912,6 +912,18 @@ pub(super) fn statement(ctx: &RCtx<'_>, operation: &IrContainerStmt) -> Result<S
             };
             format!("    {function}(&{});\n", name(ctx, *container))
         }
+        IrContainerStmt::CopyDefault { dst, src } => {
+            let function = if ctx.model.containers[*dst].element.is_packed() {
+                "llg_assoc_copy_default"
+            } else {
+                "llg_assoc_value_copy_default"
+            };
+            format!(
+                "    {function}(&{}, &{});\n",
+                name(ctx, *dst),
+                name(ctx, *src)
+            )
+        }
         IrContainerStmt::SetString {
             container,
             key,

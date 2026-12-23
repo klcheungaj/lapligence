@@ -555,7 +555,12 @@ static int32_t assertion_control_apply(int32_t kind, const sv4_t* args, int32_t 
         switch (operation) {
             case LLG_ASSERTION_CONTROL_ON:
                 // After vpiAssertionSysEnd no assertion starts again (39.5.1).
-                assertion->hot->enabled = (uint8_t)!g.assertions_ended;
+                if (g.assertions_ended) {
+                    assertion->hot->enabled = 0;
+                } else if (!assertion->hot->enabled) {
+                    assertion->hot->enabled = 1;
+                    assertion_enable_pending_edge(assertion);
+                }
                 // A control task raises cbAssertionEnable/cbAssertionDisable
                 // like the VPI control of the same effect (decision A17-D2).
                 llg_acov_notify(assertion->acov, LLG_ACOV_EVENT_CONTROL_ON, g.now);

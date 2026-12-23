@@ -338,7 +338,8 @@ impl<'a> Codegen<'a> {
 
     /// A lexical container of the type nested in `container`'s element. A
     /// queue is built as a dynamic array: element transfer copies either.
-    fn nested_pattern_temporary(&mut self, element: &IrContainerElement) -> usize {
+    fn nested_pattern_temporary(&mut self, container: usize) -> usize {
+        let element = &self.model.containers[container].element;
         let inner = match element {
             IrContainerElement::Container { element, .. } => *element.clone(),
             other => other.clone(),
@@ -353,7 +354,16 @@ impl<'a> Codegen<'a> {
             class_field: None,
             receiver: None,
         });
+        self.type_nested_temporary(temporary, container, 1);
         temporary
+    }
+
+    /// Record elements of a temporary standing for the container `depth`
+    /// levels inside `container` take their descriptor from its type.
+    fn type_nested_temporary(&mut self, temporary: usize, container: usize, depth: usize) {
+        if let Some(descriptor) = self.container_element_descriptor(container, depth) {
+            self.staged_container_types.insert(temporary, descriptor);
+        }
     }
 
     /// `aa = '{"x": '{1: 2}}`: every element is built in place in a fresh
@@ -363,7 +373,6 @@ impl<'a> Codegen<'a> {
         path: &str,
         container: usize,
         operands: Vec<NodeId>,
-        element: IrContainerElement,
     ) -> Result<IrStmt, String> {
         let string_key = matches!(
             self.model.containers[container].kind,
@@ -375,6 +384,7 @@ impl<'a> Codegen<'a> {
         let mut statements = vec![IrStmt::Container(Box::new(IrContainerStmt::Declare(
             building,
         )))];
+        let mut has_default = false;
         for operand in operands {
             let NodeKind::Expr(ExprKind::TaggedPattern {
                 key: Some(key),
@@ -389,6 +399,7 @@ impl<'a> Codegen<'a> {
             };
             let (key, value) = (key.clone(), *value);
             let root = if key == "default" {
+                has_default = true;
                 crate::sim::ir::IrValueItemRoot::AssocDefault(building)
             } else if string_key {
                 let bytes = parse_pattern_string_key(&key).ok_or_else(|| {
@@ -417,7 +428,7 @@ impl<'a> Codegen<'a> {
                     write: true,
                 })
             };
-            let temporary = self.nested_pattern_temporary(&element);
+            let temporary = self.nested_pattern_temporary(container);
             statements.push(IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root,
                 items: Vec::new(),
@@ -425,6 +436,15 @@ impl<'a> Codegen<'a> {
                 live: false,
             })));
             statements.push(self.lower_container_into(path, value, temporary, value)?);
+        }
+        // Without `default:` the array keeps its default (SV 7.9.11). It is
+        // taken after the elements are built: each is a new value of its
+        // own, not one made from the array's default.
+        if !has_default {
+            statements.push(IrStmt::Container(Box::new(IrContainerStmt::CopyDefault {
+                dst: building,
+                src: container,
+            })));
         }
         statements.push(IrStmt::Container(Box::new(IrContainerStmt::Copy {
             dst: container,
@@ -441,7 +461,6 @@ impl<'a> Codegen<'a> {
         container: usize,
         values: Vec<NodeId>,
     ) -> Result<IrStmt, String> {
-        let element = self.model.containers[container].element.clone();
         let queue = matches!(
             self.model.containers[container].kind,
             IrContainerKind::Queue { .. }
@@ -458,7 +477,7 @@ impl<'a> Codegen<'a> {
             })));
         }
         for (position, value) in values.into_iter().enumerate() {
-            let temporary = self.nested_pattern_temporary(&element);
+            let temporary = self.nested_pattern_temporary(container);
             if queue {
                 statements.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
                     temporary,
@@ -517,7 +536,7 @@ impl<'a> Codegen<'a> {
             return self.lower_associative_object_pattern(path, container, operands, element);
         }
         if let IrContainerElement::Container { .. } = element {
-            return self.lower_associative_nested_pattern(path, container, operands, element);
+            return self.lower_associative_nested_pattern(path, container, operands);
         }
         let mut seen_integral = Vec::<i128>::new();
         let mut seen_string = Vec::<Vec<u8>>::new();
@@ -678,13 +697,12 @@ impl<'a> Codegen<'a> {
                 _ => unreachable!(),
             }
         }
-        // Assignment patterns replace an associative array.  Evaluate all
-        // element expressions into temporaries before clearing the destination
-        // so side effects and overlapping source reads retain one evaluation.
+        // Assignment patterns replace an associative array's entries.
+        // Evaluate all element expressions into temporaries before clearing
+        // the destination so side effects and overlapping source reads retain
+        // one evaluation. A pattern without `default:` keeps the array's
+        // default (SV 7.9.11 binds the default to the array, not its entries).
         captures.push(IrStmt::Container(Box::new(IrContainerStmt::Delete(
-            container,
-        ))));
-        captures.push(IrStmt::Container(Box::new(IrContainerStmt::ResetDefault(
             container,
         ))));
         if let Some(value) = default_value {
@@ -824,10 +842,10 @@ impl<'a> Codegen<'a> {
             };
             writes.push(IrStmt::Container(Box::new(operation)));
         }
-        let mut captures = vec![
-            IrStmt::Container(Box::new(IrContainerStmt::Delete(container))),
-            IrStmt::Container(Box::new(IrContainerStmt::ResetDefault(container))),
-        ];
+        // Without `default:` the array keeps its default, as above.
+        let mut captures = vec![IrStmt::Container(Box::new(IrContainerStmt::Delete(
+            container,
+        )))];
         if let Some(value) = default {
             captures.push(IrStmt::Container(match &element {
                 IrContainerElement::String => Box::new(IrContainerStmt::SetDefaultString {
@@ -1052,6 +1070,7 @@ impl<'a> Codegen<'a> {
             class_field: None,
             receiver: None,
         });
+        self.type_nested_temporary(temporary, container, depth);
         prelude.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
             temporary,
         ))));

@@ -1055,7 +1055,7 @@ fn high_fanout_generate_edges_keep_child_order_across_the_index_threshold() {
 fn high_fanout_operand_roles_and_repeated_pattern_ids_survive_index_mutation() {
     const COUNT: usize = 128;
     let repeated = vec!["scalar"; COUNT].join(",");
-    let source = format!("module tb; wire scalar; wire [{high}:0] result; logic [7:0] rows [1:0][0:{high}]; initial rows = '{{default: '{{default:1'b0}}}}; assign result = {{{repeated}}}; endmodule", high = COUNT-1);
+    let source = format!("module tb; typedef logic [7:0] byte_t; wire scalar; wire [{high}:0] result; logic [7:0] rows [1:0][0:{high}]; initial rows = '{{byte_t: 1'b0}}; assign result = {{{repeated}}}; endmodule", high = COUNT-1);
     let sources = [Source::compilation_unit("operand_edges.sv", &source)];
     let options = CompileOptions {
         top_modules: vec!["tb".into()],

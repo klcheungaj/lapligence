@@ -626,6 +626,8 @@ struct Capture {
   SourceManager* lexerSources = nullptr;
   // Comment spans by buffer, sorted, of buffers that hold an invalid byte.
   std::unordered_map<uint32_t, std::vector<std::pair<size_t, size_t>>> commentSpans;
+  // Untyped default values already reported (`addUntypedDefaultPattern`).
+  std::unordered_set<const syntax::SyntaxNode*> untypedDefaultPatterns;
   const LlgSlangLimits& limits;
   std::unordered_map<BufferID, uint64_t> fileIds;
   std::unordered_map<const Type*, uint64_t> typeIds;
@@ -1170,6 +1172,36 @@ struct Capture {
         {},
         storeString(output, message),
         span(name),
+        output.related.size(),
+        0,
+    });
+    output.flags |= LLG_SLANG_SNAPSHOT_HAS_ERRORS;
+  }
+
+  // `'{default: '{...}}`: IEEE 1800-2009 10.8 lists a default correspondence
+  // among the contexts that are not assignment-like, and an untyped
+  // assignment pattern needs one (10.9). The frontend accepts it and binds
+  // the pattern to each leaf; llg rejects it, located at the value, once per
+  // source pattern however many instances elaborate it.
+  void addUntypedDefaultPattern(const syntax::SyntaxNode& value) {
+    if (!untypedDefaultPatterns.insert(&value).second)
+      return;
+    if (output.diagnostics.size() >= maxDiagnostics())
+      throw BridgeFailure(LLG_SLANG_STATUS_LIMIT_EXCEEDED,
+                          "diagnostic limit exceeded");
+    chargeRecord(output, sizeof(LlgSlangDiagnostic));
+    output.diagnostics.push_back({
+        LLG_SLANG_DIAG_COMPILATION,
+        LLG_SLANG_SEVERITY_ERROR,
+        LLG_SLANG_DIAG_SUBSYSTEM_COMPILATION,
+        1,
+        storeString(output, "PatternUntypedDefault"),
+        {},
+        storeString(output,
+                    "the value of a default key is not an assignment-like context and "
+                    "cannot be an untyped assignment pattern; give the pattern a type "
+                    "(IEEE 1800-2009 10.8, 10.9)"),
+        span(value.sourceRange()),
         output.related.size(),
         0,
     });
@@ -4728,6 +4760,9 @@ public:
         visitDefault(expression);
     }
     else if constexpr (std::same_as<T, StructuredAssignmentPatternExpression>) {
+      if (const Expression* value = expression.defaultSetter;
+          value && value->syntax && isUntypedAssignmentPattern(*value->syntax))
+        capture.addUntypedDefaultPattern(*value->syntax);
       if (useResolvedPatternElements(expression)) {
         // Slang has already resolved these fixed-array patterns to
         // declaration-order values. Ordinary explicit index-key patterns
@@ -9070,6 +9105,15 @@ private:
     key.type_id = capture.type(*value.type);
   }
 
+  // An assignment pattern without a type prefix, inside any parentheses.
+  static bool isUntypedAssignmentPattern(const syntax::SyntaxNode& syntax) {
+    const syntax::SyntaxNode* node = &syntax;
+    while (node->kind == syntax::SyntaxKind::ParenthesizedExpression)
+      node = node->as<syntax::ParenthesizedExpressionSyntax>().expression;
+    return node->kind == syntax::SyntaxKind::AssignmentPatternExpression &&
+           !node->as<syntax::AssignmentPatternExpressionSyntax>().type;
+  }
+
   bool useResolvedPatternElements(
       const StructuredAssignmentPatternExpression& expression) const {
     if (expression.bad())
@@ -9080,9 +9124,11 @@ private:
       return false;
 
     // Slang binds an untyped nested default against an error type as a
-    // placeholder, then binds executable values against each element. Keep
-    // the resolved elements for that legacy path as well as type-keyed
-    // patterns, including mixtures with explicit indices. The resolved list
+    // placeholder, then binds executable values against each element. That
+    // form is reported as an error (addUntypedDefaultPattern); its resolved
+    // elements only keep the snapshot well formed for the language server.
+    // Type-keyed patterns keep their resolved elements, including mixtures
+    // with explicit indices. The resolved list
     // preserves explicit-index precedence while recursively filling the other
     // elements; an immediate-type-only consumer cannot reconstruct that list.
     // Index-only patterns still retain their owned semantic key expressions.

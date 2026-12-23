@@ -303,11 +303,6 @@ fn multidimensional_property_row_boundaries_reject() {
         "neg_multidim_property_row_equality",
         "neg_multidim_property_row_equality.sv:11:9: [CODEGEN-001] equality of a row or slice of a multidimensional class property in `tb` is not supported; compare elements or copy the row into an array variable first (SIM-011)",
     );
-    sim_cli::reject_case(
-        SUITE,
-        "neg_multidim_property_cell_select",
-        "neg_multidim_property_cell_select.sv:10:9: [CODEGEN-001] this select of a multidimensional class property in `tb` is not supported; select it whole, one element or one row (SIM-011)",
-    );
 }
 
 /// FIN-001 C1 (e): a member of a packed element of a class array property is

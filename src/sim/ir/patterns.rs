@@ -215,6 +215,10 @@ pub enum IrPatternSource {
     /// A whole container, read in place (index into
     /// [`super::IrModel::containers`]).
     Container(usize),
+    /// The cells of a whole descriptor array or of one of its rows, read in
+    /// place: a value wider than a packed transport can hold. The type is a
+    /// fixed array of exactly those cells.
+    Cells(IrFixedArrayCells),
 }
 
 /// `%p` text of one value.
@@ -259,6 +263,37 @@ impl IrPattern {
                 }
                 Ok(())
             }
+            IrPatternSource::Cells(cells) => {
+                let shape = cells.shape(model);
+                let array = model.arrays.get(cells.array);
+                let matches = match (ty, shape, array) {
+                    (
+                        IrPatternType::FixedArray {
+                            bounds, element, ..
+                        },
+                        Some(shape),
+                        Some(array),
+                    ) => {
+                        let total = bounds.iter().try_fold(1u64, |total, (left, right)| {
+                            total.checked_mul(u64::from(left.abs_diff(*right)) + 1)
+                        });
+                        array.sparse()
+                            && total == Some(shape.cells)
+                            && model
+                                .pattern_types
+                                .get(*element)
+                                .is_some_and(|element| element.width() == array.elem_width)
+                    }
+                    _ => false,
+                };
+                if !matches {
+                    return Err(IrValidationError::new(
+                        path,
+                        "pattern cells differ from their fixed-array type",
+                    ));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -287,6 +322,7 @@ impl IrPattern {
             IrPatternSource::Packed(value) => visit(value),
             IrPatternSource::Handle(value) => value.expressions(visit),
             IrPatternSource::Container(_) => {}
+            IrPatternSource::Cells(cells) => cells.expressions(visit),
         }
     }
 
@@ -295,6 +331,7 @@ impl IrPattern {
             IrPatternSource::Packed(value) => visit(value),
             IrPatternSource::Handle(value) => value.expressions_mut(visit),
             IrPatternSource::Container(_) => {}
+            IrPatternSource::Cells(cells) => cells.expressions_mut(visit),
         }
     }
 }

@@ -94,12 +94,21 @@ impl Codegen<'_> {
                         // the container depth.
                         // Fewer indices than a multidimensional fixed view
                         // has dimensions select a row (`fixed_view_slice`).
-                        if self
-                            .fixed_view_dims
-                            .get(&container.ir)
-                            .is_some_and(|dimensions| indices.len() < dimensions.len())
+                        if let Some(dimensions) =
+                            self.fixed_view_dims.get(&container.ir).map(Vec::len)
                         {
-                            return None;
+                            // Below an element of the view, whose select of
+                            // every dimension is its one logical index.
+                            let depth = dimensions + self.container_index_depth(container.ir) - 1;
+                            if indices.len() <= depth {
+                                return None;
+                            }
+                            let element =
+                                self.view_element_select(current, container.ir, dimensions)?;
+                            outer.push((*base, Select::Elements(indices[depth..].to_vec())));
+                            let mut path = vec![element];
+                            path.extend_from_slice(&indices[dimensions..depth]);
+                            break (container.ir, path);
                         }
                         let depth = self.container_index_depth(container.ir);
                         if indices.len() <= depth {

@@ -58,7 +58,7 @@ module tb;
 
         row = 0;
         column = 0;
-        grid = '{default:'{default:0}};
+        grid = '{default: 0};
         nested = '{'{1, 1}, '{31, 41}};
         '{'{row, column}, '{grid[row][column], memory[0]}} = nested;
         if (row != 1 || column != 1 || grid[0][0] != 31 ||

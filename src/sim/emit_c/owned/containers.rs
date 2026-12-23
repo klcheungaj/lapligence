@@ -437,6 +437,9 @@ impl Frame<'_, '_> {
                 None => format!("{nested}_bind({slot}, {pin})"),
             };
             let storage = self.scalar(&format!("{ty}*"), format!("({ty}*){bind}"));
+            // A statement may stage an alias it does not read: a constant
+            // `$size` of a fixed level below the element.
+            self.line(format!("(void){storage};"));
             self.containers.insert(*container, format!("(*{storage})"));
             return Ok(());
         }

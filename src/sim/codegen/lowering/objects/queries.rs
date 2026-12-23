@@ -55,10 +55,20 @@ impl Codegen<'_> {
                 )
             }
             NodeKind::Expr(ExprKind::ArraySelect { .. }) => {
-                let Some(query) = self.lower_parameter_character(path, node)? else {
+                if let Some(query) = self.lower_parameter_character(path, node)? {
+                    (query, 8, true)
+                } else if let Some((element, byte)) = self.container_string_byte(node) {
+                    (
+                        IrObjectQuery::StringGetc(
+                            self.lower_string(path, element)?,
+                            Box::new(self.object_index_argument(path, byte)?),
+                        ),
+                        8,
+                        true,
+                    )
+                } else {
                     return Ok(None);
-                };
-                (query, 8, true)
+                }
             }
             NodeKind::Expr(ExprKind::Cast { operand, ty, .. })
                 if self.is_string_expr(path, *operand) && ty.kind != "string" =>

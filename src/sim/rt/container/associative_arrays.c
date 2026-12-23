@@ -327,6 +327,19 @@ void llg_assoc_set_default(llg_assoc_t* array, sv4_t value) {
                changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0);
 }
 
+void llg_assoc_copy_default(llg_assoc_t* dst, const llg_assoc_t* src) {
+    if (dst == src) return;
+    sv4_t assigned = llg_element_assign(
+        src->default_value, dst->element_width, dst->element_signed,
+        dst->element_two_state);
+    int32_t changed = dst->has_default_value != src->has_default_value ||
+                  !sv4_same(dst->default_value, assigned);
+    sv4_move(&dst->default_value, &assigned);
+    dst->has_default_value = src->has_default_value;
+    llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
+               changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0);
+}
+
 void llg_assoc_reset_default(llg_assoc_t* array) {
     sv4_t default_value = llg_element_default(
         array->element_width, array->element_signed, array->element_two_state);

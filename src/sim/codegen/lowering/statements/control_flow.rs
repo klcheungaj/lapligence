@@ -1114,7 +1114,7 @@ impl EmitCtx<'_, '_> {
         &mut self,
         h: NodeId,
         array: NodeId,
-        container: usize,
+        (container, prefix): (usize, Vec<NodeId>),
         vars: &[Option<NodeId>],
         dimensions: &[Option<(i32, i32)>],
         body: NodeId,
@@ -1133,13 +1133,44 @@ impl EmitCtx<'_, '_> {
         let mut declarations = Vec::new();
         let mut levels = Vec::with_capacity(vars.len());
         // The storage the next level selects into and its selection so far.
+        // `prefix` holds the indices of the nested element the loop's array
+        // expression selects (`foreach (aq[5][i])`), read at every test like
+        // the loop variables of outer levels.
+        let selected_element = !prefix.is_empty();
         let (mut storage, mut indices, mut key) = (container, Vec::new(), None);
+        for index in prefix {
+            if !indices.is_empty() {
+                if let Some(IrContainerElement::Container {
+                    key: Some(nested),
+                    element,
+                    ..
+                }) = self.cg.container_element_type(storage, indices.len())
+                {
+                    let (alias, bind) = self.bind_associative_element(
+                        storage,
+                        std::mem::take(&mut indices),
+                        None,
+                        nested,
+                        *element,
+                    );
+                    declarations.push(bind);
+                    storage = alias;
+                }
+            }
+            let index = if indices.is_empty() {
+                self.cg
+                    .lower_container_top_index(&self.path, storage, index)?
+            } else {
+                self.cg.lower_container_index(&self.path, index)?
+            };
+            indices.push(index);
+        }
         let mut omitted = false;
         for (depth, variable) in vars.iter().enumerate() {
             if let Some(&Some((left, right))) = dimensions.get(depth) {
                 // The outermost dimension of a fixed view of containers
                 // selects the element the levels below size or walk.
-                let selects = depth == 0 && self.cg.is_fixed_view(storage);
+                let selects = depth == 0 && !selected_element && self.cg.is_fixed_view(storage);
                 if let Some(variable) = variable {
                     let local = self.foreach_integral_local(*variable)?;
                     declarations.push(self.foreach_local_decl(*variable, &local));
@@ -1173,27 +1204,14 @@ impl EmitCtx<'_, '_> {
                         element,
                         ..
                     }) => {
-                        let alias = self.cg.model.containers.len();
-                        self.cg.model.containers.push(IrContainer {
-                            c_name: format!("S_llg_container_{alias}"),
-                            element: *element,
-                            kind: IrContainerKind::Associative { key: nested },
-                            initial_size: None,
-                            activation: true,
-                            class_field: None,
-                            receiver: None,
-                        });
-                        bind = Some(IrStmt::Container(Box::new(IrContainerStmt::BindElement {
-                            root: crate::sim::ir::IrValueItemRoot::Element(IrChandleExpr::ContainerElement {
-                                container: storage,
-                                indices: std::mem::take(&mut indices),
-                                key: key.take().map(Box::new),
-                                write: false,
-                            }),
-                            items: Vec::new(),
-                            container: alias,
-                            live: false,
-                        })));
+                        let (alias, statement) = self.bind_associative_element(
+                            storage,
+                            std::mem::take(&mut indices),
+                            key.take(),
+                            nested,
+                            *element,
+                        );
+                        bind = Some(statement);
                         storage = alias;
                     }
                     Some(IrContainerElement::Container { .. }) => {}
@@ -1306,6 +1324,40 @@ impl EmitCtx<'_, '_> {
         declarations.extend(nested);
         declarations.extend(brk);
         Ok(vec![IrStmt::Block(declarations)])
+    }
+
+    /// An alias of the associative array nested in the element of `storage`
+    /// that `indices` (or string `key`) select, and the statement binding it.
+    fn bind_associative_element(
+        &mut self,
+        storage: usize,
+        indices: Vec<IrExpr>,
+        key: Option<IrStringExpr>,
+        nested: IrAssocKey,
+        element: IrContainerElement,
+    ) -> (usize, IrStmt) {
+        let alias = self.cg.model.containers.len();
+        self.cg.model.containers.push(IrContainer {
+            c_name: format!("S_llg_container_{alias}"),
+            element,
+            kind: IrContainerKind::Associative { key: nested },
+            initial_size: None,
+            activation: true,
+            class_field: None,
+            receiver: None,
+        });
+        let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
+            root: crate::sim::ir::IrValueItemRoot::Element(IrChandleExpr::ContainerElement {
+                container: storage,
+                indices,
+                key: key.map(Box::new),
+                write: false,
+            }),
+            items: Vec::new(),
+            container: alias,
+            live: false,
+        }));
+        (alias, bind)
     }
 
     /// The declaration of the integral iterator `variable` of a `foreach`.
@@ -1609,10 +1661,13 @@ impl EmitCtx<'_, '_> {
             .filter(|child| matches!(self.cg.kind(*child), NodeKind::Expr(_)))
             .collect::<Vec<_>>();
         // `foreach (aa["k"][j])`: the frontend's array is the variable, and
-        // the selected element is the loop's array.
-        let nested_element = expressions
-            .iter()
-            .any(|expression| self.cg.is_nested_element(*expression));
+        // the selected element is the loop's array; `sqq["a"][1]` selects
+        // below such an element, `af[k][1]` a member of a fixed element.
+        let nested_element = expressions.iter().any(|expression| {
+            self.cg.is_nested_element(*expression)
+                || self.cg.is_element_member_container(*expression)
+                || self.cg.selects_below_string_element(*expression)
+        });
         if !array_declared || nested_element {
             for expression in expressions {
                 if let Some((mut before, _)) =
@@ -1621,12 +1676,16 @@ impl EmitCtx<'_, '_> {
                     let staged = self
                         .cg
                         .staged_element_member(expression)
-                        .or_else(|| self.cg.staged_nested_element(expression));
+                        .or_else(|| self.cg.staged_nested_element(expression))
+                        .map(|staged| (staged, Vec::new()))
+                        // `sqq["a"][1]`: the container below the bound element.
+                        .or_else(|| self.cg.select_below_staged_element(expression));
                     self.cg.end_element_member_staging();
-                    if let Some(staged) = staged {
-                        before.extend(
-                            self.lower_foreach_loops(h, Some(ContainerInfo { ir: staged }))?,
-                        );
+                    if let Some((staged, prefix)) = staged {
+                        before.extend(self.lower_foreach_loops(
+                            h,
+                            Some((ContainerInfo { ir: staged }, prefix)),
+                        )?);
                         return Ok(vec![IrStmt::Block(before)]);
                     }
                 }
@@ -1635,19 +1694,53 @@ impl EmitCtx<'_, '_> {
         self.lower_foreach_loops(h, None)
     }
 
+    /// The select of a container element that is the array of `foreach`
+    /// `h` (`aq[5]` of `foreach (aq[5][i])`), unless the array was already
+    /// bound (`staged`) or names a class property through a handle.
+    fn foreach_element_select(&self, h: NodeId, staged: bool) -> Option<NodeId> {
+        if staged {
+            return None;
+        }
+        self.cg.node(h).children.iter().copied().find(|child| {
+            matches!(
+                self.cg.kind(*child),
+                NodeKind::Expr(ExprKind::ArraySelect { .. } | ExprKind::BitSelect { .. })
+            )
+        })
+    }
+
+    /// The container and indices of a flattened select that crosses an
+    /// associative level (`aaq[1][4]` of `int aaq[int][int][$]`), which has
+    /// no direct element path: the loop binds the nested array instead.
+    fn flat_element_path(&self, node: NodeId) -> Option<(usize, Vec<NodeId>)> {
+        let NodeKind::Expr(ExprKind::ArraySelect { base, indices }) = self.cg.kind(node) else {
+            return None;
+        };
+        let container = self.cg.container_of_select(node, *base)?.ir;
+        let string_key = matches!(
+            self.cg.model.containers[container].kind,
+            IrContainerKind::Associative {
+                key: IrAssocKey::String
+            }
+        );
+        (!string_key && !self.cg.is_fixed_view(container)).then(|| (container, indices.clone()))
+    }
+
     /// `foreach (s[i])` over a string visits each byte index (SV 6.16: a
     /// string is an ordered collection of characters).
     fn lower_string_foreach(
         &mut self,
         h: NodeId,
         array: NodeId,
+        string_element: bool,
         vars: &[Option<NodeId>],
         body: NodeId,
     ) -> Result<Option<Vec<IrStmt>>, String> {
-        let is_string = matches!(
-            self.cg.kind(array),
-            NodeKind::Var { ty } | NodeKind::FuncArg { ty, .. } if ty.kind == "string"
-        );
+        let is_string = string_element
+            || matches!(
+                self.cg.kind(array),
+                NodeKind::Var { ty } | NodeKind::FuncArg { ty, .. } if ty.kind == "string"
+            );
         let ([Some(variable)], true) = (vars, is_string) else {
             return Ok(None);
         };
@@ -1712,7 +1805,7 @@ impl EmitCtx<'_, '_> {
     fn lower_foreach_loops(
         &mut self,
         h: NodeId,
-        staged: Option<ContainerInfo>,
+        staged: Option<(ContainerInfo, Vec<NodeId>)>,
     ) -> Result<Vec<IrStmt>, String> {
         let (array, vars, dimensions, body) = match self.cg.kind(h) {
             NodeKind::Stmt(StmtKind::Foreach {
@@ -1810,12 +1903,15 @@ impl EmitCtx<'_, '_> {
                 effects |= !self.cg.side_effect_free(path);
             }
         }
+        let staged_or_selected = staged.is_some() || selected.is_some();
+        let (staged, staged_prefix) = staged.unzip();
+        let staged_prefix = staged_prefix.unwrap_or_default();
         let Some(container) = staged
             .or(selected)
             .or_else(|| self.cg.container_globals.get(&array).cloned())
             .or_else(|| self.cg.container_of_select(h, array))
         else {
-            if let Some(statements) = self.lower_string_foreach(h, array, &vars, body)? {
+            if let Some(statements) = self.lower_string_foreach(h, array, false, &vars, body)? {
                 return Ok(statements);
             }
             return Err(format!(
@@ -1838,12 +1934,70 @@ impl EmitCtx<'_, '_> {
                 self.path
             ));
         }
+        if !staged_prefix.is_empty() {
+            let mut statements = handles;
+            statements.extend(self.lower_nested_container_foreach(
+                h,
+                array,
+                (container.ir, staged_prefix),
+                &vars,
+                &dimensions,
+                body,
+            )?);
+            return Ok(vec![IrStmt::Block(statements)]);
+        }
+        // `foreach (aq[5][i])` iterates the nested element the select names,
+        // not the variable the frontend resolves the array to (SV 12.7.3).
+        if let Some(element) = self.foreach_element_select(h, staged_or_selected) {
+            let path = self
+                .cg
+                .container_element_path(element)
+                .or_else(|| self.flat_element_path(element));
+            let element_type = path
+                .as_ref()
+                .and_then(|(root, indices)| self.cg.container_element_type(*root, indices.len()));
+            if element_type == Some(IrContainerElement::String) {
+                if let Some(statements) = self.lower_string_foreach(h, array, true, &vars, body)? {
+                    return Ok(statements);
+                }
+            }
+            let (Some((root, selection)), Some(IrContainerElement::Container { .. })) =
+                (path, element_type)
+            else {
+                return Err(format!(
+                    "`foreach` over an element of `{}` in `{}` is not supported for this element; assign the element to a variable first",
+                    self.cg.node(array).name,
+                    self.path
+                ));
+            };
+            // The selection is evaluated at every bound test and key step.
+            if !selection
+                .iter()
+                .all(|index| self.cg.side_effect_free(*index))
+            {
+                return Err(format!(
+                    "`foreach` over an element of `{}` in `{}` calls a subroutine in its index; assign the element to a variable first",
+                    self.cg.node(array).name,
+                    self.path
+                ));
+            }
+            let mut statements = handles;
+            statements.extend(self.lower_nested_container_foreach(
+                h,
+                array,
+                (root, selection),
+                &vars,
+                &dimensions,
+                body,
+            )?);
+            return Ok(vec![IrStmt::Block(statements)]);
+        }
         if vars.len() > 1 {
             let mut statements = handles;
             statements.extend(self.lower_nested_container_foreach(
                 h,
                 array,
-                container.ir,
+                (container.ir, Vec::new()),
                 &vars,
                 &dimensions,
                 body,

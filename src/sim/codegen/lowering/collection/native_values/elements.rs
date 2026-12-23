@@ -289,7 +289,7 @@ impl Codegen<'_> {
 
     /// The record type descriptor of a container's element `depth` levels
     /// deep, from the container declaration.
-    pub(super) fn container_element_descriptor(
+    pub(in crate::sim::codegen::lowering) fn container_element_descriptor(
         &self,
         container: usize,
         depth: usize,
@@ -1423,10 +1423,15 @@ impl Codegen<'_> {
         if let Some(leaf) = leaves.iter().find(|leaf| leaf.path == path) {
             return Ok(Some((selection, leaf.clone())));
         }
+        // A select inside a packed leaf, or a byte of a string leaf
+        // (`container_string_byte`).
         if leaves.iter().any(|leaf| {
             leaf.path.starts_with(&path)
                 || (path.starts_with(&leaf.path)
                     && matches!(leaf.ty, IrClassFieldType::Packed { .. }))
+                || (path.len() == leaf.path.len() + 1
+                    && path.starts_with(&leaf.path)
+                    && leaf.ty == IrClassFieldType::String)
         }) {
             return Ok(None);
         }
@@ -1811,6 +1816,12 @@ impl Codegen<'_> {
             .then_some((element, path))
     }
 
+    /// Whether `node` names a queue or dynamic-array member of a container
+    /// element (`q[i].m`, `af[k][1]` of `af[int][2][$]`), or a select of one.
+    pub(in crate::sim::codegen) fn is_element_member_container(&self, node: NodeId) -> bool {
+        self.element_member_container_parts(node).is_some()
+    }
+
     /// The diagnostic for a queue or dynamic-array member of a container
     /// record element (or a method call on one) used where no statement
     /// staged it.
@@ -1877,7 +1888,7 @@ impl Codegen<'_> {
             // An associative array has no direct element path either.
             if self.selects_associative(&selection) {
                 if let ElementSelector::Indices(indices) = &selection.selector {
-                    for index in indices.clone() {
+                    for index in self.selection_index_reads(indices) {
                         self.collect_staged_members(index, false, out, nested);
                     }
                 }
@@ -1968,7 +1979,7 @@ impl Codegen<'_> {
                     if child == receiver {
                         if let Some(selection) = &staged_receiver {
                             if let ElementSelector::Indices(indices) = &selection.selector {
-                                for index in indices.clone() {
+                                for index in self.selection_index_reads(indices) {
                                     self.collect_staged_members(index, false, out, nested);
                                 }
                                 nested.push((receiver, selection.clone(), changes));
@@ -2047,7 +2058,7 @@ impl Codegen<'_> {
                         };
                         if let Some(selection) = self.nested_element_selection(actual) {
                             if let ElementSelector::Indices(indices) = &selection.selector {
-                                for index in indices.clone() {
+                                for index in self.selection_index_reads(indices) {
                                     self.collect_staged_members(index, false, out, nested);
                                 }
                                 nested.push((actual, selection, true));
@@ -2868,11 +2879,32 @@ impl Codegen<'_> {
         let ElementSelector::Indices(indices) = &selection.selector else {
             return false;
         };
-        for index in indices.clone() {
+        for index in self.selection_index_reads(indices) {
             self.collect_staged_members(index, false, out, nested);
         }
         nested.push((node, selection, false));
         true
+    }
+
+    /// Whether the flattened select `node` keeps, as its outer select, a
+    /// nested element of a string-keyed array (`sqq["a"]` of `sqq["a"][1]`).
+    pub(in crate::sim::codegen) fn selects_below_string_element(&self, node: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return false;
+        };
+        self.node(node)
+            .children
+            .iter()
+            .filter(|child| !indices.contains(child))
+            .any(|child| {
+                matches!(
+                    self.nested_element_selection(*child),
+                    Some(ElementSelection {
+                        selector: ElementSelector::Key(_),
+                        ..
+                    })
+                )
+            })
     }
 
     /// Whether `node` names a nested container element whole.
@@ -3184,6 +3216,24 @@ impl Codegen<'_> {
 
     /// A queue, dynamic or associative array nested in an element of
     /// container storage (`qq[i]`, `qd[i][j]`, `sq[k]`), named whole.
+    /// The index expressions a selection reads. The logical index of an
+    /// element of a multidimensional fixed view is its select, whose own
+    /// indices are read.
+    fn selection_index_reads(&self, indices: &[NodeId]) -> Vec<NodeId> {
+        let mut reads = Vec::with_capacity(indices.len());
+        for &index in indices {
+            match self.kind(index) {
+                NodeKind::Expr(ExprKind::ArraySelect { indices, .. })
+                    if self.multidimensional_element(index).is_some() =>
+                {
+                    reads.extend(indices.iter().copied())
+                }
+                _ => reads.push(index),
+            }
+        }
+        reads
+    }
+
     fn nested_element_selection(&self, node: NodeId) -> Option<ElementSelection> {
         if self.model.containers.is_empty() {
             return None;

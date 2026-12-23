@@ -665,7 +665,8 @@ impl EmitCtx<'_, '_> {
         )? {
             return Ok(write);
         }
-        if self.cg.is_container_element(operand) {
+        if self.cg.is_container_element(operand) || self.cg.nested_scalar_element(operand).is_some()
+        {
             return self.cg.lower_container_element_update(
                 &self.path,
                 operand,

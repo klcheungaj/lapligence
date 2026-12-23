@@ -17,7 +17,7 @@ module tb;
     if (values[-1] !== 17'h1fedc || values[0] !== 17'h1abcd || values[65535] !== 17'h1fedc) $fatal(1,"NBA snapshot");
     binary_values = '{default:17'bxz000000000000001, 0:17'h1abcd};
     if (binary_values[-1] !== 17'h1 || binary_values[0] !== 17'h1abcd || binary_values[65535] !== 17'h1) $fatal(1,"state conversion");
-    matrix = '{default:'{default:'1}};
+    matrix = '{default:'1};
     if (matrix[1][-1] !== 17'h1ffff || matrix[0][32767] !== 17'h1ffff) $fatal(1,"recursive default");
     values = '{65537{17'h1f00d}};
     if (values[-1] !== 17'h1f00d || values[65535] !== 17'h1f00d) $fatal(1,"large replication");

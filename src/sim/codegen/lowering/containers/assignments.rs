@@ -135,6 +135,17 @@ impl<'a> Codegen<'a> {
             }
             return self.lower_container_into(path, lhs, staged, rhs).map(Some);
         }
+        // A string with storage of its own takes the byte as a string
+        // variable does (`lower_object_assignment`).
+        if let Some((element, byte)) = self.container_string_byte(lhs) {
+            if self.is_container_string_expr(element)
+                || self.native_member_select(path, element)?.is_some()
+            {
+                return self
+                    .lower_container_string_byte_write(path, element, byte, rhs, blocking, op)
+                    .map(Some);
+            }
+        }
         if let Some(statement) =
             self.lower_stream_container_assignment(path, lhs, rhs, blocking, op)?
         {
@@ -212,14 +223,36 @@ impl<'a> Codegen<'a> {
                     ));
                 }
                 if op != Operation::Assignment {
-                    return Err(format!(
-                        "compound assignment to nested resizable container element in {path} is not supported"
-                    ));
+                    let mut rhs_value = Some(self.lower_expr(path, rhs)?);
+                    return self
+                        .lower_container_element_update(path, lhs, &mut |path, current| {
+                            let rhs_value = rhs_value
+                                .take()
+                                .ok_or("compound element update evaluated twice")?;
+                            crate::sim::codegen::lowering::lower_compound_expr_ir(
+                                path, op, current, rhs_value,
+                            )
+                        })
+                        .map(Some);
+                }
+                let depth = source_indices.len();
+                let element = self
+                    .container_element_type(container, depth)
+                    .ok_or_else(|| format!("invalid nested container write in {path}"))?;
+                if let IrContainerElement::Container { .. } = element {
+                    let indices =
+                        self.lower_container_path_indices(path, container, source_indices)?;
+                    let mut prelude = Vec::new();
+                    let source =
+                        self.nested_container_source(path, container, depth, rhs, &mut prelude)?;
+                    prelude.push(IrStmt::Container(Box::new(IrContainerStmt::SetContainer {
+                        container,
+                        indices,
+                        source,
+                    })));
+                    return Ok(Some(IrStmt::Block(prelude)));
                 }
                 let indices = self.lower_container_path_indices(path, container, source_indices)?;
-                let element = self
-                    .container_element_type(container, indices.len())
-                    .ok_or_else(|| format!("invalid nested container write in {path}"))?;
                 let operation = match &element {
                     IrContainerElement::Packed { .. } => IrContainerStmt::SetNested {
                         container,
@@ -241,24 +274,6 @@ impl<'a> Codegen<'a> {
                         indices,
                         value: self.lower_container_handle(path, element, rhs)?,
                     },
-                    IrContainerElement::Container { .. } => {
-                        let source = self.container_of(rhs).ok_or_else(|| {
-                            format!("nested container assignment in {path} requires a dynamic array")
-                        })?;
-                        if !matches!(
-                            self.model.containers[source.ir].kind,
-                            IrContainerKind::Dynamic
-                        ) {
-                            return Err(format!(
-                                "nested container assignment in {path} requires a dynamic array"
-                            ));
-                        }
-                        IrContainerStmt::SetContainer {
-                            container,
-                            indices,
-                            source: source.ir,
-                        }
-                    }
                     _ => {
                         return Err(format!(
                             "nested resizable container write in {path} has an unsupported element type"
@@ -874,63 +889,141 @@ impl<'a> Codegen<'a> {
         Some(IrStmt::Block(statements))
     }
 
-    /// Read-modify-write of one packed or real element selected by a single
-    /// index (`c[i] op= v`, `c[i]++`). The index is evaluated once for the
-    /// read and once for the write, so it must be free of side effects. A
-    /// nonexistent associative entry reads its default (SV 7.8.6) and the
-    /// write then creates it.
+    /// Read-modify-write of one packed or real element of a resizable
+    /// container, selected by a single index or by an index path through
+    /// nested levels at any depth (`c[i] op= v`, `c[k][i][j]++`). Every index
+    /// is evaluated once for the read and once for the write, so each must be
+    /// free of side effects. A nonexistent associative entry reads its
+    /// default (SV 7.8.6); the write then creates it, and appends at a queue
+    /// level's size, as a plain nested write does.
     pub(in super::super) fn lower_container_element_update(
         &mut self,
         path: &str,
         lhs: NodeId,
         update: &mut dyn FnMut(&str, IrExpr) -> Result<IrExpr, String>,
     ) -> Result<IrStmt, String> {
-        let (container, index) = self
+        let mut statements = Vec::new();
+        self.container_element_rmw(
+            path,
+            lhs,
+            &mut |_, path, current| update(path, current),
+            None,
+            &mut statements,
+        )?;
+        Ok(if statements.len() == 1 {
+            statements.remove(0)
+        } else {
+            IrStmt::Block(statements)
+        })
+    }
+
+    /// `x = c[i][j]++`, `x = (c[k] += v)`: the update of a resizable
+    /// container's packed or real element as an expression, yielding the old
+    /// value when `post` and else the new one (SV 11.4.1, 11.4.2). A fixed
+    /// view has an lvalue of its own and takes no such form.
+    pub(in super::super) fn container_element_mutation(
+        &mut self,
+        path: &str,
+        lhs: NodeId,
+        post: bool,
+        update: &mut dyn FnMut(&mut Self, &str, IrExpr) -> Result<IrExpr, String>,
+    ) -> Result<Option<IrExpr>, String> {
+        let resizable = self
             .element_select(lhs)
-            .map(|(container, index)| (container.ir, index))
+            .is_some_and(|(container, _)| !self.is_fixed_view(container.ir));
+        if !resizable && self.nested_scalar_element(lhs).is_none() {
+            return Ok(None);
+        }
+        let mut statements = Vec::new();
+        let sequence = self.native_copy_sequence;
+        self.native_copy_sequence += 2;
+        let (old, new) =
+            self.container_element_rmw(path, lhs, update, Some(sequence), &mut statements)?;
+        let value = if post { old } else { new };
+        let (width, signed) = (value.width, value.signed);
+        Ok(Some(IrExpr::new(
+            IrExprKind::Sequence(Box::new(crate::sim::ir::IrSequenceExpr {
+                statements,
+                value,
+            })),
+            width,
+            signed,
+            None,
+        )))
+    }
+
+    /// Read the element `lhs` selects, store the value `update` computes
+    /// from it and return the old and the new value. With `capture`, both
+    /// are kept in locals named from that sequence number, so the returned
+    /// expressions read no storage again.
+    fn container_element_rmw(
+        &mut self,
+        path: &str,
+        lhs: NodeId,
+        update: &mut dyn FnMut(&mut Self, &str, IrExpr) -> Result<IrExpr, String>,
+        capture: Option<usize>,
+        statements: &mut Vec<IrStmt>,
+    ) -> Result<(IrExpr, IrExpr), String> {
+        let single = self
+            .element_select(lhs)
+            .map(|(container, index)| (container.ir, vec![index]));
+        let (container, source_indices) = single
+            .or_else(|| self.nested_scalar_element(lhs))
             .ok_or_else(|| {
-            format!("read-modify-write of a nested resizable container element in `{path}` is not supported")
-        })?;
-        if !self.side_effect_free(index) {
+                format!("read-modify-write of a nested resizable container element in `{path}` is not supported")
+            })?;
+        if !source_indices
+            .iter()
+            .all(|index| self.side_effect_free(*index))
+        {
             return Err(format!(
                 "read-modify-write of a resizable container element in `{path}` requires an index without side effects"
             ));
         }
-        let element = self.model.containers[container].element.clone();
-        let current = self.lower_expr(path, lhs)?;
-        let value = update(path, current)?;
-        let value = if element.is_real() {
-            if value.is_real() {
-                value
-            } else {
-                IrExpr::new(
-                    IrExprKind::CastToReal {
-                        a: Box::new(value),
-                        shortreal: matches!(element, IrContainerElement::Real { shortreal: true }),
-                    },
-                    0,
-                    true,
-                    None,
-                )
-            }
-        } else if let Some((width, signed, two_state)) = element.packed() {
-            ir_to_storage(
-                apply_assignment_expression_width(value, width),
+        let element = self
+            .container_element_type(container, source_indices.len())
+            .ok_or_else(|| format!("invalid nested container write in {path}"))?;
+        let keep = |value: IrExpr, name: Option<String>, statements: &mut Vec<IrStmt>| {
+            let Some(name) = name else {
+                return value;
+            };
+            let (width, signed) = (value.width, value.signed);
+            statements.push(IrStmt::DeclLocal {
+                name: name.clone(),
                 width,
                 signed,
-                two_state,
-            )?
-        } else {
-            return Err(format!(
-                "read-modify-write of a resizable container element in `{path}` requires a packed or real element"
-            ));
+                two_state: false,
+                init: Some(Box::new(value)),
+            });
+            IrExpr::new(IrExprKind::LocalRead(name), width, signed, None)
         };
-        let operation = match self.model.containers[container].kind {
-            IrContainerKind::Associative {
-                key: IrAssocKey::String,
-            } => {
-                let key = self.lower_string(path, index)?;
-                if element.is_real() {
+        let current = self.lower_expr(path, lhs)?;
+        let old = keep(
+            current,
+            capture.map(|sequence| format!("_llg_element_update_{sequence}")),
+            statements,
+        );
+        let value = update(self, path, old.clone())?;
+        let value = self.element_update_value(path, &element, value)?;
+        let new = keep(
+            value,
+            capture.map(|sequence| format!("_llg_element_update_{}", sequence + 1)),
+            statements,
+        );
+        let value = new.clone();
+        let real = element.is_real();
+        let operation = match (
+            source_indices.as_slice(),
+            &self.model.containers[container].kind,
+        ) {
+            (
+                [index],
+                IrContainerKind::Associative {
+                    key: IrAssocKey::String,
+                },
+            ) => {
+                let key = self.lower_string(path, *index)?;
+                if real {
                     IrContainerStmt::SetStringReal {
                         container,
                         key,
@@ -944,9 +1037,9 @@ impl<'a> Codegen<'a> {
                     }
                 }
             }
-            _ => {
-                let index = self.lower_container_top_index(path, container, index)?;
-                if element.is_real() {
+            ([index], _) => {
+                let index = self.lower_container_top_index(path, container, *index)?;
+                if real {
                     IrContainerStmt::SetReal {
                         container,
                         index,
@@ -960,8 +1053,126 @@ impl<'a> Codegen<'a> {
                     }
                 }
             }
+            _ => {
+                let indices = self.lower_container_path_indices(path, container, source_indices)?;
+                if real {
+                    IrContainerStmt::SetNestedReal {
+                        container,
+                        indices,
+                        value,
+                    }
+                } else {
+                    IrContainerStmt::SetNested {
+                        container,
+                        indices,
+                        value,
+                    }
+                }
+            }
         };
-        Ok(IrStmt::Container(Box::new(operation)))
+        statements.push(IrStmt::Container(Box::new(operation)));
+        Ok((old, new))
+    }
+
+    /// `sa[k][i] = c`: a byte write into a string element of a resizable
+    /// container or a string leaf selected at run time. A copy of the string
+    /// takes the byte as a string variable does (SV 6.16: an index out of
+    /// range or a zero byte changes nothing) and is written back. A container
+    /// element write creates a missing entry and appends at a queue level's
+    /// size as any element write does; its indices are evaluated for the read
+    /// and again for the write.
+    fn lower_container_string_byte_write(
+        &mut self,
+        path: &str,
+        element: NodeId,
+        byte: NodeId,
+        rhs: NodeId,
+        blocking: bool,
+        op: Operation,
+    ) -> Result<IrStmt, String> {
+        if !blocking {
+            return Err(format!(
+                "nonblocking assignment to resizable container element in `{path}` is illegal"
+            ));
+        }
+        if op != Operation::Assignment {
+            return Err(format!(
+                "compound assignment to a byte of a string container element in `{path}` is not supported"
+            ));
+        }
+        if let Some(select) = self.native_member_select(path, element)? {
+            let position = self.object_index_argument(path, byte)?;
+            let value = self.object_int_argument(path, rhs, 8)?;
+            return self.native_member_select_string_byte(path, &select, position, value);
+        }
+        if !self.side_effect_free(element) {
+            return Err(format!(
+                "a byte write into a string container element in `{path}` requires indices without side effects"
+            ));
+        }
+        let name = format!("_llg_string_byte_{}", self.native_copy_sequence);
+        self.native_copy_sequence += 1;
+        let position = self.object_index_argument(path, byte)?;
+        let value = self.object_int_argument(path, rhs, 8)?;
+        let current = self.lower_string(path, element)?;
+        let store =
+            self.container_string_store(path, element, IrStringExpr::LocalRead(name.clone()))?;
+        Ok(IrStmt::Block(vec![
+            IrStmt::DeclString {
+                name: name.clone(),
+                init: Some(current),
+            },
+            IrStmt::Object(Box::new(crate::sim::ir::IrObjectStmt::StringPutcLocal(
+                name, position, value,
+            ))),
+            store,
+        ]))
+    }
+
+    /// The stored form of the updated value of a packed or real element.
+    fn element_update_value(
+        &self,
+        path: &str,
+        element: &IrContainerElement,
+        value: IrExpr,
+    ) -> Result<IrExpr, String> {
+        if element.is_real() {
+            if value.is_real() {
+                return Ok(value);
+            }
+            return Ok(IrExpr::new(
+                IrExprKind::CastToReal {
+                    a: Box::new(value),
+                    shortreal: matches!(element, IrContainerElement::Real { shortreal: true }),
+                },
+                0,
+                true,
+                None,
+            ));
+        }
+        let Some((width, signed, two_state)) = element.packed() else {
+            return Err(format!(
+                "read-modify-write of a resizable container element in `{path}` requires a packed or real element"
+            ));
+        };
+        ir_to_storage(
+            apply_assignment_expression_width(value, width),
+            width,
+            signed,
+            two_state,
+        )
+    }
+
+    /// The container and index path of `node` when it selects one packed or
+    /// real element below a nested container level.
+    pub(in super::super) fn nested_scalar_element(
+        &self,
+        node: NodeId,
+    ) -> Option<(usize, Vec<NodeId>)> {
+        let (container, indices) = self.container_element_path(node)?;
+        let element = self.container_element_type(container, indices.len())?;
+        (indices.len() > 1 && (element.is_real() || element.packed().is_some()))
+            .then_some((container, indices))
     }
 
     /// Whether `node` selects one element of a resizable container with a

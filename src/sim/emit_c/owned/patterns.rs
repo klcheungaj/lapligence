@@ -292,6 +292,24 @@ impl Frame<'_, '_> {
                 };
                 self.native_value(NativeKind::String, call(storage, &format!("&{name}")))
             }
+            IrPatternSource::Cells(cells) => {
+                let view = self.fixed_cells_view(cells)?;
+                let info = self.ctx.model.array(cells.array);
+                let (width, signed) = (info.elem_width, info.signed);
+                let default = self.fixed_cell_default(cells.array);
+                let array = self.fixed_array_address(cells.array)?;
+                let fallback = self.value(default, width, signed);
+                let source = format!(
+                    "&(llg_pattern_cells_t){{{array}, {}, ({}) ? NULL : &{}}}",
+                    view.base, view.valid, fallback.code
+                );
+                let result = self.native_value(
+                    NativeKind::String,
+                    call("LLG_PATTERN_FROM_FIXED_CELLS", &source),
+                );
+                self.discard(fallback);
+                result
+            }
         })
     }
 }

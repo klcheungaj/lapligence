@@ -10,8 +10,8 @@ use super::*;
 use crate::sim::codegen::lowering::collection::aggregate_path_suffix;
 use crate::sim::codegen::lowering::collection::native_values::LeafValue;
 use crate::sim::ir::{
-    IrPattern, IrPatternClass, IrPatternEnumMember, IrPatternField, IrPatternMember,
-    IrPatternSource, IrPatternStorage, IrPatternType,
+    IrFixedArrayCells, IrPattern, IrPatternClass, IrPatternEnumMember, IrPatternField,
+    IrPatternMember, IrPatternSource, IrPatternStorage, IrPatternType,
 };
 
 impl Codegen<'_> {
@@ -135,9 +135,39 @@ impl Codegen<'_> {
                     .map_err(unsupported);
             }
         }
+        if let Some(cells) = self.pattern_cells(path, node, ty)? {
+            return Ok(pattern(IrPatternSource::Cells(cells)));
+        }
         Err(unsupported(
             "its storage cannot be read as one value here".to_owned(),
         ))
+    }
+
+    /// A whole descriptor array, or a row of one, too wide for its packed
+    /// transport: printed from its cells in place.
+    fn pattern_cells(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        ty: usize,
+    ) -> Result<Option<IrFixedArrayCells>, String> {
+        let Some((_, cells)) = self.fixed_array_cells(path, node)? else {
+            return Ok(None);
+        };
+        let array = &self.model.arrays[cells.array];
+        let IrPatternType::FixedArray {
+            bounds, element, ..
+        } = &self.model.pattern_types[ty]
+        else {
+            return Ok(None);
+        };
+        let total = bounds.iter().try_fold(1u64, |total, (left, right)| {
+            total.checked_mul(u64::from(left.abs_diff(*right)) + 1)
+        });
+        let fits = array.sparse()
+            && total == cells.shape(&self.model).map(|shape| shape.cells)
+            && self.model.pattern_types[*element].width() == array.elem_width;
+        Ok(fits.then_some(cells))
     }
 
     /// A whole real fixed array, which keeps `double` cells.

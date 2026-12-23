@@ -372,6 +372,21 @@ int32_t llg_assoc_value_prev_string(const llg_assoc_value_t* array,
     return 1;
 }
 
+void llg_assoc_value_copy_default(llg_assoc_value_t* dst,
+                                  const llg_assoc_value_t* src) {
+    if (dst == src) return;
+    if (!src || !llg_value_desc_compatible(dst->element, src->element))
+        llg_container_fatal("incompatible associative-array default types");
+    int32_t changed = dst->has_default_value != src->has_default_value ||
+        !llg_value_equal_after_conversion(&dst->default_value, dst->element,
+                                          &src->default_value);
+    if (changed)
+        llg_value_copy(&dst->default_value, dst->element, &src->default_value);
+    dst->has_default_value = src->has_default_value;
+    llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
+               changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0);
+}
+
 void llg_assoc_value_copy(llg_assoc_value_t* dst,
                           const llg_assoc_value_t* src) {
     if (dst == src) return;

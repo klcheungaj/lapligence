@@ -969,9 +969,17 @@ impl Frame<'_, '_> {
             (kind, _) => {
                 let (list, values) = self.container_indices(indices)?;
                 let call = match kind {
+                    IrContainerKind::Dynamic if write => format!(
+                        "llg_dyn_value_element_write(&{name}, {list}, {})",
+                        indices.len()
+                    ),
                     IrContainerKind::Dynamic => {
                         format!("llg_dyn_value_element(&{name}, {list}, {})", indices.len())
                     }
+                    IrContainerKind::Queue { .. } if write => format!(
+                        "llg_queue_value_element_write(&{name}, {list}, {})",
+                        indices.len()
+                    ),
                     IrContainerKind::Queue { .. } => format!(
                         "llg_queue_value_element(&{name}, {list}, {})",
                         indices.len()

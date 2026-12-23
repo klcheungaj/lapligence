@@ -445,7 +445,18 @@ enum {
     LLG_PATTERN_FROM_VALUE = 4,
     LLG_PATTERN_FROM_PACKED_CONTAINER = 5,
     LLG_PATTERN_FROM_VALUE_CONTAINER = 6,
+    LLG_PATTERN_FROM_FIXED_CELLS = 7,
 };
+
+// The cells a fixed-array type prints from LLG_PATTERN_FROM_FIXED_CELLS: of
+// descriptor storage `array`, from linear cell `base` in declaration order. A
+// non-NULL `fallback` (an invalid selector) is printed for every cell
+// instead. All are borrowed.
+typedef struct {
+    const llg_fixed_array_t* array;
+    uint64_t base;
+    const sv4_t* fallback;
+} llg_pattern_cells_t;
 
 // Nested class objects printed by one `%p` before `(...)` replaces deeper
 // objects; it bounds the walk's chain and native recursion.

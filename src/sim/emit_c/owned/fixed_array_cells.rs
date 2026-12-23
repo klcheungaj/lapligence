@@ -82,6 +82,21 @@ impl Frame<'_, '_> {
         })
     }
 
+    /// C expression of the value an invalid index of `array` reads.
+    pub(super) fn fixed_cell_default(&self, array: usize) -> String {
+        let info = self.ctx.model.array(array);
+        info.element_uninitialized
+            .as_ref()
+            .map(emit_const)
+            .unwrap_or_else(|| {
+                super::super::expressions::packed_default(
+                    info.elem_width,
+                    info.signed,
+                    info.two_state,
+                )
+            })
+    }
+
     /// Owned copy of one packed cell, or the element's invalid-index default.
     pub(super) fn fixed_cell_read(
         &mut self,
@@ -91,13 +106,7 @@ impl Frame<'_, '_> {
     ) -> Result<Value, String> {
         let info = self.ctx.model.array(array);
         let (width, signed) = (info.elem_width, info.signed);
-        let default = info
-            .element_uninitialized
-            .as_ref()
-            .map(emit_const)
-            .unwrap_or_else(|| {
-                super::super::expressions::packed_default(width, signed, info.two_state)
-            });
+        let default = self.fixed_cell_default(array);
         let address = self.fixed_cell_address(array, linear, false)?;
         Ok(self.value(
             format!("({valid}) ? sv4_clone({address}) : {default}"),
@@ -163,13 +172,7 @@ impl Frame<'_, '_> {
     ) -> Result<Value, String> {
         let info = self.ctx.model.array(cells.array);
         let (width, signed) = (info.elem_width, info.signed);
-        let default = info
-            .element_uninitialized
-            .as_ref()
-            .map(emit_const)
-            .unwrap_or_else(|| {
-                super::super::expressions::packed_default(width, signed, info.two_state)
-            });
+        let default = self.fixed_cell_default(cells.array);
         let fallback = self.value(default, width, signed);
         let address = self.fixed_array_address(cells.array)?;
         let matched = self.value("sv4_from_u64(0, 1, 0)".to_owned(), 1, false);

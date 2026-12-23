@@ -34,6 +34,8 @@ impl Codegen<'_> {
         }
         let indexed = match self.kind(lhs) {
             NodeKind::Expr(ExprKind::BitSelect { base, index }) => Some((*base, *index)),
+            // A byte of a string array element (`fs[1][0]`, `r.s[1][2]`).
+            NodeKind::Expr(ExprKind::ArraySelect { .. }) => self.container_string_byte(lhs),
             _ => None,
         };
         let object_node = indexed.map_or(lhs, |(base, _)| base);
