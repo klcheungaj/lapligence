@@ -96,11 +96,6 @@ fn container_actuals_are_built_where_the_call_runs() {
 fn computed_handles_with_no_evaluation_point_are_explicit() {
     sim_cli::reject_case(
         SUITE,
-        "neg_computed_handle_wait",
-        "class container property `q` in `tb` is selected through a handle that is not a variable, formal or property",
-    );
-    sim_cli::reject_case(
-        SUITE,
         "neg_computed_handle_assoc_foreach",
         "`foreach` over `m` in `tb` calls a subroutine for its handle",
     );

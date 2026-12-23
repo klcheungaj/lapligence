@@ -38,3 +38,22 @@ fn record_element_members_are_ref_actuals() {
     sim_cli::run_case_backend_parity(SUITE, "record_member_refs", expected, &[], &[]);
 }
 
+/// Container properties selected through computed handles in `wait`
+/// conditions, evaluated again at each check and woken by what selects them.
+#[test]
+fn wait_conditions_evaluate_computed_handles_again() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/wait_computed_handles.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "wait_computed_handles", expected, &[], &[]);
+}
+
+/// Container properties selected through computed handles in event controls,
+/// evaluated with their handle when the control arms and after each wake.
+#[test]
+fn event_controls_evaluate_computed_handles_again() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/event_computed_handles.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "event_computed_handles", expected, &[], &[]);
+}

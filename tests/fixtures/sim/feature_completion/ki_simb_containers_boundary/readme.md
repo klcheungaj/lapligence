@@ -83,3 +83,34 @@ with each element replaced by a record variable (`rq[0]` by `r0`, `ra["k"]` by
 meaning (L19143-19147 above: "a member of an unpacked structure", "an element
 of an unpacked array").
 
+## 4. Computed handles in `wait` conditions (`wait_computed_handles`)
+
+`wait (list[0].q.size() > 0)` rejected ("selected through a handle that is
+not a variable, formal or property"): the handle was evaluated once into a
+local of the statement, which a wait cannot evaluate again. The handle is now
+evaluated with the condition, at each check, and the wait also arms on what
+selects it: the array and index of `list[i]`, the handle property `sub` of
+`list[1].sub.q`, the key of `byname["a"]`. A handle inside an operand the check
+skips (the right operand of `&&`) is not evaluated, and the wait does not arm
+on it. A call selecting the handle (`get().q`) runs at each check, three times
+in the fixture, as in the industry-standard simulator.
+
+9.4.3 (L12032-12034): "The wait statement shall evaluate a condition; and, if
+it is false, the procedural statements following the wait statement shall
+remain blocked until that condition becomes true before continuing."
+
+11.3.5 (L14430-14431): "Some operators (&&, ||, ->, and ?:) shall use short
+circuit evaluation; in other words, some of their operand expressions shall
+not be evaluated if their value is not required to determine the final value
+of the operation."
+
+The same holds for an event control (`event_computed_handles`): each source
+is evaluated with its handle when the control arms and after each wake, and
+the control wakes on what selects the handle. A rebinding that leaves the
+value unchanged is no event.
+
+9.4.2 (L11807-11809): "An implicit event shall be detected on any change in
+the value of the expression. An edge event shall be detected only on the
+least significant bit of the expression. A change of value in any operand of
+the expression without a change in the result of the expression shall not be
+detected as an event."

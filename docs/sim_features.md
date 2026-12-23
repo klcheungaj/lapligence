@@ -650,9 +650,16 @@ Macros, includes and their edition-specific behavior are counted in §11.
   Automatic containers that fork branches use are shared with them, and
   event controls and `wait` on them wake on another process's change
   ([sim_010](../tests/fixtures/sim/feature_completion/sim_010/readme.md)).
-  Class container properties selected through other handle expressions
-  (`a[i].q`) or outside procedural statements (SIM-011) remain
-  restricted ([known issue](known_issues.md#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
+  A class container property selected through a computed handle (`a[i].q`,
+  `f().q`) is read in statements, and in `wait` conditions and event
+  controls, which evaluate the handle again with each evaluation and wake on
+  what selects it
+  ([ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md));
+  in a report formatted after its statement (`$strobe`, `$monitor`) it
+  remains restricted (SIM-011,
+  [known issue](known_issues.md#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
+  Outside procedural code (`assign n = h.q.size()`) it is illegal (SV 6.21)
+  and rejects.
   Whole record elements compare member-wise (SIM-007, §7) and string-keyed
   index results are string queues (SIM-019, §7).
   Methods are in §7. SV §§7.5, 7.8, 7.10, 7.12 **[SV-2005]**.

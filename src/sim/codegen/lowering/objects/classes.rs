@@ -742,6 +742,21 @@ impl Codegen<'_> {
             .collect()
     }
 
+    /// The expressions that compute the handle a class property read
+    /// through a computed handle selects through (`list[i]` of `list[i].q`,
+    /// `list[i].sub` of `list[i].sub.q`): the frontend keeps them as the
+    /// path's children.
+    pub(in super::super) fn computed_receiver_handles(&self, node: NodeId) -> Option<Vec<NodeId>> {
+        if !self.computed_receiver_aliases.contains_key(&node) {
+            return None;
+        }
+        match self.kind(node) {
+            NodeKind::Expr(ExprKind::MemberSelect { base, .. }) => Some(vec![*base]),
+            NodeKind::Expr(ExprKind::HierPath { .. }) => Some(self.node(node).children.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether `receiver` is a plain handle read all the way down: a handle
     /// property read (`a.b.c`) is one only if its own receiver is. Lookups
     /// start at the newest access, the one just lowered.
@@ -799,12 +814,23 @@ impl Codegen<'_> {
     /// than once, so a handle they compute cannot be evaluated before `h`.
     fn lazy_operands(&self, h: NodeId, node: NodeId) -> Vec<NodeId> {
         match self.kind(node) {
+            // A wait evaluates its condition again at each change it waits on.
             NodeKind::Stmt(StmtKind::For { cond, .. })
             | NodeKind::Stmt(StmtKind::While { cond, .. })
             | NodeKind::Stmt(StmtKind::DoWhile { cond, .. })
+            | NodeKind::Stmt(StmtKind::Wait { cond })
                 if node == h =>
             {
                 vec![*cond]
+            }
+            // An event control evaluates each source when it arms and after
+            // each wake, and a qualifier when its source changes.
+            NodeKind::Stmt(StmtKind::EventControl { specs, .. }) if node == h => {
+                let mut sources = Vec::new();
+                for spec in specs {
+                    spec.referenced_nodes(&mut sources);
+                }
+                sources
             }
             // `foreach (get().q[i])` evaluates the array at each bound check.
             NodeKind::Stmt(StmtKind::Foreach { .. }) if node == h => self
@@ -883,9 +909,10 @@ impl Codegen<'_> {
         }
     }
 
-    /// Whether statement `h` evaluates its operands in place. A wait, event
-    /// control or deferred report evaluates them later, or again, where a
-    /// handle local of the statement is gone.
+    /// Whether statement `h` evaluates its operands in place, or (a wait)
+    /// evaluates its handles again with each evaluation of its condition. An
+    /// event control or deferred report evaluates them later, where a handle
+    /// local of the statement is gone.
     fn computed_receivers_allowed(&self, h: NodeId) -> bool {
         match self.kind(h) {
             NodeKind::Stmt(
@@ -898,7 +925,9 @@ impl Codegen<'_> {
                 | StmtKind::Repeat { .. }
                 | StmtKind::Foreach { .. }
                 | StmtKind::Return { .. }
-                | StmtKind::VariableDecl { .. },
+                | StmtKind::VariableDecl { .. }
+                | StmtKind::Wait { .. }
+                | StmtKind::EventControl { .. },
             )
             | NodeKind::Var { .. }
             | NodeKind::FuncCall { .. }
@@ -973,10 +1002,35 @@ impl Codegen<'_> {
                 other => (other, None),
             };
             let name = format!("_llg_cr{}", node.0);
-            let declare = IrStmt::Object(Box::new(IrObjectStmt::ChandleDeclareLocal(
-                name.clone(),
-                Some(handle),
-            )));
+            // A wait arms on the handles its last check evaluated: the handle
+            // of an operand inside its condition that the check skipped stays
+            // null, so the wait does not arm on it.
+            let wait_condition = match (scope, self.kind(h)) {
+                (ReceiverScope::Operand(root), NodeKind::Stmt(StmtKind::Wait { cond }))
+                    if *cond != root =>
+                {
+                    Some(*cond)
+                }
+                _ => None,
+            };
+            let declare = match wait_condition {
+                Some(condition) => {
+                    if !roots.contains(&condition) {
+                        roots.push(condition);
+                    }
+                    self.receiver_roots.entry(condition).or_default().push(IrStmt::Object(
+                        Box::new(IrObjectStmt::ChandleDeclareLocal(name.clone(), None)),
+                    ));
+                    IrStmt::Object(Box::new(IrObjectStmt::ChandleAssignLocal(
+                        name.clone(),
+                        handle,
+                    )))
+                }
+                None => IrStmt::Object(Box::new(IrObjectStmt::ChandleDeclareLocal(
+                    name.clone(),
+                    Some(handle),
+                ))),
+            };
             match scope {
                 ReceiverScope::Operand(root) => {
                     if !roots.contains(&root) {

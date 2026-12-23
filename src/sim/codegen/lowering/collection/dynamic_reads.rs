@@ -1509,8 +1509,15 @@ impl Codegen<'_> {
     fn prepare_dynamic_reads(&mut self, path: &str, root: NodeId) -> Result<(), String> {
         self.reject_shared_automatic_records(path, root)?;
         let mut pending = vec![root];
+        // Properties read through a computed handle (`list[i].q`): the wait
+        // evaluates the handle again at each check, so what it reads is
+        // waited on too, once the reads below it are prepared.
+        let mut computed = Vec::new();
         while let Some(node) = pending.pop() {
             pending.extend(self.node(node).children.iter().copied());
+            if let Some(handles) = self.computed_receiver_handles(node) {
+                computed.push((node, handles));
+            }
             self.reject_unobservable_read(path, node)?;
             if self.mailbox_num_call(node) {
                 let NodeKind::MethodCall {
@@ -1661,6 +1668,13 @@ impl Codegen<'_> {
             let mut dependencies = vec![IrDependency::NativeAccess(name.clone())];
             self.handle_property_receivers(&name, &mut dependencies);
             self.dynamic_reads.insert(node, dependencies);
+        }
+        for (node, handles) in computed {
+            let mut reads = Vec::new();
+            for handle in handles {
+                reads.extend(self.collect_read_signals(path, handle)?);
+            }
+            self.dynamic_reads.entry(node).or_default().extend(reads);
         }
         Ok(())
     }

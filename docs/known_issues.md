@@ -800,9 +800,8 @@ subroutine, object or nesting boundary works. See
 
 These legal forms reject with explicit diagnostics:
 
-- a class property read outside a procedural statement (`assign n = h.q.size()`);
-- a class property selected through a computed handle in a `wait`, whose
-  condition is evaluated again after the statement that read the handle ended;
+- a class container property selected through a computed handle in a report
+  formatted after its statement (`$strobe("%0d", list[0].q.size())`);
 - `foreach` over a keyed or nested array whose handle comes from a call;
 - `foreach` with a dynamic level below a string key and a queue or dynamic
   array (`foreach (s[k, i, j])` over `int s[string][$][$]`);
