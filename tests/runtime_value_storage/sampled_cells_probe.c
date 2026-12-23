@@ -208,7 +208,87 @@ static void save_table_shrinks(void) {
     CHECK(value_test_live() <= 2);
 }
 
+/* The registration tables (llg_rt.h) register each row as its own call
+ * does, row i from table i / rows, and refuse a row naming neither or both
+ * kinds of storage. */
+static sv4_t table_signals[3], table_cells[4], table_clock;
+static double table_real, table_real_cells[2];
+static const sv4_t* table_images[3];
+static const double* table_real_image;
+static const sv4_t* table_cell_image;
+static const double* table_real_cells_image;
+
+static void table_domain_value(void* data, sv4_t* out) {
+    (void)data;
+    sv4_replace(out, sv4_from_u64(1, 1, 0));
+}
+
+static void registration_tables(void) {
+    llg_rt_init();
+    for (unsigned i = 0; i < 3; i++) table_signals[i] = sv4_from_u64(i, 8, 0);
+    for (unsigned i = 0; i < 4; i++) table_cells[i] = sv4_from_u64(10u + i, 8, 0);
+    table_clock = sv4_zero(1, 0);
+    table_real = 1.5;
+    const llg_sampled_signal_row_t signal_rows_0[2] = {
+        {.value = &table_signals[0], .value_image = &table_images[0]},
+        {.real = &table_real, .real_image = &table_real_image}};
+    const llg_sampled_signal_row_t signal_rows_1[2] = {
+        {.value = &table_signals[1], .value_image = &table_images[1]},
+        {.value = &table_signals[2], .value_image = &table_images[2]}};
+    const llg_sampled_signal_row_t* const signals[2] = {signal_rows_0, signal_rows_1};
+    CHECK(llg_sampled_register_signals(signals, 2, 4) == 1);
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(table_images[i] && table_images[i] == llg_sampled_register_value(&table_signals[i]));
+        expect_number(sv4_clone(table_images[i]), i);
+    }
+    CHECK(table_real_image && *table_real_image == 1.5);
+    const llg_sampled_cells_row_t cells[2] = {
+        {.cells = table_cells, .image = &table_cell_image, .count = 4},
+        {.real_cells = table_real_cells, .real_image = &table_real_cells_image, .count = 2}};
+    const llg_sampled_cells_row_t* const cell_tables[1] = {cells};
+    CHECK(llg_sampled_register_cell_images(cell_tables, 2, 2) == 1);
+    CHECK(table_cell_image == llg_sampled_cells(table_cells, 4));
+    expect_number(sv4_clone(&table_cell_image[3]), 13);
+    CHECK(table_real_cells_image == llg_sampled_real_cells(table_real_cells, 2));
+    /* Clock 1 is an edge of the clock signal, clock 0 an event clock. */
+    const llg_sampled_clock_row_t clocks[2] = {
+        {.clock = 1, .signal = &table_clock, .edge = LLG_EV_POSEDGE}, {.clock = 0}};
+    const llg_sampled_clock_row_t* const clock_tables[1] = {clocks};
+    CHECK(llg_sampled_register_clocks(clock_tables, 2, 2) == 1);
+    CHECK(find_sampled_clock(1) && find_sampled_clock(1)->signal == &table_clock);
+    CHECK(find_sampled_clock(0) && !find_sampled_clock(0)->signal);
+    const llg_sampled_domain_row_t domain = {
+        .identity = 0, .clock = 1, .value = table_domain_value, .history_ticks = 2};
+    const llg_sampled_domain_row_t* const domain_tables[1] = {&domain};
+    CHECK(llg_sampled_register_domains(domain_tables, 1, 1) == 1);
+    CHECK(find_sampled_domain(0) != NULL);
+    CHECK(!g.finish && !llg_last_failure);
+    llg_rt_cleanup();
+    /* Both kinds, neither kind, an edge without a signal, a missing table. */
+    for (int variant = 0; variant < 4; variant++) {
+        llg_rt_init();
+        const llg_sampled_signal_row_t both = {
+            .value = &table_signals[0], .value_image = &table_images[0], .real = &table_real,
+            .real_image = &table_real_image};
+        const llg_sampled_signal_row_t neither = {.value_image = &table_images[0]};
+        const llg_sampled_signal_row_t* const bad_signals[1] = {variant ? &neither : &both};
+        const llg_sampled_clock_row_t edge = {.clock = 0, .edge = LLG_EV_POSEDGE};
+        const llg_sampled_clock_row_t* const bad_clocks[1] = {&edge};
+        const llg_sampled_cells_row_t* const missing[2] = {cells, NULL};
+        int32_t ok = variant < 2    ? llg_sampled_register_signals(bad_signals, 1, 1)
+                     : variant == 2 ? llg_sampled_register_clocks(bad_clocks, 1, 1)
+                                    : llg_sampled_register_cell_images(missing, 1, 2);
+        CHECK(ok == 0 && g.finish && llg_last_failure);
+        llg_last_failure = 0;
+        llg_rt_cleanup();
+    }
+    for (unsigned i = 0; i < 3; i++) sv4_destroy(&table_signals[i]);
+    for (unsigned i = 0; i < 4; i++) sv4_destroy(&table_cells[i]);
+    sv4_destroy(&table_clock);
+}
+
 int main(void) {
+    registration_tables();
     dense_images();
     dense_map();
     save_table_shrinks();

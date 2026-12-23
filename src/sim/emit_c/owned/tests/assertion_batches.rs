@@ -147,21 +147,29 @@ fn model(members: usize, coverage: bool) -> ExecutionModel {
 }
 
 /// The identities of the plain and of the batched registrations, in order,
-/// and each batched one's batch and member.
-fn registrations(source: &str) -> (Vec<u64>, Vec<(u64, u32, u32)>) {
+/// and each batched one's batch and position (its row).
+fn registrations(source: &str) -> (Vec<u64>, Vec<(u64, u32, usize)>) {
     let mut plain = Vec::new();
     let mut batched = Vec::new();
-    for line in source.lines() {
-        if line.contains("llg_assertion_register(") {
-            let identity = line.split(", ").nth(10).unwrap();
-            plain.push(identity.trim_end_matches("ULL").parse().unwrap());
-        } else if let Some(args) = line.split("llg_assertion_register_batched(").nth(1) {
-            let args = args.split(", ").collect::<Vec<_>>();
+    for (position, row) in registration_rows(source, "llg_reg_assertion")
+        .into_iter()
+        .enumerate()
+    {
+        let identity = row_field(row, "identity")
+            .unwrap()
+            .trim_end_matches("ULL")
+            .parse()
+            .unwrap();
+        if row_field(row, "form") == Some("LLG_ASSERTION_FORM_BATCHED") {
+            let batch = row_field(row, "batch").unwrap();
             batched.push((
-                args[7].trim_end_matches("ULL").parse().unwrap(),
-                args[0].trim_end_matches('u').parse().unwrap(),
-                args[1].trim_end_matches('u').parse().unwrap(),
+                identity,
+                batch.trim_end_matches('u').parse().unwrap(),
+                position,
             ));
+        } else {
+            assert_eq!(row_field(row, "form"), Some("LLG_ASSERTION_FORM_PREDICATE"));
+            plain.push(identity);
         }
     }
     (plain, batched)
@@ -175,48 +183,42 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
     // The pass action (identity 1) and the runtime query (3) stay plain.
     assert_eq!(plain, vec![1, 3], "{source}");
     assert_eq!(batched.len(), members + 1, "{source}");
-    // Members are numbered in registration order within their batch; the
-    // assume on the other clock edge (identity 5) is batch 1.
-    let mut next = [0u32; 2];
-    for (identity, batch, member) in &batched {
-        assert_eq!(*batch, u32::from(*identity == 5), "{identity}");
-        assert_eq!(*member, next[*batch as usize]);
-        next[*batch as usize] += 1;
-    }
-    // Batches register before every assertion, each member at its
-    // registration position.
-    let first = source.find("llg_assertion_register").unwrap();
-    assert!(
-        source
-            .find("if (!llg_assertion_batch(0u, &G_clk, LLG_EV_POSEDGE")
-            .unwrap()
-            < first
-    );
-    assert!(
-        source
-            .find("if (!llg_assertion_batch(1u, &G_clk2, LLG_EV_NEGEDGE")
-            .unwrap()
-            < first
-    );
+    // Members take the positions of their rows, which the chunk functions
+    // read; the assume on the other clock edge (identity 5) is batch 1.
     let positions = (0..members + 3)
         .filter(|&position| ![1, 3, 5].contains(&position))
-        .map(|position| format!("{position}u"))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<Vec<_>>();
+    for (identity, batch, position) in &batched {
+        assert_eq!(*batch, u32::from(*identity == 5), "{identity}");
+        assert_eq!(*batch == 0, positions.contains(position), "{identity}");
+        assert!(
+            source.contains(&format!("const uint8_t s = st[{position}];")),
+            "{source}"
+        );
+    }
+    assert_eq!(
+        registration_rows(&source, "llg_reg_assertion_batch"),
+        vec![
+            format!(
+                ".clock = &G_clk, .chunks = llg_assertion_batch_0_fns, .members = {members}u, \
+                 .chunk_count = 2u, .edge = LLG_EV_POSEDGE"
+            ),
+            ".clock = &G_clk2, .chunks = llg_assertion_batch_1_fns, .members = 1u, \
+             .chunk_count = 1u, .edge = LLG_EV_NEGEDGE"
+                .to_owned(),
+        ],
+        "{source}"
+    );
+    // Batches register before every assertion.
     assert!(
-        source.contains(&format!(
-            "llg_assertion_batch_0_at[{members}] = {{ {positions} }};"
-        )),
+        source.find("llg_assertion_register_batches(").unwrap()
+            < source.find("llg_assertion_register_table(").unwrap(),
         "{source}"
     );
     assert!(
         source.contains(
             "llg_assertion_batch_0_fns[2] = { llg_assertion_batch_0_0, llg_assertion_batch_0_1 };"
         ),
-        "{source}"
-    );
-    assert!(
-        source.contains("llg_assertion_batch_1_at[1] = { 5u };"),
         "{source}"
     );
     // Batched predicates live in the chunk functions only.

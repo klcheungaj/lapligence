@@ -1111,33 +1111,30 @@ static int32_t valid_property_program(const llg_property_program_t* program, sv4
     return 1;
 }
 
-int32_t llg_assertion_register_property(
-    sv4_t* clock, int32_t edge, sv4_t* disable, const llg_property_program_t* program,
-    const llg_co_desc_t* pass_desc, const llg_co_desc_t* fail_desc, void* data,
-    int32_t kind, uint64_t identity, const char* label, const char* location,
-    const char* scope) {
-    if (!g.initialized || g.running || g.config_error || !clock ||
-        (edge != LLG_EV_POSEDGE && edge != LLG_EV_NEGEDGE) ||
-        kind < LLG_ASSERTION_ASSERT || kind > LLG_ASSERTION_EXPECT ||
-        !valid_property_program(program, clock, edge) ||
-        (pass_desc && !pass_desc->fn) || (fail_desc && !fail_desc->fn)) {
-        llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid concurrent property assertion registration");
-        llg_last_failure = 1;
-        g.finish = 1;
-        return 0;
-    }
+/* A row of LLG_ASSERTION_FORM_PROPERTY (llg_assertion_register_table). */
+static int32_t assertion_register_property(const llg_assertion_row_t* row) {
+    sv4_t* clock = row->clock;
+    const int32_t edge = row->edge;
+    const int32_t kind = row->kind;
+    const llg_property_program_t* program = row->program;
+    if (!clock || (edge != LLG_EV_POSEDGE && edge != LLG_EV_NEGEDGE) ||
+        kind > LLG_ASSERTION_EXPECT || row->flags || row->antecedent || row->consequent ||
+        row->abort_condition || row->antecedent_sequence || row->consequent_sequence ||
+        row->batch || !valid_property_program(program, clock, edge) ||
+        (row->pass_desc && !row->pass_desc->fn) || (row->fail_desc && !row->fail_desc->fn))
+        return assertion_registration_refused(
+            "invalid concurrent property assertion registration");
     llg_concurrent_assertion_t* assertion =
-        assertion_record_new(clock, edge, disable, kind, 0, "concurrent property assertion");
-    assertion_disable_watch(disable);
-    assertion->pass_desc = pass_desc;
-    assertion->fail_desc = fail_desc;
-    assertion->data = data;
+        assertion_record_new(clock, edge, row->disable, kind, 0, "concurrent property assertion");
+    assertion_disable_watch(row->disable);
+    assertion->pass_desc = row->pass_desc;
+    assertion->fail_desc = row->fail_desc;
     assertion->overlapped = 1;
-    assertion->identity = identity;
-    assertion->acov = kind == LLG_ASSERTION_EXPECT ? NULL : llg_acov_find(identity);
-    assertion->label = label;
-    assertion->location = location;
-    assertion->scope = scope;
+    assertion->identity = row->identity;
+    assertion->acov = kind == LLG_ASSERTION_EXPECT ? NULL : llg_acov_find(row->identity);
+    assertion->label = row->label;
+    assertion->location = row->location;
+    assertion->scope = row->scope;
     assertion->property = program;
     assertion->hot->events = 1;
     if (program->sequence_count) {

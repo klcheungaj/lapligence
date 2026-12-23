@@ -361,6 +361,8 @@ static void free_assertions(void) {
     g.assertion_mark_words = NULL;
     free(g.assertion_state);
     g.assertion_state = NULL;
+    for (uint32_t index = 0; index < g.assertion_batch_count; index++)
+        free(g.assertion_batches[index].positions);
     free(g.assertion_batches);
     g.assertion_batches = NULL;
     g.assertion_batch_count = 0;

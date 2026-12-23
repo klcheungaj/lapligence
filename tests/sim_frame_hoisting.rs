@@ -317,8 +317,9 @@ endmodule
 
     let registration = c
         .lines()
-        .find(|line| line.contains("llg_assertion_register("))
+        .find(|line| line.contains(".form = LLG_ASSERTION_FORM_PREDICATE"))
         .expect("concurrent assertion registration");
+    assert!(registration.contains(".pass_desc = &"), "{registration}");
     assert!(registration.contains("_desc"), "{registration}");
     assert!(!registration.contains("llg_libaco_desc"), "{registration}");
 }

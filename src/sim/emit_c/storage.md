@@ -197,7 +197,8 @@ index, and keeps one whole image if the slot replaces its default. A direct
 (dense) array that a sampled expression selects carries `IrArray::sampled_image`
 (set by `assertions::mark_sampled_cell_arrays` after lowering): the model
 declares `<array>_llg_sampled`, `llg_model_assertions_init` points it at the
-runtime image `llg_sampled_cells` returns, before any history domain reads its
+runtime image `llg_sampled_cells` returns (a row of
+`llg_sampled_register_cell_images`), before any history domain reads its
 initial value, and a sampled read indexes that image (`Frame::array_cell`).
 The runtime copies every cell of the image in each Preponed region. Arrays with
 no such read pay nothing.

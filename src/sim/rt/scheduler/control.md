@@ -134,7 +134,7 @@ final procedure's own reports execute when it returns (S36-D4). These fields fit
 Procedural concurrent assertions share that queue (`LLG_DEFERRED_PROCEDURAL`
 comment): `llg_assertion_queue(index)` appends a value-free
 `LLG_DEFERRED_PROCEDURAL` record (none while the assertion is off) for the
-dense index registered by `llg_assertion_procedural`, and
+dense index of its row's procedural role (`llg_assertion_extra_t`), and
 `g.procedural_pending_live` counts the live ones so the deferred paths stay
 untouched without them. `run_concurrent_assertions` first matures them
 (`procedural_assertions_mature`): each instance adds one to the assertion's
@@ -162,6 +162,19 @@ its owned argument frame directly to the matured array (kind
 `LLG_DEFERRED_MATCH_CALL`): it runs in the Reactive region in queue order with
 no assertion result, counter or control.
 
+Models register from constant tables of rows (`llg_rt.h`, registration
+tables), one call per category in a fixed order: sampled signals, cell
+images, clocks, domains, batches, assertions, free variable sets. A call
+registers its rows in order through the same checks as one row at a time,
+and refuses a malformed row as a run-time error that ends the run. An
+assertion row names its form (predicate, sequence, property or batch
+member) and points at an `llg_assertion_extra_t` for its rarer roles (clock
+gate, future values, end point, single attempt, procedural index), which
+register right after it in that order. Batches register before every
+assertion; each member takes the position of its row, so the runtime fills
+the batch's member positions, and every batch must be complete when the
+assertion table ends.
+
 A model registers every concurrent assertion but an `assert` or `assume`
 whose whole property is a constant that holds and that has no pass action,
 unless it keeps assertion coverage tables or a free checker variable set
@@ -184,7 +197,7 @@ the event order of its latest edge of each kind, and an Observed pass notes
 the order it began at. A gated clock evaluates its gate at the enable, with
 the values of that moment. Procedural instances and `expect` take no such
 edge.
-Sequence end points (`llg_assertion_endpoint`) are hidden covers skipped by
+Sequence end points (the endpoint role of a row) are hidden covers skipped by
 controls and counters; match visibility (S39-D5, `also_next`):
 `sequence_endpoint_matched` comment in `concurrent_assertions.c`.
 
@@ -206,11 +219,11 @@ result (IEEE 1800-2009 16.13.6): failure when a consequent fails, success when
 remaining threads; abort/disable paths report an attempt once. `cover sequence`
 registers as `LLG_ASSERTION_COVER_SEQUENCE` and reports every nonempty match
 (16.15.3). An armed `expect` starts exactly one attempt (16.18).
-`llg_assertion_gate_clock` attaches a leading clock's `iff` gate (current values
+A row's `clock_gate` is its leading clock's `iff` gate (current values
 at the clock write, 9.4.2.3); a gated-off edge appends no clock event, and the
 assertion counts gated ticks itself so `##n` delays skip gated-off edges.
 
-General property operators (`properties.c`, `llg_assertion_register_property`)
+General property operators (`properties.c`, `LLG_ASSERTION_FORM_PROPERTY`)
 run per attempt as a tree of instances over the static `llg_property_node_t`
 table (operands precede users; the last node is the root). Each instance
 resolves once to true/false with its 16.15.8 nonvacuity; a parent may decide
@@ -253,8 +266,7 @@ result (S38-D1, A13-D7);
 `LLG_SEQUENCE_THREAD_LIMIT` and are recycled through `g.property_inst_pool`.
 
 Global clocking future sampled value functions (16.9.4,
-`future_assertions.c`, registered by `llg_assertion_future` after the
-assertion): such an assertion queues each Observed pass's clock events with
+`future_assertions.c`, the future role of the assertion's row): such an assertion queues each Observed pass's clock events with
 the operands its generated capture callback stores, the attempts a
 leading-clock event begins (enable state, single attempt and procedural
 maturity read then), the step's clock history and its action controls, and
@@ -278,7 +290,7 @@ codegen and by the registration.
 An `expect` keeps its outcome (`llg_assertion_expect_outcome`: 0 none, 1 pass,
 2 fail) for the resumed caller, which runs the action block itself; an else arm
 (`has_fail_action`) suppresses the default failure report.
-`llg_assertion_single_attempt` limits an `initial`-procedure assertion to one
+`LLG_ASSERTION_EXTRA_SINGLE_ATTEMPT` limits an `initial`-procedure assertion to one
 attempt (16.15.6).
 
 Sequence joins (`and`/`intersect`, and `throughout`/`within` reduced to
@@ -304,7 +316,7 @@ stepping allocation-free. Live tokens plus attempts count against
 attempt.
 
 Free checker variables (`free_variables.c`, IEEE 1800-2009 17.7.2):
-`llg_checker_free_set` registers one set per checker instance (solve
+`llg_checker_register_free_sets` registers one set per checker instance (solve
 callback, assume identities resolved by one sorted pass on the first solve,
 a stream derived like a static process of the instance). The top of every
 Observed set calls `solve_free_variables` only when a set exists: a set

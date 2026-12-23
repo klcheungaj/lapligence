@@ -472,6 +472,85 @@ int32_t llg_sampled_domain_register(uint64_t identity, uint64_t clock_identity,
     return 1;
 }
 
+// Registration tables (llg_rt.h): each row goes through the registration it
+// stands for.
+
+// A malformed table is refused at the first row that cannot be registered.
+static int32_t sampled_table_refused(uint32_t row) {
+    report_sampled_failure("invalid sampled-value registration row", row);
+    return 0;
+}
+
+int32_t llg_sampled_register_signals(const llg_sampled_signal_row_t* const* tables,
+                                     uint32_t rows, uint32_t count) {
+    if (!count || !tables || !rows) return sampled_table_refused(0);
+    for (uint32_t index = 0; index < count; index++) {
+        const llg_sampled_signal_row_t* table = tables[index / rows];
+        const llg_sampled_signal_row_t* row = table ? &table[index % rows] : NULL;
+        if (!row || (row->value ? !row->value_image || row->real || row->real_image
+                                : !row->real || !row->real_image || row->value_image))
+            return sampled_table_refused(index);
+        if (row->value) {
+            *row->value_image = llg_sampled_register_value(row->value);
+            if (!*row->value_image) return 0;
+        } else {
+            *row->real_image = llg_sampled_register_real(row->real);
+            if (!*row->real_image) return 0;
+        }
+    }
+    return 1;
+}
+
+int32_t llg_sampled_register_cell_images(const llg_sampled_cells_row_t* const* tables,
+                                         uint32_t rows, uint32_t count) {
+    if (!count || !tables || !rows) return sampled_table_refused(0);
+    for (uint32_t index = 0; index < count; index++) {
+        const llg_sampled_cells_row_t* table = tables[index / rows];
+        const llg_sampled_cells_row_t* row = table ? &table[index % rows] : NULL;
+        if (!row || (row->cells ? !row->image || row->real_cells || row->real_image
+                                : !row->real_cells || !row->real_image || row->image))
+            return sampled_table_refused(index);
+        if (row->cells) {
+            *row->image = llg_sampled_cells(row->cells, row->count);
+            if (!*row->image) return 0;
+        } else {
+            *row->real_image = llg_sampled_real_cells(row->real_cells, row->count);
+            if (!*row->real_image) return 0;
+        }
+    }
+    return 1;
+}
+
+int32_t llg_sampled_register_clocks(const llg_sampled_clock_row_t* const* tables,
+                                    uint32_t rows, uint32_t count) {
+    if (!count || !tables || !rows) return sampled_table_refused(0);
+    for (uint32_t index = 0; index < count; index++) {
+        const llg_sampled_clock_row_t* table = tables[index / rows];
+        const llg_sampled_clock_row_t* row = table ? &table[index % rows] : NULL;
+        if (!row || (!row->signal && row->edge)) return sampled_table_refused(index);
+        if (!(row->signal
+                  ? llg_sampled_clock_register_edge(row->clock, row->signal, row->edge, row->gate,
+                                                    NULL)
+                  : llg_sampled_clock_register_event(row->clock, row->gate, NULL)))
+            return 0;
+    }
+    return 1;
+}
+
+int32_t llg_sampled_register_domains(const llg_sampled_domain_row_t* const* tables,
+                                     uint32_t rows, uint32_t count) {
+    if (!count || !tables || !rows) return sampled_table_refused(0);
+    for (uint32_t index = 0; index < count; index++) {
+        const llg_sampled_domain_row_t* table = tables[index / rows];
+        const llg_sampled_domain_row_t* row = table ? &table[index % rows] : NULL;
+        if (!row) return sampled_table_refused(index);
+        if (!llg_sampled_domain_register(row->identity, row->clock, row->value, NULL,
+                                         row->history_ticks))
+            return 0;
+    }
+    return 1;
+}
+
 // Make room for one more time step, oldest first in the new storage. Growth
 // doubles up to the domain's limit, so steady-state ticks reuse slots.
 static void sampled_domain_grow(llg_sampled_domain_t* domain) {

@@ -498,7 +498,8 @@ typedef struct llg_clock_signal {
  * pass. */
 struct llg_assertion_batch {
     sv4_t* clock;
-    const uint32_t* positions;
+    /* The members' positions, ascending: owned, filled as they register. */
+    uint32_t* positions;
     const llg_assertion_batch_fn* chunks;
     struct llg_assertion_batch* pending_next;
     uint32_t members;

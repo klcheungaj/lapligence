@@ -27,6 +27,34 @@ mod sequential_predicates;
 mod wide_trees;
 use crate::sim::execution::ExecutionModel;
 
+/// The rows of the registration tables named `prefix` in `source`, in
+/// order, each the text of its designated initializers.
+fn registration_rows<'a>(source: &'a str, prefix: &str) -> Vec<&'a str> {
+    let opening = format!(" {prefix}_rows_");
+    let mut rows = Vec::new();
+    let mut inside = false;
+    for line in source.lines() {
+        if line.contains("static const ") && line.contains(&opening) && line.ends_with("= {") {
+            inside = true;
+        } else if inside && line == "};" {
+            inside = false;
+        } else if inside {
+            rows.push(line.trim().trim_start_matches("{ ").trim_end_matches(" },"));
+        }
+    }
+    rows
+}
+
+/// Field `name` of a registration row, without its designator.
+fn row_field<'a>(row: &'a str, name: &str) -> Option<&'a str> {
+    row.split(", ").find_map(|field| {
+        field
+            .strip_prefix('.')?
+            .strip_prefix(name)?
+            .strip_prefix(" = ")
+    })
+}
+
 #[test]
 fn identifier_use_count_ignores_string_contents() {
     let names = std::collections::HashSet::from(["local", "use", "other"]);

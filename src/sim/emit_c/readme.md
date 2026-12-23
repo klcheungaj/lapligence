@@ -27,7 +27,11 @@ Short or disconnected gathers retain ordinary emission. Net contributions use on
 for defaults, index resets, alias binding and teardown. Net resolution preserves
 electrical bit correspondence and driver semantics. Consecutive spawns, finals
 and waveform registrations run from constant
-argument tables in their original order.
+argument tables in their original order. Sampled values, assertion batches,
+concurrent assertions and free checker variable sets register from constant
+tables of `REGISTRATION_TABLE_ROWS` rows (`owned/assertions/registration.rs`),
+one runtime call per category, so `llg_model_assertions_init` stays a few
+lines and the unit split spreads the tables like other data.
 
 A model whose function text exceeds one unit (`LLG_MODEL_UNIT_BYTES`, 512 KiB
 by default) is built from several translation units compiled in parallel: a

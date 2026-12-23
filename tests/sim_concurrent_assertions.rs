@@ -447,6 +447,26 @@ fn concurrent_assertions_batch_predicates_per_clock_edge() {
     );
 }
 
+/// More assertions and sampled signals than one registration table holds:
+/// each of 1100 generate blocks reports its own index, from the first table,
+/// its end and the second, in each optimizer mode, and with VPI, where no
+/// assertion is batched.
+#[test]
+fn concurrent_assertions_register_from_several_tables() {
+    let expected = "15 a 0\n45 c 1\n85 s 2\n105 d 3\n135 d 1023\n165 a 1024\n195 c 1025\n\
+                    235 s 1026\n255 d 1099\n345 a 1024\n405 c 1025\n420 done\n";
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            "concurrent_assertions",
+            "registration_tables",
+            expected,
+            "INFO: registration_tables.sv:57:9: [SIM-001] (tb @ 420 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
 /// Control tasks reach assertions inside loop generate instances: the kill ends `g[1].a_gen`'s
 /// attempt of 35 ns but not `g[0].a_gen`'s, which fails at 45 ns, and `g[0].a_imm` stays off at
 /// 50 ns while `g[1].a_imm` fails.

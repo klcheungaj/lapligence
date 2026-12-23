@@ -231,3 +231,31 @@ assertion. Lines of `SystemVerilog-1800-2009.txt`:
   property results in disabled." The pulse at 209-211 ns ends `c_dis`'s
   attempt of 205 ns; `dis` high from 248 to 268 ns ends the attempt of
   245 ns and disables the ticks of 255 and 265 ns.
+
+`registration_tables.sv` (expected output: the reference run of the same
+file) declares 1100 loop generate blocks, each with one assertion over its
+own signal: batched `$rose` asserts, covers with a pass action, sequence
+asserts and `disable iff` asserts in turn. The model registers its sampled
+signals and its assertions from more than one table of rows, and a member
+of a batch takes the position of its row. Lines of
+`SystemVerilog-1800-2009.txt`:
+- 27.4 L46110: "A loop generate construct permits a generate block to
+  be instantiated multiple times". Each instance's assertion reports its own
+  index: blocks 0-3 lie in the first table, 1023 at its end, 1024-1026 and
+  1099 in the second.
+- 16.15.1 L26431-26432: "When the property for the assert statement is
+  evaluated to be false, the fail statements of the action_block are
+  executed." The asserts of blocks 0, 2, 3, 1023, 1024, 1026 and 1099 fail
+  one at a time.
+- 16.15.3 L26606-26607: "The pass statement shall be executed in the
+  Reactive region of the time step in which the corresponding evaluation
+  attempt succeeds." The covers of blocks 1 and 1025 report their match.
+- 16.13 L24455-24456: "If prior to the completion of that evaluation the
+  disable condition becomes true, then the overall evaluation of the
+  property results in disabled." Block 1099 does not fail while `rst` is
+  high.
+- 20.11 L35048 and L35058: "$assertoff shall stop the checking of all
+  specified assertions until a subsequent $asserton", and "$asserton shall
+  reenable the execution of all specified assertions." The assertions of
+  blocks 1024 and 1025, turned off by name, report again only after
+  `$asserton`.
