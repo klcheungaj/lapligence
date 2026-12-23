@@ -212,35 +212,6 @@ pub(crate) fn hoist_const_limbs(constructor: &str, name: &str, tables: &mut Stri
     format!("sv4_from_limbs({}, {shape})", arguments.join(", "))
 }
 
-/// Render a constant converted to an explicit `(width, signed)` vector target:
-/// real payloads go through `sv4_from_real` (at most 64 bits), everything else
-/// through the value-preserving `sv4_cast` keyed on the constant's own
-/// signedness (LRM §10.7 assignment padding).
-#[allow(dead_code)] // legacy emitter helper retained until the owned-emission migration removes it
-pub(crate) fn emit_const_for_vector(
-    c: &IrConst,
-    width: u32,
-    signed: bool,
-) -> Result<String, String> {
-    Ok(match c.real {
-        Some(value) => format!(
-            "sv4_from_real({}, {}, {})",
-            emit_real_literal(value),
-            width,
-            signed as u8
-        ),
-        None => format!("sv4_cast({}, {}, {})", emit_const(c), width, signed as u8),
-    })
-}
-
-#[allow(dead_code)] // legacy emitter helper retained until the owned-emission migration removes it
-pub(crate) fn emit_const_for_real(c: &IrConst) -> String {
-    match c.real {
-        Some(value) => emit_real_literal(value),
-        None => format!("sv4_to_real({})", emit_const(c)),
-    }
-}
-
 /// Round a rendered real expression through C `float` for shortreal targets.
 pub(crate) fn round_shortreal(code: String, shortreal: bool) -> String {
     if shortreal {
