@@ -9,7 +9,6 @@ use super::expressions::{
 };
 use super::names::is_c_identifier_byte;
 use super::EmitError;
-use crate::sim::execution::ScheduleRegion;
 use crate::sim::ir::{
     IrAssertionControlKind, IrCallArg, IrClockingSampleMode, IrDependency, IrDisplayArg, IrEdge,
     IrExpr, IrExprKind, IrFileOp, IrImmediateAssertionKind, IrLhs, IrMemoryAddressingPolicy,
@@ -29,12 +28,12 @@ use events::activation_guard;
 use events::display_dependency_pointer;
 pub(super) use events::event_ref_code;
 pub(super) use events::render_delay as render_runtime_delay;
+pub(super) use events::wait_any_text;
 use events::{
     clocking_cycle_wait_text, event_capture_code, format_frame_capture,
     nonblocking_event_assignment_when_text, nonblocking_event_trigger_when_text, render_delay,
     wait_events_text,
 };
-pub(super) use events::{wait_any_text, wait_any_text_in_region};
 mod formatting;
 use formatting::{render_severity, render_typed_display};
 mod callbacks;

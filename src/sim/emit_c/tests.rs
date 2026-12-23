@@ -636,8 +636,8 @@ fn evaluated_event_emits_owned_context_and_contextual_callback() {
 
 /// The legacy fragment entry points reject valid IR before rendering, so a
 /// class or virtual-interface access can reach generated C only through the
-/// owned emitter and its immediate exit checks (S99-D8). Their remaining
-/// non-test callers are the legacy model renderer, which is dead code.
+/// owned emitter and its immediate exit checks (S99-D8). Only tests call
+/// them.
 #[test]
 fn legacy_fragment_emitter_rejects_valid_ir() {
     let model = IrModel::new("legacy".to_owned(), 1).unwrap();
