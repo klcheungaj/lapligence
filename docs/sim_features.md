@@ -460,8 +460,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   missing element, a `ref` actual that selects no element and a negative or
   X/Z `new[]` size (S07-D17; off, the array becomes empty with a warning).
   `$` may appear in an index expression
-  (`q[$-1]`). The `wide-index` lint rule warns at such an index.
-  Class-property storage of
+  (`q[$-1]`), also of a queue nested in an element (`qq[i][$]`, its selecting
+  indices free of side effects). The `wide-index` lint rule warns at such an
+  index. Class-property storage of
   container record members, record ports with built-in
   semaphore/mailbox/process members, the `ref` actuals the
   [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)

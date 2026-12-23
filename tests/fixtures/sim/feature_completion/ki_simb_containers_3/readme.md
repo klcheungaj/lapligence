@@ -53,3 +53,24 @@ shall be issued."
 7.4.2 (L8053-8055): "Unpacked arrays can be made of any data type. Arrays
 whose elements are themselves arrays are declared as multidimensional arrays
 (see 7.4.5)."
+
+## 2. `$` of a nested queue (`nested_queue_end`, `neg_nested_end_effects`)
+
+`qq[0][$]` on `int qq[$][$]` rejected ("unsupported expression ...
+Unbounded"), read or written. A `$` in the index of a queue nested in an
+element is now that queue's last index, at any level, below integral and
+string keys, in a fixed-array variable of queues and with `$+1` appending.
+
+`neg_nested_end_effects`: the size of the nested queue needs its selection
+again, so a selection with side effects (`qq[f()][$]`) rejects with its
+location. The industry-standard simulator evaluates `f()` twice there
+(prints `3 2`); the text is silent on the count.
+
+7.10 (L8977-8978): "Each element in a queue is identified by an ordinal number
+that represents its position within the queue, with 0 representing the
+first, and $ representing the last."
+
+7.10.1 (L9045-9047): "An invalid index (i.e., a 4-state expression with X's or
+Z's, or a value that lies outside 0...$+1) shall cause a write operation to
+be ignored and a run-time warning to be issued; however, writing to Q[$+1] is
+legal."

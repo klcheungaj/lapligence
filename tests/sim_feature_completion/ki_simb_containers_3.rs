@@ -54,3 +54,24 @@ fn record_ref_formals_mirror_associative_members() {
         include_str!("../fixtures/sim/feature_completion/ki_simb_containers_3/xfa_member_refs.out");
     sim_cli::run_case_backend_parity(SUITE, "xfa_member_refs", expected, &[], &[]);
 }
+
+/// `$` in the index of a queue nested in a container element, read and
+/// written, at several levels and below integral and string keys.
+#[test]
+fn dollar_names_the_last_index_of_a_nested_queue() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_3/nested_queue_end.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "nested_queue_end", expected, &[], &[]);
+}
+
+/// `$` of a queue nested in an element selected with side effects would
+/// evaluate the selection twice, so it rejects with its location.
+#[test]
+fn nested_queue_end_rejects_selections_with_effects() {
+    sim_cli::reject_case(
+        SUITE,
+        "neg_nested_end_effects",
+        "neg_nested_end_effects.sv:14:28: [CODEGEN-001] `$` of a queue nested in an element selected with side effects in `tb` is not supported; select the element with a variable first",
+    );
+}
