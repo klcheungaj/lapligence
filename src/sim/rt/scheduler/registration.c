@@ -96,7 +96,7 @@ static LLG_OUTLYING int32_t reg_tables_register(const llg_reg_table_t* tables, u
     for (uint32_t table = 0; table < count; table++) {
         llg_reg_reader_t reader;
         if (!reg_reader_open(&reader, &tables[table])) return refused(index);
-        const unsigned char* rows = (const unsigned char*)tables[table].rows;
+        const uint8_t* rows = (const uint8_t*)tables[table].rows;
         int32_t registered = 1;
         for (uint32_t at = 0; registered && at < tables[table].count; at++, index++)
             registered = row(&reader, rows + (size_t)at * size, index, context);

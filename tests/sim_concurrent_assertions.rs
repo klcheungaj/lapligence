@@ -471,9 +471,10 @@ fn concurrent_assertions_register_from_several_tables() {
 
 /// Registration rows hold no address (`llg_rt.h`, registration tables): on
 /// Linux hosts with binutils, the model of 1100 assertions over sampled
-/// values has no load-time relocation in a registration table, and few in
-/// data no symbol names, where a compiler gathering a table's stored
-/// addresses into constants would put one per address.
+/// values has no load-time relocation in a registration table, and, unless
+/// a sanitizer instruments it, few in data no symbol names, where a compiler
+/// gathering a table's stored addresses into constants would put one per
+/// address.
 #[test]
 fn registration_tables_need_no_relocation_per_row() {
     let (directory, output) = sim_cli::run_case_keeping_dir(
@@ -540,11 +541,19 @@ fn registration_tables_need_no_relocation_per_row() {
             None => unnamed += 1,
         }
     }
+    // Sanitizers add relocated records of their own for each instrumented
+    // global or check (a runtime linked shared or static), which are not
+    // model data: there only the registration tables count.
+    let instrumented = ["__asan_", "__ubsan_", "__tsan_", "__msan_"]
+        .iter()
+        .any(|prefix| symbols.contains(prefix) || relocations.contains(prefix));
+    let counted = registration + if instrumented { 0 } else { unnamed };
     // A pointer per row would put at least one relocation per assertion
     // there.
     assert!(
-        registration + unnamed < 128,
-        "{registration} relocations in registration tables, {unnamed} in unnamed data"
+        counted < 128,
+        "{registration} relocations in registration tables, {unnamed} in unnamed data \
+         (instrumented: {instrumented})"
     );
 }
 
