@@ -213,19 +213,15 @@ fn is_array_semantic(snapshot: &SlangSnapshot, id: NodeId) -> bool {
     else {
         return false;
     };
-    snapshot
-        .types
-        .iter()
-        .find(|ty| ty.id == type_id)
-        .is_some_and(|ty| {
-            matches!(
-                ty.kind,
-                crate::ffi::slang::TypeKind::FixedUnpackedArray
-                    | crate::ffi::slang::TypeKind::DynamicArray
-                    | crate::ffi::slang::TypeKind::AssociativeArray
-                    | crate::ffi::slang::TypeKind::Queue
-            )
-        })
+    snapshot.type_by_id(type_id).is_some_and(|ty| {
+        matches!(
+            ty.kind,
+            crate::ffi::slang::TypeKind::FixedUnpackedArray
+                | crate::ffi::slang::TypeKind::DynamicArray
+                | crate::ffi::slang::TypeKind::AssociativeArray
+                | crate::ffi::slang::TypeKind::Queue
+        )
+    })
 }
 
 pub(super) fn array_select_from_slang(

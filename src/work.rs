@@ -53,6 +53,8 @@ kinds! {
     CallBodies,
     /// Nodes of fork branches passed for what they name outside.
     BranchNodes,
+    /// Types of a frontend snapshot passed to find one by its identity.
+    TypeSteps,
 }
 
 /// Note `amount` of `work` done by this thread.
