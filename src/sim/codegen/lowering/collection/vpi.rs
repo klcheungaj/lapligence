@@ -1579,6 +1579,7 @@ impl Codegen<'_> {
         // The nodes of an untaken generate block keep their parent chain but
         // are no objects: the block does not exist (27.3).
         for id in self.db.instantiated_node_ids() {
+            crate::work::count(crate::work::Work::VpiCatalogNodes, 1);
             // A static class property is one variable of its class, which the
             // design walk reaches through no instance.
             if enclosing_roots[id.index()].is_none()
