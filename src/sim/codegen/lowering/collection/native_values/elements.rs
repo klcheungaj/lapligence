@@ -1230,6 +1230,29 @@ impl Codegen<'_> {
         Ok(Some((temporary, statements)))
     }
 
+    /// A lexical native value of container element type `element` that keeps
+    /// its members and cells in its own items, with no companions: a whole
+    /// transfer to or from a fixed view moves them in one statement for any
+    /// size, and a discarded pop drops them. The caller declares it.
+    pub(in crate::sim::codegen) fn element_value_temporary(
+        &mut self,
+        element: IrContainerElement,
+    ) -> usize {
+        let ty = self.native_type_index(element);
+        let index = self.model.native_values.len();
+        self.model.native_values.push(IrNativeValue {
+            c_name: format!("S_llg_native_{index}"),
+            ty,
+            activation: true,
+            companions: Vec::new(),
+            class_field: None,
+            receiver: None,
+            marker: false,
+            ref_rooted: false,
+        });
+        index
+    }
+
     /// The member/index path from a record element to `node`, for constant
     /// member and member-array selections (`q[i].m`, `q[i].a[2].s`).
     fn element_member_path(

@@ -65,6 +65,16 @@ fn dollar_names_the_last_index_of_a_nested_queue() {
     sim_cli::run_case_backend_parity(SUITE, "nested_queue_end", expected, &[], &[]);
 }
 
+/// `pop_front`, `pop_back` and query methods called as statements on queues
+/// of queues, associative arrays, records and fixed arrays, also empty.
+#[test]
+fn queue_methods_run_as_statements_on_nested_queues() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_3/nested_pop_statements.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "nested_pop_statements", expected, &[], &[]);
+}
+
 /// `$` of a queue nested in an element selected with side effects would
 /// evaluate the selection twice, so it rejects with its location.
 #[test]

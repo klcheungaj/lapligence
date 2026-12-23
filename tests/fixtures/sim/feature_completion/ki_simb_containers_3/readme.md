@@ -74,3 +74,24 @@ first, and $ representing the last."
 Z's, or a value that lies outside 0...$+1) shall cause a write operation to
 be ignored and a run-time warning to be issued; however, writing to Q[$+1] is
 legal."
+
+## 3. Queue methods as statements (`nested_pop_statements`)
+
+`void'(qq.pop_back())` on a queue of queues rejected ("unsupported object
+method receiver"), as did a pop as a statement of a queue of associative
+arrays, records, fixed arrays and string queues, and `size()`, `sum()`,
+`num()` and `exists()` called as statements (`void'(qq[0].size())`). A pop
+now removes the element, an empty queue stays empty without a warning or a
+stop (also for `x = qq.pop_back()`, which stopped with an index-check error
+on an empty queue of queues), and a query evaluates its value and drops it.
+
+7.10.2.4 (L9111): "The pop_front() method removes and returns the first
+element of the queue."
+
+7.10.2.5 (L9129): "The pop_back() method removes and returns the last element
+of the queue."
+
+13.4.1 (L18828-18830): "Calling a nonvoid function as if it has no return
+value shall be legal, but shall issue a warning. The function can be used as
+a statement and the return value discarded without a warning by casting the
+function call to the void type."

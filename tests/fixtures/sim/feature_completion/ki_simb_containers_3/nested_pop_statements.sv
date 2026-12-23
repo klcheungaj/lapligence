@@ -1,0 +1,58 @@
+`timescale 1ns/1ns
+module tb;
+  typedef struct { int a; int q[$]; } rc_t;
+  int qq[$][$];
+  int aq[int][$];
+  int qa[$][int];
+  rc_t rq[$];
+  int fq[$][2];
+  string qs[$][$];
+  int x[$];
+  initial begin
+    void'(qq.pop_back());
+    void'(qq.pop_front());
+    void'(qa.pop_front());
+    void'(rq.pop_back());
+    void'(fq.pop_front());
+    void'(qs.pop_back());
+    x = qq.pop_back();
+    $display("a %0d %0d %0d %0d %0d %0d", qq.size(), qa.size(), rq.size(), fq.size(), qs.size(), x.size());
+    qq = '{'{1, 2}, '{3}, '{4, 5, 6}, '{7}};
+    void'(qq.pop_back());
+    $display("b %p", qq);
+    void'(qq.pop_front());
+    $display("c %p", qq);
+    void'(qq[1].pop_back());
+    void'(qq[0].pop_front());
+    $display("d %p", qq);
+    qq.pop_back();
+    $display("e %p %0d", qq, qq.size());
+    aq[1] = '{8, 9};
+    void'(aq[1].pop_front());
+    $display("f %0d %0d", aq[1].size(), aq[1][0]);
+    qa.push_back('{1: 10, 2: 20});
+    qa.push_back('{3: 30});
+    void'(qa.pop_front());
+    $display("g %0d %0d", qa.size(), qa[0][3]);
+    rq.push_back('{1, '{2, 3}});
+    rq.push_back('{4, '{5}});
+    void'(rq.pop_front());
+    $display("h %0d %0d %0d", rq.size(), rq[0].a, rq[0].q.size());
+    fq.push_back('{6, 7});
+    fq.push_back('{8, 9});
+    void'(fq.pop_back());
+    $display("i %0d %0d", fq.size(), fq[0][1]);
+    qs = '{'{"p"}, '{"q", "r"}};
+    void'(qs.pop_front());
+    $display("j %p", qs);
+    qq = '{'{1, 2}, '{3}};
+    void'(qq.size());
+    void'(qq[0].size());
+    void'(qq[0].sum());
+    void'(aq.num());
+    void'(aq[1].size());
+    void'(aq.exists(1));
+    $display("k %p %0d", qq, aq.num());
+    $finish;
+  end
+endmodule

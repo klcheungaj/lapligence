@@ -632,7 +632,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   An associative array in such a fixed array (`v[int][2][int]`), and an
   associative member of a record element (`rq[0].m`, also in a member array),
   moves with whole-element copies, pushes, pops, patterns, call results and
-  nonblocking member writes with its entries and its `default:` value
+  nonblocking member writes with its entries and its `default:` value;
+  a pop or a query method called as a statement (`void'(qq.pop_back())`,
+  `void'(qq[0].size())`) works on any queue, an empty one unchanged
   ([ki_simb_containers_3](../tests/fixtures/sim/feature_completion/ki_simb_containers_3/readme.md)).
   An associative array nested in an element (`int aa[string][int]`,
   `int qa[$][int]`) is bound the same way, so element access costs one lookup
