@@ -2156,10 +2156,11 @@ impl Codegen<'_> {
                 }
             }
             // A nested element printed whole (`%p`) is read through its
-            // alias. A report formatted after its statement (`$strobe`,
-            // `$monitor`) has no statement to bind one.
+            // alias; a report formatted after its statement (`$strobe`,
+            // `$monitor`) binds it where it prints.
             NodeKind::SysCall { name }
-                if crate::sim::codegen::lowering::statements::immediate_display_task(name) =>
+                if crate::sim::codegen::lowering::statements::immediate_display_task(name)
+                    || crate::sim::codegen::lowering::statements::deferred_display_task(name) =>
             {
                 for child in children {
                     if !self.stage_whole_read(child, out, nested) {

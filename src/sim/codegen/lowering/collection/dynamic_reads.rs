@@ -259,7 +259,12 @@ impl Codegen<'_> {
         }
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            if self.dynamic_interface_member(node) || self.synchronization_method_call(node) {
+            // A property through a computed handle (`list[i].q`) has its
+            // handle only where the report evaluates its arguments.
+            if self.dynamic_interface_member(node)
+                || self.synchronization_method_call(node)
+                || self.computed_receiver_aliases.contains_key(&node)
+            {
                 return ReportReadPlan::EverySlot;
             }
             if let Some(callee) = self.called_subroutine(node) {

@@ -28,7 +28,8 @@ impl EmitCtx<'_, '_> {
                 continue;
             }
             self.static_object_reads(*arg, &mut seen, &mut reads);
-            if self.cg.report_read_plan(*arg) == ReportReadPlan::Exact {
+            let plan = self.cg.report_read_plan(*arg);
+            if plan == ReportReadPlan::Exact {
                 let path = self.path.clone();
                 for read in self.cg.report_dependencies(&path, *arg)? {
                     if seen.insert(read.clone()) {
@@ -49,7 +50,16 @@ impl EmitCtx<'_, '_> {
                 continue;
             }
             for read in self.cg.collect_read_signals(&self.path, *arg)? {
-                if seen.insert(read.clone()) {
+                // A polled argument's container that lives only where the
+                // report evaluates it (the alias of a property through a
+                // computed handle) has nothing to watch.
+                let local = matches!(
+                    read,
+                    crate::sim::ir::IrDependency::ContainerContents(index)
+                        | crate::sim::ir::IrDependency::ContainerShape(index)
+                        if !self.cg.model.containers[index].is_global_storage()
+                );
+                if !(local && plan == ReportReadPlan::EverySlot) && seen.insert(read.clone()) {
                     reads.push(read);
                 }
             }

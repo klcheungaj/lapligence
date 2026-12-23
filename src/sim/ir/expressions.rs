@@ -500,12 +500,21 @@ pub struct IrSequenceExpr {
 }
 
 impl IrSequenceExpr {
-    /// Whether the statements only bind views of interface members before
-    /// the value (`IrStmt::InterfaceBind`), which writes nothing.
+    /// Whether the statements only bind views of interface members
+    /// (`IrStmt::InterfaceBind`) or the handle locals of computed receivers
+    /// before the value, which writes nothing the model observes.
     pub(in crate::sim) fn binds_views_only(&self) -> bool {
         self.statements
             .iter()
-            .all(|statement| matches!(statement.unlocated(), IrStmt::InterfaceBind(_)))
+            .all(|statement| match statement.unlocated() {
+                IrStmt::InterfaceBind(_) => true,
+                IrStmt::Object(object) => matches!(
+                    object.as_ref(),
+                    super::IrObjectStmt::ChandleDeclareLocal(..)
+                        | super::IrObjectStmt::ChandleAssignLocal(..)
+                ),
+                _ => false,
+            })
     }
 }
 

@@ -621,7 +621,15 @@ Macros, includes and their edition-specific behavior are counted in §11.
   initializer) bind nested elements and record-element members at each
   evaluation; a record declaration initialized from a record element of a
   nested container (`rec_t z = nas["x"][1]`, static or automatic, either
-  record storage form) binds it the same way.
+  record storage form) binds it the same way, and a report formatted after
+  its statement (`$strobe`, `$monitor`) binds them where it prints. A queue
+  or dynamic array in a fixed array inside an element, or in a record's
+  member array, is selected with a constant or run-time index
+  (`afq[k][i]` of `int afq[int][2][$]`, `rq[0].q[i]`); an index outside the
+  fixed range reads an empty array and drops a change (7.4.6)
+  ([ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
+  An associative array in such a fixed array (`v[int][2][int]`) rejects
+  ([known issue](known_issues.md#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
   An associative array nested in an element (`int aa[string][int]`,
   `int qa[$][int]`) is bound the same way, so element access costs one lookup
   per level; it takes every method, whole reads and writes, patterns, `foreach`,
@@ -655,9 +663,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   controls, which evaluate the handle again with each evaluation and wake on
   what selects it
   ([ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md));
-  in a report formatted after its statement (`$strobe`, `$monitor`) it
-  remains restricted (SIM-011,
-  [known issue](known_issues.md#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
+  a report formatted after its statement (`$strobe`, `$monitor`) evaluates
+  the handle, and binds a nested element or record-element member it
+  prints, each time it prints.
   Outside procedural code (`assign n = h.q.size()`) it is illegal (SV 6.21)
   and rejects.
   Whole record elements compare member-wise (SIM-007, §7) and string-keyed
@@ -1096,7 +1104,13 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   dimensions, omitted slots (`foreach (w[, j])`), and a selected element
   of any nested level (`foreach (aa["k"][j])`, `foreach (aq[5][i])`,
   `foreach (aaq[1][4][i])`; a missing key iterates nothing,
-  [ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)).
+  [ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)),
+  dynamic levels below a string key (`foreach (s[k, i, j])`), the fixed
+  levels of a selected element that holds containers
+  (`foreach (af[3][j, i])`), and an array selected through a call, a computed
+  handle or a selection that calls a function, which each bound test and key
+  step evaluates again (decision S12-D1,
+  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
   A `join_none`/`join_any` branch nested in the
   loop body shares the loop's one iterator, an integral index or a string
   key, and reads the value the loop leaves; a loop inside a fork branch with

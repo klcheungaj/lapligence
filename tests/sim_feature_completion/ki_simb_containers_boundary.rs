@@ -111,3 +111,12 @@ fn foreach_walks_fixed_levels_of_an_element() {
     sim_cli::run_case_backend_parity(SUITE, "foreach_fixed_cells", expected, &[], &[]);
 }
 
+/// `$strobe` and `$monitor` evaluate nested elements, record members and
+/// computed handles where they print.
+#[test]
+fn deferred_reports_evaluate_nested_elements_where_they_print() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/deferred_nested_reports.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "deferred_nested_reports", expected, &[], &[]);
+}

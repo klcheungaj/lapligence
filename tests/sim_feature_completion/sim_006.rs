@@ -396,15 +396,6 @@ fn a_nested_queue_write_at_its_size_appends() {
 }
 
 #[test]
-fn a_nested_queue_in_a_postponed_report_is_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_strobe_pattern",
-        "%p of a value of type `int$[$]` in `tb` is not supported: only a whole queue, dynamic or associative array variable can be printed",
-    );
-}
-
-#[test]
 fn unpacked_array_concatenations_assign_queues_and_dynamic_arrays() {
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_006/queue_concatenation.out");

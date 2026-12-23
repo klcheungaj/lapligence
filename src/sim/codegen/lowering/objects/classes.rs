@@ -832,6 +832,13 @@ impl Codegen<'_> {
                 }
                 sources
             }
+            // A report formatted after its statement (`$strobe`, `$monitor`)
+            // evaluates each argument where it prints.
+            NodeKind::SysCall { name }
+                if node == h && super::super::statements::deferred_display_task(name) =>
+            {
+                self.node(h).children.clone()
+            }
             // `foreach (get().q[i])` evaluates the array at each bound check.
             NodeKind::Stmt(StmtKind::Foreach { .. }) if node == h => self
                 .node(h)
@@ -909,51 +916,33 @@ impl Codegen<'_> {
         }
     }
 
-    /// Whether statement `h` evaluates its operands in place, or (a wait)
-    /// evaluates its handles again with each evaluation of its condition. An
-    /// event control or deferred report evaluates them later, where a handle
-    /// local of the statement is gone.
+    /// Whether statement `h` evaluates its operands in place, or evaluates
+    /// its handles where it evaluates the operand that names them: a wait
+    /// with each evaluation of its condition, an event control at each
+    /// evaluation of a source and a deferred report (`$strobe`, `$monitor`)
+    /// where it prints.
     fn computed_receivers_allowed(&self, h: NodeId) -> bool {
-        match self.kind(h) {
+        matches!(
+            self.kind(h),
             NodeKind::Stmt(
                 StmtKind::Assign { .. }
-                | StmtKind::IfElse { .. }
-                | StmtKind::Case { .. }
-                | StmtKind::For { .. }
-                | StmtKind::While { .. }
-                | StmtKind::DoWhile { .. }
-                | StmtKind::Repeat { .. }
-                | StmtKind::Foreach { .. }
-                | StmtKind::Return { .. }
-                | StmtKind::VariableDecl { .. }
-                | StmtKind::Wait { .. }
-                | StmtKind::EventControl { .. },
-            )
-            | NodeKind::Var { .. }
-            | NodeKind::FuncCall { .. }
-            | NodeKind::MethodCall { .. }
-            | NodeKind::Expr(_) => true,
-            NodeKind::SysCall { name, .. } => !matches!(
-                name.as_str(),
-                "$strobe"
-                    | "$strobeb"
-                    | "$strobeh"
-                    | "$strobeo"
-                    | "$fstrobe"
-                    | "$fstrobeb"
-                    | "$fstrobeh"
-                    | "$fstrobeo"
-                    | "$monitor"
-                    | "$monitorb"
-                    | "$monitorh"
-                    | "$monitoro"
-                    | "$fmonitor"
-                    | "$fmonitorb"
-                    | "$fmonitorh"
-                    | "$fmonitoro"
-            ),
-            _ => false,
-        }
+                    | StmtKind::IfElse { .. }
+                    | StmtKind::Case { .. }
+                    | StmtKind::For { .. }
+                    | StmtKind::While { .. }
+                    | StmtKind::DoWhile { .. }
+                    | StmtKind::Repeat { .. }
+                    | StmtKind::Foreach { .. }
+                    | StmtKind::Return { .. }
+                    | StmtKind::VariableDecl { .. }
+                    | StmtKind::Wait { .. }
+                    | StmtKind::EventControl { .. },
+            ) | NodeKind::Var { .. }
+                | NodeKind::FuncCall { .. }
+                | NodeKind::MethodCall { .. }
+                | NodeKind::Expr(_)
+                | NodeKind::SysCall { .. }
+        )
     }
 
     fn qualify_computed_receiver(
@@ -1018,9 +1007,13 @@ impl Codegen<'_> {
                     if !roots.contains(&condition) {
                         roots.push(condition);
                     }
-                    self.receiver_roots.entry(condition).or_default().push(IrStmt::Object(
-                        Box::new(IrObjectStmt::ChandleDeclareLocal(name.clone(), None)),
-                    ));
+                    self.receiver_roots
+                        .entry(condition)
+                        .or_default()
+                        .push(IrStmt::Object(Box::new(IrObjectStmt::ChandleDeclareLocal(
+                            name.clone(),
+                            None,
+                        ))));
                     IrStmt::Object(Box::new(IrObjectStmt::ChandleAssignLocal(
                         name.clone(),
                         handle,

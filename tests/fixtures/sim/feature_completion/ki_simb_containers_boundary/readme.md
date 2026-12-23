@@ -169,3 +169,24 @@ bounds and select the cell of its fixed array, which the next level binds
 and sizes at every test; the element may be selected by a run-time index, a
 string key or several fixed levels (`qf2[0][a, b, i]`).
 
+## 9. Reports formatted after their statement (`deferred_nested_reports`)
+
+`%p` of a queue nested in a container element or of a record element's queue
+member in `$strobe` and `$monitor`, and a class property through a computed
+handle (`list[i].q.size()`), rejected. The statement no longer binds these
+before the call: the report binds them, and evaluates the handle, each time
+it evaluates its arguments, at the end of the time slot, and a monitor whose
+argument goes through a computed handle compares its values at the end of
+every slot. The industry-standard simulator rejects a queue argument of
+these tasks and prints a property through a handle as it stood at the call
+(S25-D9), so `deferred_nested_reports.out` is its output of
+`$display` calls placed after the last change of each slot, in the order of
+S25-D6 (monitor before strobe).
+
+21.2.2 (L36480-36481): "That time is the end of the current simulation time,
+when all the simulation events have occurred for that simulation time, just
+before simulation time is advanced."
+
+21.2.3 (L36516-36518): "each time a variable or an expression in the argument
+list changes value [...] the entire argument list is displayed at the end of
+the time step"
