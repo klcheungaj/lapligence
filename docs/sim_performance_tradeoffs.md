@@ -3215,19 +3215,32 @@ processes or clock edges, at the cost of a few bytes per object.
   its rarer roles) and free checker variable set with its own call in
   `llg_model_assertions_init`. At 100,000 assertions that one function kept
   its unit compiling for 19 to 40 minutes and the LTO link from finishing in
-  72 minutes. Tables of rows put the registration data in `.data.rel.ro`
-  instead, where each pointer of a row costs a dynamic relocation in a
-  position-independent executable: about 140 bytes of resident memory per
-  assertion more than the calls took.
+  72 minutes. Tables of rows that held pointers put the data in
+  `.data.rel.ro` instead, where each pointer costs a load-time relocation in
+  a position-independent executable and dirties its page: about 140 bytes of
+  resident memory per assertion more than the calls took. Relative
+  relocations packed by the linker (`DT_RELR`) would shrink the relocation
+  records but not the dirty pages, and not every toolchain has them.
 - **Decision:**
   - Registration data are `static const` tables of
     `REGISTRATION_TABLE_ROWS` (1024) rows of designated initializers, one
     table of tables per category, and one runtime call per category
     (`rt/llg_rt.h`, registration tables). The registration function keeps a
-    fixed size and the unit split spreads the tables like other data. The
-    row count keeps a table below the model unit size (1024 assertion rows
-    are 440 KB of C; `DEFAULT_UNIT_BYTES` is 512 KB); registration runs
-    once, so the count does not reach the simulation.
+    fixed size and the unit split spreads the tables like other data;
+    registration runs once, so the row count does not reach the simulation.
+  - Rows hold no address. Their 16-bit fields index the table's references,
+    which a cold function per table stores in code (through a `volatile`
+    pointer, so compilers do not gather the addresses into relocated vector
+    constants), and the table's text pool. The rows stay in clean read-only
+    pages with no relocation, and the references cost one store each in code
+    that runs once. A table also ends at 4096 references or 65,000 pool
+    bytes (16-bit fields; MSVC takes at most 65,535 bytes in one
+    concatenated literal).
+  - Registration reads rows but not text, which is read only when it is
+    reported: the pools of a call follow all of its rows, and registration
+    bounds a text field by the pool size without reading the pool. Fault
+    around maps the neighbours of a page that a run reads, so text between
+    rows was resident at 10,000 assertions.
   - Each call registers its rows in order through the checks of a single
     registration, so registration order, VPI iteration, controls and
     messages are those of the calls. A batch member takes the position of
@@ -3245,27 +3258,30 @@ processes or clock edges, at the cost of a few bytes per object.
     faster 4/4, median -1.6%, peak RSS 771 MB against 772 MB; at 100,000
     99.7 s to 77.0 s (2/2), peak RSS 7.40 GB to 7.26 and 7.37 GB. The
     import of 100,000 takes 41.6 s against 18.6 s (stage profile).
-  - C build at 10,000: 75 s to 38 s without LTO (longest unit 72.7 s, the
-    one with the registration function, to 13.0 s), 97 s to 53 s with it
-    (link 72.8 s to 28.8 s); at 1,000 about 30 s in both, most of it the
-    runtime. At 100,000 the tip builds in 325 s without LTO (32 units of 96
-    to 113 s, link 3.3 s) and 314 s with it (unit front ends about 17 s,
-    link 264 s). The largest emitted object is a table of 1024 assertion
-    rows (439 KB of C), the largest function a batch chunk (13 KB).
-  - Run at 10,000: 0.426 s to 0.430 s with LTO (1/6), 0.444 s to 0.440 s
-    without (6/6), peak RSS 25.6 MB to 27.0 MB (`.text` -5.8%,
-    `.rela.dyn` +1.2 MB, `.data.rel.ro` +1.4 MB); at 100,000 the tip runs
-    in 14.1 s with LTO and 13.9 s without, with the same output.
-  - The 19 perf rows (10 pairs each) move by -4.1% to +1.9%, mean -0.1%.
-    The six above +0.5% (`d_prio_mux` +1.9%, `c_tasks` +1.3%,
-    `c_many_registers` +0.9%, `d_gen64` +0.8%, `c_wide_values` +0.7%,
-    `v_assertions` +0.5%) are within their spread; all but `v_assertions`
-    register nothing and their generated C is the base's, so they move with
-    the runtime's code (`d_prio_mux` is -2.1% with both sides built with
-    `-falign-functions=64`). `v_assertions` registers 160 predicate and
-    sequence assertions, each with a pass action; its smaller model C now
-    fits one unit instead of two, and with both built as one unit the tip
-    is -1.5% (8/10).
+  - C build at 10,000: 48 s to 24 s without LTO (longest unit 46.6 s, the
+    one with the registration function), 67 s to 43 s with it; at 1,000
+    about 30 s in both, most of it the runtime. At 100,000 the calls kept a
+    unit compiling for 19 to 40 minutes; rows build in 264 s without LTO
+    (32 units of up to 100 s) and 226 s with it (link 194 s).
+  - Load-time relocations at 1,000 assertions (no LTO): 3,372 for the calls,
+    8,508 for rows of pointers, 3,257 for rows of indices.
+  - Peak RSS of the run, median of 10 alternating runs: at 10,000
+    assertions 25,388 kB for the calls, 27.0 MB for rows of pointers, and
+    25,452 kB for rows of indices without LTO (25,706 kB with the text
+    between the rows); with LTO 25,162 kB against 24,940 kB. At 100,000,
+    without LTO, 218,294 kB for rows of pointers against 201,140 kB for rows
+    of indices (202,598 kB with LTO), with 812,809 against 300,548
+    relocations, the rest those of other model data. Two testbenches with
+    few assertions, 6 runs each: 25,600 kB against 25,600 kB and 29,846 kB
+    against 29,794 kB.
+  - Perf rows, 10 pairs: `v_assertions` (160 registered assertions) +1.4%
+    plain, +0.3% with both models built as one unit (the tip's smaller model
+    C fits one unit, the base's two) and +1.8% with both built with
+    `-falign-functions=64`. `d_prio_mux` registers nothing and its model C
+    is the base's; it is +7.1% plain and -5.9% aligned (10/10), since the
+    runtime is one translation unit and its other registration functions
+    move and inline the rest differently. Testbench pairs: 1.002x (4/6) and
+    0.999x (1/4), with the same output.
 
 ### Fixed arrays above 2^27 cells: hashed cells
 
