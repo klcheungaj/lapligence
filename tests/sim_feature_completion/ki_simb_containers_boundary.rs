@@ -57,3 +57,28 @@ fn event_controls_evaluate_computed_handles_again() {
     );
     sim_cli::run_case_backend_parity(SUITE, "event_computed_handles", expected, &[], &[]);
 }
+
+/// Queues and dynamic arrays a run-time index selects in a fixed array of a
+/// container element or of a record member array.
+#[test]
+fn run_time_indices_select_containers_in_element_cells() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/runtime_cell_members.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "runtime_cell_members", expected, &[], &[]);
+}
+
+/// The level mixes with a run-time index at a fixed level that holds a
+/// queue or dynamic array, for packed and string elements.
+#[test]
+fn level_mixes_with_run_time_cells() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/level_mixes_runtime_cells.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "level_mixes_runtime_cells", expected, &[], &[]);
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/level_mix_runtime_cell_strings.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "level_mix_runtime_cell_strings", expected, &[], &[]);
+}
+

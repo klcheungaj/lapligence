@@ -114,3 +114,24 @@ the value of the expression. An edge event shall be detected only on the
 least significant bit of the expression. A change of value in any operand of
 the expression without a change in the result of the expression shall not be
 detected as an event."
+
+## 5. Containers a run-time index selects in an element (`runtime_cell_members`, `level_mixes_runtime_cells`, `level_mix_runtime_cell_strings`)
+
+A queue or dynamic array in a fixed array inside a container element,
+selected with an index that is not constant (`afq[k][i]` on
+`int afq[int][2][$]`, `rq[0].q[i]` of a record member `int q[2][$]`),
+rejected ("cannot resolve its array base", "unsupported object method
+receiver"); a constant cell of a record's member array rejected too. The cell
+is now bound in place through a run-time item locator: reads, element and
+whole writes, every method, `foreach` and a task's `ref` formal work on it.
+The level-mix fixtures are the six mixes (AFD AFQ DFD DFQ QFD QFQ) of
+`ki_simb_defects_7/level_mixes` and `level_mix_strings` that were left. An
+index outside the fixed range locates an empty scratch cell, so a read sees
+the default and a change is dropped (7.4.6); the industry-standard simulator
+instead stops with an error when it takes the reference, so the fixtures do
+not use such an index.
+
+7.4.6 (L8236-8237): "The result of reading from an array with an invalid
+index shall return the default uninitialized value for the array element
+type. Writing to an array with an invalid index shall perform no operation."
+

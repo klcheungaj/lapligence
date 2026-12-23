@@ -1244,6 +1244,10 @@ impl IrValueItemRoot {
         model: &'a super::CheckedModel<'_>,
         string_return: Option<bool>,
     ) -> Result<&'a IrContainerElement, IrValidationError> {
+        // A member of a fixed-array cell a run-time index selects.
+        if let Self::Element(locator @ super::IrChandleExpr::ItemElement { .. }) = self {
+            return locator.located_value(model);
+        }
         let Self::AssocDefault(container) = self else {
             return self.element(model, string_return);
         };
@@ -2255,10 +2259,8 @@ impl IrContainerStmt {
                     ));
                 }
                 if *live
-                    && !matches!(
-                        root,
-                        IrValueItemRoot::Element(IrChandleExpr::ContainerElement { .. })
-                    )
+                    && !matches!(root, IrValueItemRoot::Element(element)
+                        if element.located_container().is_some())
                 {
                     return Err(IrValidationError::new(
                         "container",

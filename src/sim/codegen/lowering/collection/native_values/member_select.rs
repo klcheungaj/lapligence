@@ -376,6 +376,184 @@ impl Codegen<'_> {
             .then(|| (SelectRoot::Module(root), path_steps(path)))
     }
 
+    /// A queue, dynamic or associative member of a container record element
+    /// that a run-time index selects (`afq[k][i]` of
+    /// `logic [7:0] afq[int][2][$]`), named whole: the element node, the
+    /// member's path with each run-time index at the lowest index of its
+    /// dimension, and the run-time indices, outermost first.
+    pub(in crate::sim::codegen) fn element_member_run_select(
+        &self,
+        node: NodeId,
+    ) -> Option<(NodeId, Vec<AggregatePathPart>, Vec<NodeId>)> {
+        if !matches!(
+            self.kind(node),
+            NodeKind::Expr(ExprKind::ArraySelect { .. } | ExprKind::BitSelect { .. })
+                | NodeKind::Expr(ExprKind::HierPath { .. })
+        ) {
+            return None;
+        }
+        let (SelectRoot::Element(selection), steps) = self.selected_steps(node)? else {
+            return None;
+        };
+        if !steps.iter().any(|step| matches!(step, SelectStep::Run(_))) {
+            return None;
+        }
+        let mut level = self.container_element_type(selection.container, selection.depth())?;
+        let (mut path, mut indices, mut used) = (Vec::new(), Vec::new(), 0);
+        loop {
+            match level {
+                // A member of a tagged union needs a check of its tag.
+                IrContainerElement::Aggregate { members, .. }
+                    if members
+                        .first()
+                        .is_some_and(|member| member.name != NATIVE_TAG_MEMBER) =>
+                {
+                    let Some(SelectStep::Member(name)) = steps.get(used) else {
+                        return None;
+                    };
+                    let member = members.into_iter().find(|member| member.name == *name)?;
+                    path.push(AggregatePathPart::Member(member.name));
+                    level = *member.element;
+                    used += 1;
+                }
+                IrContainerElement::FixedArray {
+                    dimensions,
+                    element,
+                } => {
+                    for (left, right) in &dimensions {
+                        match steps.get(used)? {
+                            SelectStep::Constant(index) => {
+                                path.push(AggregatePathPart::Index(*index));
+                            }
+                            SelectStep::Run(index) => {
+                                path.push(AggregatePathPart::Index(*left.min(right)));
+                                indices.push(*index);
+                            }
+                            SelectStep::Member(_) => return None,
+                        }
+                        used += 1;
+                    }
+                    level = *element;
+                }
+                IrContainerElement::Container { .. } if used == steps.len() => break,
+                _ => return None,
+            }
+        }
+        Some((self.selected_element_node(node)?, path, indices))
+    }
+
+    /// The node naming the whole container record element that the
+    /// selection `node` starts from.
+    fn selected_element_node(&self, node: NodeId) -> Option<NodeId> {
+        let node = self.p30_unwrap_cast(node);
+        if self.record_element_of(node).is_some() {
+            return Some(node);
+        }
+        match self.kind(node) {
+            NodeKind::Expr(ExprKind::HierPath { refs, .. }) => {
+                self.selected_element_node((*refs.first()?)?)
+            }
+            NodeKind::Expr(ExprKind::ArraySelect { base, .. }) => {
+                if let Some((element, ..)) = self.element_cell_select(node) {
+                    return Some(element);
+                }
+                match self.db.array_select_path(node) {
+                    Some((owner, _)) => self.selected_element_node(owner),
+                    None => self.selected_element_node(*base),
+                }
+            }
+            NodeKind::Expr(ExprKind::BitSelect { base, .. }) => self.selected_element_node(*base),
+            _ => None,
+        }
+    }
+
+    /// The locator of the member `node` names (see
+    /// `element_member_run_select`) and the items below it; `write` creates
+    /// a missing associative element. An invalid index locates a default
+    /// scratch member, so reads see it empty and changes are dropped
+    /// (SV 7.4.6).
+    pub(in crate::sim::codegen) fn element_member_run_locator(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        write: bool,
+    ) -> Result<(IrChandleExpr, Vec<u32>), String> {
+        let unsupported =
+            || format!("run-time member select in `{path}` is not a container member");
+        let (SelectRoot::Element(selection), steps) =
+            self.selected_steps(node).ok_or_else(unsupported)?
+        else {
+            return Err(unsupported());
+        };
+        let element = self
+            .container_element_type(selection.container, selection.depth())
+            .ok_or_else(unsupported)?;
+        let mut levels = Vec::new();
+        let mut nodes = Vec::new();
+        let mut level = &element;
+        let mut used = 0;
+        while used < steps.len() {
+            match level {
+                IrContainerElement::Aggregate { members, .. } => {
+                    let Some(SelectStep::Member(name)) = steps.get(used) else {
+                        return Err(unsupported());
+                    };
+                    let position = members
+                        .iter()
+                        .position(|member| member.name == *name)
+                        .ok_or_else(unsupported)?;
+                    levels.push(ItemLevel::Item(
+                        u32::try_from(position).map_err(|_| "native record is too wide")?,
+                    ));
+                    level = &members[position].element;
+                    used += 1;
+                }
+                IrContainerElement::FixedArray {
+                    dimensions,
+                    element,
+                } => {
+                    let mut operands = Vec::with_capacity(dimensions.len());
+                    for _ in dimensions {
+                        operands.push(match steps.get(used).ok_or_else(unsupported)? {
+                            SelectStep::Constant(index) => ItemOperand::Constant(*index),
+                            SelectStep::Run(index) => {
+                                nodes.push(*index);
+                                ItemOperand::Run(nodes.len() - 1)
+                            }
+                            SelectStep::Member(_) => return Err(unsupported()),
+                        });
+                        used += 1;
+                    }
+                    let constants = operands
+                        .iter()
+                        .map(|operand| match operand {
+                            ItemOperand::Constant(index) => Some(*index),
+                            ItemOperand::Run(_) => None,
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    levels.push(
+                        match constants.and_then(|list| constant_position(&list, dimensions)) {
+                            Some(position) => ItemLevel::Item(position),
+                            None => ItemLevel::Select {
+                                operands,
+                                dimensions: dimensions.clone(),
+                            },
+                        },
+                    );
+                    level = element;
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        let element = Some(self.lower_element_slot(path, &selection)?);
+        let mut indices = Vec::with_capacity(nodes.len());
+        for index in nodes {
+            indices.push(self.lower_container_index(path, index)?);
+        }
+        let lowered = LoweredSelect { element, indices };
+        self.item_locator(&ItemRoot::Element(selection), &levels, &lowered, write)
+    }
+
     /// The levels from `element` to the leaf `steps` name, the leaf type and
     /// the number of steps that select inside the leaf. `None` for a whole
     /// sub-record, a container member or a selection without a run-time
