@@ -431,18 +431,7 @@ impl Codegen<'_> {
         site: NodeId,
     ) -> Result<usize, String> {
         let (element, descriptor, leaves) = self.element_leaves(container, depth)?;
-        let ty = match self
-            .model
-            .native_types
-            .iter()
-            .position(|existing| *existing == element)
-        {
-            Some(ty) => ty,
-            None => {
-                self.model.native_types.push(element);
-                self.model.native_types.len() - 1
-            }
-        };
+        let ty = self.native_type_index(element);
         // `site` is an expression, never a declaration that native storage
         // collection could mistake for a record variable.
         // Queue and dynamic-array members travel in companion containers,

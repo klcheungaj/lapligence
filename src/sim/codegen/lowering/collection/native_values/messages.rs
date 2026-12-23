@@ -67,18 +67,7 @@ impl Codegen<'_> {
                 ),
             ));
         }
-        let ty = match self
-            .model
-            .native_types
-            .iter()
-            .position(|existing| *existing == element)
-        {
-            Some(ty) => ty,
-            None => {
-                self.model.native_types.push(element);
-                self.model.native_types.len() - 1
-            }
-        };
+        let ty = self.native_type_index(element);
         let layout = NativeLayout {
             ty,
             descriptor: descriptor.clone(),
