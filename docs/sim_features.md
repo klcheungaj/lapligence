@@ -626,9 +626,13 @@ Macros, includes and their edition-specific behavior are counted in §11.
   `int qa[$][int]`) is bound the same way, so element access costs one lookup
   per level; it takes every method, whole reads and writes, patterns, `foreach`,
   `pop_front`/`pop_back` into a variable and `input` and `ref` actuals, at any
-  depth. A `ref` actual that is a nested queue or dynamic array rejects at the actual,
-  for a task or a function
-  ([known issue](known_issues.md#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
+  depth. A nested queue or dynamic array, and a queue or dynamic-array member
+  of a container record element, is a `ref` or `const ref` actual of a task
+  or function: the formal binds the element in place for the call (a task's
+  binding publishes each change as it happens), so a change through another
+  name is seen at once and an element removed meanwhile leaves an outdated
+  reference (SV 13.5.2,
+  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
   A class handle indexes an associative array at any nesting level (`int a[C]`,
   `int n[C][string]`, `int w[string][C]`, `int q[C][$]`, `int c[C][C]`) with
   every method, `foreach`, `%p`, patterns with `null` and `default` keys,

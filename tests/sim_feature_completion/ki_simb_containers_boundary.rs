@@ -17,3 +17,24 @@ fn container_ref_formals_reach_fork_join_branches() {
     sim_cli::run_case_backend_parity(SUITE, "fork_ref_containers", expected, &[], &[]);
 }
 
+/// Queues and dynamic arrays nested in container elements as `ref` and
+/// `const ref` actuals of tasks and functions, with the element changed,
+/// removed, moved and outdated through another name while a task holds it.
+#[test]
+fn nested_queues_and_dynamic_arrays_are_ref_actuals() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/nested_ref_actuals.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "nested_ref_actuals", expected, &[], &[]);
+}
+
+/// Queue and dynamic-array members of record elements of resizable and fixed
+/// arrays as `ref` and `const ref` actuals, also of a waiting task.
+#[test]
+fn record_element_members_are_ref_actuals() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/record_member_refs.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "record_member_refs", expected, &[], &[]);
+}
+

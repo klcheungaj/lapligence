@@ -32,3 +32,54 @@ subroutine, shall be visible to each other. The semantics of assignments to
 variables passed by reference is that changes are seen outside the subroutine
 immediately (before the subroutine returns)."
 
+## 2. Nested queues and dynamic arrays as `ref` actuals (`nested_ref_actuals`)
+
+`late(qq[0])`, `add(qq[0])` and `cnt(d["k"])` on `int qq[$][$]` and
+`int d[string][]` rejected at the actual ("a queue or dynamic array nested in
+a container element as the ref actual of `t` is not supported"). The formal
+now binds the element in place, as it already did for a cell of a fixed array
+of queues and for a nested associative array: the binding pins the element
+for the call, and a task's binding forwards each change to the container's
+waiters as it happens. A missing associative entry passed by reference is
+created (`aq[5]`), and a 65-bit element type takes the same path.
+
+The cases `A`-`F` hold the element in a task while another branch changes it
+through its own name: a whole-element store (`qq[0] = '{7, 8}`) and a method
+(`qq[1].push_back(3)`) are seen by the task at once; an insertion before it
+(`push_front`) does not move the reference; a popped element (`pop_front`),
+an assignment of the containing queue and a deleted associative entry leave
+an outdated reference, whose later changes the array does not see. `G` waits
+on a `const ref` formal for another process's change.
+
+13.5.2 (L19143-19147): "Only the following shall be legal to pass by
+reference: — a variable, — a class property, — a member of an unpacked
+structure, or — an element of an unpacked array."
+
+13.5.2 (L19154-19159): "Elements of dynamic arrays, queues, and associative
+arrays that are passed by reference may get removed from the array or the
+array may get resized before the called subroutine completes. The specific
+array element passed by reference shall continue to exist within the scope of
+the called subroutines until they complete. Changes made to the values of
+array elements by the called subroutine shall not be visible outside the scope
+of those subroutines if those array elements were removed from the array
+before the changes were made. These references shall be called outdated
+references."
+
+13.5.2 (L19165-19167): "— The element of an associative array being
+referenced is deleted with the delete() method. — The queue or dynamic array
+containing the referenced element is updated by assignment. — The element of
+a queue being referenced is deleted by a queue method."
+
+## 3. Record-element members as `ref` actuals (`record_member_refs`)
+
+`add(rq[0].q)` on a queue of records with a queue member rejected ("a queue
+or dynamic-array member of a container record element as the ref actual of
+`t` is not supported"). The member is bound in place like a nested element,
+for queue, associative and fixed arrays of records, `const ref` and a task
+that waits. The industry-standard simulator rejects these actuals ("not yet
+supported"), so `record_member_refs.out` is its output for the same fixture
+with each element replaced by a record variable (`rq[0]` by `r0`, `ra["k"]` by
+`r1`, `rf[0]` and `rf[1]` by `r2` and `r3`), which 13.5.2 gives the same
+meaning (L19143-19147 above: "a member of an unpacked structure", "an element
+of an unpacked array").
+

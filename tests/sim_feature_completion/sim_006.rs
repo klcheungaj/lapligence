@@ -604,29 +604,6 @@ fn every_value_form_runs_before_a_nested_record_write() {
 }
 
 #[test]
-fn a_task_reference_to_a_nested_queue_is_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_task_ref",
-        "a queue or dynamic array nested in a container element as the ref actual of `t` is not supported; pass a variable at tb:11:10",
-    );
-}
-
-#[test]
-fn a_function_reference_to_a_nested_queue_or_dynamic_array_is_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_function_ref",
-        "a queue or dynamic array nested in a container element as the ref actual of `t` is not supported; pass a variable at tb:11:9",
-    );
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_keyed_function_ref",
-        "a queue or dynamic array nested in a container element as the ref actual of `t` is not supported; pass a variable at tb:11:13",
-    );
-}
-
-#[test]
 fn a_called_selector_in_a_skipped_operand_does_not_run() {
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_006/nested_lazy_called_selector.out");

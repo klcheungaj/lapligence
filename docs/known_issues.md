@@ -806,10 +806,6 @@ These legal forms reject with explicit diagnostics:
 - `foreach` over a keyed or nested array whose handle comes from a call;
 - `foreach` with a dynamic level below a string key and a queue or dynamic
   array (`foreach (s[k, i, j])` over `int s[string][$][$]`);
-- a `ref` actual that is a queue or dynamic array nested in a container
-  element, for a task or function formal, `const` or not, reported at the
-  actual, and a `ref` actual that is a queue or dynamic-array member of a
-  container record element;
 - `%p` of a nested queue or dynamic array in a report formatted after its
   statement (`$strobe`, `$monitor`);
 - a queue, dynamic or associative member of a fixed-array element of a
@@ -826,17 +822,14 @@ These legal forms reject with explicit diagnostics:
 Container operations name their storage by a container index. A property
 selected through a plain handle read is an alias that re-reads the handle at
 each use (SIM-011). A nested queue, dynamic or associative array is bound in
-place to a lexical alias that pins it for one statement, so a report
-formatted later has no alias. A `ref` formal of a task takes a nested queue,
-dynamic or associative array an element of fixed-array storage holds whole
-as a live alias; for the forms listed above the binding of a reference that
-outlives the statement (a task that suspends, a change of the element through
-another name) is not decided, and the actual rejects.
+place to a lexical alias that pins it for one statement (for a call, until
+the call returns, which is how a `ref` formal takes it), so a report
+formatted later has no alias.
 
 ### Intended direction
 
-A `ref` to a nested queue or dynamic array through the in-place alias, with
-the pin held by the formal (SIM-008).
+A report formatted after its statement evaluates its nested elements where
+it prints.
 
 ### Reproduce
 

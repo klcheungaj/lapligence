@@ -2688,12 +2688,14 @@ impl Codegen<'_> {
                     write,
                 }))
             };
-            // The member is used in place: the element is located once.
+            // The member is used in place: the element is located once. A
+            // task's `ref` formal binds it live, as a nested element.
+            let live = member.mutated && self.task_ref_actual(member.node);
             let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root: locator(self, member.mutated)?,
                 items: leaf.items.clone(),
                 container: ir,
-                live: false,
+                live,
             }));
             match start {
                 Some(start) => {
@@ -3167,41 +3169,6 @@ impl Codegen<'_> {
             for node in [rhs, inner] {
                 self.hoisted_values.remove(&node);
             }
-        }
-    }
-
-    /// Whether `node` names a queue or dynamic array nested in an element:
-    /// an alias a statement binds, which no `ref` formal takes
-    /// (docs/known_issues.md).
-    pub(in crate::sim::codegen) fn names_nested_sequence(&self, node: NodeId) -> bool {
-        if let Some(staged) = self.staged_nested_element(node) {
-            return !matches!(
-                self.model.containers[staged].kind,
-                IrContainerKind::Associative { .. }
-            );
-        }
-        self.nested_element_selection(node)
-            .is_some_and(|selection| !self.selects_associative(&selection))
-    }
-
-    /// Whether `node` names a queue or dynamic array that is a cell of a
-    /// fixed-size array (`q[1]` of `int q[2][$]`), staged for the statement.
-    /// No operation removes such a cell, and a write to its pinned sequence
-    /// keeps the alias's storage (`llg_value_replace_in_place`), so the
-    /// alias stands for the cell itself while the statement runs.
-    pub(in crate::sim::codegen) fn staged_fixed_cell(&self, node: NodeId) -> bool {
-        if self.staged_nested_element(node).is_none() {
-            return false;
-        }
-        let NodeKind::Expr(ExprKind::ArraySelect { base, indices }) = self.kind(node) else {
-            return false;
-        };
-        let Some(outer) = self.container_of(*base) else {
-            return false;
-        };
-        match self.fixed_view_dims.get(&outer.ir) {
-            Some(dimensions) => indices.len() == dimensions.len(),
-            None => self.fixed_view_ranges.contains_key(&outer.ir) && indices.len() == 1,
         }
     }
 
