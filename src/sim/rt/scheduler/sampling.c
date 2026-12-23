@@ -170,10 +170,16 @@ double llg_sampled_real(const double* signal) {
 // sampled_cells_written.
 static void fixed_marked_dense_add(uintptr_t low, uintptr_t high);
 
-// The image already registered for the cells at `base`, or NULL.
+// The image already registered for the cells at `base`, or NULL: a binary
+// search of the index, which is ordered by base.
 static llg_sampled_cells_t* sampled_cells_registered(uintptr_t base) {
-    for (size_t i = 0; i < g.sampled_cell_index_count; i++) {
-        if (g.sampled_cell_index[i]->base == base) return g.sampled_cell_index[i];
+    size_t low = 0, high = g.sampled_cell_index_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        llg_sampled_cells_t* item = g.sampled_cell_index[middle];
+        if (item->base == base) return item;
+        if (item->base < base) low = middle + 1;
+        else high = middle;
     }
     return NULL;
 }
@@ -204,16 +210,21 @@ static LLG_OUTLYING llg_sampled_cells_t* sampled_cells_new(const void* cells, ui
     item->next = g.sampled_cells;
     g.sampled_cells = item;
     size_t position = g.sampled_cell_index_count;
-    llg_sampled_cells_t** index = (llg_sampled_cells_t**)llg_checked_malloc(
-        position + 1, sizeof(*index), "sampled array cells");
-    if (position) memcpy(index, g.sampled_cell_index, position * sizeof(*index));
+    // The capacity is the count rounded up to a power of two, so the index
+    // grows by doubling; an image above every registered one moves nothing.
+    if ((position & (position - 1u)) == 0) {
+        llg_sampled_cells_t** grown = (llg_sampled_cells_t**)llg_checked_malloc(
+            position ? position * 2u : 1u, sizeof(*grown), "sampled array cells");
+        if (position) memcpy(grown, g.sampled_cell_index, position * sizeof(*grown));
+        free(g.sampled_cell_index);
+        g.sampled_cell_index = grown;
+    }
+    llg_sampled_cells_t** index = g.sampled_cell_index;
     while (position && index[position - 1]->base > item->base) {
         index[position] = index[position - 1];
         position--;
     }
     index[position] = item;
-    free(g.sampled_cell_index);
-    g.sampled_cell_index = index;
     g.sampled_cell_index_count++;
     fixed_marked_dense_add(item->base, item->base + item->bytes);
     return item;

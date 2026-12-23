@@ -266,7 +266,8 @@ result (S38-D1, A13-D7);
 `LLG_SEQUENCE_THREAD_LIMIT` and are recycled through `g.property_inst_pool`.
 
 Global clocking future sampled value functions (16.9.4,
-`future_assertions.c`, the future role of the assertion's row): such an assertion queues each Observed pass's clock events with
+`future_assertions.c`, the future role of the assertion's row): such an
+assertion queues each Observed pass's clock events with
 the operands its generated capture callback stores, the attempts a
 leading-clock event begins (enable state, single attempt and procedural
 maturity read then), the step's clock history and its action controls, and

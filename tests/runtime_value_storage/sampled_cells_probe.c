@@ -287,8 +287,46 @@ static void registration_tables(void) {
     sv4_destroy(&table_clock);
 }
 
+/* Many images registered from one table out of address order: the index
+ * grows through every power of two, stays ordered by base, and finds each
+ * image, which a second registration of the same cells shares. */
+#define MANY_IMAGES 1000u
+static sv4_t many_cells[MANY_IMAGES * 2u];
+static const sv4_t* many_images[MANY_IMAGES];
+
+static void many_cell_images(void) {
+    llg_rt_init();
+    for (unsigned i = 0; i < MANY_IMAGES * 2u; i++)
+        many_cells[i] = sv4_from_u64(i % 256u, 8, 0);
+    static llg_sampled_cells_row_t rows[MANY_IMAGES];
+    for (unsigned i = 0; i < MANY_IMAGES; i++) {
+        /* Ascending pairs of two cells, every seventh one from the top. */
+        unsigned at = i % 7u == 3u ? MANY_IMAGES - 1u - i / 7u : i;
+        rows[i] = (llg_sampled_cells_row_t){
+            .cells = &many_cells[2u * at], .image = &many_images[i], .count = 2};
+    }
+    const llg_sampled_cells_row_t* const tables[4] = {rows, rows + 256, rows + 512, rows + 768};
+    int32_t registered = llg_sampled_register_cell_images(tables, 256, MANY_IMAGES);
+    /* Rows of the top and of the bottom meet: a later row may name cells an
+     * earlier one has, which shares its image. */
+    CHECK(registered == 1);
+    for (size_t i = 1; i < g.sampled_cell_index_count; i++)
+        CHECK(g.sampled_cell_index[i - 1]->base < g.sampled_cell_index[i]->base);
+    for (unsigned i = 0; i < MANY_IMAGES; i++) {
+        llg_sampled_cells_t* item = sampled_cells_registered((uintptr_t)rows[i].cells);
+        CHECK(item && item->image == many_images[i]);
+        CHECK(llg_sampled_cells(rows[i].cells, 2) == many_images[i]);
+        const unsigned cell = (unsigned)(rows[i].cells - many_cells) + 1u;
+        expect_number(sv4_clone(&many_images[i][1]), cell % 256u);
+    }
+    CHECK(sampled_cells_registered((uintptr_t)&many_cells[1]) == NULL);
+    llg_rt_cleanup();
+    for (unsigned i = 0; i < MANY_IMAGES * 2u; i++) sv4_destroy(&many_cells[i]);
+}
+
 int main(void) {
     registration_tables();
+    many_cell_images();
     dense_images();
     dense_map();
     save_table_shrinks();
