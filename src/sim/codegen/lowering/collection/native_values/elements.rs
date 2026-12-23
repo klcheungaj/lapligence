@@ -536,6 +536,16 @@ impl Codegen<'_> {
                 value: *temporary,
             })));
         }
+        if let Some((value, mut statements)) =
+            self.view_element_value(path, container, depth, rhs)?
+        {
+            statements.push(IrStmt::Container(Box::new(IrContainerStmt::SetValue {
+                container,
+                slot,
+                value,
+            })));
+            return Ok(IrStmt::Block(statements));
+        }
         let temporary = self.element_temporary(container, depth, site)?;
         let descriptor = self.native_layout_of_value(temporary)?.descriptor.clone();
         let endpoint = NativeEndpoint::Value {
@@ -887,10 +897,13 @@ impl Codegen<'_> {
         }
         let source = self.p30_unwrap_cast(rhs);
         let Some((total, leaf)) = self.fixed_element_row(selection) else {
-            if matches!(
-                self.container_element_type(selection.container, selection.depth()),
-                Some(IrContainerElement::FixedArray { .. })
-            ) && self.container_of(source).is_some()
+            let element = self.container_element_type(selection.container, selection.depth());
+            if matches!(element, Some(IrContainerElement::FixedArray { .. }))
+                && self.container_of(source).is_some()
+                && !self
+                    .whole_fixed_view(source)
+                    .zip(element)
+                    .is_some_and(|(view, element)| self.view_holds(view, &element))
             {
                 return Err(crate::sim::codegen::error::located(
                     &self.source_location(source),
@@ -1204,17 +1217,7 @@ impl Codegen<'_> {
         path: &str,
         source: NodeId,
     ) -> Result<Option<(usize, Vec<IrStmt>)>, String> {
-        let (container, depth, slot) = if let Some(selection) = self.record_element_of(source) {
-            let slot = self.lower_element_slot(path, &selection)?;
-            (selection.container, selection.depth(), slot)
-        } else if let Some((container, back)) = self.record_queue_pop(source) {
-            let slot = if back {
-                IrValueSlot::PopBack
-            } else {
-                IrValueSlot::PopFront
-            };
-            (container, 1, slot)
-        } else {
+        let Some((container, depth, slot)) = self.element_source(path, source)? else {
             return Ok(None);
         };
         let temporary = self.element_temporary(container, depth, source)?;
@@ -1228,6 +1231,71 @@ impl Codegen<'_> {
         ];
         statements.extend(self.element_items_to_companions(temporary)?);
         Ok(Some((temporary, statements)))
+    }
+
+    /// The container, element depth and slot of a whole record element
+    /// `source` names, or of the record a queue pop removes.
+    fn element_source(
+        &mut self,
+        path: &str,
+        source: NodeId,
+    ) -> Result<Option<(usize, usize, IrValueSlot)>, String> {
+        if let Some(selection) = self.record_element_of(source) {
+            let slot = self.lower_element_slot(path, &selection)?;
+            return Ok(Some((selection.container, selection.depth(), slot)));
+        }
+        Ok(self.record_queue_pop(source).map(|(container, back)| {
+            let slot = if back {
+                IrValueSlot::PopBack
+            } else {
+                IrValueSlot::PopFront
+            };
+            (container, 1, slot)
+        }))
+    }
+
+    /// The fixed-view container `node` names whole: a fixed-array variable
+    /// kept as container storage (`t` of `int t[2][$]` or `string t[2]`).
+    fn whole_fixed_view(&self, node: NodeId) -> Option<usize> {
+        let node = self.p30_unwrap_cast(node);
+        if self.is_fixed_view_slice(node) {
+            return None;
+        }
+        self.container_of(node)
+            .map(|container| container.ir)
+            .filter(|container| self.is_fixed_view(*container))
+    }
+
+    /// Whether fixed view `view` holds the cells of a value of fixed-array
+    /// type `element`: equal extents per dimension and equivalent cells (SV
+    /// 7.6), the cells one level, as both keep them.
+    fn view_holds(&self, view: usize, element: &IrContainerElement) -> bool {
+        let IrContainerElement::FixedArray {
+            dimensions,
+            element: cell,
+        } = element
+        else {
+            return false;
+        };
+        let view_dimensions = match (
+            self.fixed_view_dims.get(&view),
+            self.fixed_view_ranges.get(&view),
+        ) {
+            (Some(dimensions), _) => dimensions.clone(),
+            (None, Some(range)) => vec![*range],
+            (None, None) => return false,
+        };
+        let extents = |dimensions: &[(i32, i32)]| {
+            dimensions
+                .iter()
+                .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)))
+                .collect::<Vec<_>>()
+        };
+        let storage = &self.model.containers[view].element;
+        !matches!(**cell, IrContainerElement::FixedArray { .. })
+            && extents(&view_dimensions) == extents(dimensions)
+            && storage.compatible_with(cell)
+            && cell.compatible_with(storage)
     }
 
     /// A lexical native value of container element type `element` that keeps
@@ -1251,6 +1319,147 @@ impl Codegen<'_> {
             ref_rooted: false,
         });
         index
+    }
+
+    /// The whole fixed view `rhs` names, or the fixed-view result of the
+    /// call `rhs` is, as a fixed-array element of `container` at `depth`
+    /// (`q.push_back(t)`, `v[k] = f()`): its cells move into a value that the
+    /// caller stores.
+    fn view_element_value(
+        &mut self,
+        path: &str,
+        container: usize,
+        depth: usize,
+        rhs: NodeId,
+    ) -> Result<Option<(usize, Vec<IrStmt>)>, String> {
+        let Some(element) = self.container_element_type(container, depth) else {
+            return Ok(None);
+        };
+        let mut statements = Vec::new();
+        let view = match self.whole_fixed_view(rhs) {
+            Some(view) => view,
+            None => {
+                let Some(result) = self.container_result_view(rhs)? else {
+                    return Ok(None);
+                };
+                if !self.view_holds(result, &element) {
+                    return Ok(None);
+                }
+                let view = self.container_temporary_like(result);
+                statements.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(view))));
+                statements.push(
+                    self.lower_container_result_into(path, rhs, view)?
+                        .ok_or("container result call has no lowering")?,
+                );
+                view
+            }
+        };
+        if !self.view_holds(view, &element) {
+            return Ok(None);
+        }
+        let value = self.element_value_temporary(element);
+        statements.push(IrStmt::NativeValueDeclare(value));
+        statements.push(IrStmt::Container(Box::new(
+            IrContainerStmt::ContainerToValueItem {
+                container: view,
+                root: IrValueItemRoot::Value(value),
+                items: Vec::new(),
+            },
+        )));
+        Ok(Some((value, statements)))
+    }
+
+    /// `t = v[k]` or `t = q.pop_back()`: a whole fixed-array element of
+    /// container storage (the Table 7-1 default for a missing one) copied
+    /// into the whole fixed view `view` (SV 7.6); `None` for other sources.
+    pub(in crate::sim::codegen) fn view_from_element(
+        &mut self,
+        path: &str,
+        view: usize,
+        rhs: NodeId,
+    ) -> Result<Option<IrStmt>, String> {
+        if !self.is_fixed_view(view) {
+            return Ok(None);
+        }
+        let source = self.p30_unwrap_cast(rhs);
+        let element = self
+            .record_element_of(source)
+            .and_then(|selection| {
+                self.container_element_type(selection.container, selection.depth())
+            })
+            .or_else(|| {
+                self.record_queue_pop(source)
+                    .and_then(|(container, _)| self.container_element_type(container, 1))
+            });
+        let Some(element) = element.filter(|element| self.view_holds(view, element)) else {
+            return Ok(None);
+        };
+        let Some((container, _, slot)) = self.element_source(path, source)? else {
+            return Ok(None);
+        };
+        let value = self.element_value_temporary(element);
+        Ok(Some(IrStmt::Block(vec![
+            IrStmt::NativeValueDeclare(value),
+            IrStmt::Container(Box::new(IrContainerStmt::GetValue {
+                container,
+                slot,
+                value,
+            })),
+            IrStmt::Container(Box::new(IrContainerStmt::ValueItemToContainer {
+                root: IrValueItemRoot::Value(value),
+                items: Vec::new(),
+                container: view,
+            })),
+        ])))
+    }
+
+    /// `%p` of a whole fixed-array element of container storage whose cells
+    /// are queues, dynamic or associative arrays (`afq[k]` of
+    /// `int afq[int][2][$]`): copied before the statement into a fixed view
+    /// shaped like it, which the pattern prints. `None` where no statement
+    /// prelude runs or the operand has effects of its own.
+    pub(in crate::sim::codegen) fn element_pattern_view(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        descriptor: &TypeDescriptor,
+    ) -> Result<Option<usize>, String> {
+        if self.container_call_prelude.is_none()
+            || self.deferred_display_args
+            || !self.side_effect_free(node)
+        {
+            return Ok(None);
+        }
+        let Some(selection) = self.record_element_of(node) else {
+            return Ok(None);
+        };
+        let Some(IrContainerElement::FixedArray {
+            dimensions,
+            element,
+        }) = self.container_element_type(selection.container, selection.depth())
+        else {
+            return Ok(None);
+        };
+        if !matches!(*element, IrContainerElement::Container { .. }) {
+            return Ok(None);
+        }
+        let view = self.fixed_leaf_temporary(&NativeFixedLeaf {
+            path: Vec::new(),
+            items: Vec::new(),
+            element: *element,
+            descriptor: descriptor.clone(),
+            dimensions,
+        });
+        let copy = self
+            .view_from_element(path, view, node)?
+            .ok_or("fixed-array element has no copy into its view")?;
+        let prelude = self
+            .container_call_prelude
+            .as_mut()
+            .ok_or("container call prelude closed while lowering its operand")?;
+        prelude.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(view))));
+        prelude.push(copy);
+        Ok(Some(view))
     }
 
     /// The member/index path from a record element to `node`, for constant

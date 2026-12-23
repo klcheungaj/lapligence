@@ -875,14 +875,14 @@ holds the supported neighbours; the call-selected unpacked target rejects in
 queues, dynamic and associative arrays (`da[k][j]`, `aa[k][j] = v`, also below
 record members at run-time indices), whole elements of integral or real cells
 to and from array variables and patterns (`row = da[k]`, `da[k] = row`,
-`aa[k] = '{...}`), rows of multidimensional class properties of packed cells
-(`o.g[i]`), and writes to a member of a packed element of a class array
-property (`o.a[i].m = v`).
+`aa[k] = '{...}`), whole elements of any other cells to and from whole
+fixed-array variables (`sr = sd[k]`, `sd[k] = sr`), rows of multidimensional
+class properties of packed cells (`o.g[i]`), and writes to a member of a packed
+element of a class array property (`o.a[i].m = v`).
 
 ### Symptom
 
-These legal forms reject with a located diagnostic: a whole element of string,
-handle or record cells copied to or from an array variable (`sr = sd[k]`); a
+These legal forms reject with a located diagnostic: a
 row or slice of a larger array copied to or from a whole element
 (`m2[1] = da[k]`); a row of a multidimensional class property passed to a
 fixed-array formal or compared with `==`; a member of a packed element of a class array
@@ -894,20 +894,17 @@ element (`x = oq[0].arr`, `x = oq[0].e[1].arr`) fails without a location
 
 ### Cause
 
-Rows of string, handle or record cells live in a fixed view of the container
-runtime (a descriptor array), and the element's value holds its cells as items
-of one native value; no transfer between the two exists. Rows of a larger
-model array have no whole-array view. A class property row has no flattened
+Rows of a larger model array have no whole-array view. A class property row has no flattened
 value for a formal, and the packed-element member write is a statement form.
 
 ### Intended direction
 
-A transfer between a descriptor-array range and a fixed-array item of a
+A transfer between a range of a fixed view and a fixed-array item of a
 native value, and the row operand for fixed-array formals and equality.
 
 ### Reproduce
 
-`neg_container_native_row.sv` and `neg_container_row_slice.sv` in
+`neg_container_row_slice.sv` in
 `tests/fixtures/sim/feature_completion/sim_027/`; `neg_multidim_property_row_value.sv`,
 `neg_multidim_property_row_equality.sv`,
 `neg_multidim_property_real_cells.sv` and `neg_class_packed_member_actual.sv` in

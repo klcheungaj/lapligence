@@ -711,6 +711,9 @@ impl<'a> Codegen<'a> {
                     return Ok(IrStmt::Block(statements));
                 }
             }
+            if let Some(statement) = self.view_from_element(path, dst.ir, rhs)? {
+                return Ok(statement);
+            }
             self.reject_native_row_copy(path, rhs)?;
             return Err(format!(
                 "resizable container assignment in `{path}` from `{}` is not supported",

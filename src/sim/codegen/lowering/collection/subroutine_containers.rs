@@ -455,6 +455,31 @@ impl Codegen<'_> {
 
     /// Store a call to a container-result function directly into `dst`: the
     /// call gives the callee fresh result storage and copies it back.
+    /// The fixed-view result container of the function `rhs` calls, when it
+    /// returns a fixed array kept as container storage.
+    pub(in super::super) fn container_result_view(
+        &mut self,
+        rhs: NodeId,
+    ) -> Result<Option<usize>, String> {
+        let call = self.p30_unwrap_cast(rhs);
+        let function = match self.kind(call) {
+            NodeKind::FuncCall { name, callee, .. } => {
+                let (name, callee) = (name.clone(), *callee);
+                self.resolve_callee_env(self.inst, &name, false, callee)?.0
+            }
+            NodeKind::MethodCall {
+                callee: Some(function),
+                ..
+            } => *function,
+            _ => return Ok(None),
+        };
+        if !self.container_return(function) {
+            return Ok(None);
+        }
+        let result = self.container_formal_type(function)?;
+        Ok(self.is_fixed_view(result).then_some(result))
+    }
+
     pub(in super::super) fn lower_container_result_into(
         &mut self,
         path: &str,

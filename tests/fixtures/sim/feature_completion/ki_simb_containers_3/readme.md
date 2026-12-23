@@ -95,3 +95,37 @@ of the queue."
 value shall be legal, but shall issue a warning. The function can be used as
 a statement and the return value discarded without a warning by casting the
 function call to the void type."
+
+## 4. Fixed-array variables to and from elements
+
+`fixed_view_elements`, `xfa_whole_elements`, `xfa_deep_calls`, `xfa_defaults`.
+
+`t = afq[3]`, `afq[4] = t`, `dq.push_back(t)`, `t = dq.pop_back()` and
+`dq = '{t, afq[3]}` with `int t[2][$]` and `int afq[int][2][$]` rejected ("copy
+it cell by cell", "no record source"), and so did the same forms for fixed
+arrays of associative arrays, strings, records and class handles, a
+two-dimensional fixed array of queues, and a call result stored into an
+element (`vq[0] = make(30)` in `xfa_deep_calls`). The cells now move between
+the variable and the element in one step. `%p` of a whole element that is a
+fixed array of queues (`afq[3]`) rejected ("its storage cannot be read as
+one value here"); it is copied before the statement and printed.
+`xfa_whole_elements` and `xfa_deep_calls` copy, push, pop and compare AFA, DFA
+and QFA elements through such variables and function results, and
+`xfa_defaults` checks that a `default:` survives element copies, pushes, pops
+and copies to and from fixed-array variables, string-keyed too.
+
+7.6 (L8421-8425): "A fixed-size unpacked array, dynamic array or queue, or a
+slice of such an array, shall be assignment compatible with any other such
+array or slice if all the following conditions are satisfied: — The element
+types of source and target shall be equivalent. — If the target is a
+fixed-size array or a slice, the source array shall have the same number of
+elements as the target."
+
+7.6 (L8436-8437): "Assignment shall be done by assigning each element of the
+source array to the corresponding element of the target array."
+
+21.2.1.7 (L36387-36388, L36390, L36402-36403): "The %p format specifier may be used to
+print aggregate expressions such as unpacked structures, arrays, and unions.
+[...] For unpacked array data types, it shall print the value as an assignment
+pattern which may include the use of index labels. The use of white space is
+implementation dependent".

@@ -588,7 +588,7 @@ Macros, includes and their edition-specific behavior are counted in §11.
   Elements may be
   fixed unpacked arrays (a cell read and written in place at constant or
   run-time indices, also below record members; whole elements to and from
-  fixed-array variables of integral or real cells and patterns; index rules
+  fixed-array variables of any cells and patterns; index rules
   in S07-D19), records (whole and member access, push/insert/pop), nested containers
   (written from dynamic arrays, patterns or concatenations, records at any
   depth, and `new[]` at any depth; nested `size()`; below an element of a
@@ -632,9 +632,12 @@ Macros, includes and their edition-specific behavior are counted in §11.
   An associative array in such a fixed array (`v[int][2][int]`), and an
   associative member of a record element (`rq[0].m`, also in a member array),
   moves with whole-element copies, pushes, pops, patterns, call results and
-  nonblocking member writes with its entries and its `default:` value;
-  a pop or a query method called as a statement (`void'(qq.pop_back())`,
-  `void'(qq[0].size())`) works on any queue, an empty one unchanged
+  nonblocking member writes with its entries and its `default:` value; a
+  fixed-array variable of queues, associative arrays, strings, records or
+  handles copies to and from a whole element (`t = afq[k]`, `q.push_back(t)`),
+  and `%p` prints such an element; a pop or a query method called as a
+  statement (`void'(qq.pop_back())`, `void'(qq[0].size())`) works on any
+  queue, an empty one unchanged
   ([ki_simb_containers_3](../tests/fixtures/sim/feature_completion/ki_simb_containers_3/readme.md)).
   An associative array nested in an element (`int aa[string][int]`,
   `int qa[$][int]`) is bound the same way, so element access costs one lookup
