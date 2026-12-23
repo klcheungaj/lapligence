@@ -3292,6 +3292,60 @@ processes or clock edges, at the cost of a few bytes per object.
   only the runtime swapped measured the same, and putting the wide take and
   give back in line recovered none of it.
 
+### Code placement of the runtime
+
+- **Trade-off:** without a rule, the linker lays the runtime out in the
+  compiler's emission order and the archive's pull order, so any runtime
+  change moves code it does not touch; `d_prio_mux` moved by 6-11% with
+  changes that left its executed code alone. Fixing the place costs
+  padding that never runs (`.text` +8.8 KB in every perf row and testbench
+  model, 0.2-0.4%), one test link per configure, and a 1-2% loss on
+  `d_prio_mux` against the present dev layout, which happens to suit it.
+- **Decision:** [code placement](../src/sim/rt/readme.md#code-placement):
+  marks that change no code, the scheduler unit with one section per
+  function, and a linker script generated from the marks.
+- **Evidence** (perf rows, ten rounds per pair on one pinned core, median
+  change and rounds the second build won):
+  - A section attribute is not neutral: compiled with `section` marks, 240
+    of the scheduler unit's 1,676 functions changed size, because GCC
+    neither splits (`.part`) nor partitions (`.cold`) a function in a named
+    section and the unit's inlining shifts. `-ffunction-sections` changes no
+    instruction (streams compared without nops and relocations). So the
+    first version's 1-2% on the `v_` rows came at least partly from changed
+    code; its cause was not established.
+  - `d_prio_mux` follows where its functions lie within cache lines: the
+    dev code with the marked functions packed at their 16-byte alignment
+    +10.3%, packed on 64-byte lines +1.8%, one section per function in the
+    old order +5.5%, the whole runtime moved by 1,024 bytes -0.9%.
+  - Against dev, plain: `d_prio_mux` +2.1% (2/10), `c_wide_values` +3.8%
+    (3/10; spreads 8-10%, and +0.4% at ten times the rounds, so a fixed
+    cost of the run), `c_many_registers` +0.9%, `c_tasks` +0.7%;
+    `c_zero_delay` -4.1%, `v_containers` -2.2%, `d_gen16` -1.2%,
+    `v_assertions` -1.1%, `v_rtl_wide` -1.0%, the rest within 0.7%. With
+    `-falign-functions=64`: `d_prio_mux` -3.3% (8/10), `c_wide_values`
+    +2.2%, `v_assertions` +1.2%, `v_rtl_narrow` +6.6% (1/10, its spread 20%,
+    min -2.3%), the rest within 1.0%. Outputs identical on all rows.
+  - Stability: two branches held for this row, measured on dev and on the
+    placement: the NBA record pool `d_prio_mux` +8.2% (0/10) and +2.2%
+    (1/10), the select-plan pointer ABI +6.5% (0/10) and +1.7% (2/10), with
+    their gains elsewhere kept (`v_scheduler` -5.9% and -2.7%). Both change
+    functions the row runs. Of the row's 20 most-sampled functions, each
+    moved all 20 on dev and 9 with the placement, by whole lines, and the
+    model's code none. Two synthetic changes elsewhere in the scheduler unit
+    still cost +2.8% and +2.2%: both make GCC inline one more call into
+    `sig_write_at` (the unit is at GCC's `inline-unit-growth` budget, so
+    its size decides marginal inlines), while the same 64-byte shift of the
+    functions behind it without that code change costs +0.8% (4/10).
+- **Not taken:** section attributes (above); `-falign-loops=32` or `64` on
+  the scheduler unit (`d_prio_mux` +2.2% either way, `.text` +24-49 KB);
+  `--param inline-unit-growth=1000` on the scheduler unit, which makes the
+  synthetic changes change only their own function but costs
+  `c_many_masked` +3.9% and `c_zero_delay` +2.3% and 130 KB of `.text` (a
+  choice for later); the first version's block of section-attributed
+  functions with out-of-line warm entries.
+- **Left open:** the inlining budget above, the data layout (fields of `g`)
+  and the function order inside the runtime units other than the scheduler.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
