@@ -99,7 +99,7 @@ static LLG_WARM void event_trigger_object_unchecked(llg_event_object_t* ev) {
 #endif
 }
 
-static LLG_WARM LLG_NOINLINE void event_trigger_object(llg_event_object_t* ev) {
+static LLG_WARM void event_trigger_object(llg_event_object_t* ev) {
     if (!region_can_mutate("event scheduling")) return;
     event_trigger_object_unchecked(ev);
 }

@@ -164,7 +164,7 @@ llg_ref_t* llg_ref_assoc_string(llg_assoc_t* array, const void* key, size_t key_
                           llg_element_ref_release);
 }
 
-static LLG_WARM LLG_NOINLINE void activation_unwind_proc(llg_proc_t* proc) {
+static LLG_WARM void activation_unwind_proc(llg_proc_t* proc) {
     while (proc && proc->reference_top) llg_ref_scope_end(proc->reference_top);
     while (proc && proc->activation_top) {
         llg_activation_t* activation = proc->activation_top;
@@ -174,7 +174,7 @@ static LLG_WARM LLG_NOINLINE void activation_unwind_proc(llg_proc_t* proc) {
 }
 
 LLG_WARM llg_activation_t* llg_activation_enter(uint32_t declaration,
-                                        uint32_t instance) {
+                                                 uint32_t instance) {
     llg_proc_t* proc = llg_current();
     if (!proc || !region_can_mutate("named activation scheduling")) return NULL;
     llg_activation_t* activation = (llg_activation_t*)llg_checked_calloc(

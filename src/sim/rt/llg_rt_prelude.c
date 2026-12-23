@@ -28,8 +28,6 @@
 #include <ctype.h>
 #include <errno.h>
 
-LLG_PLACEMENT_BLOCK
-
 // Formatting precision is a request limit, not a storage capacity.
 // Scratch allocations are sized for each value and requested conversion.
 #define LLG_TIMEFORMAT_MAX_PRECISION (2u * LLG_SUPPORTED_WIDTH_LIMIT + 128u)

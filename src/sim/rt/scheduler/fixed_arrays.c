@@ -356,8 +356,8 @@ static sv4_t* fixed_block_contents(const struct llg_fixed_block* block) {
     return block ? block->array->contents : NULL;
 }
 
-static LLG_WARM LLG_NOINLINE void fixed_block_sampled_changed(struct llg_fixed_block* block,
-                                                              sv4_t* target, sv4_t old) {
+static LLG_WARM void fixed_block_sampled_changed(struct llg_fixed_block* block,
+                                                 sv4_t* target, sv4_t old) {
     if (!block) return;
     if (LLG_CO_UNLIKELY(block == &fixed_dense_block)) {
         (void)sampled_cells_written((uintptr_t)target);

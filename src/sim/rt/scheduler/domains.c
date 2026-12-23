@@ -11,8 +11,9 @@
 // the end of its statement without arming (LLG_CO_SUSPEND_AT). Member turns
 // change nothing another process reads before the NBA region, so running them
 // back to back is one valid Active-region order (4.7 leaves it open). Only
-// designs with members reach this code: a turn's functions are LLG_WARM and
-// every other one LLG_OUTLYING, so other processes keep their code and layout.
+// designs with members reach this code, so every function here is out of line
+// (a turn's functions in the warm placement class, the rest LLG_OUTLYING) and
+// other processes keep their code and layout.
 
 // A member of a domain and its name, which never changes, so that a turn reads
 // the name it records from one sequential array, not from the member's record.

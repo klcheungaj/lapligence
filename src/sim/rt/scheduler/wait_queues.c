@@ -218,7 +218,7 @@ static llg_wait_source_t* wait_source_get(const void* key) {
 }
 
 static LLG_HOT void wait_subscription_insert(llg_wait_subscription_t* node,
-                                      llg_wait_subscription_t** slot) {
+                                              llg_wait_subscription_t** slot) {
     node->next = *slot;
     node->prev_link = slot;
     if (node->next) node->next->prev_link = &node->next;
@@ -397,7 +397,7 @@ typedef struct {
     size_t capacity;
 } llg_wait_keys_t;
 
-static LLG_WARM LLG_NOINLINE void wait_key_add(llg_wait_keys_t* keys, const void* key) {
+static LLG_WARM void wait_key_add(llg_wait_keys_t* keys, const void* key) {
     if (!key) return;
     if (keys->count == keys->capacity) {
         if (keys->capacity > SIZE_MAX / 2) {
@@ -747,7 +747,7 @@ static int32_t semaphore_key_count(sv4_t value, uint64_t* result) {
 // reclaimed, so a killed waiter can never consume a later put. Removing a
 // waiter never lets another one proceed: every request still queued after a
 // service needs more keys than are available.
-static LLG_WARM LLG_NOINLINE void semaphore_waiter_unlink(llg_wait_t* wait) {
+static LLG_WARM void semaphore_waiter_unlink(llg_wait_t* wait) {
     if (!wait || wait->kind != W_SEMAPHORE || !wait->payload.rare ||
         !wait->payload.rare->semaphore.waiter)
         return;

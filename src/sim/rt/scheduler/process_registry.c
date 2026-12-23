@@ -135,7 +135,7 @@ static LLG_WARM void register_proc(llg_proc_t* p) {
         thread_event(p, LLG_RT_THREAD_START);
 }
 
-static LLG_WARM LLG_NOINLINE void unregister_proc(llg_proc_t* p) {
+static LLG_WARM void unregister_proc(llg_proc_t* p) {
     if (!p || p->registry_slot < 0 || p->registry_slot >= g.n_procs ||
         g.all_procs[p->registry_slot] != p) return;
     int32_t slot = p->registry_slot;

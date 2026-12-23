@@ -294,42 +294,56 @@ runtime, and roots without an instance-record field keep the other spawn service
 ## Code placement
 
 The time of a run depends on where its per-event code lies: which cache
-lines, cache sets and pages it takes, and how branch predictors index it. So
-the scheduler's per-event path has a fixed place that unrelated runtime code
-cannot move ([trade-offs](../../../docs/sim_performance_tradeoffs.md#code-placement-of-the-scheduler-hot-path)):
+lines, cache sets and pages it takes, and how branch predictors index it.
+Without a rule, any change to the runtime moves code it does not touch, and
+perf rows move by several percent with no change on their path
+([trade-offs](../../../docs/sim_performance_tradeoffs.md#code-placement-of-the-runtime)).
+The policy:
 
-- `LLG_HOT` (`llg_compiler.h`) marks a scheduler-unit function that every
+- **Classes (static facts, never perf rows).** In the scheduler unit,
+  `LLG_HOT` (`llg_compiler.h`) marks the definition of a function every
   design runs on each time step, process turn, store or wake: the region
   loop and queues, waits and wakes, change publication, blocking and
-  nonblocking stores and commits, combinational members.
-- `LLG_WARM` marks one that runs on each event of a mechanism only some
-  designs use (clock domains, named events, forks, value scopes,
-  activations, assertions, sampling, monitors, mailboxes). A hot function
-  tests for such a mechanism inline, predicted absent, and calls its warm
-  entry, which is also `LLG_NOINLINE`, so a change to it never changes a hot
-  function; rare and end-of-run paths are `LLG_OUTLYING`.
-- `LLG_PLACEMENT_BLOCK`, at the top of `llg_rt_prelude.c`, orders the
-  sections. With GNU ld's default script on ELF, `.text` is: the cold parts
-  and `main`, then from a 4 KiB boundary the hot functions and the warm
-  ones, each on a 64-byte line, then from the next boundary the model, the
-  value units, the rest of the scheduler unit and, from a further page
-  boundary, the other runtime units.
-- The value units follow `llg_value.c` in the archive
-  (`runtime_source_names_for` in `src/sim/build.rs`), so they sit behind the
-  model and `llg_rt.c` changes never move them.
+  nonblocking stores and commits, combinational members. `LLG_WARM` marks
+  one that runs on each event of a mechanism only some designs use (clock
+  domains, named events, forks, value scopes, activations, assertions,
+  sampling, monitors, mailboxes, force, wide writes). Everything else is
+  unmarked: start-up, elaboration, end of run, errors, growth and rare
+  constructs. A new function takes the class of its callers' events; a
+  function that only some designs reach and that a hot function would
+  otherwise inline stays `LLG_OUTLYING` or `LLG_NOINLINE` as before.
+- **Marks never change code.** Both macros expand to nothing, and a mark
+  goes only on a definition, never with `LLG_OUTLYING` or `LLG_COLD` (the
+  placement unit tests enforce it). A section attribute would not do: GCC
+  neither splits nor partitions a function with one, which changes its
+  instructions and the unit's inlining.
+- **Sections.** GCC and Clang compile `llg_rt.c` with
+  `-ffunction-sections`, which emits the same instructions with one section
+  per function.
+- **Layout.** Every model project carries `llg_placement.ld`, generated from
+  the marks (`src/sim/build/placement.rs`), and links with it where the
+  linker takes it. On ELF with GNU ld or lld, `.text` is preceded by: from a
+  page boundary the hot functions and then the warm ones, in source order,
+  each from a 64-byte line; from the next page every runtime unit in archive
+  order (`llg_value.c`, the value units, the coroutine, scheduler, VPI,
+  container and string units), each from a 64-byte line, then bundled GMP;
+  and from the next page the model. The runtime's cold parts lie behind the
+  model.
 
-A change to code outside the block moves no placed function and moves the
-units after the scheduler unit only by whole pages, which keeps every
-function's cache lines and sets. A change to a hot function moves the hot
-functions after it in source order (GCC keeps source order with
-`no_reorder`; Clang has none and keeps its own order), and the model when the
-block crosses a page boundary. Marks follow these static facts, never perf
-rows. Two things stay outside: data layout (fields of `g`) and GCC's
-whole-unit inlining budget (`--param inline-unit-growth`), which the scheduler
-unit reaches, so its size decides a few marginal inlines anywhere in it.
-Mach-O and COFF ignore the sections; warm entries stay out of line there
-too. `sim_cmake::built_model_keeps_the_scheduler_hot_path_in_its_own_pages`
-checks the layout of a built model on Linux.
+So a change outside the marked functions moves none of them; a change to one
+runtime unit moves the units behind it only by whole cache lines, which
+keeps each function's position within its lines; and no runtime change moves
+the model's code. A change to a marked function moves the marked functions
+after it. What stays open: the data layout (fields of `g`), GCC's unit-wide
+inlining budget (the scheduler unit's size decides a few marginal inlines),
+and the order of functions within a runtime unit other than the scheduler.
+
+Toolchains: a linker without `INSERT` scripts (gold, mold) links with its own
+layout, after one test link at configure time, and CMake says so; Mach-O
+(Apple ld) and PE/COFF (MSVC, MinGW) have no such script and keep theirs;
+profile-guided builds keep the profile's layout. Behaviour is the same in
+every case. `sim_cmake::built_model_places_the_runtime_by_its_placement_script`
+checks a built model on Linux.
 
 ## Platform notes
 

@@ -46,7 +46,7 @@ static void sampled_history_record(llg_sampled_value_t* item, const sv4_t* value
     }
 }
 
-static LLG_WARM LLG_NOINLINE void sampled_record_write(sv4_t* signal) {
+static LLG_WARM void sampled_record_write(sv4_t* signal) {
     llg_sampled_value_t* item = find_sampled_value(signal);
     if (item) sampled_history_record(item, signal);
 }
@@ -544,7 +544,7 @@ static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users,
  * reaches only at its check. A change that ends on the clock's edge ended on a
  * write matching it, so the last matching write is the one that counts. Only
  * models with a gated edge clock call this, at every deferred write. */
-static LLG_WARM LLG_NOINLINE void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
+static LLG_WARM void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
     const llg_clock_signal_t* users = clock_signal_find(signal);
     if (!users) return;
     for (llg_sampled_clock_t* clock = users->sampled; clock; clock = clock->next_signal) {
@@ -635,21 +635,8 @@ LLG_WARM int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
     }
 }
 
-static LLG_WARM LLG_NOINLINE void sample_preponed_lists(void) {
-    if (LLG_CO_UNLIKELY(g.sampled_cells != NULL)) sample_preponed_cells();
-    for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next)
-        item->value = *item->signal;
-    for (llg_sampled_value_t* item = g.sampled_values; item; item = item->next)
-        sv4_copy(&item->value, item->signal);
-    for (llg_sampled_value_t* item = g.sampled; item; item = item->next) {
-        sv4_copy(&item->value, item->signal);
-        sampled_history_record(item, &item->value);
-    }
-}
-
 // Runs once per time step; each list is predicted empty so that a model
-// without assertions or sampled values runs a few straight lines here, and
-// the work of a model with them is out of line.
+// without assertions or sampled values runs a few straight lines here.
 static void sample_preponed_values(void) {
     g.assertion_edges_pending = 0;
     if (LLG_CO_UNLIKELY(g.assertions != NULL)) assertion_marks_preponed();
@@ -662,7 +649,15 @@ static void sample_preponed_values(void) {
     if (LLG_CO_LIKELY(!g.sampled_reals && !g.sampled_values && !g.sampled &&
                       !g.sampled_cells))
         return;
-    sample_preponed_lists();
+    if (LLG_CO_UNLIKELY(g.sampled_cells != NULL)) sample_preponed_cells();
+    for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next)
+        item->value = *item->signal;
+    for (llg_sampled_value_t* item = g.sampled_values; item; item = item->next)
+        sv4_copy(&item->value, item->signal);
+    for (llg_sampled_value_t* item = g.sampled; item; item = item->next) {
+        sv4_copy(&item->value, item->signal);
+        sampled_history_record(item, &item->value);
+    }
 }
 
 // Clockvar samples publish like signal writes, so `@(cb.x)` and edges of a

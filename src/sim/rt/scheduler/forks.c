@@ -63,7 +63,7 @@ static void llg_fork_group_child_done(llg_fork_group_t* grp) {
     }
 }
 
-static LLG_WARM LLG_NOINLINE void start_pending_fork_children(llg_proc_t* parent) {
+static LLG_WARM void start_pending_fork_children(llg_proc_t* parent) {
     if (!parent) return;
     llg_fork_group_t* pending = parent->pending_fork_groups;
     parent->pending_fork_groups = NULL;

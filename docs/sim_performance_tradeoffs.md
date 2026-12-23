@@ -1989,8 +1989,8 @@ processes or clock edges, at the cost of a few bytes per object.
   and no domain is undone at run time; a domain of one member still saves
   its re-registration, so there is no threshold. Other processes run the
   ordinary arms, registration, spawn and wake unchanged, and the domain code
-  is out of line (`LLG_WARM` and `LLG_OUTLYING`), so it does not move their
-  functions; the carrier's wake
+  is out of line (a turn's functions placed warm, the rest `LLG_OUTLYING`),
+  so it does not move their functions; the carrier's wake
   takes a branch of `wake_proc_at` on a byte every wake reads (the record
   keeps its size: spare bytes hold the carrier's state and mark a member).
   Since combinational members became functions (simb-assign) the carrier
@@ -2732,8 +2732,8 @@ processes or clock edges, at the cost of a few bytes per object.
   - Not taken: the member store and the batch's scan inlined into
     `commit_nbas`, which grew from 1,490 to 2,849 bytes (gcc -O2) and moved
     every function behind it: perf rows without a nonblocking assignment
-    took up to 1.9% longer. Both are out of line (the member store
-    `LLG_HOT`, the scan `LLG_WARM`); the loop grows by 298 bytes.
+    took up to 1.9% longer. Both are out of line (`LLG_NOINLINE`, placed
+    hot and warm); the loop grows by 298 bytes.
   - Not taken: deciding the mark by comparing the value once more before
     the ordinary write (`comb_store_published`): 75% of the commits of
     `v_rtl_wide` take that path, which took 2.7% longer. The write opens a
@@ -3291,54 +3291,6 @@ processes or clock edges, at the cost of a few bytes per object.
   about 1.5% of their T4 gain (-40% and -55%) in every pass: a model with
   only the runtime swapped measured the same, and putting the wide take and
   give back in line recovered none of it.
-
-### Code placement of the scheduler hot path
-
-- **Trade-off:** GCC emits a translation unit's functions in an order of
-  its own into one `.text` section, so a change to any function of the
-  scheduler unit moved its per-event functions, and the model code linked
-  behind them, by arbitrary amounts. Perf rows then moved by several percent
-  with no change on their path. Fixing the place costs padding that never
-  runs: up to 4 KiB before and after the placed block and up to 4 KiB after
-  the scheduler unit, plus 64-byte alignment of the placed functions
-  (`.text` +7.4 to +10.4 KB of about 2 MB on five perf rows), and a call
-  where a hot function used to inline a warm entry.
-- **Decision:** [code placement](../src/sim/rt/readme.md#code-placement):
-  hot and warm groups chosen by static facts, a page-aligned block ahead of
-  the model, the scheduler unit ending on a page, the value units linked
-  ahead of it.
-- **Evidence** (ten rounds per pair on one pinned core, median change,
-  rounds the second build won; `d_prio_mux` is the most placement-sensitive
-  row): the dev runtime against itself with 1,000 bytes of unused code
-  added in `storage.c` -4.81% (10/10), and with 600 bytes added to the
-  concurrent assertion pass, which the row never runs, +6.94% (0/10); with
-  1,024 bytes of padding between the model and the runtime -5.56% (10/10).
-  With the placement the same changes move no placed function, no model
-  code and no value unit: +0.30% (4/10) and +1.00% (1/10), the other six
-  rows of each pass within 1.0%. Of the 18 functions that take the most of
-  the row's time, the two changes move 11 and 10 on dev and none with the
-  placement. Against the dev layout of the final base, plain (and with
-  `-falign-functions=64`): `d_prio_mux` -1.5% (-1.3%), `c_many_masked`
-  -1.3% (0.0%), `v_rtl_narrow` +2.0% (+1.1%), `v_scheduler_x10` +1.4%
-  (+2.0%), `v_scheduler` +1.3% (+1.3%), `v_mul65` +0.8% (+1.6%),
-  `v_containers` +0.3% (+1.6%), `c_wide_values` -0.2% (+1.0%), the other
-  rows within 0.6%; outputs identical on all 19 rows; the scheduler unit
-  compiles in the same time. The same marks compiled without the sections
-  (no placement) cost the `v_scheduler` rows as much (+2.4% and +3.2%
-  aligned): the cost comes with the out-of-line entries and the unit's
-  changed inlining, not with the block.
-- **Not taken:** a block of functions picked from profiles (an earlier
-  attempt took 27 functions; `m_clocking` took 2.3% longer): it fixed its
-  own functions but not the model's code or the code after it, and its
-  choice followed the profiled rows. Linker ordering files with
-  `-ffunction-sections`: one file format per linker and a build input to
-  keep in step. Warm functions never inlined anywhere: their helpers lost
-  their inlining into ordinary callers (`v_assertions` +2.2% aligned).
-- **Left open:** the 1-2% cost on the `v_` rows above; the layout of `g` (a
-  new field moves the fields after it); and GCC's unit-wide inlining budget
-  (`--param inline-unit-growth`), which the scheduler unit reaches: its size
-  decides a few marginal inlines, some into hot functions (678 call sites
-  refused at the limit).
 
 ## Rejected or deferred
 

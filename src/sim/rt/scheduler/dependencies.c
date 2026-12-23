@@ -361,7 +361,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_value_leaf_forget(void* leaf) {
 
 // Every entry is registered and outlives the time step; only the index is
 // compacted here, after forgotten scoped descriptors left tombstones.
-static LLG_WARM LLG_NOINLINE void clocking_advance_time(void) {
+static LLG_WARM void clocking_advance_time(void) {
     if (!g.clocking_count) {
         free(g.clocking_index);
         g.clocking_index = NULL;
@@ -649,8 +649,8 @@ static int32_t expression_gate(const llg_wait_t* wait, int32_t index) {
     return expression_qualifies(&payload->expressions[index]);
 }
 
-static LLG_WARM LLG_NOINLINE int32_t expression_update(llg_wait_t* wait, int32_t index, sv4_t* sig,
-                             double* real) {
+static LLG_WARM int32_t expression_update(llg_wait_t* wait, int32_t index, sv4_t* sig,
+                                      double* real) {
     llg_wait_expression_payload_t* payload = &wait->payload.expression;
     llg_expr_event_spec_t* spec = &payload->expressions[index];
     if (spec->event || !expression_dependency_changed(spec, sig, real)) return 0;
@@ -686,8 +686,8 @@ static LLG_WARM LLG_NOINLINE int32_t expression_update(llg_wait_t* wait, int32_t
 // A gate-at-write wait latches its qualifier at each write after which the
 // expression has its event against the value last seen (AA-D6); the check
 // then uses the latch of the last such write.
-static LLG_WARM LLG_NOINLINE void expression_gate_latch(llg_wait_t* wait, int32_t index, sv4_t* sig,
-                                                        double* real) {
+static LLG_WARM void expression_gate_latch(llg_wait_t* wait, int32_t index, sv4_t* sig,
+                                           double* real) {
     llg_wait_expression_payload_t* payload = &wait->payload.expression;
     llg_expr_event_spec_t* spec = &payload->expressions[index];
     if (!payload->gate_open || !spec->condition || spec->event ||
@@ -1377,7 +1377,7 @@ static LLG_OUTLYING int32_t publish_waiter_rare(llg_wait_t* w, sv4_t* target) {
 // An edge or change list over several signals: whether one of its entries
 // for `target` matched. Updates each entry's snapshot.
 static LLG_HOT LLG_NOINLINE int32_t publish_events_wake(llg_wait_expression_payload_t* payload,
-                                            sv4_t* target) {
+                                                    sv4_t* target) {
     int32_t wake = 0;
     for (int32_t i = 0; i < payload->n; i++) {
         if (payload->specs[i].sig == target) {
@@ -1391,7 +1391,7 @@ static LLG_HOT LLG_NOINLINE int32_t publish_events_wake(llg_wait_expression_payl
 // A dependency list (`@*` and inferred sensitivity): a whole dependency
 // changes on every publication, a selected one when its bits changed.
 static LLG_HOT LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
-                                          sv4_t* target) {
+                                                  sv4_t* target) {
     int32_t wake = 0;
     for (int32_t i = 0; i < payload->n; i++) {
         const llg_wait_dependency_t* dependency = &payload->dependencies[i];
@@ -1625,7 +1625,7 @@ static void change_route_note(llg_route_t* route, const sv4_t* target,
 }
 
 static LLG_WARM LLG_NOINLINE int32_t change_route_markers(sv4_t* target, const sv4_t* before,
-                                                          sv4_t* contents, llg_wait_source_t* row) {
+                                                      sv4_t* contents, llg_wait_source_t* row) {
     llg_route_t route = {{NULL, NULL}, {NULL, NULL}, NULL, 0, 0};
     int32_t bound = 0;
     for (llg_dependency_binding_t* binding = dependency_key_head(target);
@@ -1858,8 +1858,7 @@ static LLG_WARM LLG_NOINLINE void sig_write_wide(sv4_t* target, sv4_t value, int
 }
 #endif
 
-static LLG_HOT void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred,
-                                 llg_wait_source_t* row) {
+static LLG_HOT void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_source_t* row) {
     LLG_NV_KEEPS_SHAPE(target, &value);
     if (region_is_read_only_now(g.current_region) && !clocking_sample_publication) {
         if (region_private_store("signal write")) {
@@ -1916,8 +1915,7 @@ static LLG_HOT void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred,
 // sig_write_at of the whole updated value: the bits are stored in place and
 // the publication reads pooled snapshots of the old and the new value, so no
 // temporary holds the updated value.
-static LLG_WARM LLG_NOINLINE void sig_write_selected(sv4_t* target, uint32_t lsb, sv4_t slice,
-                                                    int32_t deferred) {
+static LLG_WARM void sig_write_selected(sv4_t* target, uint32_t lsb, sv4_t slice, int32_t deferred) {
     if (llg_sv4_range_same(*target, lsb, slice)) return;
     llg_value_scope_t* target_pin = value_target_pin(target);
     size_t old_words = llg_wv_snapshot_words(target);
@@ -1988,9 +1986,9 @@ static void sig_range_copy(sv4_t* target, uint32_t offset,
 // still subscribe to the canonical full-net address: full-value and selected
 // dependency checks below read the already-updated target.
 static LLG_HOT int32_t sig_write_ranges(sv4_t* target,
-                            uint32_t first_offset, sv4_t first,
-                            uint32_t second_offset, sv4_t second,
-                            int32_t has_second) {
+                                    uint32_t first_offset, sv4_t first,
+                                    uint32_t second_offset, sv4_t second,
+                                    int32_t has_second) {
     int32_t private_store = 0;
     if (region_is_read_only_now(g.current_region)) {
         if (!region_private_store("signal write")) return 0;

@@ -511,11 +511,11 @@ static const llg_assertion_clock_event_t* sequence_coincident(
 }
 
 static LLG_WARM int32_t sequence_choose_event(const llg_concurrent_assertion_t* assertion,
-                                  const llg_sequence_token_t* token,
-                                  const llg_sequence_transition_t* transition,
-                                  const llg_assertion_clock_event_t* current,
-                                  llg_assertion_clock_event_t* selected,
-                                  uint64_t* elapsed) {
+                                           const llg_sequence_token_t* token,
+                                           const llg_sequence_transition_t* transition,
+                                           const llg_assertion_clock_event_t* current,
+                                           llg_assertion_clock_event_t* selected,
+                                           uint64_t* elapsed) {
     sv4_t* clock = transition->clock ? transition->clock : assertion->hot->clock;
     int32_t edge = transition->clock ? transition->edge : assertion->hot->edge;
     int32_t same = clock == token->entered_clock && edge == token->entered_edge;
@@ -635,10 +635,10 @@ static int32_t sequence_start(llg_sequence_attempt_t* attempt,
  * the per-token loop of every clocked sequence, so it is not initialized. */
 LLG_MAYBE_UNINIT_BEGIN
 static LLG_WARM int32_t sequence_attempt_step(llg_sequence_attempt_t* attempt,
-                                  const llg_concurrent_assertion_t* assertion,
-                                  uint64_t cycle, sv4_t* event_clock, int32_t event_edge,
-                                  uint64_t event_time, uint64_t event_order,
-                                  uint64_t event_tick, int32_t* accepted) {
+                                           const llg_concurrent_assertion_t* assertion,
+                                           uint64_t cycle, sv4_t* event_clock, int32_t event_edge,
+                                           uint64_t event_time, uint64_t event_order,
+                                           uint64_t event_tick, int32_t* accepted) {
     const llg_sequence_graph_t* graph = attempt->graph;
     llg_assertion_clock_event_t current = { .signal = event_clock, .edge = event_edge,
         .time = event_time, .order = event_order, .tick = event_tick };

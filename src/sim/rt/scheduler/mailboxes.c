@@ -60,7 +60,7 @@ llg_mailbox_target_t llg_mailbox_target_ref(llg_ref_t* ref) {
 }
 
 LLG_WARM llg_mailbox_value_t llg_mailbox_value_packed(sv4_t value, uint32_t width,
-                                              int32_t is_signed, int32_t two_state) {
+                                                       int32_t is_signed, int32_t two_state) {
     llg_mailbox_value_t result = {0};
     result.kind = LLG_MAILBOX_PACKED;
     result.width = width;
@@ -117,7 +117,7 @@ llg_mailbox_target_t llg_mailbox_target_native(llg_value_t* target,
 }
 
 LLG_WARM llg_mailbox_target_t llg_mailbox_target_packed(sv4_t* target, uint32_t width,
-                                                int32_t is_signed, int32_t two_state) {
+                                                         int32_t is_signed, int32_t two_state) {
     llg_mailbox_target_t result = {0};
     result.kind = LLG_MAILBOX_PACKED;
     result.width = width;
@@ -241,7 +241,7 @@ static void mailbox_deliver(const llg_mailbox_value_t* value,
 
 // Deliver a matched message the caller owns: strings and same-descriptor values
 // move into the destination; everything else converts as mailbox_deliver.
-static LLG_WARM LLG_NOINLINE void mailbox_deliver_owned(llg_mailbox_value_t* value,
+LLG_NOINLINE static LLG_WARM void mailbox_deliver_owned(llg_mailbox_value_t* value,
                                   const llg_mailbox_target_t* target) {
     if (target->kind == LLG_MAILBOX_STRING && target->target.string) {
         llg_string_move(target->target.string, value->value.string);

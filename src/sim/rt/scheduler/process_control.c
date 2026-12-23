@@ -6,8 +6,7 @@ static void llg_kill_proc_tree(llg_proc_t* p); // mutual recursion below
 // `hold`: the process finished with live descendants and keeps its handle
 // linked, with the process-owned reference, until they end (see "Holding
 // descendants" below).
-static LLG_WARM LLG_NOINLINE void process_handle_terminal(llg_proc_t* proc, int32_t status,
-                                                          int32_t hold) {
+static LLG_WARM void process_handle_terminal(llg_proc_t* proc, int32_t status, int32_t hold) {
     llg_process_handle_t* handle = proc ? proc->handle : NULL;
     if (!handle) return;
     proc->status = status;
@@ -339,7 +338,7 @@ void llg_process_retain(llg_process_handle_t* handle) {
     handle->refs++;
 }
 
-LLG_WARM LLG_NOINLINE void llg_process_release(llg_process_handle_t* handle) {
+LLG_WARM void llg_process_release(llg_process_handle_t* handle) {
     if (!handle) return;
     if (handle->refs == 0) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "process handle reference count underflow");

@@ -565,7 +565,7 @@ static void assertion_batch_edges_clear(llg_assertion_batch_t* batch) {
  * are dropped; only marked assertions and pending batches can hold any.
  * Assertions with future sampled functions stay marked: every pass visits
  * them. */
-static LLG_WARM LLG_NOINLINE void assertion_marks_preponed(void) {
+static LLG_WARM void assertion_marks_preponed(void) {
     for (size_t at = assertion_mark_next(0); at != SIZE_MAX; at = assertion_mark_next(at + 1)) {
         llg_concurrent_assertion_t* assertion = g.assertion_hot[at].record;
         assertion->hot->edge_pending = 0;
@@ -862,11 +862,11 @@ static void sequence_antecedent_finished(llg_concurrent_assertion_t* assertion,
 }
 
 static LLG_WARM int32_t run_sequence_concurrent_assertion(llg_concurrent_assertion_t* assertion,
-                                             uint64_t cycle,
-                                             sv4_t* event_clock,
-                                             int32_t event_edge, uint64_t event_time,
-                                             uint64_t event_order,
-                                             uint64_t event_tick, int32_t root_event) {
+                                                      uint64_t cycle,
+                                                      sv4_t* event_clock,
+                                                      int32_t event_edge, uint64_t event_time,
+                                                      uint64_t event_order,
+                                                      uint64_t event_tick, int32_t root_event) {
     g.sequence_current = assertion;
     llg_sequence_attempt_t** antecedent_link = &assertion->sequence_antecedents;
     while (*antecedent_link) {
@@ -1350,7 +1350,7 @@ static int32_t run_concurrent_assertions_pass(void) {
     return 1;
 }
 
-static LLG_WARM LLG_NOINLINE int32_t run_concurrent_assertions(void) {
+static LLG_WARM int32_t run_concurrent_assertions(void) {
     assertion_events_enter();
     int32_t ok = run_concurrent_assertions_pass();
     assertion_events_leave_tick();
@@ -1359,7 +1359,7 @@ static LLG_WARM LLG_NOINLINE int32_t run_concurrent_assertions(void) {
     return ok && !g.finish;
 }
 
-static LLG_OUTLYING void flush_assertion_attempts(void) {
+static void flush_assertion_attempts(void) {
     for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
          assertion = assertion->next) {
         // Queued events after the last global clock tick are never

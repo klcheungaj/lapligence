@@ -424,7 +424,7 @@ static inline int32_t switches_pending(void) {
 
 // Solve every dirty component and republish the queued nets until nothing is
 // left; a callback reached from a publication only queues more work.
-static LLG_WARM LLG_NOINLINE int32_t switches_flush(void) {
+static LLG_WARM int32_t switches_flush(void) {
     if (g_sw.solving || !switches_pending()) return 0;
     // The first solve waits for the first region that may update nets (the
     // time-0 Preponed region drains before any process ran).

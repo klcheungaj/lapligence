@@ -1,5 +1,5 @@
 
-static LLG_OUTLYING void report_zero_delay_loop(void) {
+static void report_zero_delay_loop(void) {
     const char* where = g.last_process_name ? g.last_process_name : "<scheduler>";
     llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "zero-delay loop detected at time %llu in process `%s` (scheduler pass limit %llu)", (unsigned long long)g.now, where, (unsigned long long)g.zero_loop_limit);
     llg_last_failure = 1;
@@ -532,7 +532,7 @@ void llg_rt_run_finals(void) {
  * (llg decision S38-D1). Reactive work already queued when the run stopped
  * stays abandoned, as after any $finish; an action that suspends does not
  * resume. Runs only after a normal end, not after a runtime error. */
-static LLG_OUTLYING void run_end_of_simulation_assertions(void) {
+static void run_end_of_simulation_assertions(void) {
     if (llg_last_failure) return;
     int32_t saved_finish = g.finish;
     llg_proc_queue_t abandoned = g.process_queues[LLG_REGION_REACTIVE];
