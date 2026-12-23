@@ -90,8 +90,8 @@ static int32_t llg_assoc_value_entry_key_equal(
 
 /* Whether two arrays have the same `default:` value (SV 7.9.11), set or not;
  * null has none. */
-static int32_t llg_nested_assoc_defaults_equal(const llg_nested_assoc_t* a,
-                                               const llg_nested_assoc_t* b) {
+static LLG_OUTLYING int32_t llg_nested_assoc_defaults_equal(
+    const llg_nested_assoc_t* a, const llg_nested_assoc_t* b) {
     const llg_nested_assoc_t* any = a ? a : b;
     if (!any) return 1;
     if (any->desc->element->kind == LLG_VALUE_PACKED) {

@@ -624,15 +624,16 @@ void llg_value_item_from_queue_value(llg_value_t* item,
 
 /* ---- Associative members of record values (SIM-007) ---------------------- */
 
-static llg_nested_assoc_t* llg_value_item_assoc(const llg_value_t* item,
-                                                int32_t packed) {
+static LLG_OUTLYING llg_nested_assoc_t* llg_value_item_assoc(
+    const llg_value_t* item, int32_t packed) {
     if (!item || !item->desc || item->desc->kind != LLG_VALUE_ASSOC ||
         (item->desc->element->kind == LLG_VALUE_PACKED) != packed)
         llg_container_fatal("record associative member has no associative slot");
     return item->value.assoc;
 }
 
-void llg_value_item_to_assoc(llg_assoc_t* dst, const llg_value_t* item) {
+LLG_OUTLYING void llg_value_item_to_assoc(llg_assoc_t* dst,
+                                          const llg_value_t* item) {
     const llg_nested_assoc_t* nested = llg_value_item_assoc(item, 1);
     if (nested) {
         llg_assoc_copy(dst, &nested->array.packed);
@@ -642,8 +643,8 @@ void llg_value_item_to_assoc(llg_assoc_t* dst, const llg_value_t* item) {
     llg_assoc_reset_default(dst);
 }
 
-void llg_value_item_to_assoc_value(llg_assoc_value_t* dst,
-                                   const llg_value_t* item) {
+LLG_OUTLYING void llg_value_item_to_assoc_value(llg_assoc_value_t* dst,
+                                                const llg_value_t* item) {
     const llg_nested_assoc_t* nested = llg_value_item_assoc(item, 0);
     if (nested) {
         llg_assoc_value_copy(dst, &nested->array.values);
@@ -657,9 +658,8 @@ void llg_value_item_to_assoc_value(llg_assoc_value_t* dst,
  * (entries or a `default:` value, SV 7.9.11). NULL leaves the slot null. A
  * live alias's forwarding is suspended by the caller around the copy: the
  * owner publishes the whole store. */
-static llg_nested_assoc_t* llg_value_item_assoc_target(llg_value_t* item,
-                                                       int32_t packed,
-                                                       int32_t empty) {
+static LLG_OUTLYING llg_nested_assoc_t* llg_value_item_assoc_target(
+    llg_value_t* item, int32_t packed, int32_t empty) {
     llg_nested_assoc_t* nested = llg_value_item_assoc(item, packed);
     if (!nested && !empty) {
         nested = llg_nested_assoc_new(item->desc);
@@ -669,8 +669,9 @@ static llg_nested_assoc_t* llg_value_item_assoc_target(llg_value_t* item,
 }
 
 /* Emptied and unaliased: back to the null default. */
-static void llg_value_item_assoc_settle(llg_value_t* item, size_t size,
-                                        int32_t has_default) {
+static LLG_OUTLYING void llg_value_item_assoc_settle(llg_value_t* item,
+                                                     size_t size,
+                                                     int32_t has_default) {
     llg_nested_assoc_t* nested = item->value.assoc;
     if (nested && nested->pins == 1 && !size && !has_default) {
         llg_nested_assoc_release(nested);
@@ -678,7 +679,8 @@ static void llg_value_item_assoc_settle(llg_value_t* item, size_t size,
     }
 }
 
-void llg_value_item_from_assoc(llg_value_t* item, const llg_assoc_t* src) {
+LLG_OUTLYING void llg_value_item_from_assoc(llg_value_t* item,
+                                            const llg_assoc_t* src) {
     llg_nested_assoc_t* nested = llg_value_item_assoc_target(
         item, 1, !src->size && !src->has_default_value);
     if (!nested) return;
@@ -690,8 +692,8 @@ void llg_value_item_from_assoc(llg_value_t* item, const llg_assoc_t* src) {
     llg_value_item_assoc_settle(item, array->size, array->has_default_value);
 }
 
-void llg_value_item_from_assoc_value(llg_value_t* item,
-                                     const llg_assoc_value_t* src) {
+LLG_OUTLYING void llg_value_item_from_assoc_value(llg_value_t* item,
+                                                  const llg_assoc_value_t* src) {
     llg_nested_assoc_t* nested = llg_value_item_assoc_target(
         item, 0, !src->size && !src->has_default_value);
     if (!nested) return;
