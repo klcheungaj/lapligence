@@ -135,3 +135,37 @@ not use such an index.
 index shall return the default uninitialized value for the array element
 type. Writing to an array with an invalid index shall perform no operation."
 
+## 6. `foreach` below a string key (`foreach_string_levels`)
+
+`foreach (s[k, i, j])` over `int s[string][$][$]` rejected ("selects below a
+string key and a queue or dynamic array"). A dynamic level below a string key
+that more dynamic levels follow now counts the element the key selects
+through an alias of it, bound at each key step, so every level below re-reads
+the size of the element its outer loop variables select; an associative level
+below walks its keys. The fixtures do not resize an array the loop walks,
+which 12.7.3 leaves undefined (L18231-18232).
+
+12.7.3 (L18185-18186): "The foreach-loop is similar to a repeat-loop that uses
+the array bounds to specify the repeat count instead of an expression."
+
+## 7. Arrays selected through calls (`foreach_call_steps`)
+
+`foreach` over a keyed or nested array whose handle comes from a call
+(`foreach (get().aq[k, i])`) rejected, and a selection that calls a function
+(`foreach (aq[f()][i])`) rejected or (`foreach (aa[f()][k])`) was evaluated
+once. The text does not say how often the array expression is evaluated;
+decision S12-D1 evaluates it at each bound test of an indexed level and now
+also at each key step of a keyed level, at every level: the handle locals
+are declared before the loop and assigned before each test and step, and a
+keyed level below a called selection binds it again in each step. The call
+counts are those the industry-standard simulator prints (`calls 8` for
+`get().aq[k, i]` with two keys and three elements).
+
+## 8. Fixed levels inside a selected element (`foreach_fixed_cells`)
+
+`foreach (af[3][j, i])` on `int af[int][2][$]` rejected ("is not supported
+for this element"). The fixed levels of the element now count between their
+bounds and select the cell of its fixed array, which the next level binds
+and sizes at every test; the element may be selected by a run-time index, a
+string key or several fixed levels (`qf2[0][a, b, i]`).
+

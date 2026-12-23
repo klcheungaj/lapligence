@@ -93,15 +93,6 @@ fn container_actuals_are_built_where_the_call_runs() {
 }
 
 #[test]
-fn computed_handles_with_no_evaluation_point_are_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_computed_handle_assoc_foreach",
-        "`foreach` over `m` in `tb` calls a subroutine for its handle",
-    );
-}
-
-#[test]
 fn nested_elements_change_in_any_expression() {
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_006/nested_element_expressions.out");

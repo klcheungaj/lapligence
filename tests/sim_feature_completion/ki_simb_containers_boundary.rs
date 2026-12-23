@@ -82,3 +82,32 @@ fn level_mixes_with_run_time_cells() {
     sim_cli::run_case_backend_parity(SUITE, "level_mix_runtime_cell_strings", expected, &[], &[]);
 }
 
+/// `foreach` with queue, dynamic and associative levels below a string key.
+#[test]
+fn foreach_walks_dynamic_levels_below_a_string_key() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/foreach_string_levels.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "foreach_string_levels", expected, &[], &[]);
+}
+
+/// `foreach` over arrays selected through calls, computed handles and
+/// called selections evaluates them at each bound test and key step.
+#[test]
+fn foreach_evaluates_called_selections_at_each_step() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/foreach_call_steps.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "foreach_call_steps", expected, &[], &[]);
+}
+
+/// `foreach` over an element that is a fixed array of queues or dynamic
+/// arrays walks its fixed levels and the cells they select.
+#[test]
+fn foreach_walks_fixed_levels_of_an_element() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_containers_boundary/foreach_fixed_cells.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "foreach_fixed_cells", expected, &[], &[]);
+}
+
