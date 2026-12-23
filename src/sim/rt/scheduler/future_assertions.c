@@ -306,8 +306,8 @@ static void future_assertion_observed(llg_concurrent_assertion_t* assertion) {
 
 /* The LLG_ASSERTION_EXTRA_FUTURE role of the assertion just registered
  * (llg_assertion_extra_t). */
-static int32_t assertion_future(uint64_t identity, uint64_t global_clock, uint32_t slots,
-                                llg_assertion_capture_fn capture) {
+static LLG_OUTLYING int32_t assertion_future(uint64_t identity, uint64_t global_clock,
+                                             uint32_t slots, llg_assertion_capture_fn capture) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     llg_sampled_clock_t* clock = find_sampled_clock(global_clock);
     // Asynchronous aborts act between assertion clock ticks and expect

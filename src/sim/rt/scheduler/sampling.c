@@ -484,16 +484,18 @@ int32_t llg_sampled_domain_register(uint64_t identity, uint64_t clock_identity,
 }
 
 // Registration tables (llg_rt.h): each row goes through the registration it
-// stands for.
+// stands for. Registration runs once, before any hot path, so its code sits
+// in the outlying section (LLG_OUTLYING) like the other code only some
+// designs reach.
 
 // A malformed table is refused at the first row that cannot be registered.
-static int32_t sampled_table_refused(uint32_t row) {
+static LLG_OUTLYING int32_t sampled_table_refused(uint32_t row) {
     report_sampled_failure("invalid sampled-value registration row", row);
     return 0;
 }
 
-int32_t llg_sampled_register_signals(const llg_sampled_signal_row_t* const* tables,
-                                     uint32_t rows, uint32_t count) {
+LLG_OUTLYING int32_t llg_sampled_register_signals(const llg_sampled_signal_row_t* const* tables,
+                                                  uint32_t rows, uint32_t count) {
     if (!count || !tables || !rows) return sampled_table_refused(0);
     for (uint32_t index = 0; index < count; index++) {
         const llg_sampled_signal_row_t* table = tables[index / rows];
@@ -512,8 +514,8 @@ int32_t llg_sampled_register_signals(const llg_sampled_signal_row_t* const* tabl
     return 1;
 }
 
-int32_t llg_sampled_register_cell_images(const llg_sampled_cells_row_t* const* tables,
-                                         uint32_t rows, uint32_t count) {
+LLG_OUTLYING int32_t llg_sampled_register_cell_images(
+    const llg_sampled_cells_row_t* const* tables, uint32_t rows, uint32_t count) {
     if (!count || !tables || !rows) return sampled_table_refused(0);
     for (uint32_t index = 0; index < count; index++) {
         const llg_sampled_cells_row_t* table = tables[index / rows];
@@ -532,8 +534,8 @@ int32_t llg_sampled_register_cell_images(const llg_sampled_cells_row_t* const* t
     return 1;
 }
 
-int32_t llg_sampled_register_clocks(const llg_sampled_clock_row_t* const* tables,
-                                    uint32_t rows, uint32_t count) {
+LLG_OUTLYING int32_t llg_sampled_register_clocks(const llg_sampled_clock_row_t* const* tables,
+                                                 uint32_t rows, uint32_t count) {
     if (!count || !tables || !rows) return sampled_table_refused(0);
     for (uint32_t index = 0; index < count; index++) {
         const llg_sampled_clock_row_t* table = tables[index / rows];
@@ -548,8 +550,8 @@ int32_t llg_sampled_register_clocks(const llg_sampled_clock_row_t* const* tables
     return 1;
 }
 
-int32_t llg_sampled_register_domains(const llg_sampled_domain_row_t* const* tables,
-                                     uint32_t rows, uint32_t count) {
+LLG_OUTLYING int32_t llg_sampled_register_domains(const llg_sampled_domain_row_t* const* tables,
+                                                  uint32_t rows, uint32_t count) {
     if (!count || !tables || !rows) return sampled_table_refused(0);
     for (uint32_t index = 0; index < count; index++) {
         const llg_sampled_domain_row_t* table = tables[index / rows];

@@ -76,7 +76,7 @@ static int32_t free_sets_resolve(void) {
     return ok;
 }
 
-static int32_t free_set_refused(void) {
+static LLG_OUTLYING int32_t free_set_refused(void) {
     llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid free variable set registration");
     llg_last_failure = 1;
     g.finish = 1;
@@ -84,8 +84,8 @@ static int32_t free_set_refused(void) {
 }
 
 /* Registration order is the solving order: each set goes after the last. */
-int32_t llg_checker_register_free_sets(const llg_free_set_row_t* const* tables, uint32_t rows,
-                                       uint32_t count) {
+LLG_OUTLYING int32_t llg_checker_register_free_sets(const llg_free_set_row_t* const* tables,
+                                                    uint32_t rows, uint32_t count) {
     if (!g.initialized || g.running || g.config_error || !count || !tables || !rows)
         return free_set_refused();
     llg_free_set_t** tail = &g.free_sets;

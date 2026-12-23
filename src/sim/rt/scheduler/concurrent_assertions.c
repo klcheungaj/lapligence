@@ -10,12 +10,12 @@ static int32_t future_assertion_defer_end(llg_concurrent_assertion_t* assertion,
 static void future_assertion_add_start(llg_concurrent_assertion_t* assertion);
 static void future_assertion_drop(llg_concurrent_assertion_t* assertion);
 static void future_assertion_disabled_start(llg_concurrent_assertion_t* assertion);
-static int32_t assertion_register_property(const llg_assertion_row_t* row);
-static int32_t assertion_future(uint64_t identity, uint64_t global_clock, uint32_t slots,
-                                llg_assertion_capture_fn capture);
+static LLG_OUTLYING int32_t assertion_register_property(const llg_assertion_row_t* row);
+static LLG_OUTLYING int32_t assertion_future(uint64_t identity, uint64_t global_clock,
+                                             uint32_t slots, llg_assertion_capture_fn capture);
 
 /* A refused registration ends the run before it starts. */
-static int32_t assertion_registration_refused(const char* message) {
+static LLG_OUTLYING int32_t assertion_registration_refused(const char* message) {
     llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "%s", message);
     llg_last_failure = 1;
     g.finish = 1;
@@ -177,9 +177,9 @@ int32_t llg_sequence_matched(uint32_t endpoint, uint32_t slot) {
 }
 
 /* The endpoint role of the assertion just registered (llg_assertion_extra_t). */
-static int32_t assertion_endpoint(uint64_t identity, uint32_t index, llg_event_t* event,
-                                  uint32_t slot_count, sv4_t* const* clocks,
-                                  const int32_t* edges) {
+static LLG_OUTLYING int32_t assertion_endpoint(uint64_t identity, uint32_t index,
+                                               llg_event_t* event, uint32_t slot_count,
+                                               sv4_t* const* clocks, const int32_t* edges) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     if (!g.initialized || g.running || g.config_error || !assertion || !event ||
         assertion->identity != identity || assertion->endpoint_event || assertion->hot->batched ||
@@ -1474,7 +1474,7 @@ static LLG_OUTLYING llg_concurrent_assertion_t* assertion_record_new(sv4_t* cloc
     (LLG_ASSERTION_ROW_OVERLAPPED | LLG_ASSERTION_ROW_ABORT_REJECT | LLG_ASSERTION_ROW_ABORT_SYNC)
 
 /* A row of LLG_ASSERTION_FORM_PREDICATE. */
-static int32_t assertion_register_predicate(const llg_assertion_row_t* row) {
+static LLG_OUTLYING int32_t assertion_register_predicate(const llg_assertion_row_t* row) {
     sv4_t* clock = row->clock;
     const int32_t edge = row->edge;
     const int32_t kind = row->kind;
@@ -1518,8 +1518,8 @@ static int32_t assertion_batch_failure(const char* what) {
 /* Every batch is registered in one call, before any member names one, so
  * the records never move. Each member's position is the one its row takes
  * in llg_assertion_register_table. */
-int32_t llg_assertion_register_batches(const llg_assertion_batch_row_t* const* tables,
-                                       uint32_t rows, uint32_t count) {
+LLG_OUTLYING int32_t llg_assertion_register_batches(const llg_assertion_batch_row_t* const* tables,
+                                                    uint32_t rows, uint32_t count) {
     if (!g.initialized || g.running || g.config_error)
         return assertion_batch_failure("registration outside model setup");
     if (g.assertion_batches || g.assertions || !count || !tables || !rows)
@@ -1567,7 +1567,7 @@ static void assertion_batch_attach(llg_assertion_batch_t* batch) {
 }
 
 /* A row of LLG_ASSERTION_FORM_BATCHED: the next member of its batch. */
-static int32_t assertion_register_batched(const llg_assertion_row_t* row) {
+static LLG_OUTLYING int32_t assertion_register_batched(const llg_assertion_row_t* row) {
     if (row->batch >= g.assertion_batch_count)
         return assertion_batch_failure("member of an unknown batch");
     llg_assertion_batch_t* batch = &g.assertion_batches[row->batch];
@@ -1661,7 +1661,7 @@ static int32_t valid_sequence_graph(const llg_sequence_graph_t* graph,
 }
 
 /* A row of LLG_ASSERTION_FORM_SEQUENCE. */
-static int32_t assertion_register_sequence(const llg_assertion_row_t* row) {
+static LLG_OUTLYING int32_t assertion_register_sequence(const llg_assertion_row_t* row) {
     sv4_t* clock = row->clock;
     const int32_t edge = row->edge;
     int32_t kind = row->kind;
@@ -1710,7 +1710,7 @@ static int32_t assertion_register_sequence(const llg_assertion_row_t* row) {
 }
 
 /* The single-attempt role of the assertion just registered. */
-static int32_t assertion_single_attempt(uint64_t identity) {
+static LLG_OUTLYING int32_t assertion_single_attempt(uint64_t identity) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     if (!g.initialized || g.running || g.config_error || !assertion ||
         assertion->identity != identity || assertion->hot->kind == LLG_ASSERTION_EXPECT ||
@@ -1725,7 +1725,7 @@ static int32_t assertion_single_attempt(uint64_t identity) {
 }
 
 /* The procedural role of the assertion just registered. */
-static int32_t assertion_procedural(uint64_t identity, uint32_t index) {
+static LLG_OUTLYING int32_t assertion_procedural(uint64_t identity, uint32_t index) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     if (!g.initialized || g.running || g.config_error || !assertion ||
         assertion->identity != identity || assertion->hot->kind == LLG_ASSERTION_EXPECT ||
@@ -1754,7 +1754,7 @@ static int32_t assertion_procedural(uint64_t identity, uint32_t index) {
 }
 
 /* The clock gate of the assertion just registered. */
-static int32_t assertion_gate_clock(uint64_t identity, llg_sampled_gate_fn gate) {
+static LLG_OUTLYING int32_t assertion_gate_clock(uint64_t identity, llg_sampled_gate_fn gate) {
     llg_concurrent_assertion_t* assertion = g.assertion_tail;
     if (!g.initialized || g.running || g.config_error || !gate || !assertion ||
         assertion->identity != identity || assertion->hot->clock_gate || assertion->hot->batched) {
@@ -1770,7 +1770,7 @@ static int32_t assertion_gate_clock(uint64_t identity, llg_sampled_gate_fn gate)
 /* The rarer roles of the assertion `row` just registered, in the order the
  * roles depend on: the clock gate, future sampled values, the endpoint, a
  * single attempt, a procedural assertion. Fields of an absent role are zero. */
-static int32_t assertion_register_extra(const llg_assertion_row_t* row) {
+static LLG_OUTLYING int32_t assertion_register_extra(const llg_assertion_row_t* row) {
     const llg_assertion_extra_t* extra = row->extra;
     const uint32_t known = LLG_ASSERTION_EXTRA_FUTURE | LLG_ASSERTION_EXTRA_SINGLE_ATTEMPT |
                            LLG_ASSERTION_EXTRA_PROCEDURAL;
@@ -1795,7 +1795,7 @@ static int32_t assertion_register_extra(const llg_assertion_row_t* row) {
             assertion_procedural(row->identity, extra->procedural_index));
 }
 
-static int32_t assertion_register_row(const llg_assertion_row_t* row) {
+static LLG_OUTLYING int32_t assertion_register_row(const llg_assertion_row_t* row) {
     int32_t registered;
     switch (row->form) {
     case LLG_ASSERTION_FORM_PREDICATE: registered = assertion_register_predicate(row); break;
@@ -1810,8 +1810,8 @@ static int32_t assertion_register_row(const llg_assertion_row_t* row) {
 
 /* The rows in registration order; every batch has all its members after
  * them. */
-int32_t llg_assertion_register_table(const llg_assertion_row_t* const* tables, uint32_t rows,
-                                     uint32_t count) {
+LLG_OUTLYING int32_t llg_assertion_register_table(const llg_assertion_row_t* const* tables,
+                                                  uint32_t rows, uint32_t count) {
     if (!g.initialized || g.running || g.config_error || !count || !tables || !rows)
         return assertion_registration_refused("invalid concurrent assertion registration");
     for (uint32_t index = 0; index < count; index++) {
