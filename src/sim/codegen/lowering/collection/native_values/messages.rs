@@ -47,8 +47,9 @@ impl Codegen<'_> {
                 descriptor.name
             )
         })?;
-        // A message value nests a queue or dynamic array as a dynamic array
-        // in its slot; the runtime has no nested associative form.
+        // A message is a singular value (SV 15.4.3); records and their queue
+        // and dynamic-array members are an llg extension that stops short of
+        // associative arrays, which industry-standard behaviour rejects too.
         if let Some(leaf) = leaves
             .containers
             .iter()
@@ -62,7 +63,7 @@ impl Codegen<'_> {
             return Err(crate::sim::codegen::error::located(
                 &self.source_location(site),
                 format!(
-                    "mailbox message of type `{}` in `{path}` is not supported: {part} is an associative array, which has no nested value form (SIM-017)",
+                    "mailbox message of type `{}` in `{path}` is not supported: {part} is an associative array, which a message cannot hold (SV 15.4.3, SIM-017)",
                     descriptor.name
                 ),
             ));

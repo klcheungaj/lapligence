@@ -1,0 +1,18 @@
+AFA r 4018 4018 1 0 01 00
+AFA w a78f 40b8
+AFA u a280 e817 0000e818 e817
+AFA s 2 2
+DFA r bfd6 bfd6 0 0 fd 3e
+DFA w a76e bfa6
+DFA u a1fc 97d8 000017d9 97d8
+DFA s 2 2
+QFA r bfd6 bfd6 0 0 fd 3e
+QFA w a76e bfa6
+QFA u a1fc 97d8 000017d9 97d8
+QFA s 2 2
+AFA r afa717 afa717 a f 0
+AFA w Xfa303 afZ717
+DFA r dfa117 dfa117 d f 0
+DFA w Xfa003 dfZ117
+QFA r qfa117 qfa117 q f 0
+QFA w Xfa003 qfZ117

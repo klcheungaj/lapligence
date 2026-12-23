@@ -1077,10 +1077,10 @@ pub enum IrContainerStmt {
         slot: IrValueSlot,
         value: usize,
     },
-    /// Replace `container` with the queue or dynamic-array member at item
-    /// path `items` of the native value `root` (SIM-007). A record element
-    /// of container storage keeps such a member as a nested sequence in its
-    /// value; a native record keeps it in a companion container, so a
+    /// Replace `container` with the queue, dynamic-array or associative
+    /// member at item path `items` of the native value `root` (SIM-007). A
+    /// record element of container storage keeps such a member as a nested
+    /// array in its value; a native record keeps it in a companion container, so a
     /// whole-element read moves it into the temporary's companion. The root
     /// is never a container element: a statement naming a member of an
     /// element binds it in place (`BindElement`).
@@ -1105,8 +1105,8 @@ pub enum IrContainerStmt {
         items: Vec<u32>,
         nba: bool,
     },
-    /// Replace the queue or dynamic-array member slot at `items` of the
-    /// native value `root` with a deep copy of `container`, before a
+    /// Replace the queue, dynamic-array or associative member slot at
+    /// `items` of the native value `root` with a deep copy of `container`, before a
     /// whole-element write stores that value (SIM-007). The root is never a
     /// container element.
     ContainerToValueItem {
@@ -2239,9 +2239,21 @@ impl IrContainerStmt {
                     {
                         Ok(())
                     }
+                    // An associative member moves to an associative array of
+                    // its index type (7.9.9).
+                    Some(IrContainerElement::Container {
+                        element,
+                        key: Some(key),
+                        ..
+                    }) if matches!(&container.kind, IrContainerKind::Associative { key: kind } if kind == key)
+                        && element.compatible_with(&container.element)
+                        && container.element.compatible_with(element) =>
+                    {
+                        Ok(())
+                    }
                     _ => Err(IrValidationError::new(
                         "container value",
-                        "record container member transfer needs a queue or dynamic array of the member's element type",
+                        "record container member transfer needs a container of the member's kind, index type and element type",
                     )),
                 }
             }

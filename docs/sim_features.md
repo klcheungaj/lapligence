@@ -461,7 +461,7 @@ Macros, includes and their edition-specific behavior are counted in §11.
   X/Z `new[]` size (S07-D17; off, the array becomes empty with a warning).
   `$` may appear in an index expression
   (`q[$-1]`). The `wide-index` lint rule warns at such an index.
-  Associative members of element records, class-property storage of
+  Class-property storage of
   container record members, record ports with built-in
   semaphore/mailbox/process members, the `ref` actuals the
   [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)
@@ -628,8 +628,11 @@ Macros, includes and their edition-specific behavior are counted in §11.
   (`afq[k][i]` of `int afq[int][2][$]`, `rq[0].q[i]`); an index outside the
   fixed range reads an empty array and drops a change (7.4.6)
   ([ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
-  An associative array in such a fixed array (`v[int][2][int]`) rejects
-  ([known issue](known_issues.md#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
+  An associative array in such a fixed array (`v[int][2][int]`), and an
+  associative member of a record element (`rq[0].m`, also in a member array),
+  moves with whole-element copies, pushes, pops, patterns, call results and
+  nonblocking member writes with its entries and its `default:` value
+  ([ki_simb_containers_3](../tests/fixtures/sim/feature_completion/ki_simb_containers_3/readme.md)).
   An associative array nested in an element (`int aa[string][int]`,
   `int qa[$][int]`) is bound the same way, so element access costs one lookup
   per level; it takes every method, whole reads and writes, patterns, `foreach`,
@@ -705,7 +708,7 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
 | NBA target or source | module record and static subroutine root: yes (untimed and `#delay`), members of fixed-array elements and container members too; automatic: illegal | yes, issue-time copy | n/a | constant: yes | n/a | commit or cancellation |
 | Fork branch capture | automatic locals and by-value formals: one shared value for the subroutine and the branches of every join kind, outputs copied out at return ([sim_010](../tests/fixtures/sim/feature_completion/sim_010/readme.md)) | shared, not copied | n/a | n/a | n/a | with the last of the activation and its branches |
 | Unpacked array element, slice | fixed arrays of any dimension: yes, elements and rows ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); row equality and rows as `ref` actuals: rejected | yes, elements, rows, constant/indexed slices, patterns, conditional merges, untimed and `#delay` NBAs | yes, element-wise | yes | SIM-008 | owner scope or model close |
-| Queue/dynamic/associative element | yes (missing: default), including queue and dynamic-array members ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); associative members: rejected | yes, whole element and push/insert/pop | yes, element-wise, including container members (whole associative arrays of records: rejected, [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | constant and run-time element index: yes; container members in assignment, call and system-task statements | SIM-008 | delete, resize, container close |
+| Queue/dynamic/associative element | yes (missing: default), including queue, dynamic-array and associative members ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md), [ki_simb_containers_3](../tests/fixtures/sim/feature_completion/ki_simb_containers_3/readme.md)) | yes, whole element and push/insert/pop | yes, element-wise, including container members (whole associative arrays of records: rejected, [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | constant and run-time element index: yes; container members in assignment, call and system-task statements | SIM-008 | delete, resize, container close |
 | Class property | instance property: yes, one value per object with member defaults and a per-object initializer, through `this`, handles and handle chains ([sim_011](../tests/fixtures/sim/feature_completion/sim_011/readme.md)); static, or with container members: rejected | yes | yes | constant: yes | SIM-011 | with its object, when the collector reclaims it or at model close ([sim_018](../tests/fixtures/sim/feature_completion/sim_018/readme.md)) |
 | DPI argument | sized unpacked structure formal of bit/logic/integral members, nested records and arrays: yes, in the C layout ([sim_040](../tests/fixtures/sim/feature_completion/sim_040/readme.md)); string, real, shortreal or chandle members: rejected ([known issue](known_issues.md#dpi-c-import-limits-sim-040)) | yes, copy-in/out through a thunk-owned buffer | n/a | n/a | n/a | end of the call |
 | Process-block local (static or automatic) | yes, including container members, member defaults and call initializers ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); automatic record that a `join_any`/`join_none` fork running again can keep live: rejected ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | yes | yes, including nested records and member arrays | constant and run-time index: yes | `ref`/`const ref` actual, whole or a constant selection: yes ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)) | model close; automatic leaves reset at the next entry |

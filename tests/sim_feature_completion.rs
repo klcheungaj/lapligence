@@ -432,6 +432,8 @@ mod ki_simb_class_values;
 mod ki_simb_class_wide;
 #[path = "sim_feature_completion/ki_simb_commit.rs"]
 mod ki_simb_commit;
+#[path = "sim_feature_completion/ki_simb_containers_3.rs"]
+mod ki_simb_containers_3;
 #[path = "sim_feature_completion/ki_simb_containers_boundary.rs"]
 mod ki_simb_containers_boundary;
 #[path = "sim_feature_completion/ki_simb_defects.rs"]

@@ -421,15 +421,6 @@ fn discarded_queue_pops_remove_one_element() {
 }
 
 #[test]
-fn record_container_member_boundaries_are_rejected_explicitly() {
-    sim_cli::reject_case(
-        SUITE,
-        "bad_record_container_element",
-        "record elements of a queue, dynamic, associative or fixed array with associative array member `a` are not supported: the element value has no nested associative form",
-    );
-}
-
-#[test]
 fn nested_native_records_cross_calls_ports_and_selects() {
     let expected = include_str!("../fixtures/sim/feature_completion/sim_007/native_lifecycle.out");
     sim_cli::run_case_backend_parity(SUITE, "native_lifecycle", expected, &[], &[]);

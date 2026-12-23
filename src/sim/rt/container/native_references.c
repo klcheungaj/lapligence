@@ -316,8 +316,14 @@ static void llg_native_ref_mirror_load(llg_native_ref_mirror_t* mirror) {
     case LLG_NATIVE_MIRROR_DYN_VALUE:
         llg_value_item_to_dyn_value(mirror->container, mirror->item);
         break;
-    default:
+    case LLG_NATIVE_MIRROR_QUEUE_VALUE:
         llg_value_item_to_queue_value(mirror->container, mirror->item);
+        break;
+    case LLG_NATIVE_MIRROR_ASSOC:
+        llg_value_item_to_assoc(mirror->container, mirror->item);
+        break;
+    default:
+        llg_value_item_to_assoc_value(mirror->container, mirror->item);
         break;
     }
     mirror->syncing = 0;
@@ -459,8 +465,14 @@ static void llg_native_ref_mirror_changed(sv4_t* contents, sv4_t* shape,
     case LLG_NATIVE_MIRROR_DYN_VALUE:
         llg_value_item_from_dyn_value(mirror->item, mirror->container);
         break;
-    default:
+    case LLG_NATIVE_MIRROR_QUEUE_VALUE:
         llg_value_item_from_queue_value(mirror->item, mirror->container);
+        break;
+    case LLG_NATIVE_MIRROR_ASSOC:
+        llg_value_item_from_assoc(mirror->item, mirror->container);
+        break;
+    default:
+        llg_value_item_from_assoc_value(mirror->item, mirror->container);
         break;
     }
     llg_native_ref_t* ref = mirror->ref;
@@ -494,10 +506,22 @@ static void llg_native_ref_mirror_install(llg_native_ref_mirror_t* mirror,
         array->notify = notify;
         break;
     }
-    default: {
+    case LLG_NATIVE_MIRROR_QUEUE_VALUE: {
         llg_queue_value_array_t* queue = mirror->container;
         queue->contents_dependency = contents;
         queue->notify = notify;
+        break;
+    }
+    case LLG_NATIVE_MIRROR_ASSOC: {
+        llg_assoc_t* array = mirror->container;
+        array->contents_dependency = contents;
+        array->notify = notify;
+        break;
+    }
+    default: {
+        llg_assoc_value_t* array = mirror->container;
+        array->contents_dependency = contents;
+        array->notify = notify;
         break;
     }
     }

@@ -786,42 +786,53 @@ automatic records a fork shares.
 `sim_008/neg_record_ref_subroutine_slot_container.sv`,
 `sim_007/bad_block_record_*.sv`,
 `sim_007/bad_record_member_default.sv`,
-`sim_007/bad_record_element_*.sv`, `sim_007/bad_record_container_element.sv`,
+`sim_007/bad_record_element_*.sv`,
 `sim_007/bad_module_record_element_queue.sv`,
 `sim_011/neg_record_container_property.sv`, `sim_007/bad_multidim_row_*.sv` and `sim_007/bad_tagged_*.sv`.
 
 ## Resizable containers at subroutine, object and nesting boundaries
 
-**Status:** open for the form below; every other container form at a
+**Status:** open for the forms below; every other container form at a
 subroutine, object or nesting boundary works. See
 [sim_features](sim_features.md).
 
 ### Symptom
 
-An associative array in a fixed array inside a container element, or in a
-member array of a container record element (`v[k][i][j]` on
-`logic [15:0] v[int][2][int]`, the level mixes AFA, DFA and QFA, or a record
-member `int m[2][int]`), rejects with "the element value has no nested
-associative form", for any access to the element.
+- A select four levels deep where a fixed level of an element holds a
+  container whose elements are containers (`v[k][i][j][x]` on
+  `int v[int][2][$][int]` or `int v[$][2][int][int]`) rejects with "llg
+  cannot resolve its array base".
+- A fixed level of an element of a nested associative array that holds a
+  container (`v[k][j][i][x]` on `int v[int][int][2][$]` or
+  `int v[$][int][2][int]`) rejects with "queue or dynamic-array member ... of
+  a container record element is only supported in assignment, call and
+  system-task statements".
+- A slice of a nested queue (`qq[0][1:2]`) rejects as an assignment source.
+- `==` between a whole fixed-array element of string, handle, record or
+  container cells and a fixed-array variable (`sv[0] == sr`) rejects ("native
+  record comparison ... needs record variables on both sides").
+- A select inside a container of a fixed member array of a record variable
+  (`r.m[0][k]` on a member `int m[2][$]` or `int m[2][int]`) rejects with "llg
+  cannot resolve its array base"; methods and whole reads of `r.m[0]` work.
 
 ### Cause
 
-A container element holds its queue and dynamic-array members as nested
-sequences, and its whole-element reads, writes and copies move each member
-between the element and a companion container
-(`llg_value_item_to_*`/`llg_value_item_from_*`), which exist only for
-sequences. The binding of a member alone would work.
+A statement binds one alias per container it reaches through an element or a
+fixed cell; the select below such an alias resolves one more level, so a
+container selected inside the alias's own elements, or a cell of an element
+of a nested associative array, has no alias of its own. A slice, an
+equality and a record variable's member cell have no form that takes a
+nested or companion container as an operand.
 
 ### Intended direction
 
-Give associative members the nested value form sequences have: item
-transfers to and from associative companions, so whole-element operations
-copy them.
+Bind every container level a select crosses, outermost first, as the single
+level does, and take nested and companion containers as slice and equality
+operands.
 
 ### Reproduce
 
-`ki_simb_defects_7/level_mixes` leaves out AFA, DFA and QFA; any statement
-naming `v[3][0][5]` on `int v[int][2][int]` rejects.
+Any statement naming `v[3][0][0][3]` on `int v[int][2][$][int]`.
 
 ## Nested assignments in operands that may be skipped
 

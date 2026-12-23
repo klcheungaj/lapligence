@@ -149,6 +149,8 @@ static void apply_located_nba(llg_nba_t* next) {
         case LLG_NBA_CONTAINER_QUEUE: llg_value_item_from_queue(item, payload); break;
         case LLG_NBA_CONTAINER_DYN_VALUE: llg_value_item_from_dyn_value(item, payload); break;
         case LLG_NBA_CONTAINER_QUEUE_VALUE: llg_value_item_from_queue_value(item, payload); break;
+        case LLG_NBA_CONTAINER_ASSOC: llg_value_item_from_assoc(item, payload); break;
+        case LLG_NBA_CONTAINER_ASSOC_VALUE: llg_value_item_from_assoc_value(item, payload); break;
         default: break;
         }
         nba_located_committed(locator);

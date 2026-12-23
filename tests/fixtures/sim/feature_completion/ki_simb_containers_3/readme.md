@@ -1,0 +1,55 @@
+# simb-containers-3: associative arrays in fixed levels, fixed-array variables and nested queues
+
+Reduced cases run by `tests/sim_feature_completion/ki_simb_containers_3.rs`.
+Every `.out` is the output of an industry-standard simulator for the fixture
+of the same name, unless its section names an equivalent form instead. Each
+fixture failed before its change. Clause lines are from
+`docs/specification/SystemVerilog-1800-2009.txt`.
+
+## 1. Associative arrays in a fixed level of an element
+
+`xfa_level_mixes`, `xfa_record_members`, `xfa_methods`, `xfa_member_nba`,
+`xfa_member_refs`.
+
+An associative array in a fixed array inside a container element (the level
+mixes AFA, DFA and QFA, `int v[int][2][int]`), or an associative member of a
+record element (also in a member array, `int m[2][int]`), rejected with "the
+element value has no nested associative form". It is now the nested
+associative array the element holds, and whole-element reads, writes,
+pushes, pops, patterns, function results and inputs, `ref` actuals and
+nonblocking member writes move it with the element, with its entries and its
+`default:` value. A record `ref` formal bound to such an element mirrors its
+associative members as it mirrors queue members, so a change through either
+name is seen at once. `xfa_level_mixes` holds the three mixes of
+`ki_simb_defects_7/level_mixes` (whole reads and writes with constant and
+run-time indices, selects, updates, sizes) for a 16-bit and a string element.
+
+`xfa_member_nba` writes whole associative members of a run-time record cell
+with nonblocking assignments, which llg takes by decision S07-D5. The
+industry-standard simulator rejects a dynamic type in a nonblocking
+assignment, so `xfa_member_nba.out` is its output of the equivalent design
+with the sources copied first and blocking writes at the same time. It also
+rejects a selected element as a `ref` actual, so `xfa_member_refs.out` is its
+output of the same processes on record variables (`r0`, `r1`) in place of
+`rq[0]` and `ra["a"]`.
+
+13.5.2 (L19138-19141): "When the argument is passed by reference, both the
+caller and the subroutine share the same representation of the argument;
+therefore, any changes made to the argument, within either the caller or the
+subroutine, shall be visible to each other. The semantics of assignments to
+variables passed by reference is that changes are seen outside the subroutine
+immediately (before the subroutine returns)."
+
+7.9.9 (L8936-8941): "Associative arrays can be assigned only to another
+associative array of a compatible type and with the same index type. [...]
+Assigning an associative array to another associative array causes the
+target array to be cleared of any existing entries, and then each entry in the
+source array is copied into the target array."
+
+7.9.11 (L8967-8968): "If a default value is specified, then reading a
+nonexistent element shall yield the specified default value, and no warning
+shall be issued."
+
+7.4.2 (L8053-8055): "Unpacked arrays can be made of any data type. Arrays
+whose elements are themselves arrays are declared as multidimensional arrays
+(see 7.4.5)."

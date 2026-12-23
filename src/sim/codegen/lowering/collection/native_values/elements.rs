@@ -361,19 +361,6 @@ impl Codegen<'_> {
         };
         collect_native_root_leaves(&descriptor, &element, &mut leaves)
             .map_err(|error| format!("{error} (container element `{}`)", descriptor.name))?;
-        // A container element owns a queue or dynamic-array member as a
-        // nested dynamic array inside its value; the runtime has no nested
-        // associative form.
-        if let Some(leaf) = leaves
-            .containers
-            .iter()
-            .find(|leaf| matches!(leaf.kind, IrContainerKind::Associative { .. }))
-        {
-            return Err(format!(
-                "record elements of a queue, dynamic, associative or fixed array with associative array member `{}` are not supported: the element value has no nested associative form",
-                aggregate_path_suffix(&leaf.path)
-            ));
-        }
         Ok((element, descriptor, leaves))
     }
 
