@@ -148,6 +148,21 @@ pub(super) fn marks(source: &str) -> Result<Vec<Mark<'_>>, MarkError> {
         }
         marks.push(Mark { name, class });
     }
+    // A prototype's `LLG_OUTLYING` or `LLG_COLD` applies to the definition
+    // too: its section or class would take a marked function off its place.
+    for line in source.lines() {
+        let Some(open) = line.find('(') else { continue };
+        let tokens: Vec<&str> = line[..open].split_whitespace().collect();
+        let Some(name) = tokens.last() else { continue };
+        for with in ["LLG_OUTLYING", "LLG_COLD"] {
+            if tokens.contains(&with) && marks.iter().any(|mark| mark.name == *name) {
+                return Err(MarkError::Conflict {
+                    name: (*name).to_owned(),
+                    with,
+                });
+            }
+        }
+    }
     Ok(marks)
 }
 
@@ -276,6 +291,13 @@ mod tests {
             ("// LLG_HOT f(\n", MarkError::NotDefinition { line: 1 }),
             (
                 "static LLG_HOT LLG_OUTLYING int f(void) {}\n",
+                MarkError::Conflict {
+                    name: "f".into(),
+                    with: "LLG_OUTLYING",
+                },
+            ),
+            (
+                "static LLG_OUTLYING int f(void);\nstatic LLG_HOT int f(void) {}\n",
                 MarkError::Conflict {
                     name: "f".into(),
                     with: "LLG_OUTLYING",
