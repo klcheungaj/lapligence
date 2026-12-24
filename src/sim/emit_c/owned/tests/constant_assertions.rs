@@ -94,17 +94,14 @@ fn model(coverage: bool) -> ExecutionModel {
 
 /// Registered identities, plain or batched (`AssertionBatches`).
 fn registered(source: &str) -> Vec<u64> {
-    source
-        .lines()
-        .filter_map(|line| {
-            let identity = if line.contains("llg_assertion_register(") {
-                line.split(", ").nth(10)
-            } else if let Some(args) = line.split("llg_assertion_register_batched(").nth(1) {
-                args.split(", ").nth(7)
-            } else {
-                None
-            }?;
-            Some(identity.trim_end_matches("ULL").parse().unwrap())
+    registration_rows(source, "llg_reg_assertion")
+        .into_iter()
+        .map(|row| {
+            row_field(&row, "identity")
+                .unwrap()
+                .trim_end_matches("ULL")
+                .parse()
+                .unwrap()
         })
         .collect()
 }
@@ -120,8 +117,21 @@ fn constant_properties_that_hold_unseen_are_not_registered() {
         );
     }
     // A batch evaluates the failing asserts; the cover keeps its predicate.
+    let forms = registration_rows(&source, "llg_reg_assertion")
+        .into_iter()
+        .map(|row| row_field(&row, "form").unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        forms,
+        [
+            "LLG_ASSERTION_FORM_BATCHED",
+            "LLG_ASSERTION_FORM_BATCHED",
+            "LLG_ASSERTION_FORM_PREDICATE"
+        ],
+        "{source}"
+    );
     assert!(
-        source.contains("llg_assertion_batch_0_at[2] = { 0u, 1u };"),
+        registration_rows(&source, "llg_reg_assertion_batch")[0].contains(".members = 2u"),
         "{source}"
     );
     assert!(source.contains("llg_assertion_5_consequent"), "{source}");

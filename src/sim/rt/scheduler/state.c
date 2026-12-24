@@ -491,19 +491,21 @@ typedef struct llg_clock_signal {
     uint64_t edge_order[3];
 } llg_clock_signal_t;
 
-/* A batch of compiled predicate assertions (llg_assertion_batch in
+/* A batch of compiled predicate assertions (llg_assertion_batch_row_t in
  * llg_rt.h): the positions of its members in g.assertion_hot, ascending,
- * and the chunk functions, both model storage. Batches last until cleanup;
- * a pending one waits on g.assertion_batches_pending for the Observed
- * pass. */
+ * and its chunk functions. Batches last until cleanup; a pending one waits
+ * on g.assertion_batches_pending for the Observed pass. */
 struct llg_assertion_batch {
     sv4_t* clock;
-    const uint32_t* positions;
-    const llg_assertion_batch_fn* chunks;
+    /* The members' positions, ascending: owned, filled as they register. */
+    uint32_t* positions;
+    /* Owned, filled as the chunk rows register. */
+    llg_assertion_batch_fn* chunks;
     struct llg_assertion_batch* pending_next;
     uint32_t members;
     uint32_t registered;
     uint32_t chunk_count;
+    uint32_t chunks_registered;
     uint8_t edge;
     uint8_t pending;
 };

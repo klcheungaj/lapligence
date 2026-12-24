@@ -144,6 +144,9 @@ impl Codegen<'_> {
         if let Some(cells) = self.pattern_cells(path, node, ty)? {
             return Ok(pattern(IrPatternSource::Cells(cells)));
         }
+        if let Some(view) = self.element_pattern_view(path, node, &descriptor)? {
+            return Ok(pattern(IrPatternSource::Container(view)));
+        }
         Err(unsupported(
             "its storage cannot be read as one value here".to_owned(),
         ))

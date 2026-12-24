@@ -76,37 +76,58 @@ static int32_t free_sets_resolve(void) {
     return ok;
 }
 
-int32_t llg_checker_free_set(llg_free_solve_fn solve, const uint64_t* assumes,
-                         uint32_t count, const char* label) {
-    if (!g.initialized || g.running || g.config_error || !solve ||
-        (count && !assumes)) {
-        llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid free variable set registration");
-        llg_last_failure = 1;
-        g.finish = 1;
-        return 0;
-    }
+static LLG_OUTLYING int32_t free_set_refused(void) {
+    llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid free variable set registration");
+    llg_last_failure = 1;
+    g.finish = 1;
+    return 0;
+}
+
+static LLG_OUTLYING int32_t free_set_table_refused(uint32_t index) {
+    (void)index;
+    return free_set_refused();
+}
+
+/* The next set: `context` is the link the set goes into. */
+static LLG_OUTLYING int32_t free_set_row(llg_reg_reader_t* reader, const void* data,
+                                         uint32_t index, void* context) {
+    const llg_free_set_row_t* row = (const llg_free_set_row_t*)data;
+    llg_free_set_t*** tail = (llg_free_set_t***)context;
+    (void)index;
+    llg_free_solve_fn solve = (llg_free_solve_fn)reg_function(reader, row->solve);
+    const uint64_t* assumes = (const uint64_t*)reg_object(reader, row->assumes);
+    const char* label = reg_text(reader, row->label);
+    if (reader->bad || !solve || (row->count && !assumes)) return free_set_refused();
     llg_free_set_t* set = (llg_free_set_t*)llg_checked_calloc(1, sizeof(*set),
                                                               "free variable set");
     set->solve = solve;
-    set->count = count;
-    if (count) {
-        set->identities = (uint64_t*)llg_checked_calloc(count, sizeof(uint64_t),
+    set->count = row->count;
+    if (row->count) {
+        set->identities = (uint64_t*)llg_checked_calloc(row->count, sizeof(uint64_t),
                                                         "free variable set");
-        memcpy(set->identities, assumes, count * sizeof(uint64_t));
+        memcpy(set->identities, assumes, row->count * sizeof(uint64_t));
         set->assumes = (llg_concurrent_assertion_t**)llg_checked_calloc(
-            count, sizeof(*set->assumes), "free variable set");
-        set->flags = (uint8_t*)llg_checked_calloc(count, 1, "free variable set");
+            row->count, sizeof(*set->assumes), "free variable set");
+        set->flags = (uint8_t*)llg_checked_calloc(row->count, 1, "free variable set");
     }
     // The set draws like a static process of its checker instance (18.14.1).
     llg_rng_state_t* parent = g.rng_instance_streams && label
         ? &rng_instance_stream(label)->rng
         : &g.rng_root;
     llg_rng_state_child(parent, &set->rng);
-    // Registration order is the solving order.
+    **tail = set;
+    *tail = &set->next;
+    return 1;
+}
+
+/* Registration order is the solving order: each set goes after the last. */
+LLG_OUTLYING int32_t llg_checker_register_free_sets(const llg_reg_table_t* tables,
+                                                    uint32_t count) {
+    if (!g.initialized || g.running || g.config_error) return free_set_refused();
     llg_free_set_t** tail = &g.free_sets;
     while (*tail) tail = &(*tail)->next;
-    *tail = set;
-    return 1;
+    return reg_tables_register(tables, count, sizeof(llg_free_set_row_t), free_set_row, &tail,
+                               free_set_table_refused);
 }
 
 int32_t llg_checker_assume_flag(uint32_t assume, int32_t due) {

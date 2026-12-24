@@ -868,7 +868,7 @@ impl EmitCtx<'_, '_> {
                 self.cg.lower_queue_index(&self.path, container, node)
             }
             Some(container) => {
-                let previous = self.cg.queue_end.replace(container);
+                let previous = self.cg.queue_end.replace(QueueEnd::Container(container));
                 let value = self.cg.lower_container_index(&self.path, node);
                 self.cg.queue_end = previous;
                 value

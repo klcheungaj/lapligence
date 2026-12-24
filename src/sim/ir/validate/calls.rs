@@ -520,8 +520,13 @@ impl Validator<'_> {
                                         })
                                     };
                                     match companion {
+                                        // A mirror copies any member kind.
                                         IrRefCompanion::Mirror { container, items } => {
-                                            !items.is_empty() && created(*container)
+                                            !items.is_empty()
+                                                && self
+                                                    .model
+                                                    .container(*container)
+                                                    .is_some_and(|container| container.activation)
                                         }
                                         IrRefCompanion::Root {
                                             choices,

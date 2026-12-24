@@ -71,10 +71,46 @@ impl<'a> Codegen<'a> {
         if self.is_unbounded_node(node) {
             return self.lower_queue_method_index_with_end(path, container, node, false);
         }
-        let previous = self.queue_end.replace(container);
+        let previous = self.queue_end.replace(QueueEnd::Container(container));
         let index = self.lower_container_index(path, node);
         self.queue_end = previous;
         index
+    }
+
+    /// `$` of the queue nested in the element of `container` that `indices`
+    /// select (`qq[i][$]`): its last index, from its size now (SV 7.10.1).
+    /// The selecting indices are lowered again, so they must have no effects.
+    pub(in super::super) fn lower_nested_queue_end(
+        &mut self,
+        path: &str,
+        container: usize,
+        indices: Vec<NodeId>,
+    ) -> Result<IrExpr, String> {
+        if let Some(index) = indices.iter().find(|index| !self.side_effect_free(**index)) {
+            return Err(self.locate_error(
+                *index,
+                format!(
+                    "`$` of a queue nested in an element selected with side effects in `{path}` is not supported; select the element with a variable first"
+                ),
+            ));
+        }
+        let indices = self.lower_container_path_indices(path, container, indices)?;
+        let size = IrExpr::new(
+            IrExprKind::Container(Box::new(IrContainerExpr::NestedSize { container, indices })),
+            32,
+            true,
+            None,
+        );
+        Ok(IrExpr::new(
+            IrExprKind::Bin {
+                op: IrBinOp::Sub,
+                a: Box::new(size),
+                b: Box::new(pattern_key_expr(1, 32, true, false)),
+            },
+            32,
+            true,
+            None,
+        ))
     }
 
     fn lower_queue_bound(&mut self, path: &str, node: NodeId) -> Result<IrQueueBound, String> {
@@ -1194,17 +1230,31 @@ impl<'a> Codegen<'a> {
         container: usize,
         indices: Vec<NodeId>,
     ) -> Result<Vec<IrExpr>, String> {
-        indices
-            .into_iter()
-            .enumerate()
-            .map(|(depth, index)| {
-                if depth == 0 {
-                    self.lower_container_top_index(path, container, index)
-                } else {
-                    self.lower_container_index(path, index)
-                }
-            })
-            .collect()
+        let mut lowered = Vec::with_capacity(indices.len());
+        for (depth, index) in indices.iter().enumerate() {
+            lowered.push(if depth == 0 {
+                self.lower_container_top_index(path, container, *index)?
+            } else if self
+                .container_element_type(container, depth)
+                .is_some_and(|element| {
+                    matches!(element, IrContainerElement::Container { key: None, kind, .. }
+                    if &*kind == crate::sim::ir::NESTED_QUEUE_KIND)
+                })
+            {
+                // `$` in the index of a nested queue is that queue's last index.
+                let end = QueueEnd::Nested {
+                    container,
+                    indices: indices[..depth].to_vec(),
+                };
+                let previous = self.queue_end.replace(end);
+                let index = self.lower_container_index(path, *index);
+                self.queue_end = previous;
+                index?
+            } else {
+                self.lower_container_index(path, *index)?
+            });
+        }
+        Ok(lowered)
     }
 
     /// Lower the outermost index of `container`: `$` for queues, and the

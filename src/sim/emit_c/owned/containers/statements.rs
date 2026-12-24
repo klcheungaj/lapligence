@@ -1345,9 +1345,8 @@ pub(super) fn render(
                 (IrContainerKind::Queue { .. }, true) => "queue",
                 (IrContainerKind::Dynamic, false) => "dyn_value",
                 (IrContainerKind::Queue { .. }, false) => "queue_value",
-                (IrContainerKind::Associative { .. }, _) => {
-                    return Err("an associative record member has no nested value form".into())
-                }
+                (IrContainerKind::Associative { .. }, true) => "assoc",
+                (IrContainerKind::Associative { .. }, false) => "assoc_value",
             };
             if let (IrContainerStmt::ContainerToValueItem { .. }, IrValueItemRoot::Value(value)) =
                 (operation, root)

@@ -170,10 +170,16 @@ double llg_sampled_real(const double* signal) {
 // sampled_cells_written.
 static void fixed_marked_dense_add(uintptr_t low, uintptr_t high);
 
-// The image already registered for the cells at `base`, or NULL.
+// The image already registered for the cells at `base`, or NULL: a binary
+// search of the index, which is ordered by base.
 static llg_sampled_cells_t* sampled_cells_registered(uintptr_t base) {
-    for (size_t i = 0; i < g.sampled_cell_index_count; i++) {
-        if (g.sampled_cell_index[i]->base == base) return g.sampled_cell_index[i];
+    size_t low = 0, high = g.sampled_cell_index_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        llg_sampled_cells_t* item = g.sampled_cell_index[middle];
+        if (item->base == base) return item;
+        if (item->base < base) low = middle + 1;
+        else high = middle;
     }
     return NULL;
 }
@@ -204,16 +210,21 @@ static LLG_OUTLYING llg_sampled_cells_t* sampled_cells_new(const void* cells, ui
     item->next = g.sampled_cells;
     g.sampled_cells = item;
     size_t position = g.sampled_cell_index_count;
-    llg_sampled_cells_t** index = (llg_sampled_cells_t**)llg_checked_malloc(
-        position + 1, sizeof(*index), "sampled array cells");
-    if (position) memcpy(index, g.sampled_cell_index, position * sizeof(*index));
+    // The capacity is the count rounded up to a power of two, so the index
+    // grows by doubling; an image above every registered one moves nothing.
+    if ((position & (position - 1u)) == 0) {
+        llg_sampled_cells_t** grown = (llg_sampled_cells_t**)llg_checked_malloc(
+            position ? position * 2u : 1u, sizeof(*grown), "sampled array cells");
+        if (position) memcpy(grown, g.sampled_cell_index, position * sizeof(*grown));
+        free(g.sampled_cell_index);
+        g.sampled_cell_index = grown;
+    }
+    llg_sampled_cells_t** index = g.sampled_cell_index;
     while (position && index[position - 1]->base > item->base) {
         index[position] = index[position - 1];
         position--;
     }
     index[position] = item;
-    free(g.sampled_cell_index);
-    g.sampled_cell_index = index;
     g.sampled_cell_index_count++;
     fixed_marked_dense_add(item->base, item->base + item->bytes);
     return item;
@@ -470,6 +481,96 @@ int32_t llg_sampled_domain_register(uint64_t identity, uint64_t clock_identity,
     clock->domains[clock->n_domains++] = domain;
     g.sampled_domains[identity] = domain;
     return 1;
+}
+
+// Registration tables (llg_rt.h): each row goes through the registration it
+// stands for.
+
+// A malformed table is refused at the first row that cannot be registered.
+static LLG_OUTLYING int32_t sampled_table_refused(uint32_t row) {
+    report_sampled_failure("invalid sampled-value registration row", row);
+    return 0;
+}
+
+static LLG_OUTLYING int32_t sampled_signal_row(llg_reg_reader_t* reader, const void* data,
+                                               uint32_t index, void* context) {
+    const llg_sampled_signal_row_t* row = (const llg_sampled_signal_row_t*)data;
+    (void)context;
+    sv4_t* value = (sv4_t*)reg_object(reader, row->value);
+    const sv4_t** value_image = (const sv4_t**)reg_object(reader, row->value_image);
+    double* real = (double*)reg_object(reader, row->real);
+    const double** real_image = (const double**)reg_object(reader, row->real_image);
+    if (reader->bad ||
+        (value ? !value_image || real || real_image : !real || !real_image || value_image))
+        return sampled_table_refused(index);
+    if (value) {
+        *value_image = llg_sampled_register_value(value);
+        return *value_image != NULL;
+    }
+    *real_image = llg_sampled_register_real(real);
+    return *real_image != NULL;
+}
+
+LLG_OUTLYING int32_t llg_sampled_register_signals(const llg_reg_table_t* tables, uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_signal_row_t),
+                               sampled_signal_row, NULL, sampled_table_refused);
+}
+
+static LLG_OUTLYING int32_t sampled_cells_row(llg_reg_reader_t* reader, const void* data,
+                                              uint32_t index, void* context) {
+    const llg_sampled_cells_row_t* row = (const llg_sampled_cells_row_t*)data;
+    (void)context;
+    const sv4_t* cells = (const sv4_t*)reg_object(reader, row->cells);
+    const sv4_t** image = (const sv4_t**)reg_object(reader, row->image);
+    const double* real_cells = (const double*)reg_object(reader, row->real_cells);
+    const double** real_image = (const double**)reg_object(reader, row->real_image);
+    if (reader->bad ||
+        (cells ? !image || real_cells || real_image : !real_cells || !real_image || image))
+        return sampled_table_refused(index);
+    if (cells) {
+        *image = llg_sampled_cells(cells, row->count);
+        return *image != NULL;
+    }
+    *real_image = llg_sampled_real_cells(real_cells, row->count);
+    return *real_image != NULL;
+}
+
+LLG_OUTLYING int32_t llg_sampled_register_cell_images(const llg_reg_table_t* tables,
+                                                      uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_cells_row_t),
+                               sampled_cells_row, NULL, sampled_table_refused);
+}
+
+static LLG_OUTLYING int32_t sampled_clock_row(llg_reg_reader_t* reader, const void* data,
+                                              uint32_t index, void* context) {
+    const llg_sampled_clock_row_t* row = (const llg_sampled_clock_row_t*)data;
+    (void)context;
+    sv4_t* signal = (sv4_t*)reg_object(reader, row->signal);
+    llg_sampled_gate_fn gate = (llg_sampled_gate_fn)reg_function(reader, row->gate);
+    if (reader->bad || (!signal && row->edge)) return sampled_table_refused(index);
+    return signal ? llg_sampled_clock_register_edge(row->clock, signal, row->edge, gate, NULL)
+                  : llg_sampled_clock_register_event(row->clock, gate, NULL);
+}
+
+LLG_OUTLYING int32_t llg_sampled_register_clocks(const llg_reg_table_t* tables, uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_clock_row_t), sampled_clock_row,
+                               NULL, sampled_table_refused);
+}
+
+static LLG_OUTLYING int32_t sampled_domain_row(llg_reg_reader_t* reader, const void* data,
+                                               uint32_t index, void* context) {
+    const llg_sampled_domain_row_t* row = (const llg_sampled_domain_row_t*)data;
+    (void)context;
+    llg_sampled_domain_eval_fn value =
+        (llg_sampled_domain_eval_fn)reg_function(reader, row->value);
+    if (reader->bad) return sampled_table_refused(index);
+    return llg_sampled_domain_register(row->identity, row->clock, value, NULL,
+                                       row->history_ticks);
+}
+
+LLG_OUTLYING int32_t llg_sampled_register_domains(const llg_reg_table_t* tables, uint32_t count) {
+    return reg_tables_register(tables, count, sizeof(llg_sampled_domain_row_t),
+                               sampled_domain_row, NULL, sampled_table_refused);
 }
 
 // Make room for one more time step, oldest first in the new storage. Growth

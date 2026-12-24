@@ -2166,6 +2166,14 @@ impl Snapshot {
     pub fn edition(&self) -> LanguageEdition {
         self.edition
     }
+
+    /// The type whose identity is `id`. Type identities are dense table
+    /// indices (the capture stream rejects any other), so this is an index,
+    /// never a search of the table.
+    pub fn type_by_id(&self, id: u64) -> Option<&Type> {
+        crate::work::count(crate::work::Work::TypeSteps, 1);
+        self.types.get(usize::try_from(id).ok()?)
+    }
 }
 
 // The remaining declarations exactly mirror `src/wrapper/slang_c_api.h`.

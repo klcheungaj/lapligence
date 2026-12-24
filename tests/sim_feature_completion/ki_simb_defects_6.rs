@@ -154,12 +154,18 @@ fn null_pass_statement_is_no_action() {
     assert!(output.status.success(), "{output:?}");
     let model = std::fs::read_to_string(directory.path().join("build/sim/tb/model.c"))
         .expect("generated model");
-    assert_eq!(model.matches("llg_assertion_register_batched(").count(), 2);
+    assert_eq!(
+        model.matches(".form = LLG_ASSERTION_FORM_BATCHED").count(),
+        2
+    );
     let cover = model
         .lines()
-        .find(|line| line.contains("llg_assertion_register(") && line.contains("\"c_null\""))
+        .find(|line| {
+            line.contains(".form = LLG_ASSERTION_FORM_PREDICATE")
+                && line.contains(".kind = LLG_ASSERTION_COVER")
+        })
         .expect("cover registration");
-    assert!(cover.contains("_consequent, NULL, NULL, NULL,"), "{cover}");
+    assert!(!cover.contains("_desc = "), "{cover}");
 }
 
 /// `%p` of a whole descriptor array, or of a row or sub-array of one, too

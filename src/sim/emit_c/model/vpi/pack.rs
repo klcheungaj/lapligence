@@ -18,7 +18,7 @@ pub(in crate::sim::emit_c) const PACK_ROW: usize = 4096;
 /// Payload bytes per literal piece: with every byte escaped (four source
 /// characters) a piece stays well under MSVC's 16,380-character limit for
 /// one string literal (C2026).
-const PIECE: usize = 1024;
+pub(in crate::sim::emit_c) const PIECE: usize = 1024;
 /// The varint alphabet: no quote, backslash or `?` (trigraphs).
 pub(in crate::sim::emit_c) const DIGITS: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -183,7 +183,7 @@ pub(in crate::sim::emit_c) fn render_rows(
 /// C string literal text of `bytes`: printable ASCII as is, everything else
 /// (and `"`, `\`, `?`) as three-digit octal escapes, which never absorb a
 /// following digit.
-fn escape_into(bytes: &[u8], out: &mut String) {
+pub(in crate::sim::emit_c) fn escape_into(bytes: &[u8], out: &mut String) {
     for &byte in bytes {
         match byte {
             b'"' | b'\\' | b'?' => out.push_str(&format!("\\{byte:03o}")),
