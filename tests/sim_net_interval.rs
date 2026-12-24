@@ -1,5 +1,5 @@
-//! Undriven net-array cells: hand-computed values on every value backend and
-//! generated-code bounds that do not grow with the cell count.
+//! Undriven and driven net-array cells: hand-computed values on every value
+//! backend and generated-code bounds that do not grow with the cell count.
 use crate::sim_cli;
 
 use llg::core::{compile, db::Db};
@@ -78,6 +78,18 @@ fn udp_cell_in_200000_cell_array_is_bounded_and_exact() {
         SUITE,
         "udp_200000",
         "zzzz1zzz zzzzzzzz zzzzzzzz\nzzzz0zzz zzzzzzzz\nzzzzxzzz\n",
+        &[],
+        &[],
+    );
+}
+
+#[test]
+fn per_cell_drivers_of_4500_cells_share_one_body_and_resolve() {
+    assert_bounded_codegen("cell_drivers_4500");
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "cell_drivers_4500",
+        "498568 00 96 36 4c\nfc 18\n0x0011xx\n",
         &[],
         &[],
     );

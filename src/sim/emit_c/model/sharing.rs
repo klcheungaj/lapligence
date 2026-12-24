@@ -591,6 +591,7 @@ fn normalize(
     let counters = super::super::owned::coverage::statement_counters();
     let mut counter_base = None;
     let mut counter_slot = None;
+    let mut array_operand_end = None;
     let operand_at = |out: &mut String, slot: usize| {
         let _ = write!(out, "llg_body_operand_{slot}");
     };
@@ -665,6 +666,9 @@ fn normalize(
                 continue;
             }
             if let Some((candidate, constant)) = named.get(word, generated) {
+                if candidate.declaration().contains("(*@)[") {
+                    array_operand_end = Some(index);
+                }
                 let slot = if constant {
                     // Immutable constant identity does not constrain sharing;
                     // each occurrence can vary independently, like a literal.
@@ -730,6 +734,20 @@ fn normalize(
                 ));
             } else if generated && value.ends_with("ULL") {
                 operand = Some(scalars.operand("uint64_t", value));
+            } else if generated
+                && value.bytes().all(|byte| byte.is_ascii_digit())
+                && ((array_operand_end.is_some_and(|end| end + 1 == start && bytes[end] == b'[')
+                    && bytes.get(index) == Some(&b']'))
+                    || (arguments
+                        .last()
+                        .is_some_and(|(call, arg)| *call == "llg_fixed_array_cell" && *arg == 1)
+                        && source[index..].trim_start().starts_with(')')))
+            {
+                // A constant cell of a model array (`array[3]`, or
+                // `llg_fixed_array_cell(&array, 3)` of a sparse one: a wait
+                // dependency or output of one generate iteration's cell), a
+                // payload like the selection index the body reads.
+                operand = Some(scalars.operand("size_t", value));
             } else if generated
                 && value.ends_with('u')
                 && source[..start].trim_end().ends_with(".lsb =")
@@ -1406,6 +1424,64 @@ mod tests {
         assert!(Rc::ptr_eq(&first.operands[0].kind, &first.operands[3].kind));
         assert_eq!(first.operands[1].shape(), "const char*");
         assert_eq!(first.operands[1].access(), "I->@");
+    }
+
+    #[test]
+    fn generate_iteration_cells_of_model_arrays_are_payloads() {
+        let registry = [
+            (
+                "G_dense",
+                Operand::new(
+                    "sv4_t (*@)[8192]".to_owned(),
+                    "dense".to_owned(),
+                    "&G_dense".to_owned(),
+                    "(*I->@)",
+                ),
+            ),
+            (
+                "G_sparse",
+                Operand::new(
+                    "llg_fixed_array_t *@".to_owned(),
+                    "sparse".to_owned(),
+                    "&G_sparse".to_owned(),
+                    "(*I->@)",
+                ),
+            ),
+            (
+                "G_net",
+                Operand::pointer("sv4_t", "net".to_owned(), "G_net"),
+            ),
+        ]
+        .into_iter()
+        .map(|(name, operand)| (name.to_owned(), operand))
+        .collect();
+        let named = Operands::new(registry, HashMap::new());
+        let mut scalars = ScalarOperands::default();
+        let body = |name: &str, cell: u32| {
+            format!(
+                "static void {name}(void) {{ f(&G_dense[{cell}], llg_fixed_array_cell(&G_sparse, {cell})); g(G_net[7], h(7), G_dense[7 + 1]); }}"
+            )
+        };
+        let [first, second] = [("p_0", 3), ("p_1", 4)].map(|(name, cell)| {
+            normalize(&body(name, cell), name, true, &named, &mut scalars).unwrap()
+        });
+        assert_eq!(first.source, second.source);
+        let payloads = |normalized: &Normalized| {
+            normalized
+                .operands
+                .iter()
+                .filter(|operand| operand.declaration() == "size_t @")
+                .map(|operand| operand.value.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(payloads(&first), ["3", "3"]);
+        assert_eq!(payloads(&second), ["4", "4"]);
+        // Only a whole subscript of an array operand, or the cell argument
+        // of a sparse one, moves; other literals stay structural.
+        assert!(first.source.contains("[7]") && first.source.contains("h(7)"));
+        assert!(first.source.contains("[7 + 1]"));
+        let ordinary = normalize(&body("p_2", 3), "p_2", false, &named, &mut scalars).unwrap();
+        assert!(payloads(&ordinary).is_empty());
     }
 
     #[test]
