@@ -2,10 +2,10 @@
 // created by a write, by new[] and by push_back of another element, element
 // reads and writes, whole-element copies and equality, iteration over the
 // keys and a resize that keeps the elements. N = 5000 stores the elements
-// on use (large_elements), N = 200 keeps them dense (small_elements).
+// on use (large_elements), N = 16 keeps them dense (small_elements).
 `timescale 1ns / 1ns
 module tb;
-  localparam int N = 200;
+  localparam int N = 16;
   string xs [$][N];
   int xi [$][N];
   string as [int][N];
@@ -34,12 +34,12 @@ module tb;
     $display("aa %0d %s %s %s [%s]", as.size(), as[2][3], as[2][6], as[7][1], as[7][2]);
     foreach (as[k]) $display("key %0d [%s]", k, as[k][N-1]);
     dl = new[2];
-    dl[1][100] = 8'h3c;
+    dl[1][N-3] = 8'h3c;
     dl[0] = dl[1];
-    dl[0][101] = 8'h01;
-    $display("dyn %h %h %h %b", dl[0][100], dl[0][101], dl[1][101], dl[0] == dl[1]);
+    dl[0][N-2] = 8'h01;
+    $display("dyn %h %h %h %b", dl[0][N-3], dl[0][N-2], dl[1][N-2], dl[0] == dl[1]);
     dl = new[3](dl);
-    $display("resize %0d %h %h", dl.size(), dl[1][100], dl[2][100]);
+    $display("resize %0d %h %h", dl.size(), dl[1][N-3], dl[2][N-3]);
     $finish;
   end
 endmodule

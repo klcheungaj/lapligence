@@ -19,7 +19,7 @@ array, which the catalog lists. Line numbers refer to
   `find_index`, `reverse`, `xor`, `or`); module and automatic event arrays
   (waits, an `or` of two elements, a `ref` event formal, an alias, `null`,
   `triggered`).
-- `small_elements.sv`, `large_elements.sv`: the same source with 200 and
+- `small_elements.sv`, `large_elements.sv`: the same source with 16 and
   5000 elements per array: fixed arrays as queue, dynamic and associative
   elements, created by a write, by `new[]` and by `push_back` of another
   element; element reads and writes, whole-element copies and equality, a
@@ -29,8 +29,10 @@ array, which the catalog lists. Line numbers refer to
   array (40-byte values).
 - `range_reads.sv`: cells of an 8192-cell array that row patterns and a row
   copy leave in pending ranges, read by `$writememh` (read back with
-  `$readmemh`), a row copy, a stream with a `with` range, equality,
-  `reverse` and `sum`, which do not store them.
+  `$readmemh`), a row sum, a stream with a `with` range, equality and
+  `reverse`, which do not store them. With `+walk` (Linux only, under a
+  256 MiB address-space limit) two uniform rows of 2^24 cells are reversed
+  without storing a cell.
 - `vpi_events.sv`, `vpi_events.c`: a VPI application reads the type and
   size of an event array of 5000 elements and the type and name of an
   element, and triggers it with `vpi_put_value` (decision A19-D69), in a

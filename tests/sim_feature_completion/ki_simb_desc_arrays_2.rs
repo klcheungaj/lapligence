@@ -91,16 +91,57 @@ fn vpi_sees_declared_elements_of_large_event_arrays() {
     sim_cli::run_case_with_args(SUITE, "vpi_events", expected, &stderr, &[], &vpi_args);
 }
 
-/// Runtime walks over cells that pending ranges cover read them without
-/// storing them (`llg_fixed_array_peek_read`): `$writememh`, a row copy, a
-/// stream of a row with a `with` range, equality, `reverse` and `sum`.
+/// Walks over cells that pending ranges cover read them without storing
+/// them (`llg_fixed_array_peek_read`, `llg_fixed_array_cells_differ`):
+/// `$writememh`, a row sum, a stream of a row with a `with` range, equality
+/// and `reverse`.
 #[test]
 fn walks_over_range_cells_read_without_storing_them() {
     sim_cli::run_case(
         SUITE,
         "range_reads",
         include_str!("../fixtures/sim/feature_completion/ki_simb_desc_arrays_2/range_reads.out"),
-        &finish("range_reads", "25:9", 0),
+        &finish("range_reads", "33:9", 0),
         &[],
+    );
+}
+
+/// `reverse` of two uniform rows of 2^24 cells (`+walk`) under a 256 MiB
+/// address-space limit: storing each cell it reads peaks at about 800 MiB,
+/// reading the range values at 13 MiB, so the model only finishes if the
+/// range cells stay unstored. The limit is Linux `RLIMIT_AS`; elsewhere the
+/// walk runs without one.
+#[test]
+fn reversing_range_cells_stays_within_a_small_address_space() {
+    const LIMIT_KIB: u32 = 256 << 10;
+    let (directory, output) = sim_cli::run_case_keeping_dir(SUITE, "range_reads", true, &[], &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        sim_cli::observed_output(&output)
+    );
+    let model = directory.path().join(format!(
+        "build/sim/tb/build/bin/sim{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let mut command = if cfg!(target_os = "linux") {
+        let mut command = sim_harness::command_without_core_dumps("sh");
+        command.args(["-c", &format!("ulimit -v {LIMIT_KIB} && exec \"$0\" +walk")]);
+        command.arg(&model);
+        command
+    } else {
+        let mut command = std::process::Command::new(&model);
+        command.arg("+walk");
+        command
+    };
+    let output = command
+        .current_dir(directory.path())
+        .output()
+        .expect("run the model");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("walk 2 3 50331648\n"),
+        "{}",
+        sim_cli::observed_output(&output)
     );
 }
