@@ -490,8 +490,11 @@ typedef struct {
 // `flat_width` is the packed or flattened width; `count` the members, enum
 // members or fixed dimensions (`bounds` holds left/right per dimension); of an
 // associative array, 1 when its keys are chandles.
-// `spaced` marks an array whose non-empty full-form pattern is followed by
-// one space after its closing brace (decided by the generator).
+// `spaced` holds the generator's LLG_PATTERN_SPACED* bits: where a non-empty
+// array's full-form pattern is followed by one space after a closing brace.
+#define LLG_PATTERN_SPACED 1u        // after the array wherever it is printed
+#define LLG_PATTERN_SPACED_NESTED 2u // after it as an element or a member
+#define LLG_PATTERN_SPACED_ROWS 4u   // after each row of an inner fixed dimension
 struct llg_pattern_type {
     uint8_t kind;
     uint8_t signed_flag;
@@ -523,11 +526,15 @@ typedef const void* (*llg_pattern_field_fn)(void* handle, size_t index);
 void llg_pattern_set_classes(const llg_pattern_class_t* classes, uint32_t count,
                              llg_pattern_object_fn object,
                              llg_pattern_field_fn field);
-// Class field types index the table passed to llg_pattern_format.
+// Class field types index the table passed to llg_pattern_format. `flags`:
+// LLG_PATTERN_ABBREVIATED for `%0p`; LLG_PATTERN_NESTED for a member of a
+// record whose pattern the caller writes around it.
+#define LLG_PATTERN_ABBREVIATED 1u
+#define LLG_PATTERN_NESTED 2u
 llg_string_t llg_pattern_format(const llg_pattern_type_t* types,
                                 uint32_t type_count, uint32_t type,
                                 uint8_t storage, const void* source,
-                                int32_t abbreviated);
+                                uint32_t flags);
 
 // LLG_SEVERITY_INFO .. LLG_SEVERITY_FATAL are defined in llg_msg.h.
 

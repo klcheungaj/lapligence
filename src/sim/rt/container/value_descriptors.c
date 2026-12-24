@@ -233,14 +233,23 @@ static int32_t llg_value_desc_compatible(const llg_value_desc_t* dst,
              * validator admits only class handles there. */
             return dst->type_id != 0 && src->type_id != 0;
         case LLG_VALUE_AGGREGATE:
-        case LLG_VALUE_CONTAINER:
             return dst->type_id != 0 && dst->type_id == src->type_id;
+        /* A nested container's identity is its element type's; unpacked
+         * arrays are compatible by shape and element type (SV 7.6), so a
+         * container whose element type is declared in two places (the
+         * `int [int]` of two `int a[int][int][int]`) compares its elements. */
+        case LLG_VALUE_CONTAINER:
+            return dst->type_id != 0 && src->type_id != 0 &&
+                   (dst->type_id == src->type_id ||
+                    llg_value_desc_compatible(dst->element, src->element));
         case LLG_VALUE_ASSOC:
-            return dst->type_id != 0 && dst->type_id == src->type_id &&
+            return dst->type_id != 0 && src->type_id != 0 &&
                    dst->item_count == src->item_count &&
                    dst->packed_width == src->packed_width &&
                    dst->packed_signed == src->packed_signed &&
-                   dst->packed_two_state == src->packed_two_state;
+                   dst->packed_two_state == src->packed_two_state &&
+                   (dst->type_id == src->type_id ||
+                    llg_value_desc_compatible(dst->element, src->element));
         case LLG_VALUE_FIXED_ARRAY:
         case LLG_VALUE_FIXED_CELLS:
             return dst->item_count == src->item_count &&

@@ -811,51 +811,38 @@ automatic records a fork shares.
 
 ## Resizable containers at subroutine, object and nesting boundaries
 
-**Status:** open for the forms below; every other container form at a
-subroutine, object or nesting boundary works. See
-[sim_features](sim_features.md).
+**Status:** narrowed (simb-defects-8): selects four levels deep through a
+fixed level of an element, and fixed levels below a nested associative
+level, work (`ki_simb_defects_8/four_level_selects`); the forms below remain.
+See [sim_features](sim_features.md).
 
 ### Symptom
 
-- A select four levels deep where a fixed level of an element holds a
-  container whose elements are containers (`v[k][i][j][x]` on
-  `int v[int][2][$][int]` or `int v[$][2][int][int]`) rejects with "llg
-  cannot resolve its array base".
-- A fixed level of an element of a nested associative array that holds a
-  container (`v[k][j][i][x]` on `int v[int][int][2][$]` or
-  `int v[$][int][2][int]`) rejects with "queue or dynamic-array member ... of
-  a container record element is only supported in assignment, call and
-  system-task statements".
-- A slice of a nested queue (`qq[0][1:2]`) rejects as an assignment source.
-- `$` in the index of a nested queue whose selection has side effects
-  (`qq[f()][$]`) rejects with its location.
-- `==` between a whole fixed-array element of string, handle, record or
-  container cells and a fixed-array variable (`sv[0] == sr`) rejects ("native
-  record comparison ... needs record variables on both sides").
-- A select inside a container of a fixed member array of a record variable
-  (`r.m[0][k]` on a member `int m[2][$]` or `int m[2][int]`) rejects with "llg
-  cannot resolve its array base"; methods and whole reads of `r.m[0]` work.
+- `foreach` over a container selected inside a queue or associative array
+  that a fixed level of an element holds (`foreach (v[5][1][0][k])` on
+  `int v[int][2][$][int]`) rejects with "`foreach` over an element of `v` ...
+  is not supported for this element".
+- Such a select in a statement whose call or assignment operator precedes it
+  (`x = g() + v[k][1][0][7]`) rejects with "a container selected inside a
+  queue or dynamic-array member of a record element that a call or
+  assignment operator of the statement precedes is not supported".
 
 ### Cause
 
-A statement binds one alias per container it reaches through an element or a
-fixed cell; the select below such an alias resolves one more level, so a
-container selected inside the alias's own elements, or a cell of an element
-of a nested associative array, has no alias of its own. The size of a nested
-queue is read by its selection again. A slice, an equality and a record
-variable's member cell have no form that takes a nested or companion
-container as an operand.
+A statement binds each container a select crosses to an alias, outermost
+first, before it runs; `foreach` resolves its array without that staging. A
+member that an effect of the statement precedes binds where its use starts
+(decision EO-D4), after the aliases bound before the statement, so nothing
+can bind through it.
 
 ### Intended direction
 
-Bind every container level a select crosses, outermost first, as the single
-level does; evaluate a nested queue's selection once into locals; take nested
-and companion containers as slice and equality operands.
+Stage the `foreach` array as a statement does; bind the aliases below a
+member where the member binds.
 
 ### Reproduce
 
-`tests/fixtures/sim/feature_completion/ki_simb_containers_3/neg_nested_end_effects.sv`;
-any statement naming `v[3][0][0][3]` on `int v[int][2][$][int]`.
+`foreach (v[5][1][0][k]) n += v[5][1][0][k];` on `int v[int][2][$][int]`.
 
 ## Nested assignments in operands that may be skipped
 
@@ -887,6 +874,38 @@ evaluated, as packed targets have.
 `tests/fixtures/sim/expression_mutations/nested_assignment_skipped_operand.sv`
 holds the supported neighbours; the call-selected unpacked target rejects in
 `tests/fixtures/sim/feature_completion/ki_audit/neg_nested_assignment_unpacked_call_target.sv`.
+
+## Selectors of nested containers bound before a call of the statement
+
+**Status:** open.
+
+### Symptom
+
+A read through a container nested in an element of a nested associative
+array (`x = g() + aq[k][2][0]` on `int aq[int][int][$]`) evaluates the
+selector `k` before the call `g()` to its left, so a call that changes `k`
+reads the old element; the industry-standard simulator evaluates it after
+the call. A two-level read (`x = g() + aq[k][0]` on `int aq[int][$]`) and a
+queue or dynamic-array member of a record element (decision EO-D4) follow
+the operand order.
+
+### Cause
+
+A statement binds the aliases of nested elements before it runs
+(`stage_nested_elements`); only members of record elements can be bound
+where their use starts.
+
+### Intended direction
+
+Bind a nested element that an effect of the statement precedes where its
+use starts, as EO-D4 binds record-element members, with the aliases below
+it.
+
+### Reproduce
+
+`function int g(); k = 1; return 1; endfunction` and `x = g() + aq[k][2][0];`
+with `k = 5`, `aq[5][2] = '{50}`, `aq[1][2] = '{10}`: llg prints 51, 11 is
+expected.
 
 ## Remaining forms of unpacked-array container elements and multidimensional class properties (SIM-011, SIM-027)
 
@@ -2138,10 +2157,11 @@ nested containers, elements of them and container-valued calls execute
 
 ### Symptom
 
-These legal `inside` set items reject with explicit diagnostics: a slice of an
-element of a container of containers (`x inside {qq[0][0:1]}`), a conditional
-expression with such an element as an operand, and a member that calls a
-function in a set of class handles (`h inside {g, mk()}`).
+These legal `inside` set items reject with explicit diagnostics: a conditional
+expression with an element of a container of containers as an operand
+(`x inside {c ? qq[0] : q}`), and a member that calls a function in a set of
+class handles (`h inside {g, mk()}`). A slice of such an element
+(`x inside {qq[0][0:1]}`) executes (`ki_simb_defects_8/nested_queue_slices`).
 
 ### Cause
 
@@ -2156,7 +2176,6 @@ The addressed-container operand for the two forms.
 
 ### Reproduce
 
-`tests/fixtures/sim/feature_completion/sim_019/neg_inside_nested_slice.sv`;
 `tests/fixtures/sim/feature_completion/ki_audit/neg_inside_conditional_nested.sv`
 and `neg_inside_handle_call_member.sv`.
 

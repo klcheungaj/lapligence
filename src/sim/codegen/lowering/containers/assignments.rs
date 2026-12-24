@@ -479,6 +479,50 @@ impl<'a> Codegen<'a> {
             .map_err(|error| self.locate_error(rhs, error))
     }
 
+    /// A queue slice assigned to dynamic array `dst` (`d = q[1:2]`, and a
+    /// queue nested in an element written whole, whose value travels in a
+    /// dynamic temporary): an element copy (SV 7.6) through a queue
+    /// temporary the slice fills. `None` for other sources.
+    fn lower_queue_slice_into_dynamic(
+        &mut self,
+        path: &str,
+        dst: usize,
+        rhs: NodeId,
+    ) -> Result<Option<IrStmt>, String> {
+        if !matches!(self.model.containers[dst].kind, IrContainerKind::Dynamic) {
+            return Ok(None);
+        }
+        let source = match self.kind(rhs) {
+            NodeKind::Expr(ExprKind::Cast { operand, .. })
+                if self.db.is_implicit_conversion(rhs) =>
+            {
+                *operand
+            }
+            _ => rhs,
+        };
+        if !matches!(
+            self.kind(source),
+            NodeKind::Expr(ExprKind::PartSelect { .. })
+        ) {
+            return Ok(None);
+        }
+        let Some(sources) = self.lower_queue_sources(path, source)? else {
+            return Ok(None);
+        };
+        let queue = self.container_temporary_like(dst);
+        self.model.containers[queue].kind = IrContainerKind::Queue {
+            maximum_elements: None,
+        };
+        Ok(Some(IrStmt::Block(vec![
+            IrStmt::Container(Box::new(IrContainerStmt::Declare(queue))),
+            IrStmt::Container(Box::new(IrContainerStmt::QueueAssign {
+                container: queue,
+                sources,
+            })),
+            IrStmt::Container(Box::new(IrContainerStmt::Copy { dst, src: queue })),
+        ])))
+    }
+
     /// [`Self::lower_container_into`] before its failure is located.
     fn lower_container_into_unlocated(
         &mut self,
@@ -587,6 +631,9 @@ impl<'a> Codegen<'a> {
                     count,
                 );
             }
+        }
+        if let Some(statement) = self.lower_queue_slice_into_dynamic(path, dst.ir, rhs)? {
+            return Ok(statement);
         }
         if let Some(statement) = self.lower_bitstream_cast_container_assignment(path, rhs, &dst)? {
             return Ok(statement);

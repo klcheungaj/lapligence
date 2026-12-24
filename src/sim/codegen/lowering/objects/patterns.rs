@@ -54,6 +54,7 @@ impl Codegen<'_> {
                 source,
                 ty,
                 abbreviated,
+                nested: false,
             })))
         };
         match &descriptor.shape {
@@ -277,6 +278,8 @@ impl Codegen<'_> {
         args: &mut Vec<IrDisplayArg>,
     ) -> Result<(), String> {
         let separator: &[u8] = if abbreviated { b"," } else { b", " };
+        // Below the printed value itself, a leaf is an element or a member.
+        let nested = !path.is_empty();
         if let Some(leaf) = leaves.remove(path.as_slice()) {
             let needs_type = self.pattern_needs_type(descriptor);
             // An integral member prints its decimal digits alone: only a
@@ -297,6 +300,7 @@ impl Codegen<'_> {
                         source,
                         ty,
                         abbreviated,
+                        nested,
                     },
                 ))))
             };
@@ -362,20 +366,20 @@ impl Codegen<'_> {
                 dimensions,
                 element,
             } => {
+                let ty = self.pattern_type(descriptor)?;
+                let spacing = self.model.pattern_types[ty].spacing(&self.model.pattern_types);
+                let rows = !abbreviated && spacing.rows;
                 self.record_array_template(
                     dimensions,
                     element,
                     path,
                     leaves,
-                    abbreviated,
+                    (abbreviated, rows, false),
                     format,
                     args,
                 )?;
-                if !abbreviated {
-                    let ty = self.pattern_type(descriptor)?;
-                    if self.model.pattern_types[ty].spaced_close(&self.model.pattern_types) {
-                        format.push(b' ');
-                    }
+                if !abbreviated && (spacing.close || (nested && spacing.nested)) {
+                    format.push(b' ');
                 }
                 Ok(())
             }
@@ -387,6 +391,9 @@ impl Codegen<'_> {
         }
     }
 
+    /// The rows of `dimensions` of a member array; `(abbreviated, rows,
+    /// row)`: the `%0p` form, whether an inner row is followed by a space
+    /// ([`IrPatternType::spacing`]) and whether this is such a row.
     #[allow(clippy::too_many_arguments)]
     fn record_array_template(
         &mut self,
@@ -394,7 +401,7 @@ impl Codegen<'_> {
         element: &TypeDescriptor,
         path: &mut Vec<AggregatePathPart>,
         leaves: &mut HashMap<Vec<AggregatePathPart>, LeafValue>,
-        abbreviated: bool,
+        (abbreviated, rows, row): (bool, bool, bool),
         format: &mut Vec<u8>,
         args: &mut Vec<IrDisplayArg>,
     ) -> Result<(), String> {
@@ -411,8 +418,15 @@ impl Codegen<'_> {
             }
             first = false;
             path.push(AggregatePathPart::Index(index));
-            let result =
-                self.record_array_template(inner, element, path, leaves, abbreviated, format, args);
+            let result = self.record_array_template(
+                inner,
+                element,
+                path,
+                leaves,
+                (abbreviated, rows, !inner.is_empty() && rows),
+                format,
+                args,
+            );
             path.pop();
             result?;
             if index == *right {
@@ -421,6 +435,9 @@ impl Codegen<'_> {
             index += step;
         }
         format.push(b'}');
+        if row {
+            format.push(b' ');
+        }
         Ok(())
     }
 

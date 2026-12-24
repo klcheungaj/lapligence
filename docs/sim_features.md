@@ -588,8 +588,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   Elements may be
   fixed unpacked arrays (a cell read and written in place at constant or
   run-time indices, also below record members; whole elements to and from
-  fixed-array variables of any cells and patterns; index rules
-  in S07-D19), records (whole and member access, push/insert/pop), nested containers
+  fixed-array variables of any cells and patterns, and compared with them
+  ([ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md));
+  index rules in S07-D19), records (whole and member access, push/insert/pop), nested containers
   (written from dynamic arrays, patterns or concatenations, records at any
   depth, and `new[]` at any depth; nested `size()`; below an element of a
   multidimensional fixed array of containers too)
@@ -602,20 +603,22 @@ Macros, includes and their edition-specific behavior are counted in §11.
   writes (`sa[k][i]`)
   ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
   [ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)).
-  Dynamic arrays and queues assign to each other whole, and records holding
+  Dynamic arrays and queues assign to each other whole (a dynamic array also
+  from a queue slice, `d = q[a:b]`), and records holding
   queue, dynamic or associative members copy them whole, also into a selected
   record member (`w.inner = src`)
   ([sim_019](../tests/fixtures/sim/feature_completion/sim_019/readme.md)).
   A queue or dynamic array nested in an element (`qq[i]`, `sq["k"]`), and a
   queue or dynamic-array member of a record element (`rq[i].m`), takes
-  every method and is read or written whole (`row = qq[i]`, `sq["k"] = src`,
-  `qq.push_back(qq[0])`, `$display("%p", qq[i])`) in assignment, call and
-  system-task statements. It is not copied: the statement binds a lexical
+  every method, is read or written whole (`row = qq[i]`, `sq["k"] = src`,
+  `qq.push_back(qq[0])`, `$display("%p", qq[i])`) and is sliced as a source
+  (`t = qq[i][a:b]`) in assignment, call and system-task statements. It is not copied: the statement binds a lexical
   alias to the element's own storage, pinned for the statement, so two names
   of one element in a statement change the same array
   (`sq[a].push_back(sq[b].pop_front())`), a selector may call a function
-  (it runs once), a bounded nested queue keeps its bound, and a write at the
-  size of a nested queue appends
+  (it runs once; `$` in the index of a nested queue evaluates the selection
+  once more, decision S07-D20), a bounded nested queue keeps its bound, and a
+  write at the size of a nested queue appends
   ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
   [sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)).
   Other expressions (an `if` condition, a loop bound, a `return`, an
@@ -629,6 +632,12 @@ Macros, includes and their edition-specific behavior are counted in §11.
   (`afq[k][i]` of `int afq[int][2][$]`, `rq[0].q[i]`); an index outside the
   fixed range reads an empty array and drops a change (7.4.6)
   ([ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
+  A select binds every container level it crosses, so it reaches containers
+  inside such a fixed level and fixed levels below a nested associative level
+  (`v[k][i][j][x]` on `int v[int][2][$][int]`, `v[k][j][i][x]` on
+  `int v[int][int][2][$]`), and a cell of a record variable's member array of
+  containers (`r.m[0][k]`)
+  ([ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md)).
   An associative array in such a fixed array (`v[int][2][int]`), and an
   associative member of a record element (`rq[0].m`, also in a member array),
   moves with whole-element copies, pushes, pops, patterns, call results and
@@ -1117,9 +1126,11 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   dynamic levels below a string key (`foreach (s[k, i, j])`), the fixed
   levels of a selected element that holds containers
   (`foreach (af[3][j, i])`), and an array selected through a call, a computed
-  handle or a selection that calls a function, which each bound test and key
-  step evaluates again (decision S12-D1,
-  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
+  handle or a selection that calls a function (also by a string key), which
+  each bound test and key step of every level evaluates again (decision
+  S12-D1,
+  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md),
+  [ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md)).
   A `join_none`/`join_any` branch nested in the
   loop body shares the loop's one iterator, an integral index or a string
   key, and reads the value the loop leaves; a loop inside a fork branch with
@@ -1404,7 +1415,8 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   String, chandle and native-record results follow the same immediate-boundary
   rule: equal strings/pointers survive, otherwise `""`/null; native record
   members merge as wholes, an integral member survives only when known equal,
-  and each reached arm (calls included) is evaluated once (SIM-004). Fixed
+  a queue, dynamic or associative member merges element by element (decision
+  R05-D1), and each reached arm (calls included) is evaluated once (SIM-004). Fixed
   arrays of strings, handles and native records merge known-equal immediate
   elements and default the rest (SIM-007). Queue, dynamic-array and
   associative-array operands (packed, string, record and nested-container

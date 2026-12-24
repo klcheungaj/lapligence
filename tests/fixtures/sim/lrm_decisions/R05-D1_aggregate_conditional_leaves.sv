@@ -10,7 +10,9 @@
 // element is returned. If they do not match, then the default-uninitialized
 // value for that element's type shall be returned." The text does not say
 // whether an element that is itself an aggregate is replaced as a whole;
-// llg follows industry-standard behaviour and recurses to the leaves.
+// llg follows industry-standard behaviour and recurses to the leaves. A
+// queue or associative member of a record merges element by element, as a
+// whole queue or associative operand does (decision R05-D2).
 //
 // Every differing leaf below differs in all of its bits, so the default (X
 // for logic, 0 for int and real) is also what merging its bits would give.
@@ -18,6 +20,7 @@ typedef struct { logic [3:0] a; int i; } rec_t;
 typedef struct { rec_t r; logic [3:0] t [0:1]; real x; } nest_t;
 typedef logic [3:0] row_t [0:1];
 typedef struct { logic [7:0] w [0:4096]; rec_t r; bit [7:0] k; } wide_t;
+typedef struct { int q [$]; int m [int]; } box_t;
 
 module tb;
   logic c;
@@ -27,6 +30,7 @@ module tb;
   rec_t sa [0:4096], sb [0:4096], sr [0:4096];
   wide_t w1, w2, w;
   rec_t da [], db [], dr [];
+  box_t b1, b2, b;
   initial begin
     c = 1'bx;
     m1 = '{'{4'h1, 4'h2}, '{4'h3, 4'h4}, '{4'h5, 4'h6}};
@@ -54,6 +58,11 @@ module tb;
     da[1] = '{4'h2, 32'h0f0f0f0f}; db[1] = '{4'h2, 32'hf0f0f0f0};
     dr = c ? da : db;
     $display("dynamic %0d %h %0d", dr.size(), dr[1].a, dr[1].i);
+    b1.q = '{1, 32'h0f0f0f0f, 3}; b2.q = '{1, 32'hf0f0f0f0};
+    b1.m[1] = 5; b1.m[3] = 9; b2.m[3] = 9; b2.m[4] = 32'hf0f0f0f0;
+    b = c ? b1 : b2;
+    $display("members %0d %0d %0d %0d %0d %0d %0d %0d", b.q.size(), b.q[0], b.q[1],
+             b.q[2], b.m.num(), b.m[1], b.m[3], b.m[4]);
     $finish(0);
   end
 endmodule

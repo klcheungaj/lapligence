@@ -3660,12 +3660,42 @@ impl Codegen<'_> {
                 None => return self.parameter_leaf_reads(node),
             },
         };
+        self.endpoint_leaf_reads(&endpoint, setup).map(Some)
+    }
+
+    /// The leaves of fixed-array variable `row` compared with the whole
+    /// element `element` names, read from a copy of `row` of the element's
+    /// type made in `setup`.
+    fn row_element_reads(
+        &mut self,
+        path: &str,
+        element: NodeId,
+        row: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<LeafReads>, String> {
+        let Some(value) = self.row_as_element_value(path, element, row, setup)? else {
+            return Ok(None);
+        };
+        let endpoint = NativeEndpoint::Value {
+            value,
+            prefix: Vec::new(),
+        };
+        self.endpoint_leaf_reads(&endpoint, Some(setup)).map(Some)
+    }
+
+    /// Every leaf of `endpoint` read in declaration order; a fixed member
+    /// array settles as [`Self::settled_leaf_read`] says.
+    fn endpoint_leaf_reads(
+        &mut self,
+        endpoint: &NativeEndpoint,
+        mut setup: Option<&mut Vec<IrStmt>>,
+    ) -> Result<LeafReads, String> {
         let mut reads = Vec::new();
-        for (leaf_path, leaf) in self.endpoint_leaves(&endpoint)? {
+        for (leaf_path, leaf) in self.endpoint_leaves(endpoint)? {
             let read = self.endpoint_leaf_read(&leaf)?;
             self.settled_leaf_read(leaf_path, read, setup.as_deref_mut(), &mut reads)?;
         }
-        Ok(Some(reads))
+        Ok(reads)
     }
 
     /// Write leaf values that read no storage to a native or module record.
@@ -3792,18 +3822,28 @@ impl Codegen<'_> {
             return Ok(None);
         }
         let mut setup = Vec::new();
-        let (left, right) = match (
+        let reads = (
             self.record_leaf_reads(path, left, &mut setup)?,
             self.record_leaf_reads(path, right, &mut setup)?,
-        ) {
-            (Some(left), Some(right)) => (left, right),
+        );
+        let paired = match reads {
+            (Some(left), Some(right)) => Some((left, right)),
             // Scalar members of native values compare as scalars.
             (None, None) if !element => return Ok(None),
-            _ => {
-                return Err(format!(
-                    "native record comparison in `{path}` needs record variables on both sides"
-                ))
-            }
+            // A fixed-array variable beside a whole fixed-array element
+            // compares as a value of the element's type.
+            (Some(reads), None) if element => self
+                .row_element_reads(path, left, right, &mut setup)?
+                .map(|row| (reads, row)),
+            (None, Some(reads)) if element => self
+                .row_element_reads(path, right, left, &mut setup)?
+                .map(|row| (row, reads)),
+            _ => None,
+        };
+        let Some((left, right)) = paired else {
+            return Err(format!(
+                "native record comparison in `{path}` needs record variables on both sides"
+            ));
         };
         if left.len() != right.len()
             || left.is_empty()
