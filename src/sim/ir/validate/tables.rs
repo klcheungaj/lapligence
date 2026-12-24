@@ -835,7 +835,11 @@ impl Validator<'_> {
                     .arrays
                     .get(array)
                     .and_then(|array| array.net.as_ref())
-                    .is_some_and(|net| net.stored.iter().any(|(cell, _)| *cell == element));
+                    .is_some_and(|net| {
+                        net.stored
+                            .binary_search_by_key(&element, |(cell, _)| *cell)
+                            .is_ok()
+                    });
                 if !group.plain || !stored {
                     return self.fail(
                         format_args!("{path}.stored_cell"),
@@ -1239,6 +1243,12 @@ impl Validator<'_> {
                 }
             }
             if let Some(net) = &array.net {
+                if net.stored.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                    return self.fail(
+                        "array.net.stored",
+                        "stored net-array cells are not ascending",
+                    );
+                }
                 for (element, signal) in &net.stored {
                     let valid = self.model.signals.get(*signal).is_some_and(|signal| {
                         signal.net_driver.is_none()
