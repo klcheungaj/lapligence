@@ -813,9 +813,11 @@ a call of the statement (decision EO-D4); the forms below remain. See
 ### Symptom
 
 - `foreach` over a container selected inside a queue or associative array
-  that a fixed level of an element holds (`foreach (v[5][1][0][k])` on
-  `int v[int][2][$][int]`) rejects with "`foreach` over an element of `v` ...
-  is not supported for this element".
+  that a fixed level of an element holds, by a selection that calls a
+  function (`foreach (v[f()][1][0][k])` on `int v[int][2][$][int]`), rejects
+  with "`foreach` over a container selected by a call inside a container
+  level of an element ... is not supported"; without a call it works
+  (`ki_simb_defects_9/foreach_four_levels`).
 - A `ref` actual whose nested queue bound differs from the formal's
   (`ref int a[$][$]` bound to `int b[$][$:1]`) rejects with "ref actual of
   container formal ... must be a container variable of the same type",
@@ -823,20 +825,22 @@ a call of the statement (decision EO-D4); the forms below remain. See
 
 ### Cause
 
-A statement binds each container a select crosses to an alias, outermost
-first, before it runs; `foreach` resolves its array without that staging. A
+A `foreach` binds each container its select crosses once for the whole
+loop, while a called selection is evaluated again at each key step
+(decision S12-D1), which needs those binds again at every level. A
 `ref` formal aliases the actual's storage, whose nested queues keep the
 actual's bound, while the callee's operations follow the formal's type.
 
 ### Intended direction
 
-Stage the `foreach` array as a statement does. Give a nested queue's bound
+Rebind the levels below the fixed level at each key step, as the levels of
+a nested traversal are. Give a nested queue's bound
 to its storage alone, so a formal of another bound can alias it.
 
 ### Reproduce
 
-`foreach (v[5][1][0][k]) n += v[5][1][0][k];` on `int v[int][2][$][int]`;
-`tests/fixtures/sim/feature_completion/ki_simb_defects_9/neg_ref_nested_queue_bound.sv`.
+`neg_foreach_called_four_levels.sv` and `neg_ref_nested_queue_bound.sv` in
+`tests/fixtures/sim/feature_completion/ki_simb_defects_9/`.
 
 ## Nested assignments in operands that may be skipped
 

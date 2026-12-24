@@ -3480,6 +3480,31 @@ impl Codegen<'_> {
             })
     }
 
+    /// Whether the flattened select `node` sits below a container level
+    /// that only a staging binds: a nested element or a container member of
+    /// an element in the chain of outer selects it keeps (`v[5][1]` of
+    /// `v[5][1][0]` on `int v[int][2][$][int]`).
+    pub(in crate::sim::codegen) fn selects_below_staged_level(&self, node: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return false;
+        };
+        self.node(node)
+            .children
+            .iter()
+            .filter(|child| indices.last() != Some(*child))
+            .filter(|child| {
+                matches!(
+                    self.kind(**child),
+                    NodeKind::Expr(ExprKind::ArraySelect { .. })
+                )
+            })
+            .any(|child| {
+                self.is_nested_element(*child)
+                    || self.is_element_member_container(*child)
+                    || self.selects_below_staged_level(*child)
+            })
+    }
+
     /// Whether `node` names a nested container element whole.
     pub(in crate::sim::codegen) fn is_nested_element(&self, node: NodeId) -> bool {
         self.nested_element_selection(node).is_some()

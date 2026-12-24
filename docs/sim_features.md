@@ -1131,7 +1131,11 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   [ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)),
   dynamic levels below a string key (`foreach (s[k, i, j])`), the fixed
   levels of a selected element that holds containers
-  (`foreach (af[3][j, i])`), and an array selected through a call, a computed
+  (`foreach (af[3][j, i])`), a container selected inside a container that a
+  fixed level of an element holds (`foreach (v[5][1][0][k])`; a selection
+  that calls rejects,
+  [ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)),
+  and an array selected through a call, a computed
   handle or a selection that calls a function (also by a string key), which
   each bound test and key step of every level evaluates again (decision
   S12-D1,

@@ -1892,12 +1892,34 @@ impl EmitCtx<'_, '_> {
             .collect::<Vec<_>>();
         // `foreach (aa["k"][j])`: the frontend's array is the variable, and
         // the selected element is the loop's array; `sqq["a"][1]` selects
-        // below such an element, `af[k][1]` a member of a fixed element.
-        let nested_element = expressions.iter().any(|expression| {
-            self.cg.is_nested_element(*expression)
-                || self.cg.is_element_member_container(*expression)
-                || self.cg.selects_below_string_element(*expression)
-        });
+        // below such an element, `af[k][1]` a member of a fixed element, and
+        // `v[5][1][0]` a container inside that member.
+        let named_element = |expression: NodeId| {
+            self.cg.is_nested_element(expression)
+                || self.cg.is_element_member_container(expression)
+                || self.cg.selects_below_string_element(expression)
+        };
+        let below_level = |expression: NodeId| {
+            !named_element(expression) && self.cg.selects_below_staged_level(expression)
+        };
+        // Such a selection that calls a subroutine would bind its levels once
+        // for the whole loop, where each key step evaluates it again
+        // (decision S12-D1).
+        if let Some(called) = expressions
+            .iter()
+            .find(|expression| below_level(**expression) && !self.cg.side_effect_free(**expression))
+        {
+            return Err(self.cg.locate_error(
+                *called,
+                format!(
+                    "`foreach` over a container selected by a call inside a container level of an element in `{}` is not supported; assign the selection to a variable first",
+                    self.path
+                ),
+            ));
+        }
+        let nested_element = expressions
+            .iter()
+            .any(|expression| named_element(*expression) || below_level(*expression));
         // A selection that calls a subroutine is evaluated again at each
         // bound test and key step (decision S12-D1), so it binds no alias
         // for the whole loop.

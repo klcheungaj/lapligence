@@ -66,3 +66,27 @@ pattern which may include the use of index labels."
 
 7.10.1 (L9034-9035): "Q[ a : b ] yields a queue with b - a + 1 elements." and
 "If a > b, then Q[a:b] yields the empty queue {}."
+
+## `foreach` four levels deep (`foreach_four_levels`, `neg_foreach_called_four_levels`)
+
+`foreach (v1[5][1][0][k])` on `int v1[int][2][$][int]`, a container selected
+inside a queue that a fixed level of an associative element holds, rejected
+with "`foreach` over an element of `v1` ... is not supported for this
+element": the loop staged its array only when the select itself named a
+nested element or a member of an element. A select below such a level now
+stages every level it crosses, as a statement does, and the loop walks the
+innermost alias: constant and run-time selectors, string keys, a fixed level
+below a nested associative level (`v3[1][2][1][i]`), a body that writes the
+walked elements, and two loop variables over a member (`v1[5][1][i, k]`). A
+selection below such a level that calls a function (`v1[f()][1][0][k]`)
+rejects with a located diagnostic (`neg_foreach_called_four_levels`): each
+key step evaluates it again (decision S12-D1), which the bound levels do not.
+
+12.7.3 (L18183-18186): "The foreach-loop construct specifies iteration over
+the elements of an array. Its argument is an identifier that designates any
+type of array followed by a comma-separated list of loop variables enclosed
+in square brackets. Each loop variable corresponds to one of the dimensions
+of the array."
+
+12.7.3 (L18209-18210): "Loop variables may be omitted to indicate no
+iteration over that dimension of the array"

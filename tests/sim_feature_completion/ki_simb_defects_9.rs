@@ -37,3 +37,23 @@ fn container_values_print_as_patterns() {
     );
     sim_cli::run_case_backend_parity(SUITE, "container_value_patterns", expected, &[], &[]);
 }
+
+/// `foreach` over a container selected inside a container that a fixed level
+/// of an element holds, four levels deep.
+#[test]
+fn foreach_walks_four_level_selects() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_9/foreach_four_levels.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "foreach_four_levels", expected, &[], &[]);
+}
+
+/// Such a `foreach` whose selection calls a function rejects, located.
+#[test]
+fn foreach_four_levels_with_a_called_selection_rejects() {
+    sim_cli::reject_case(
+        SUITE,
+        "neg_foreach_called_four_levels",
+        "`foreach` over a container selected by a call inside a container level of an element in `tb` is not supported",
+    );
+}
