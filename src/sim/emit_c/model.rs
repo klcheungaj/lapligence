@@ -1,8 +1,8 @@
 //! Whole-model assembly, storage declarations, processes, and initialization.
 
 use super::constants::c_string_literal;
+use super::constants::packed_default;
 use super::context::RCtx;
-use super::expressions::packed_default;
 use super::names::{
     bound_identifiers, identifiers_anywhere, rewrite_identifiers, rewrite_names,
     BoundedIdentifiers, NameFilter,

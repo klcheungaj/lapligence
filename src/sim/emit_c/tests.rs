@@ -7,8 +7,8 @@ fn render(model: &IrModel) -> Result<String, EmitError> {
     super::render(&execution)
 }
 
-// Ownership setup and teardown are whole-procedure operations. Positive tests
-// exercise public model rendering; detached fragments remain rejection tests.
+// Ownership setup and teardown are whole-procedure operations, so tests
+// exercise public model rendering.
 fn add_test_process(model: &mut IrModel, statement: IrStmt) {
     model.processes.push(crate::sim::ir::IrProcess::new(
         "p_owner_test".into(),
@@ -143,18 +143,6 @@ fn nonblocking_event_trigger_renders_nba_operation() {
 
 #[test]
 fn runtime_width_limit_is_a_backend_policy_not_an_ir_invariant() {
-    let model = IrModel::new("wide".to_owned(), 1).unwrap();
-    let effects = crate::sim::execution::EffectSummaries::new(&model);
-    let ctx = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Legacy,
-        model: &model,
-        effects: &effects,
-        func: None,
-        sampled: false,
-        activation_label: None,
-        constants: None,
-        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
-    };
     for width in [LLG_WIDTH_LIMIT, LLG_WIDTH_LIMIT + 1, u32::MAX] {
         let ty = crate::sim::ir::IrType::packed(width, false).unwrap();
         let wide_model = IrModel::from_parts(
@@ -175,38 +163,6 @@ fn runtime_width_limit_is_a_backend_policy_not_an_ir_invariant() {
         wide_model.validate().unwrap();
         assert!(render(&wide_model)
             .unwrap_err()
-            .to_string()
-            .contains("limit"));
-        let expression = IrExpr::try_new(IrExprKind::Fill(0), width, false, None).unwrap();
-        model.validate_expr(&expression, None).unwrap();
-        assert!(render_expr(&ctx, &expression)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("limit"));
-        let statement = IrStmt::If {
-            cond: expression.clone(),
-            then_: Vec::new(),
-            els: None,
-            check: crate::sim::ir::IrUniquePriorityCheck::None,
-        };
-        model.validate_stmt(&statement, None).unwrap();
-        assert!(render_stmt(&ctx, &statement)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("limit"));
-        let helper = IrPreFn::MonEval {
-            c_name: "probe".into(),
-            args: vec![expression],
-            context: None,
-            item: false,
-            real_item: false,
-        };
-        model.validate_pre_fn(&helper, None).unwrap();
-        assert!(render_pre_fn(&ctx, &helper)
-            .err()
-            .unwrap()
             .to_string()
             .contains("limit"));
     }
@@ -311,51 +267,6 @@ fn selected_net_driver_preserves_member_state_conversion() {
     assert!(fill < conversion && conversion < write && write < plan);
     assert!(!rendered.contains("sv4_part_select_set("));
     assert!(!rendered.contains("sv4_to_two_state(sv4_"));
-}
-
-#[test]
-fn detached_fragments_reject_missing_storage_before_rendering() {
-    let model = IrModel::new("empty".to_owned(), 1).unwrap();
-    let effects = crate::sim::execution::EffectSummaries::new(&model);
-    let ctx = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Legacy,
-        model: &model,
-        effects: &effects,
-        func: None,
-        sampled: false,
-        activation_label: None,
-        constants: None,
-        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
-    };
-    let expression = IrExpr::try_new(IrExprKind::SigRead(7), 1, false, None).unwrap();
-    let error = match render_expr(&ctx, &expression) {
-        Ok(_) => panic!("missing signal was rendered"),
-        Err(error) => error,
-    };
-    assert!(matches!(error, EmitError::InvalidIr(_)));
-    assert!(std::error::Error::source(&error).is_some());
-
-    let statement = IrStmt::If {
-        cond: expression.clone(),
-        then_: Vec::new(),
-        els: None,
-        check: crate::sim::ir::IrUniquePriorityCheck::None,
-    };
-    assert!(matches!(
-        render_stmt(&ctx, &statement),
-        Err(EmitError::InvalidIr(_))
-    ));
-    let helper = IrPreFn::MonEval {
-        c_name: "monitor".to_owned(),
-        args: vec![expression],
-        context: None,
-        item: false,
-        real_item: false,
-    };
-    assert!(matches!(
-        render_pre_fn(&ctx, &helper),
-        Err(EmitError::InvalidIr(_))
-    ));
 }
 
 #[test]
@@ -632,56 +543,4 @@ fn evaluated_event_emits_owned_context_and_contextual_callback() {
     assert!(!rendered.contains("_llg_events_") && !rendered.contains("_llg_event_dependencies_"));
     assert!(!rendered.contains("memcpy(F->"));
     assert!(!rendered.contains("out[0] ="));
-}
-
-/// The legacy fragment entry points reject valid IR before rendering, so a
-/// class or virtual-interface access can reach generated C only through the
-/// owned emitter and its immediate exit checks (S99-D8). Only tests call
-/// them.
-#[test]
-fn legacy_fragment_emitter_rejects_valid_ir() {
-    let model = IrModel::new("legacy".to_owned(), 1).unwrap();
-    let effects = crate::sim::execution::EffectSummaries::new(&model);
-    let ctx = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Legacy,
-        model: &model,
-        effects: &effects,
-        func: None,
-        sampled: false,
-        activation_label: None,
-        constants: None,
-        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
-    };
-    let expression = IrExpr::try_new(IrExprKind::Fill(0), 1, false, None).unwrap();
-    model.validate_expr(&expression, None).unwrap();
-    let statement = IrStmt::If {
-        cond: expression.clone(),
-        then_: Vec::new(),
-        els: None,
-        check: crate::sim::ir::IrUniquePriorityCheck::None,
-    };
-    model.validate_stmt(&statement, None).unwrap();
-    let helper = IrPreFn::MonEval {
-        c_name: "legacy".into(),
-        args: vec![expression.clone()],
-        context: None,
-        item: false,
-        real_item: false,
-    };
-    model.validate_pre_fn(&helper, None).unwrap();
-    let errors = [
-        render_expr(&ctx, &expression).err(),
-        render_stmt(&ctx, &statement).err(),
-        render_pre_fn(&ctx, &helper).err(),
-    ];
-    for error in errors {
-        let error = error.expect("the legacy fragment emitter rendered IR");
-        assert_eq!(error.detail(), super::OWNER_MIGRATION_DIAGNOSTIC);
-    }
-}
-
-#[test]
-fn dynamic_runtime_requires_generated_owner_lifetimes() {
-    let error = super::require_owned_emission().expect_err("P05 must gate generated C");
-    assert_eq!(error.detail(), super::OWNER_MIGRATION_DIAGNOSTIC);
 }

@@ -25,14 +25,14 @@ the embedded [runtime](../rt/AGENTS.md); `units.rs` cuts a large one into
 
 ## Directory map
 
-- `emit_c.rs` — facade; legacy fragment APIs stay fail-closed.
+- `emit_c.rs` — facade.
 - `owned.rs`, `owned/` — expressions, lvalues, calls, captures, native
   services, scopes; `owned/model/` storage, initialization and lifecycle API.
   Map: [owned/readme.md](owned/readme.md).
 - `model.rs`, `model/` — whole-model assembly: storage, processes, functions,
   classes, DPI, VPI, net batches, recursion, sharing.
 - `frame_layout.rs`, `destinations.rs`, `constants.rs`, `names.rs`,
-  `containers.rs`, `objects.rs`, `expressions/`, `statements/` — shared helpers.
+  `containers.rs` (container storage) — shared helpers.
 
 ## Conventions and pitfalls
 
@@ -41,7 +41,7 @@ the embedded [runtime](../rt/AGENTS.md); `units.rs` cuts a large one into
   (`tests/emit_decoupling.rs`). Keep `G_`/`p_`/`D_` names and the first
   `model.c` header line.
 - Unrepresented storage, captures or callbacks fail with specific errors;
-  never add a legacy-fragment or `Verbatim` fallback.
+  never add a `Verbatim` or other fallback.
 - An emission error is plain text without a source path: the entry points
   locate it at the nearest IR position (`IrStmt::Located`, an initializer,
   an assertion, the procedure or subroutine; `sim::located`). A model-wide
