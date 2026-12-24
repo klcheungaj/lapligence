@@ -868,6 +868,38 @@ evaluated, as packed targets have.
 holds the supported neighbours; the call-selected unpacked target rejects in
 `tests/fixtures/sim/feature_completion/ki_audit/neg_nested_assignment_unpacked_call_target.sv`.
 
+## Selectors of nested containers bound before a call of the statement
+
+**Status:** open.
+
+### Symptom
+
+A read through a container nested in an element of a nested associative
+array (`x = g() + aq[k][2][0]` on `int aq[int][int][$]`) evaluates the
+selector `k` before the call `g()` to its left, so a call that changes `k`
+reads the old element; the industry-standard simulator evaluates it after
+the call. A two-level read (`x = g() + aq[k][0]` on `int aq[int][$]`) and a
+queue or dynamic-array member of a record element (decision EO-D4) follow
+the operand order.
+
+### Cause
+
+A statement binds the aliases of nested elements before it runs
+(`stage_nested_elements`); only members of record elements can be bound
+where their use starts.
+
+### Intended direction
+
+Bind a nested element that an effect of the statement precedes where its
+use starts, as EO-D4 binds record-element members, with the aliases below
+it.
+
+### Reproduce
+
+`function int g(); k = 1; return 1; endfunction` and `x = g() + aq[k][2][0];`
+with `k = 5`, `aq[5][2] = '{50}`, `aq[1][2] = '{10}`: llg prints 51, 11 is
+expected.
+
 ## Remaining forms of unpacked-array container elements and multidimensional class properties (SIM-011, SIM-027)
 
 **Status:** open; FIN-001 C1 serves cells of unpacked-array elements of
