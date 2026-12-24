@@ -2372,6 +2372,34 @@ fn memory_slice_position_selector_must_match_its_view() {
 }
 
 #[test]
+fn rejects_value_fixed_arrays_above_the_cell_limit() {
+    use crate::sim::ir::{IrContainer, IrContainerElement, IrContainerKind};
+    let container = |size: u64, element: IrContainerElement| IrContainer {
+        c_name: "names".to_string(),
+        element,
+        kind: IrContainerKind::Dynamic,
+        initial_size: Some(size),
+        activation: false,
+        class_field: None,
+        receiver: None,
+    };
+    let limit = crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS;
+    let mut model = valid_model();
+    model
+        .containers
+        .push(container(limit, IrContainerElement::String));
+    model
+        .validate()
+        .expect("a value array at the cell limit is valid");
+    model.containers[0].initial_size = Some(limit + 1);
+    let error = model
+        .validate()
+        .expect_err("a value array above the cell limit must fail validation");
+    assert_eq!(error.path(), "containers[0].initial_size");
+    assert!(error.detail().contains("selected cell-wise storage limit"));
+}
+
+#[test]
 fn memory_rows_of_an_associative_array_are_one_element() {
     use crate::sim::ir::{
         IrAssocKey, IrContainer, IrContainerElement, IrContainerKind, IrMemoryAccess,

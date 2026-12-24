@@ -509,9 +509,16 @@ static sv4_t llg_equality_result(int32_t equality, int32_t negate) {
     return sv4_from_u64((equality == LLG_VALUE_EQUAL) != (negate != 0), 1, 0);
 }
 
+/* Whole-array equality where an array keeps lazy cells (value_cells.c). */
+static int32_t llg_dyn_value_cells_equality(const llg_dyn_value_array_t* a,
+                                            const llg_dyn_value_array_t* b,
+                                            int32_t case_equality);
+
 sv4_t llg_dyn_value_equal(const llg_dyn_value_array_t* a,
                           const llg_dyn_value_array_t* b, int32_t case_equality,
                           int32_t negate) {
+    if (a->cells || b->cells)
+        return llg_equality_result(llg_dyn_value_cells_equality(a, b, case_equality), negate);
     return llg_equality_result(
         llg_value_items_equality(a->data, a->size, b->data, b->size,
                                  case_equality),

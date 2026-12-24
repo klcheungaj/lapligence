@@ -115,7 +115,7 @@ static void llg_native_ref_owner_fields(llg_native_ref_t* ref,
 static llg_value_t* llg_native_ref_element(const llg_native_ref_t* ref) {
     switch (ref->kind) {
     case LLG_NATIVE_REF_DYNAMIC:
-        return &((llg_dyn_value_array_t*)ref->owner)->data[ref->index];
+        return llg_dyn_value_slot_write((llg_dyn_value_array_t*)ref->owner, ref->index);
     case LLG_NATIVE_REF_QUEUE:
         return &((llg_queue_value_array_t*)ref->owner)->data[ref->index];
     default: {
@@ -249,14 +249,14 @@ static void llg_native_refs_unmark(llg_native_ref_t* list, llg_value_t* data,
 /* An assignment replaces the whole array: a dynamic array's references
  * become outdated (SV 13.5.2), but a fixed array's element stays the same
  * variable, so a record keeps its leaves and takes the new value there. */
-static void llg_native_refs_rekey(llg_native_ref_t** list, llg_value_t* old_data,
+static void llg_native_refs_rekey(llg_native_ref_t** list, const llg_dyn_value_array_t* old,
                                   llg_value_t* new_data, size_t new_size) {
     for (llg_native_ref_t* ref = *list; ref;) {
         llg_native_ref_t* next = ref->next;
         if (!ref->fixed || ref->index >= new_size) {
-            llg_native_ref_outdate(ref, &old_data[ref->index]);
+            llg_native_ref_outdate(ref, llg_dyn_value_slot_write(old, ref->index));
         } else if (llg_native_ref_has_items(ref)) {
-            llg_value_t* kept = &old_data[ref->index];
+            llg_value_t* kept = llg_dyn_value_slot_write(old, ref->index);
             llg_value_t* incoming = &new_data[ref->index];
             llg_value_replace_in_place(kept, incoming);
             *incoming = *kept;
@@ -694,7 +694,7 @@ void* llg_dyn_value_ref_acquire(llg_dyn_value_array_t* array, sv4_t index,
         if (ref->index == native) return llg_native_ref_share(ref);
     llg_native_ref_t* ref = llg_native_ref_new(array->element, array,
                                                LLG_NATIVE_REF_DYNAMIC,
-                                               &array->data[native]);
+                                               llg_dyn_value_slot_write(array, native));
     ref->index = native;
     ref->fixed = (uint8_t)fixed;
     return ref;

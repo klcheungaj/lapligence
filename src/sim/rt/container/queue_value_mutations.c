@@ -406,10 +406,12 @@ void llg_queue_value_copy_from_dyn(llg_queue_value_array_t* dst,
     if (!dst || !src) llg_container_fatal("null container assignment operand");
     llg_queue_value_array_t view;
     memset(&view, 0, sizeof(view));
-    view.data = src->data;
+    llg_value_t* scratch;
+    view.data = (llg_value_t*)llg_dyn_value_contiguous(src, &scratch);
     view.size = src->size;
     view.capacity = src->size;
     view.limit = SIZE_MAX;
     view.element = src->element;
     llg_queue_value_copy(dst, &view);
+    free(scratch);
 }

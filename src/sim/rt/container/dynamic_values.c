@@ -1,9 +1,18 @@
 
+/* The element `index` selects for a read (lazy cells: possibly the
+ * read-only default) or a write (the cell, created). */
 static llg_value_t* llg_dyn_value_at(const llg_dyn_value_array_t* array,
                                      sv4_t index) {
     size_t native;
     if (!llg_index(index, array->size, 0, &native)) return NULL;
-    return &array->data[native];
+    return llg_dyn_value_slot_read(array, native);
+}
+
+static llg_value_t* llg_dyn_value_write_at(const llg_dyn_value_array_t* array,
+                                           sv4_t index) {
+    size_t native;
+    if (!llg_index(index, array->size, 0, &native)) return NULL;
+    return llg_dyn_value_slot_write(array, native);
 }
 
 static llg_value_t* llg_dyn_value_nested_at(
@@ -23,7 +32,7 @@ static llg_value_t* llg_dyn_value_write_path(
     const llg_dyn_value_array_t* array, const sv4_t* indices, size_t count,
     int32_t* change) {
     if (!indices || count == 0) return NULL;
-    llg_value_t* value = llg_dyn_value_at(array, indices[0]);
+    llg_value_t* value = llg_dyn_value_write_at(array, indices[0]);
     for (size_t i = 1; value && i < count; ++i)
         value = llg_nested_seq_write_at(value, indices[i], change);
     return value;
@@ -55,8 +64,23 @@ static llg_value_t* llg_dyn_value_write_owner(
 }
 
 
+/* Replace the elements of `array` with the `size` owners in `data`, which it
+ * takes. Lazy cells of the same size take them in place, so the cells and
+ * their references stay where they are. */
 static void llg_dyn_value_commit(llg_dyn_value_array_t* array,
                                  llg_value_t* data, size_t size) {
+    llg_container_notify_fn notify = array->notify;
+    sv4_t* contents_dependency = array->contents_dependency;
+    sv4_t* shape_dependency = array->shape_dependency;
+    if (array->cells && size == array->size) {
+        int32_t changed = 0;
+        for (size_t i = 0; i < size; ++i)
+            changed |= llg_value_cells_store(array, i, &data[i]);
+        free(data);
+        llg_notify(notify, contents_dependency, shape_dependency,
+                   changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0);
+        return;
+    }
     int32_t shape_changed = array->size != size;
     int32_t contents_changed = shape_changed;
     if (!contents_changed) {
@@ -67,14 +91,15 @@ static void llg_dyn_value_commit(llg_dyn_value_array_t* array,
             }
         }
     }
-    llg_container_notify_fn notify = array->notify;
-    sv4_t* contents_dependency = array->contents_dependency;
-    sv4_t* shape_dependency = array->shape_dependency;
     if (array->references)
-        llg_native_refs_rekey(&array->references, array->data, data, size);
-    for (size_t i = 0; i < array->size; ++i)
-        llg_value_drop(&array->data[i]);
-    free(array->data);
+        llg_native_refs_rekey(&array->references, array, data, size);
+    if (array->cells) {
+        llg_value_cells_release(array);
+    } else {
+        for (size_t i = 0; i < array->size; ++i)
+            llg_value_drop(&array->data[i]);
+        free(array->data);
+    }
     array->data = data;
     array->size = size;
     llg_notify(notify, contents_dependency, shape_dependency,
@@ -89,22 +114,28 @@ void llg_dyn_value_init(llg_dyn_value_array_t* array,
     array->element = element;
 }
 
+static void llg_dyn_value_release(llg_dyn_value_array_t* array) {
+    if (array->cells) {
+        llg_value_cells_release(array);
+    } else {
+        for (size_t i = 0; i < array->size; ++i)
+            llg_value_drop(&array->data[i]);
+        free(array->data);
+    }
+    array->data = NULL;
+    array->size = 0;
+}
+
 void llg_dyn_value_destroy(llg_dyn_value_array_t* array) {
     llg_native_refs_outdate_all(&array->references);
-    for (size_t i = 0; i < array->size; ++i)
-        llg_value_drop(&array->data[i]);
-    free(array->data);
+    llg_dyn_value_release(array);
     memset(array, 0, sizeof(*array));
 }
 
 void llg_dyn_value_delete(llg_dyn_value_array_t* array) {
     int32_t changed = array->size != 0;
     llg_native_refs_outdate_all(&array->references);
-    for (size_t i = 0; i < array->size; ++i)
-        llg_value_drop(&array->data[i]);
-    free(array->data);
-    array->data = NULL;
-    array->size = 0;
+    llg_dyn_value_release(array);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency,
                changed ? LLG_CONTAINER_CHANGED_CONTENTS |
@@ -125,7 +156,7 @@ static void llg_dyn_value_new_count(llg_dyn_value_array_t* dst, size_t size,
     if (!initializer) copied = 0;
     for (size_t i = 0; i < size; ++i) {
         const llg_value_t* source =
-            initializer && i < copied ? &initializer->data[i] : NULL;
+            initializer && i < copied ? llg_dyn_value_slot_read(initializer, i) : NULL;
         llg_value_copy(&data[i], dst->element, source);
     }
     llg_dyn_value_commit(dst, data, size);
@@ -137,9 +168,138 @@ void llg_dyn_value_new(llg_dyn_value_array_t* dst, sv4_t requested_size,
     llg_dyn_value_new_count(dst, size, initializer);
 }
 
+void llg_dyn_value_fixed(llg_dyn_value_array_t* array, uint64_t count) {
+    size_t size = llg_checked_count(count, sizeof(llg_value_t));
+    if (count <= LLG_VALUE_DENSE_CELLS) {
+        llg_dyn_value_new_count(array, size, NULL);
+        return;
+    }
+    if (array->size || array->references)
+        llg_container_fatal("fixed array storage started twice");
+    llg_value_cells_start(array, size);
+    llg_notify(array->notify, array->contents_dependency, array->shape_dependency,
+               LLG_CONTAINER_CHANGED_CONTENTS | LLG_CONTAINER_CHANGED_SHAPE);
+}
+
+/* Pages of lazy `array` holding a position of [first, first + count), in no
+ * particular order: by position when the range spans fewer pages than are
+ * stored, else from all stored pages. The caller frees the list. */
+static size_t llg_value_pages_in_range(const llg_dyn_value_array_t* array, uint64_t first,
+                                       uint64_t count, llg_value_page_t*** list) {
+    *list = NULL;
+    if (!count || first >= array->size) return 0;
+    if (count > (uint64_t)array->size - first) count = (uint64_t)array->size - first;
+    uint64_t low = first >> LLG_VALUE_PAGE_SHIFT;
+    uint64_t high = (first + count - 1) >> LLG_VALUE_PAGE_SHIFT;
+    size_t stored = array->cells->pages;
+    if (!stored) return 0;
+    uint64_t span = high - low + 1;
+    llg_value_page_t** pages = llg_alloc_items(span < stored ? (size_t)span : stored, sizeof(*pages));
+    size_t found = 0;
+    if (span <= stored) {
+        for (uint64_t number = low; number <= high; ++number) {
+            llg_value_page_t* page = llg_value_page_find(array->cells, number);
+            if (page) pages[found++] = page;
+        }
+    } else {
+        llg_value_pages_walk_t walk = llg_value_pages_begin(array->cells);
+        for (llg_value_page_t* page; (page = llg_value_pages_next(&walk));)
+            if (page->number >= low && page->number <= high) pages[found++] = page;
+    }
+    *list = pages;
+    return found;
+}
+
+/* Same-size copy of `src` into `dst` where either keeps lazy cells and `dst`
+ * keeps its storage: only cells that differ change. */
+static int32_t llg_dyn_value_copy_cells(llg_dyn_value_array_t* dst,
+                                        const llg_dyn_value_array_t* src) {
+    int32_t changed = 0;
+    if (!dst->cells) {
+        for (size_t i = 0; i < dst->size; ++i) {
+            const llg_value_t* from = llg_dyn_value_slot_read(src, i);
+            if (llg_value_equal(&dst->data[i], from)) continue;
+            llg_value_copy(&dst->data[i], dst->element, from);
+            changed = 1;
+        }
+        return changed;
+    }
+    /* First the cells `dst` has, then the source elements at positions
+     * where it has none; a position neither stores reads the default in
+     * both. */
+    llg_value_pages_walk_t walk = llg_value_pages_begin(dst->cells);
+    for (llg_value_page_t* page; (page = llg_value_pages_next(&walk));) {
+        size_t first = (size_t)(page->number << LLG_VALUE_PAGE_SHIFT);
+        size_t count = llg_value_page_count(dst, page->number);
+        for (size_t i = 0; i < count; ++i) {
+            const llg_value_t* from = llg_dyn_value_slot_read(src, first + i);
+            if (llg_value_equal(&page->cells[i], from)) continue;
+            llg_value_copy(&page->cells[i], dst->element, from);
+            changed = 1;
+        }
+    }
+    if (src->cells) {
+        llg_value_page_t** pages = NULL;
+        size_t found = llg_value_pages_in_range(src, 0, src->size, &pages);
+        for (size_t p = 0; p < found; ++p) {
+            if (llg_value_page_find(dst->cells, pages[p]->number)) continue;
+            size_t first = (size_t)(pages[p]->number << LLG_VALUE_PAGE_SHIFT);
+            size_t count = llg_value_page_count(src, pages[p]->number);
+            for (size_t i = 0; i < count; ++i)
+                changed |= llg_value_cells_copy(dst, first + i, &pages[p]->cells[i]);
+        }
+        free(pages);
+    } else {
+        uint64_t total = llg_value_pages_total(dst);
+        for (uint64_t number = 0; number < total; ++number) {
+            if (llg_value_page_find(dst->cells, number)) continue;
+            size_t first = (size_t)(number << LLG_VALUE_PAGE_SHIFT);
+            size_t count = llg_value_page_count(dst, number);
+            for (size_t i = 0; i < count; ++i)
+                changed |= llg_value_cells_copy(dst, first + i, &src->data[first + i]);
+        }
+    }
+    return changed;
+}
+
+/* `dst` becomes a lazy copy of `src`, whose size it takes: a resizing
+ * assignment, so the references of `dst` are outdated (SV 13.5.2). */
+static void llg_dyn_value_clone_cells(llg_dyn_value_array_t* dst,
+                                      const llg_dyn_value_array_t* src) {
+    llg_dyn_value_array_t fresh = {0};
+    fresh.element = dst->element;
+    llg_value_cells_start(&fresh, src->size);
+    llg_value_pages_walk_t walk = llg_value_pages_begin(src->cells);
+    for (llg_value_page_t* page; (page = llg_value_pages_next(&walk));) {
+        size_t first = (size_t)(page->number << LLG_VALUE_PAGE_SHIFT);
+        size_t count = llg_value_page_count(src, page->number);
+        for (size_t i = 0; i < count; ++i)
+            (void)llg_value_cells_copy(&fresh, first + i, &page->cells[i]);
+    }
+    llg_native_refs_outdate_all(&dst->references);
+    llg_dyn_value_release(dst);
+    dst->cells = fresh.cells;
+    dst->size = fresh.size;
+    llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
+               LLG_CONTAINER_CHANGED_CONTENTS | LLG_CONTAINER_CHANGED_SHAPE);
+}
+
 void llg_dyn_value_copy(llg_dyn_value_array_t* dst,
                         const llg_dyn_value_array_t* src) {
     if (dst == src) return;
+    if (dst->cells || src->cells) {
+        if (!llg_value_desc_compatible(dst->element, src->element)) goto replace;
+        if (dst->size == src->size && (dst->cells || !dst->references)) {
+            if (llg_dyn_value_copy_cells(dst, src))
+                llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
+                           LLG_CONTAINER_CHANGED_CONTENTS);
+            return;
+        }
+        if (src->cells && dst->size != src->size) {
+            llg_dyn_value_clone_cells(dst, src);
+            return;
+        }
+    }
     /* An array of the same size with no element reference cannot observe its
      * storage being kept: only the elements that differ change, so a repeated
      * copy allocates nothing. */
@@ -186,6 +346,82 @@ replace:;
     llg_dyn_value_new_count(dst, size, src);
 }
 
+/* llg_dyn_value_copy_range of a range above LLG_VALUE_DENSE_CELLS where an
+ * array keeps lazy cells and the element holds no identity: the snapshot is
+ * lazy too, so the copy costs the cells stored, not the range. */
+static int32_t llg_dyn_value_copy_range_cells(llg_dyn_value_array_t* dst, int64_t to,
+                                              const llg_dyn_value_array_t* src,
+                                              int32_t from_known, int64_t from, size_t n) {
+    llg_dyn_value_array_t snapshot = {0};
+    snapshot.element = dst->element;
+    llg_value_cells_start(&snapshot, n);
+    /* A negative start selects no element, as on the dense path below. */
+    if (from_known && from >= 0 && from < (int64_t)src->size) {
+        uint64_t first = (uint64_t)from;
+        if (src->cells) {
+            llg_value_page_t** pages = NULL;
+            size_t found = llg_value_pages_in_range(src, first, n, &pages);
+            for (size_t p = 0; p < found; ++p) {
+                uint64_t base = pages[p]->number << LLG_VALUE_PAGE_SHIFT;
+                size_t cells = llg_value_page_count(src, pages[p]->number);
+                for (size_t i = 0; i < cells; ++i) {
+                    uint64_t position = base + i;
+                    if (position < first || position - first >= n) continue;
+                    (void)llg_value_cells_copy(&snapshot, (size_t)(position - first),
+                                               &pages[p]->cells[i]);
+                }
+            }
+            free(pages);
+        } else {
+            for (uint64_t i = 0; i < n && first + i < src->size; ++i)
+                (void)llg_value_cells_copy(&snapshot, (size_t)i, &src->data[first + i]);
+        }
+    }
+    int32_t changed = 0;
+    if (to >= 0 && to < (int64_t)dst->size) {
+        uint64_t first = (uint64_t)to;
+        if (dst->cells) {
+            /* The stored snapshot elements, then every cell of the range
+             * against the snapshot (the default where it stores none). */
+            llg_value_pages_walk_t walk = llg_value_pages_begin(snapshot.cells);
+            for (llg_value_page_t* page; (page = llg_value_pages_next(&walk));) {
+                uint64_t base = page->number << LLG_VALUE_PAGE_SHIFT;
+                size_t cells = llg_value_page_count(&snapshot, page->number);
+                for (size_t i = 0; i < cells; ++i) {
+                    if (base + i >= (uint64_t)dst->size - first) continue;
+                    changed |= llg_value_cells_copy(dst, (size_t)(first + base + i), &page->cells[i]);
+                }
+            }
+            llg_value_page_t** pages = NULL;
+            size_t found = llg_value_pages_in_range(dst, first, n, &pages);
+            for (size_t p = 0; p < found; ++p) {
+                uint64_t base = pages[p]->number << LLG_VALUE_PAGE_SHIFT;
+                size_t cells = llg_value_page_count(dst, pages[p]->number);
+                for (size_t i = 0; i < cells; ++i) {
+                    uint64_t position = base + i;
+                    if (position < first || position - first >= n) continue;
+                    const llg_value_t* from_value =
+                        llg_dyn_value_slot_read(&snapshot, (size_t)(position - first));
+                    if (llg_value_equal(&pages[p]->cells[i], from_value)) continue;
+                    llg_value_copy(&pages[p]->cells[i], dst->element, from_value);
+                    changed = 1;
+                }
+            }
+            free(pages);
+        } else {
+            for (uint64_t i = 0; i < n && first + i < dst->size; ++i) {
+                llg_value_t* target = &dst->data[first + i];
+                const llg_value_t* from_value = llg_dyn_value_slot_read(&snapshot, (size_t)i);
+                if (llg_value_equal(target, from_value)) continue;
+                llg_value_copy(target, dst->element, from_value);
+                changed = 1;
+            }
+        }
+    }
+    llg_value_cells_release(&snapshot);
+    return changed;
+}
+
 void llg_dyn_value_copy_range(llg_dyn_value_array_t* dst, sv4_t dst_start,
                               const llg_dyn_value_array_t* src,
                               sv4_t src_start, uint64_t count) {
@@ -196,6 +432,13 @@ void llg_dyn_value_copy_range(llg_dyn_value_array_t* dst, sv4_t dst_start,
     int64_t from = 0;
     int32_t from_known = sv4_to_index_i64(src_start, &from);
     size_t n = llg_checked_count(count, sizeof(llg_value_t));
+    if ((dst->cells || src->cells) && n > LLG_VALUE_DENSE_CELLS &&
+        !llg_value_desc_has_event(dst->element, 0)) {
+        int32_t changed = llg_dyn_value_copy_range_cells(dst, to, src, from_known, from, n);
+        llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
+                   changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0);
+        return;
+    }
     /* Snapshot every selected source element (the default outside the
      * source) before the first write, so overlapping ranges of one array
      * read their old elements (SV 7.6). */
@@ -205,13 +448,17 @@ void llg_dyn_value_copy_range(llg_dyn_value_array_t* dst, sv4_t dst_start,
         const llg_value_t* source = NULL;
         if (from_known && from >= 0 && (uint64_t)from <= SIZE_MAX - i &&
             (size_t)from + i < src->size)
-            source = &src->data[(size_t)from + i];
+            source = llg_dyn_value_slot_read(src, (size_t)from + i);
         llg_value_copy(&items[i], dst->element, source);
     }
     int32_t changed = 0;
     for (size_t i = 0; i < n; ++i) {
         if (to < 0 || (uint64_t)to > SIZE_MAX - i || (size_t)to + i >= dst->size)
             continue;
+        if (dst->cells) {
+            changed |= llg_value_cells_store(dst, (size_t)to + i, &items[i]);
+            continue;
+        }
         llg_value_t* target = &dst->data[(size_t)to + i];
         if (llg_value_equal(target, &items[i])) continue;
         if (llg_native_refs_live) {
@@ -272,6 +519,62 @@ static void llg_value_merge_present(llg_value_t* target,
     llg_value_drop(&fallback);
 }
 
+static void llg_dyn_value_merge_at(llg_dyn_value_array_t* out,
+                                   const llg_dyn_value_array_t* a,
+                                   const llg_dyn_value_array_t* b, size_t i) {
+    llg_value_t merged = {0};
+    if (i < a->size && i < b->size)
+        llg_value_merge(&merged, out->element, llg_dyn_value_slot_read(a, i),
+                        llg_dyn_value_slot_read(b, i));
+    else
+        llg_value_merge_present(&merged, out->element,
+                                llg_dyn_value_slot_read(i < a->size ? a : b, i));
+    (void)llg_value_cells_store(out, i, &merged);
+}
+
+/* Whether `array` stores position `i`: every dense position, or one in a
+ * page of lazy cells. */
+static int32_t llg_dyn_value_stores(const llg_dyn_value_array_t* array, size_t i) {
+    if (!array->cells) return i < array->size;
+    return llg_value_page_find(array->cells, i >> LLG_VALUE_PAGE_SHIFT) != NULL;
+}
+
+/* Merge the positions `x` stores, skipping those `seen` (when given) stores. */
+static void llg_dyn_value_merge_from(llg_dyn_value_array_t* out,
+                                     const llg_dyn_value_array_t* a,
+                                     const llg_dyn_value_array_t* b,
+                                     const llg_dyn_value_array_t* x,
+                                     const llg_dyn_value_array_t* seen) {
+    if (!x->cells) {
+        for (size_t i = 0; i < x->size; ++i)
+            if (!seen || !llg_dyn_value_stores(seen, i)) llg_dyn_value_merge_at(out, a, b, i);
+        return;
+    }
+    llg_value_pages_walk_t walk = llg_value_pages_begin(x->cells);
+    for (llg_value_page_t* page; (page = llg_value_pages_next(&walk));) {
+        size_t first = (size_t)(page->number << LLG_VALUE_PAGE_SHIFT);
+        size_t count = llg_value_page_count(x, page->number);
+        for (size_t i = 0; i < count; ++i)
+            if (!seen || !llg_dyn_value_stores(seen, first + i))
+                llg_dyn_value_merge_at(out, a, b, first + i);
+    }
+}
+
+/* llg_dyn_value_merge where an operand keeps lazy cells: a position neither
+ * operand stores merges two defaults into the default, so only the stored
+ * positions are visited, into a lazy result. */
+static void llg_dyn_value_merge_cells(llg_dyn_value_array_t* dst,
+                                      const llg_dyn_value_array_t* a,
+                                      const llg_dyn_value_array_t* b, size_t size) {
+    llg_dyn_value_array_t merged = {0};
+    merged.element = dst->element;
+    llg_value_cells_start(&merged, size);
+    llg_dyn_value_merge_from(&merged, a, b, a, NULL);
+    llg_dyn_value_merge_from(&merged, a, b, b, a);
+    llg_dyn_value_copy(dst, &merged);
+    llg_value_cells_release(&merged);
+}
+
 void llg_dyn_value_merge(llg_dyn_value_array_t* dst,
                          const llg_dyn_value_array_t* a,
                          const llg_dyn_value_array_t* b) {
@@ -279,6 +582,10 @@ void llg_dyn_value_merge(llg_dyn_value_array_t* dst,
         !llg_value_desc_compatible(dst->element, b->element))
         llg_container_fatal("incompatible recursive container element types");
     size_t size = a->size > b->size ? a->size : b->size;
+    if (a->cells || b->cells) {
+        llg_dyn_value_merge_cells(dst, a, b, size);
+        return;
+    }
     llg_value_t* data = llg_alloc_items(size, sizeof(*data));
     if (size) memset(data, 0, size * sizeof(*data));
     for (size_t i = 0; i < size; ++i) {
@@ -401,7 +708,7 @@ void* llg_dyn_value_get_nested_chandle(
 
 int32_t llg_dyn_value_set_real(llg_dyn_value_array_t* array, sv4_t index,
                            double value) {
-    llg_value_t* target = llg_dyn_value_at(array, index);
+    llg_value_t* target = llg_dyn_value_write_at(array, index);
     if (!target || target->desc->kind != LLG_VALUE_REAL) return 0;
     value = llg_value_real_convert(target->desc, value);
     if (llg_value_real_same(target->value.real, value)) return 1;
@@ -441,24 +748,35 @@ static int32_t dyn_value_store_chandle(llg_dyn_value_array_t* array, llg_value_t
     return 1;
 }
 
+static int32_t dyn_value_string_is(const llg_value_t* current, const llg_string_t* value) {
+    return current && current->desc && current->desc->kind == LLG_VALUE_STRING &&
+           current->value.string.len == value->len &&
+           (!value->len || memcmp(current->value.string.data, value->data, value->len) == 0);
+}
+
+/* A store of what a lazy array already reads creates no cell. */
 int32_t llg_dyn_value_set_string(llg_dyn_value_array_t* array, sv4_t index,
                              llg_string_t value) {
-    return dyn_value_store_string(array, llg_dyn_value_at(array, index), value);
+    if (array->cells && dyn_value_string_is(llg_dyn_value_at(array, index), &value)) {
+        llg_string_destroy(&value);
+        return 1;
+    }
+    return dyn_value_store_string(array, llg_dyn_value_write_at(array, index), value);
 }
 
 int32_t llg_dyn_value_move_string_at(llg_dyn_value_array_t* array, uint64_t position,
                                  llg_string_t* value) {
-    llg_value_t* target = llg_dyn_value_element_at(array, position);
+    llg_value_t* target = llg_dyn_value_read_at(array, position);
     if (!target) {
         llg_string_destroy(value);
         return 0;
     }
-    llg_string_t* stored = &target->value.string;
-    if (stored->len == value->len &&
-        (!value->len || memcmp(stored->data, value->data, value->len) == 0)) {
+    if (dyn_value_string_is(target, value)) {
         llg_string_destroy(value);
         return 1;
     }
+    if (array->cells) target = llg_dyn_value_cell(array, position);
+    llg_string_t* stored = &target->value.string;
     llg_string_destroy(stored);
     *stored = *value;
     *value = (llg_string_t){0};
@@ -469,7 +787,12 @@ int32_t llg_dyn_value_move_string_at(llg_dyn_value_array_t* array, uint64_t posi
 
 int32_t llg_dyn_value_set_chandle(llg_dyn_value_array_t* array, sv4_t index,
                               void* value) {
-    return dyn_value_store_chandle(array, llg_dyn_value_at(array, index), value);
+    if (array->cells) {
+        const llg_value_t* current = llg_dyn_value_at(array, index);
+        if (current && llg_value_is_handle_kind(current->desc) && current->value.handle == value)
+            return 1;
+    }
+    return dyn_value_store_chandle(array, llg_dyn_value_write_at(array, index), value);
 }
 
 int32_t llg_dyn_value_store_chandle_at(llg_dyn_value_array_t* array, llg_value_t* target,
@@ -597,8 +920,10 @@ int32_t llg_dyn_value_set_nested_container(
     int32_t change = 0;
     llg_value_t* target =
         llg_dyn_value_nested_target(array, indices, count, &change);
-    if (target && llg_nested_seq_store(target, llg_seq_view_of_dyn_value(source)))
+    llg_value_t* scratch = NULL;
+    if (target && llg_nested_seq_store(target, llg_seq_view_of_dyn_value(source, &scratch)))
         change |= LLG_CONTAINER_CHANGED_CONTENTS;
+    free(scratch);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency, change);
     return target != NULL;

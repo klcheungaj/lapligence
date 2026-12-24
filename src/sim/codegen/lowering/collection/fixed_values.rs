@@ -89,10 +89,11 @@ pub(super) fn fixed_array_cell_count(dims: &[(i32, i32)]) -> Result<u64, String>
     )
 }
 
-/// Cells of an integral fixed array, kept in lazy cell storage above
-/// [`crate::sim::ir::LLG_DENSE_FIXED_ARRAY_CELLS`]
-/// ([`crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS`]).
-pub(super) fn integral_array_cell_count(dims: &[(i32, i32)]) -> Result<u64, String> {
+/// Cells of a fixed array whose cells are stored on use: an integral array
+/// above [`crate::sim::ir::LLG_DENSE_FIXED_ARRAY_CELLS`], or an array of
+/// value elements (strings, handles, records, containers) above the
+/// runtime's dense limit ([`crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS`]).
+pub(super) fn lazy_array_cell_count(dims: &[(i32, i32)]) -> Result<u64, String> {
     bounded_cell_count(
         dims,
         crate::sim::ir::LLG_MAX_FIXED_ARRAY_CELLS,
