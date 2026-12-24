@@ -724,7 +724,7 @@ fn normalize(
                     } else if value.ends_with('u') {
                         "uint32_t"
                     } else {
-                        "int"
+                        "int32_t"
                     },
                     value,
                 ));
@@ -1090,7 +1090,7 @@ pub(super) fn share(
             ));
         }
         if varying.is_empty() {
-            result.declarations.push_str("    unsigned char unused;\n");
+            result.declarations.push_str("    uint8_t unused;\n");
         }
         result
             .declarations

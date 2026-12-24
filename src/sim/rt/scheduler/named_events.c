@@ -183,7 +183,7 @@ static void event_triggered_list_add(llg_event_object_t* ev, llg_proc_t* p) {
 // Remove a W_EVENT/W_MIXED waiter from every named-event list it registered
 // on — the process may be woken through any ONE of them (or through the
 // signal half of a mixed list), and must not stay registered on the others.
-static void event_unlink(llg_wait_t* w) {
+static LLG_WARM void event_unlink(llg_wait_t* w) {
     llg_event_object_t** events = NULL;
     int32_t* slots = NULL;
     int32_t count = 0;
@@ -221,7 +221,7 @@ static void event_unlink(llg_wait_t* w) {
     }
 }
 
-static void event_triggered_unlink(llg_wait_t* w) {
+static LLG_WARM void event_triggered_unlink(llg_wait_t* w) {
     if (!w || w->kind != W_EVENT_TRIGGERED) return;
     llg_event_object_t* ev = w->payload.event.triggered_ev;
     if (!ev) return;

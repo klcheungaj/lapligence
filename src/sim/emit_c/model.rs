@@ -7,14 +7,13 @@ use super::names::{
     bound_identifiers, identifiers_anywhere, rewrite_identifiers, rewrite_names,
     BoundedIdentifiers, NameFilter,
 };
-use super::statements::{render_stmt_impl as render_stmt, wait_any_text_in_region};
 use super::EmitError;
 use crate::sim::execution::{
     CallMechanism, CoroutineId, ExecutionAnalysis, ExecutionModel, ExecutionProcess,
-    ExecutionTerminator, SuspensionOperation, TriggerPlan,
+    SuspensionOperation,
 };
 use crate::sim::ir::{
-    IrFunc, IrModel, IrProcessKind, IrSequence, IrStmt, IrType, IrVpiObjectKind, VirtualDispatch,
+    IrFunc, IrModel, IrProcessKind, IrStmt, IrType, IrVpiObjectKind, VirtualDispatch,
 };
 use crate::sim::located::{locate_at, locate_at_origin};
 use std::borrow::Cow;
@@ -31,7 +30,6 @@ mod classes;
 use classes::{
     render_class_decls, render_virtual_dispatch_bodies, render_virtual_dispatch_prototypes,
 };
-mod assertions;
 pub(super) mod storage;
 pub(in crate::sim::emit_c) use storage::{
     contents_marker, contents_marker_name, nba_element_shadow_tables, nba_shadow_name,
@@ -45,14 +43,13 @@ pub(super) use functions::caller_capture_param;
 pub(super) use functions::handle_marker_param;
 pub(super) use functions::native_companion_param;
 pub(super) use functions::rand_feed_temps;
-use functions::{block_stmts_of, func_params, func_prototype, packed_result};
+use functions::{func_params, func_prototype, packed_result};
 use functions::{RAND_FEED_COVER, RAND_FEED_SITE_ARGUMENT};
 mod dpi;
 mod dpi_exports;
 use dpi::{dpi_external_prototype, dpi_helpers, internal_return_type, render_dpi_thunk};
 use dpi_exports::{render_dpi_declarations, render_dpi_export_bodies};
 mod net_batches;
-mod processes;
 mod recursion;
 pub(super) mod sharing;
 

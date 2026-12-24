@@ -239,9 +239,9 @@ fn sequential_step(
          \x20 if (now == was) return;\n\
          \x20 s->inputs[k] = (uint8_t)now;\n\
          \x20 size_t next = 2u;\n\
-         \x20 int found = 0;\n\
+         \x20 int32_t found = 0;\n\
          \x20 /* Level rows decide first (IEEE 1364-2001 8.7), then edge rows on k. */\n\
-         \x20 for (int pass = 0; pass < 2 && !found; ++pass) {{\n\
+         \x20 for (int32_t pass = 0; pass < 2 && !found; ++pass) {{\n\
          \x20   for (size_t r = 0; r < {rows}u && !found; ++r) {{\n\
          \x20     const uint8_t* row = llg_udp_rows_{index} + r * {stride}u;\n\
          \x20     if (row[0] != (uint8_t)pass || !(row[1] & (1u << *state))) continue;\n\
@@ -315,7 +315,7 @@ pub(in crate::sim::emit_c) fn tables(model: &IrModel, out: &mut String) {
     {
         // Base-3 digit of one scalar state: Z (3) matches as X (2).
         out.push_str(
-            "static inline size_t llg_udp_digit(unsigned state) { return state > 2u ? 2u : state; }\n",
+            "static inline size_t llg_udp_digit(uint32_t state) { return state > 2u ? 2u : state; }\n",
         );
     }
     if !model.udp_states.is_empty() {

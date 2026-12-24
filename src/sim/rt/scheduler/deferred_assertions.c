@@ -416,7 +416,7 @@ static inline int32_t deferred_flush_idle(void) {
 
 // Observed region: pending reports mature and their actions are scheduled
 // in the Reactive region.
-static void flush_deferred_assertions(void) {
+static LLG_WARM void flush_deferred_assertions(void) {
     if (LLG_CO_LIKELY(deferred_flush_idle())) return;
     deferred_mature_pending();
     if (!deferred_schedule_matured()) {
@@ -427,7 +427,7 @@ static void flush_deferred_assertions(void) {
 
 // A process resumed from an event control or wait statement reached a flush
 // point (SV 16.4.2). Called by the scheduler before the process runs.
-static void deferred_resume_flush(llg_proc_t* proc) {
+static LLG_WARM void deferred_resume_flush(llg_proc_t* proc) {
     proc->deferred_flush = 0;
     if (deferred_pending_head(proc)) deferred_flush_process(proc);
 }

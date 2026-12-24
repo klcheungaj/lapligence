@@ -1187,7 +1187,7 @@ pub(super) fn render(
                 stores.push_str(&format!("            changed |= {store};\n"));
             }
             format!(
-                "    {{\n        llg_value_t* _llg_element = {element};\n        if (_llg_element) {{\n            int changed = 0;\n{stores}            if (changed) llg_dyn_value_touch(&{target});\n        }}\n    }}\n"
+                "    {{\n        llg_value_t* _llg_element = {element};\n        if (_llg_element) {{\n            int32_t changed = 0;\n{stores}            if (changed) llg_dyn_value_touch(&{target});\n        }}\n    }}\n"
             )
         }
         IrContainerStmt::SetValue {

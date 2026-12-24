@@ -31,7 +31,7 @@ fn callback_frame<'a, 'm>(ctx: &'a RCtx<'m>) -> Frame<'a, 'm> {
     let mut frame = Frame::new(ctx);
     frame.assertion_calls = true;
     frame.line("(void)data;");
-    frame.line("int depth = 0; (void)depth;");
+    frame.line("int32_t depth = 0; (void)depth;");
     frame
 }
 
@@ -74,12 +74,12 @@ fn predicate(
             "concurrent assertion predicate {role} must be packed"
         ));
     }
-    let result = frame.scalar("int", value.truth());
+    let result = frame.scalar("int32_t", value.truth());
     frame.discard(value);
     frame.end_frame_scopes();
     frame.line(format!("return {result};"));
     Ok(format!(
-        "static int {}(void* data) {{\n{}\n}}\n\n",
+        "static int32_t {}(void* data) {{\n{}\n}}\n\n",
         assertion_predicate_name(index, role),
         frame.callback_code("return 0;")
     ))
@@ -174,12 +174,12 @@ fn sampled_clock_gate(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Resul
     if value.width == 0 {
         return Err("sampled clock gate must be packed".to_owned());
     }
-    let result = frame.scalar("int", value.truth());
+    let result = frame.scalar("int32_t", value.truth());
     frame.discard(value);
     frame.end_frame_scopes();
     frame.line(format!("return {result};"));
     Ok(format!(
-        "static int {name}(void* data) {{\n{}\n}}\n\n",
+        "static int32_t {name}(void* data) {{\n{}\n}}\n\n",
         frame.callback_code("return 0;")
     ))
 }

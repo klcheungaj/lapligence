@@ -1118,9 +1118,9 @@ pub enum IrContainerStmt {
     /// `root` locates (or the member at item path `items`): no copy, and changes apply in
     /// place. The alias pins the array, so it stays valid if the element is deleted or
     /// replaced while the statement runs; a read locator of a missing element binds an
-    /// empty array. A `live` alias (an array an element of container storage holds whole,
-    /// bound to a task's `ref` formal) also forwards its changes to the waiters of that
-    /// container while bound, since the task may suspend.
+    /// empty array. A `live` alias (an array an element of container storage holds whole or
+    /// as a member, bound to a task's `ref` formal) also forwards its changes to the waiters
+    /// of that container while bound, since the task may suspend.
     BindElement {
         root: IrValueItemRoot,
         items: Vec<u32>,
@@ -1244,6 +1244,10 @@ impl IrValueItemRoot {
         model: &'a super::CheckedModel<'_>,
         string_return: Option<bool>,
     ) -> Result<&'a IrContainerElement, IrValidationError> {
+        // A member of a fixed-array cell a run-time index selects.
+        if let Self::Element(locator @ super::IrChandleExpr::ItemElement { .. }) = self {
+            return locator.located_value(model);
+        }
         let Self::AssocDefault(container) = self else {
             return self.element(model, string_return);
         };
@@ -2255,15 +2259,12 @@ impl IrContainerStmt {
                     ));
                 }
                 if *live
-                    && (!items.is_empty()
-                        || !matches!(
-                            root,
-                            IrValueItemRoot::Element(IrChandleExpr::ContainerElement { .. })
-                        ))
+                    && !matches!(root, IrValueItemRoot::Element(element)
+                        if element.located_container().is_some())
                 {
                     return Err(IrValidationError::new(
                         "container",
-                        "a live alias binds a container an element of container storage holds whole",
+                        "a live alias binds a container an element of container storage holds",
                     ));
                 }
                 let mut item = Some(root.bound_element(model, string_return)?);

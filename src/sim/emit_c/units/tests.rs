@@ -30,7 +30,7 @@ static void big_b(void);
 static void helper(int x) {{ shared_counter += x; }}
 static void big_a(void) {{
     helper(1);
-    private_state++;
+    private_state += (int)sizeof(llg_constant_1);
 {}}}
 static LLG_MODEL_SHARED void big_b(void) {{
     shared_counter += (int)sizeof(llg_constant_1);
@@ -194,6 +194,37 @@ fn header_holds_types_and_copied_constants_and_units_repeat_the_markers() {
     }
     assert!(!header.contains("static void big_a(void);"));
     assert!(file(&files, "model.c").contains("#ifndef LLG_MODEL_NO_MAIN\nint main("));
+}
+
+#[test]
+fn constants_one_unit_names_are_defined_in_it_alone() {
+    let text = model(200)
+        .replace(
+            "static int shared_counter,",
+            "static const uint64_t llg_constant_2_bits[] = { 3, 4 };\n\
+             static const sv4_t llg_constant_2 = SV4_LITERAL(llg_constant_2_bits, NULL, 65, 0);\n\
+             static int shared_counter,",
+        )
+        .replace(
+            "    shared_counter += (int)sizeof(llg_constant_1);\n",
+            "    shared_counter += (int)sizeof(llg_constant_1) + (int)sizeof(llg_constant_2);\n",
+        );
+    let files = files_of(&text, 4096);
+    let big_b = defining(&files, "big_b")[0];
+    assert_ne!(big_b, defining(&files, "big_a")[0]);
+    for (name, source) in &files {
+        for constant in [
+            "static const uint64_t llg_constant_2_bits[] = { 3, 4 };\n",
+            "static const sv4_t llg_constant_2 = SV4_LITERAL(",
+        ] {
+            let defined = source
+                .lines()
+                .any(|line| line.starts_with(constant.trim_end()));
+            assert_eq!(defined, name == big_b, "{name}: {constant}\n{source}");
+        }
+        assert!(!source.contains("LLG_ORDERED static const sv4_t"), "{name}");
+    }
+    assert!(file(&files, HEADER_NAME).contains("static const sv4_t llg_constant_1 ="));
 }
 
 #[test]

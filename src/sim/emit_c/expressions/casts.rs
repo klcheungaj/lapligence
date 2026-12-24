@@ -18,7 +18,7 @@ pub(super) fn render_dynamic_cast(
         let source = super::super::objects::chandle(ctx, source)?;
         return Ok(RenderedExpr {
             code: format!(
-                "({{ void *_llg_cast_source = {source}; int _llg_cast_ok = \
+                "({{ void *_llg_cast_source = {source}; int32_t _llg_cast_ok = \
                  !_llg_cast_source || llg_class_is_a(_llg_cast_source, {expected}); \
                  if (_llg_cast_ok) *({target}) = _llg_cast_source; \
                  sv4_from_u64((uint64_t)_llg_cast_ok, 1, 0); }})"
@@ -95,7 +95,7 @@ pub(super) fn render_dynamic_cast(
         format!("({})", checks.join(" || "))
     };
     let write = render_assign(ctx, &lhs, &value, false)?;
-    declarations.push_str(&format!("int _llg_cast_ok = {ok}; "));
+    declarations.push_str(&format!("int32_t _llg_cast_ok = {ok}; "));
     Ok(RenderedExpr {
         code: format!(
             "({{ {declarations} if (_llg_cast_ok) {{ {write} }} sv4_from_u64((uint64_t)_llg_cast_ok, 1, 0); }})"

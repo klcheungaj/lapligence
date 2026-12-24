@@ -482,7 +482,7 @@ pub(in crate::sim::emit_c) fn render(
     // registration failure: the run goes on as after the same error in a
     // process. Registration failures that only mark the run also end it.
     out.push_str(&format!(
-        "static int llg_model_assertions_init(void) {{\n    const int llg_reported = llg_rt_failed();\n{calls}    return llg_reported || !llg_rt_failed();\n}}\n\n"
+        "static int32_t llg_model_assertions_init(void) {{\n    const int32_t llg_reported = llg_rt_failed();\n{calls}    return llg_reported || !llg_rt_failed();\n}}\n\n"
     ));
     Ok(out)
 }

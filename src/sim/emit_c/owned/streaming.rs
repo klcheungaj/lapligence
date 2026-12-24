@@ -552,7 +552,7 @@ impl Frame<'_, '_> {
             "llg_fixed_stream_bounds({kind}, {first}, {second}, {declared_left}, {declared_right}, &{left}, &{right}, &{count});"
         ));
         let in_bounds = self.scalar(
-            "int",
+            "int32_t",
             format!(
                 "llg_fixed_stream_target_in_bounds({declared_left}, {declared_right}, {left}, {right}, {count})"
             ),

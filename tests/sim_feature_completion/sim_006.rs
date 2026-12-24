@@ -93,20 +93,6 @@ fn container_actuals_are_built_where_the_call_runs() {
 }
 
 #[test]
-fn computed_handles_with_no_evaluation_point_are_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_computed_handle_wait",
-        "class container property `q` in `tb` is selected through a handle that is not a variable, formal or property",
-    );
-    sim_cli::reject_case(
-        SUITE,
-        "neg_computed_handle_assoc_foreach",
-        "`foreach` over `m` in `tb` calls a subroutine for its handle",
-    );
-}
-
-#[test]
 fn nested_elements_change_in_any_expression() {
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_006/nested_element_expressions.out");
@@ -410,15 +396,6 @@ fn a_nested_queue_write_at_its_size_appends() {
 }
 
 #[test]
-fn a_nested_queue_in_a_postponed_report_is_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_strobe_pattern",
-        "%p of a value of type `int$[$]` in `tb` is not supported: only a whole queue, dynamic or associative array variable can be printed",
-    );
-}
-
-#[test]
 fn unpacked_array_concatenations_assign_queues_and_dynamic_arrays() {
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_006/queue_concatenation.out");
@@ -601,29 +578,6 @@ fn every_value_form_runs_before_a_nested_record_write() {
     let expected =
         include_str!("../fixtures/sim/feature_completion/sim_006/nested_write_value_forms.out");
     sim_cli::run_case_backend_parity(SUITE, "nested_write_value_forms", expected, &[], &[]);
-}
-
-#[test]
-fn a_task_reference_to_a_nested_queue_is_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_task_ref",
-        "a queue or dynamic array nested in a container element as the ref actual of `t` is not supported; pass a variable at tb:11:10",
-    );
-}
-
-#[test]
-fn a_function_reference_to_a_nested_queue_or_dynamic_array_is_explicit() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_function_ref",
-        "a queue or dynamic array nested in a container element as the ref actual of `t` is not supported; pass a variable at tb:11:9",
-    );
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_keyed_function_ref",
-        "a queue or dynamic array nested in a container element as the ref actual of `t` is not supported; pass a variable at tb:11:13",
-    );
 }
 
 #[test]

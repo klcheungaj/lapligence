@@ -507,7 +507,7 @@ impl Frame<'_, '_> {
             1,
             false,
         );
-        let matches = self.scalar("int", equal.truth());
+        let matches = self.scalar("int32_t", equal.truth());
         self.discard(equal);
         self.discard(expected);
         self.discard(tag);
@@ -525,7 +525,7 @@ impl Frame<'_, '_> {
             return Err("tagged member selection has no projection steps".to_owned());
         }
         let mut value = self.expression(base)?;
-        let valid = self.scalar("int", "1".to_owned());
+        let valid = self.scalar("int32_t", "1".to_owned());
         for step in steps {
             let index = self.expression(&step.selection.base)?;
             if let Some(guard) = &step.guard {
@@ -722,7 +722,7 @@ impl Frame<'_, '_> {
         let source = self.operand(source)?;
         let test = format!("{function}({}, {key})", source.code);
         let code = if source.slot.is_some() {
-            self.scalar("int", test)
+            self.scalar("int32_t", test)
         } else {
             test
         };

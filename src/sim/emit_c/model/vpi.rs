@@ -1280,7 +1280,7 @@ fn render_vpi_udps(model: &IrModel, out: &mut String) -> (String, usize) {
         );
         let _ = writeln!(
             out,
-            "static const int llg_vpi_udp_directions_{index}[] = {{ {} }};",
+            "static const int32_t llg_vpi_udp_directions_{index}[] = {{ {} }};",
             udp.ports
                 .iter()
                 .map(|(_, direction)| *direction)
@@ -1298,7 +1298,7 @@ fn render_vpi_udps(model: &IrModel, out: &mut String) -> (String, usize) {
         );
         let _ = writeln!(
             out,
-            "static const int llg_vpi_udp_lines_{index}[] = {{ {} }};",
+            "static const int32_t llg_vpi_udp_lines_{index}[] = {{ {} }};",
             udp.entries
                 .iter()
                 .map(|(_, line)| line.to_string())

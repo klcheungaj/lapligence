@@ -466,7 +466,7 @@ impl Frame<'_, '_> {
                         32,
                         true,
                     );
-                    let hit = self.scalar("int", format!("sv4_to_i64({}) == 0", cmp.code));
+                    let hit = self.scalar("int32_t", format!("sv4_to_i64({}) == 0", cmp.code));
                     self.discard(cmp);
                     self.native_discard(item);
                     hit
@@ -498,7 +498,7 @@ impl Frame<'_, '_> {
                         true,
                     );
                     let hit = self.scalar(
-                        "int",
+                        "int32_t",
                         format!(
                             "sv4_to_i64({}) >= 0 && sv4_to_i64({}) <= 0",
                             lower.code, upper.code

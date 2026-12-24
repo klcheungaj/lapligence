@@ -331,7 +331,7 @@ fn the_model_registers_exactly_the_recorded_snapshots() {
     assert!(!source.contains("llg_sampled_real("), "{source}");
     // The registrations precede the start code that calls them.
     let defined = source
-        .find("static int llg_model_assertions_init(void)")
+        .find("static int32_t llg_model_assertions_init(void)")
         .unwrap();
     assert!(defined < source.find("llg_model_assertions_init()) goto").unwrap());
 }

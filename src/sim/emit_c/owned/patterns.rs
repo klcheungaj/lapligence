@@ -69,7 +69,7 @@ pub(in crate::sim::emit_c) fn pattern_tables(model: &IrModel) -> String {
     // Owned payloads (kind 4) are reached through their pointer; every other
     // slot stores its value in the field union.
     out.push_str(
-        r#"static int llg_class_pattern_object(void* handle, uint32_t* class_id, size_t* count) {
+        r#"static int32_t llg_class_pattern_object(void* handle, uint32_t* class_id, size_t* count) {
     const llg_class_object_t* object = (const llg_class_object_t*)handle;
     if (object->class_id == LLG_CLASS_RECLAIMED) return 0;
     *class_id = object->class_id;

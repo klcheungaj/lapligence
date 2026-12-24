@@ -54,7 +54,7 @@ pub(crate) fn array_guard(
         };
         decls.push_str(&format!(
             "sv4_t _i{k} = {}; int64_t _v{k} = 0; \
-             int _valid{k} = sv4_to_index_i64(_i{k}, &_v{k}) && _v{k} >= {} && _v{k} <= {}; \
+             int32_t _valid{k} = sv4_to_index_i64(_i{k}, &_v{k}) && _v{k} >= {} && _v{k} <= {}; \
              int64_t _o{k} = _valid{k} ? ({off}) : 0; ",
             index_codes[k],
             l.min(r),

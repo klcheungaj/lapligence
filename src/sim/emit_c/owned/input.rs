@@ -24,7 +24,7 @@ impl Frame<'_, '_> {
             IrPlusArgText::Dynamic(text) => self.string(text),
             IrPlusArgText::Packed(value) => {
                 let value = self.expression(value)?;
-                let flag = self.scalar("int", "0".to_owned());
+                let flag = self.scalar("int32_t", "0".to_owned());
                 let text = self.native_value(
                     NativeKind::String,
                     format!("llg_scan_text_from_packed({}, &{flag})", value.code),
@@ -485,7 +485,7 @@ impl Frame<'_, '_> {
         // count is kept in a scalar so the targets are released before the
         // exit check.
         let (read_count, result) = if matches!(input, IrFileInput::Read { .. }) {
-            (Some(self.scalar("int", call)), None)
+            (Some(self.scalar("int32_t", call)), None)
         } else {
             (None, Some(self.integer_result(call)))
         };
@@ -605,7 +605,7 @@ impl Frame<'_, '_> {
                 // The runtime stages conversion and changes the target only
                 // on a successful match; the format remains an owned snapshot.
                 self.scalar(
-                    "int",
+                    "int32_t",
                     format!("llg_value_plusargs_string({code}, {address})"),
                 )
             }
@@ -622,7 +622,7 @@ impl Frame<'_, '_> {
                     *signed,
                 );
                 let status = self.scalar(
-                    "int",
+                    "int32_t",
                     format!(
                         "llg_value_plusargs_packed({code}, &{}, {width}, {}, {})",
                         value.code,
@@ -656,7 +656,7 @@ impl Frame<'_, '_> {
                     *signed,
                 );
                 let status = self.scalar(
-                    "int",
+                    "int32_t",
                     format!(
                         "llg_value_plusargs_packed({code}, &{}, {width}, {}, {})",
                         value.code,
@@ -676,7 +676,7 @@ impl Frame<'_, '_> {
                 let target = self.target(lhs)?;
                 let value = self.value("0.0".to_owned(), 0, true);
                 let status = self.scalar(
-                    "int",
+                    "int32_t",
                     format!("llg_value_plusargs_real({code}, &{})", value.code),
                 );
                 self.line(format!("if ({status}) {{"));

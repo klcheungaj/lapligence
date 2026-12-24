@@ -164,7 +164,7 @@ static void timing_mark(llg_timing_check_set_t* set, uint32_t terminal) {
     timing.dirty_tail = set;
 }
 
-static void timing_terminals_changed(llg_timing_watch_t* watch) {
+static LLG_WARM void timing_terminals_changed(llg_timing_watch_t* watch) {
     for (; watch; watch = watch->next) timing_mark(watch->set, watch->terminal);
     timing_ring();
 }

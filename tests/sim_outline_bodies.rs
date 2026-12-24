@@ -56,7 +56,7 @@ fn every_long_body_kind_outlines_in_both_optimizer_modes() {
             assert!(
                 model
                     .model_c
-                    .contains(&format!("static int {owner}_llg_run_0(sv4_t* _llg_t")),
+                    .contains(&format!("static int32_t {owner}_llg_run_0(sv4_t* _llg_t")),
                 "{owner} has no outlined run"
             );
         }
@@ -105,7 +105,7 @@ fn folded_constant_rows_render_helpers_of_bounded_size() {
                 .expect("generate model");
             assert!(model
                 .model_c
-                .contains("static int p_tb_proc_0_llg_run_2(sv4_t* _llg_t"));
+                .contains("static int32_t p_tb_proc_0_llg_run_2(sv4_t* _llg_t"));
             let longest = longest_function(&model.model_c, "p_tb_proc_0");
             assert!(
                 longest <= MAX_FUNCTION_LINES,
@@ -168,7 +168,7 @@ fn vpi_frames_see_calls_made_from_outlined_runs() {
         );
         let model_c = std::fs::read_to_string(work.join("build/sim/tb/model.c")).expect("model C");
         assert!(
-            model_c.contains("static int fn_tb_t_llg_run_"),
+            model_c.contains("static int32_t fn_tb_t_llg_run_"),
             "optimized={optimized}: the task body has no outlined run"
         );
     }

@@ -80,7 +80,7 @@ impl StartupKind {
                 ("const char* name", "name"),
                 ("llg_region_t region", "region"),
                 ("uint64_t instance", "instance"),
-                ("int initial", "initial"),
+                ("int32_t initial", "initial"),
             ],
             Self::InstanceSpawn => &[
                 ("const llg_co_desc_t* desc", "desc"),
@@ -94,7 +94,7 @@ impl StartupKind {
                 ("const char* name", "name"),
                 ("llg_region_t region", "region"),
                 ("uint64_t instance", "instance"),
-                ("int initial", "initial"),
+                ("int32_t initial", "initial"),
                 ("const void* record", "record"),
                 ("size_t record_offset", "record_offset"),
             ],
@@ -529,13 +529,13 @@ pub(in crate::sim::emit_c) fn main(
         "/* start: 0=ready, 1=error; advance: 0=complete, 1=error, 2=suspended.\n\
          * A suspended model retains all owners until another advance or close.\n\
          * Define LLG_MODEL_NO_MAIN to drive these entry points from a host. */\n\
-         static int llg_model_live, llg_model_done, llg_model_status;\n\
-         int llg_model_close(void);\n",
+         static int32_t llg_model_live, llg_model_done, llg_model_status;\n\
+         int32_t llg_model_close(void);\n",
     );
     if model.waveform {
-        out.push_str("static int llg_model_wave_live;\n");
+        out.push_str("static int32_t llg_model_wave_live;\n");
     }
-    out.push_str(&format!("int llg_model_start(int argc, char** argv) {{\n    llg_value_require_abi();\n    if (llg_model_live) return 1;\n    llg_model_live = 1;\n    llg_model_done = llg_model_status = 0;\n    llg_rt_init_with_args_and_precision(argc, argv, {}ULL);\n    if (llg_rt_failed()) goto start_failed;\n", model.precision_fs));
+    out.push_str(&format!("int32_t llg_model_start(int32_t argc, char** argv) {{\n    llg_value_require_abi();\n    if (llg_model_live) return 1;\n    llg_model_live = 1;\n    llg_model_done = llg_model_status = 0;\n    llg_rt_init_with_args_and_precision(argc, argv, {}ULL);\n    if (llg_rt_failed()) goto start_failed;\n", model.precision_fs));
     // The runtime records current-slot edge history only for the storage a
     // clocking drive, cycle wait or assertion clock pulse names. Each is
     // registered before any process runs, so a reader that arms after its
@@ -927,13 +927,13 @@ pub(in crate::sim::emit_c) fn main(
     out.push_str(
         "    return 0;\nstart_failed:\n    (void)llg_model_close();\n    return 1;\n}\n\n",
     );
-    out.push_str("int llg_model_advance(void) {\n    if (!llg_model_live) return 1;\n    if (llg_model_done) return llg_model_status;\n    if (llg_rt_is_suspended() && !llg_rt_resume()) return 1;\n    llg_rt_run();\n    if (llg_rt_is_suspended()) return 2;\n");
+    out.push_str("int32_t llg_model_advance(void) {\n    if (!llg_model_live) return 1;\n    if (llg_model_done) return llg_model_status;\n    if (llg_rt_is_suspended() && !llg_rt_resume()) return 1;\n    llg_rt_run();\n    if (llg_rt_is_suspended()) return 2;\n");
     if model.waveform || !model.final_spawns.is_empty() {
         out.push_str("    llg_rt_run_finals();\n");
     }
     out.push_str("    llg_vpi_end_simulation();\n    llg_model_done = 1;\n    llg_model_status = (llg_rt_failed() || llg_rt_fatal_severity_ran() || llg_vpi_failed()) ? 1 : 0;\n    return llg_model_status;\n}\n\n");
     out.push_str(
-        "int llg_model_close(void) {\n    int status = 0;\n    if (!llg_model_live) return 0;\n",
+        "int32_t llg_model_close(void) {\n    int32_t status = 0;\n    if (!llg_model_live) return 0;\n",
     );
     if model.waveform {
         out.push_str("    if (llg_model_wave_live) {\n        status = llg_wave_close(llg_model_done ? llg_wave_final_time : llg_time()) != 0;\n        llg_model_wave_live = 0;\n    }\n");
@@ -945,10 +945,10 @@ pub(in crate::sim::emit_c) fn main(
         // Every native root belongs to model storage or an unwound scope.
         out.push_str("    if (llg_native_roots_count() != 0) {\n        llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, \"%zu native values were not released at model close\", llg_native_roots_count());\n        status = 1;\n    }\n");
     }
-    out.push_str("    llg_model_live = llg_model_done = llg_model_status = 0;\n    return status;\n}\n\n#ifndef LLG_MODEL_NO_MAIN\nint main(int argc, char** argv) {\n    int status = llg_model_start(argc, argv);\n    if (status == 0) {\n        /* A start callback's exit-policy vpiStop suspends before the run. */\n        status = llg_rt_is_suspended() ? 2 : llg_model_advance();\n        if (status == 2) status = 0; /* CLI exit-policy stop, not a model error. */\n    }\n    if (llg_model_close() != 0) status = 1;\n    return status;\n}\n#endif\n");
+    out.push_str("    llg_model_live = llg_model_done = llg_model_status = 0;\n    return status;\n}\n\n#ifndef LLG_MODEL_NO_MAIN\nint main(int argc, char** argv) {\n    int32_t status = llg_model_start(argc, argv);\n    if (status == 0) {\n        /* A start callback's exit-policy vpiStop suspends before the run. */\n        status = llg_rt_is_suspended() ? 2 : llg_model_advance();\n        if (status == 2) status = 0; /* CLI exit-policy stop, not a model error. */\n    }\n    if (llg_model_close() != 0) status = 1;\n    return status;\n}\n#endif\n");
     // Startup argument tables are file-scope constants read by the loops.
     let start = out
-        .find("int llg_model_start(")
+        .find("int32_t llg_model_start(")
         .ok_or_else(|| "missing llg_model_start definition".to_owned())?;
     out.insert_str(start, &tables.source);
     Ok(out)

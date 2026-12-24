@@ -55,6 +55,15 @@
 #define LLG_OUTLYING LLG_NOINLINE
 #endif
 
+// Placement classes of the scheduler unit's functions (rt/readme.md, "Code
+// placement"). LLG_HOT marks a function every design runs on each time
+// step, process turn, store or wake; LLG_WARM one that runs on each event of
+// a mechanism only some designs use. Both expand to nothing, so a mark never
+// changes the generated code: the runtime build reads them from the sources
+// and has the linker place the marked functions (llg_placement.ld).
+#define LLG_HOT
+#define LLG_WARM
+
 // A condition that is rarely true: the compiler lays its branch out of the
 // straight path.
 #if defined(__GNUC__) || defined(__clang__)

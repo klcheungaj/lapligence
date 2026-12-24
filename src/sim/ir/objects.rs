@@ -2388,6 +2388,16 @@ impl IrChandleExpr {
         }
     }
 
+    /// The container storage whose element a locator addresses, through
+    /// any run-time item selects below it.
+    pub(in crate::sim) fn located_container(&self) -> Option<usize> {
+        match self {
+            Self::ContainerElement { container, .. } => Some(*container),
+            Self::ItemElement { base, .. } => base.located_container(),
+            _ => None,
+        }
+    }
+
     /// The native value a run-time item locator starts from.
     pub(in crate::sim) fn located_native_root(&self) -> Option<usize> {
         match self {

@@ -164,7 +164,7 @@ llg_ref_t* llg_ref_assoc_string(llg_assoc_t* array, const void* key, size_t key_
                           llg_element_ref_release);
 }
 
-static void activation_unwind_proc(llg_proc_t* proc) {
+static LLG_WARM void activation_unwind_proc(llg_proc_t* proc) {
     while (proc && proc->reference_top) llg_ref_scope_end(proc->reference_top);
     while (proc && proc->activation_top) {
         llg_activation_t* activation = proc->activation_top;
@@ -173,8 +173,8 @@ static void activation_unwind_proc(llg_proc_t* proc) {
     }
 }
 
-llg_activation_t* llg_activation_enter(uint32_t declaration,
-                                        uint32_t instance) {
+LLG_WARM llg_activation_t* llg_activation_enter(uint32_t declaration,
+                                                 uint32_t instance) {
     llg_proc_t* proc = llg_current();
     if (!proc || !region_can_mutate("named activation scheduling")) return NULL;
     llg_activation_t* activation = (llg_activation_t*)llg_checked_calloc(
@@ -198,19 +198,19 @@ llg_activation_t* llg_activation_enter(uint32_t declaration,
     return activation;
 }
 
-void llg_activation_exit(llg_activation_t* activation) {
+LLG_WARM void llg_activation_exit(llg_activation_t* activation) {
     if (!activation || activation->detached) return;
     activation_detach(activation);
     activation_release(activation);
 }
 
-void llg_activation_exit_terminal(llg_activation_t* activation) {
+LLG_WARM void llg_activation_exit_terminal(llg_activation_t* activation) {
     if (activation && !activation->detached && activation->disabled && activation->proc)
         activation->proc->disabled_whole = 1;
     llg_activation_exit(activation);
 }
 
-int32_t llg_activation_cancelled(void) {
+LLG_WARM int32_t llg_activation_cancelled(void) {
     llg_proc_t* proc = llg_current();
     for (llg_activation_t* activation = proc ? proc->activation_top : NULL;
          activation; activation = activation->proc_next) {

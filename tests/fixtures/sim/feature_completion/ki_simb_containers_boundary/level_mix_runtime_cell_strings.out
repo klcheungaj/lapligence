@@ -1,0 +1,12 @@
+DFD r dfd111 dfd111 d f 0
+DFD w Xfd000 dfZ111
+DFQ r dfq111 dfq111 d f 0
+DFQ w Xfq000 dfZ111
+QFD r qfd111 qfd111 q f 0
+QFD w Xfd000 qfZ111
+QFQ r qfq111 qfq111 q f 0
+QFQ w Xfq000 qfZ111
+AFD r afd711 afd711 a f 0
+AFD w Xfd300 afZ711
+AFQ r afq711 afq711 a f 0
+AFQ w Xfq300 afZ711

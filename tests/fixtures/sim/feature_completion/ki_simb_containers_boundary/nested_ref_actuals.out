@@ -1,0 +1,31 @@
+late 1
+qq '{'{1, 2} }
+n 2
+late 2
+aq 1 '{2, 1} 
+wq 1 1fedcba9876543210
+A enter '{1} 
+A after1 '{7, 8} 
+A after2 '{7, 8, 100} 
+A qq '{'{7, 8, 100} , '{2} }
+B enter '{1} 
+B after1 '{1} 
+B after2 '{1, 100} 
+B qq '{'{2} } x '{1} 
+C enter '{1} 
+C after1 '{1} 
+C after2 '{1, 100} 
+C qq '{'{9} , '{1, 100} , '{2} }
+D enter '{1} 
+D after1 '{1} 
+D after2 '{1, 100} 
+D qq '{'{5} , '{6} }
+E enter '{1} 
+E after1 '{1} 
+E after2 '{1, 100} 
+E aq 0
+F enter '{2} 
+F after1 '{2, 3} 
+F after2 '{2, 3, 100} 
+F qq '{'{1} , '{2, 3, 100} }
+16 G watched '{2, 4} 

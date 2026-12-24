@@ -121,7 +121,7 @@ fn coroutine_model_emits_root_arguments_polled_frames_and_descriptors() {
     );
 
     assert!(c.contains("llg_co_frame_t co;"), "{c}");
-    assert!(c.contains("sv4_t a0;\n    int depth;"), "{c}");
+    assert!(c.contains("sv4_t a0;\n    int32_t depth;"), "{c}");
     assert!(c.contains("fn_tb_leaf_frame_t c0;"), "{c}");
     assert!(c.contains("LLG_CO_CALL(co, ch,"), "{c}");
     assert!(c.contains("fn_tb_leaf, &F->"), "{c}");
@@ -517,7 +517,9 @@ endmodule
     );
 
     let plain = &c[c
-        .find("static void fn_tb_plain_finish(const sv4_t* a0, int depth, sv4_t* _llg_result) {")
+        .find(
+            "static void fn_tb_plain_finish(const sv4_t* a0, int32_t depth, sv4_t* _llg_result) {",
+        )
         .unwrap()..];
     let plain = &plain[..plain.find("\n}\n").unwrap()];
     assert!(plain.contains("llg_rt_finish_with_level("), "{plain}");
@@ -559,7 +561,7 @@ endmodule
     );
 
     let plain = &c[c
-        .find("static void fn_tb_plain_loop(const sv4_t* a0, int depth, sv4_t* _llg_result) {")
+        .find("static void fn_tb_plain_loop(const sv4_t* a0, int32_t depth, sv4_t* _llg_result) {")
         .unwrap()..];
     let plain = &plain[..plain.find("\n}\n").unwrap()];
     assert!(
@@ -834,7 +836,7 @@ fn uncalled_subroutines_are_marked_unused_not_referenced() {
         source.contains("static const llg_co_desc_t fn_tb_never_waited_desc LLG_MAYBE_UNUSED"),
         "{source}"
     );
-    let start = &source[source.find("int llg_model_start(").unwrap()..];
+    let start = &source[source.find("int32_t llg_model_start(").unwrap()..];
     let start = &start[..start.find("\n}\n").unwrap()];
     assert!(!start.contains("fn_tb_never_"), "{start}");
     assert_strict_c11(&source);
