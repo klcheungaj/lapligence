@@ -675,7 +675,10 @@ Macros, includes and their edition-specific behavior are counted in §11.
   ([sim_040](../tests/fixtures/sim/feature_completion/sim_040/readme.md)).
   `ref` formals of queue, dynamic and associative type alias the caller's
   container variable, including from timed tasks and fork branches
-  ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)).
+  ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)); a
+  result or `ref` formal of a container type takes a container declared
+  apart with an equivalent type (SV 6.22.2, nested levels included)
+  ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)).
   Automatic containers that fork branches use are shared with them, and
   event controls and `wait` on them wake on another process's change
   ([sim_010](../tests/fixtures/sim/feature_completion/sim_010/readme.md)).

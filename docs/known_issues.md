@@ -807,7 +807,7 @@ automatic records a fork shares.
 **Status:** narrowed (simb-defects-8, simb-defects-9): selects four levels
 deep through a fixed level of an element, and fixed levels below a nested
 associative level, work (`ki_simb_defects_8/four_level_selects`), also after
-a call of the statement (decision EO-D4); the form below remains. See
+a call of the statement (decision EO-D4); the forms below remain. See
 [sim_features](sim_features.md).
 
 ### Symptom
@@ -816,19 +816,27 @@ a call of the statement (decision EO-D4); the form below remains. See
   that a fixed level of an element holds (`foreach (v[5][1][0][k])` on
   `int v[int][2][$][int]`) rejects with "`foreach` over an element of `v` ...
   is not supported for this element".
+- A `ref` actual whose nested queue bound differs from the formal's
+  (`ref int a[$][$]` bound to `int b[$][$:1]`) rejects with "ref actual of
+  container formal ... must be a container variable of the same type",
+  although the types are equivalent (SV 6.22.2).
 
 ### Cause
 
 A statement binds each container a select crosses to an alias, outermost
-first, before it runs; `foreach` resolves its array without that staging.
+first, before it runs; `foreach` resolves its array without that staging. A
+`ref` formal aliases the actual's storage, whose nested queues keep the
+actual's bound, while the callee's operations follow the formal's type.
 
 ### Intended direction
 
-Stage the `foreach` array as a statement does.
+Stage the `foreach` array as a statement does. Give a nested queue's bound
+to its storage alone, so a formal of another bound can alias it.
 
 ### Reproduce
 
-`foreach (v[5][1][0][k]) n += v[5][1][0][k];` on `int v[int][2][$][int]`.
+`foreach (v[5][1][0][k]) n += v[5][1][0][k];` on `int v[int][2][$][int]`;
+`tests/fixtures/sim/feature_completion/ki_simb_defects_9/neg_ref_nested_queue_bound.sv`.
 
 ## Nested assignments in operands that may be skipped
 
