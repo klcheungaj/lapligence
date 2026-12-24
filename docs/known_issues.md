@@ -583,22 +583,31 @@ with `--gen-only`, then measure `model.c`.
 
 ## Fixed arrays above 2^24 cells: costs that still follow the declared size
 
-**Status:** open; integral fixed arrays and fixed arrays of strings,
-handles, records, queues, dynamic or associative arrays reach 2^44 cells
-and store only the cells written
+**Status:** open; integral fixed arrays, fixed arrays of strings, handles,
+records, queues, dynamic or associative arrays, fixed arrays nested in
+values and event arrays store only the elements written
 ([sim_features](sim_features.md#resource-limits)).
 
 ### Symptom
 
-- A read of a cell that a pending range covers (after a row pattern, a row
-  copy or a copy of such an array) stores the cell, so a walk that reads
-  every such cell (`foreach`, `reverse`) costs memory per cell; reductions,
-  comparisons and `inside` do not.
+- An element read in generated code (`a[i]` in an expression, the body of
+  a `foreach`) of a cell that a pending range covers (after a row pattern,
+  a row copy or a copy of such an array) stores the cell, so a walk that
+  reads every such cell costs memory per cell, and each such read looks
+  through every pending range of the array. Runtime walks (`$writemem`,
+  `%p`, streams, reductions, comparisons, `inside`, VPI and file reads) do
+  not store it.
 - `reverse`, `foreach` and a reduction whose `with` map reads the index or
   calls a function visit every position.
-- A fixed event array other than a class property declares every element
-  in the generated C (about 1.7 KiB of generator memory and 80 bytes of C
-  per element).
+- In a model that keeps the VPI catalog (`--vpi`, or a user system task or
+  function), a static fixed event array declares every element in the
+  generated C (about 1.7 KiB of generator memory and 80 bytes of C per
+  element, at most 2^24 elements, `LLG_MAX_EVENT_ARRAY_ELEMENTS`): the
+  catalog lists each element as an object.
+- A record whose members are all integral, or that holds a packed member
+  array above 4,096 cells (the column form), cannot be a queue, dynamic or
+  associative element when one of its member arrays has more than 4,096
+  elements (CODEGEN-009).
 - `sort`, `rsort`, `shuffle`, `reverse` and the locator methods reject an
   array above 2^24 elements (`LLG_MAX_ARRAY_METHOD_CELLS`); on an array of
   values stored on use they, `$readmemh` and a DPI array argument work on a
@@ -606,14 +615,16 @@ and store only the cells written
 
 ### Cause
 
-A cell read returns a stable address, so a range cell gets one when read.
-The listed walks and methods are written per element; event arrays other
-than class properties have no lazy storage form.
+A borrowed cell read returns a stable address, so a range cell gets one
+when read. The listed walks and methods are written per element. The VPI
+catalog has one object row per event. Column-form records in containers
+expand their member arrays into leaves.
 
 ### Intended direction
 
-Range values read without storing the cell; ordering and locator methods
-over runs of equal cells; lazy storage for every event array.
+Borrowed reads of range cells with a per-site scratch value; ordering and
+locator methods over runs of equal cells; catalog objects for event
+elements created on use; column-form records as container elements.
 
 ## Whole parameter arrays of strings or reals
 
