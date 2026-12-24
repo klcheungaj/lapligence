@@ -7068,6 +7068,14 @@ fn s07_d19_unpacked_element_cells_off() {
 }
 
 #[test]
+fn s07_d20_nested_queue_end_selection() {
+    run_decision(
+        "S07-D20_nested_queue_end_selection",
+        include_str!("fixtures/sim/lrm_decisions/S07-D20_nested_queue_end_selection.out"),
+    );
+}
+
+#[test]
 fn s07_d18_record_member_waits() {
     run_decision(
         "S07-D18_record_member_waits",

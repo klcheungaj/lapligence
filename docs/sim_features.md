@@ -614,8 +614,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   alias to the element's own storage, pinned for the statement, so two names
   of one element in a statement change the same array
   (`sq[a].push_back(sq[b].pop_front())`), a selector may call a function
-  (it runs once), a bounded nested queue keeps its bound, and a write at the
-  size of a nested queue appends
+  (it runs once; `$` in the index of a nested queue evaluates the selection
+  once more, decision S07-D20), a bounded nested queue keeps its bound, and a
+  write at the size of a nested queue appends
   ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
   [sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)).
   Other expressions (an `if` condition, a loop bound, a `return`, an

@@ -113,14 +113,3 @@ fn queue_methods_run_as_statements_on_nested_queues() {
     );
     sim_cli::run_case_backend_parity(SUITE, "nested_pop_statements", expected, &[], &[]);
 }
-
-/// `$` of a queue nested in an element selected with side effects would
-/// evaluate the selection twice, so it rejects with its location.
-#[test]
-fn nested_queue_end_rejects_selections_with_effects() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_nested_end_effects",
-        "neg_nested_end_effects.sv:14:28: [CODEGEN-001] `$` of a queue nested in an element selected with side effects in `tb` is not supported; select the element with a variable first",
-    );
-}

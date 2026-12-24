@@ -79,21 +79,14 @@ impl<'a> Codegen<'a> {
 
     /// `$` of the queue nested in the element of `container` that `indices`
     /// select (`qq[i][$]`): its last index, from its size now (SV 7.10.1).
-    /// The selecting indices are lowered again, so they must have no effects.
+    /// The selecting indices are evaluated again, after the element's own,
+    /// so a selection with side effects runs twice (decision S07-D20).
     pub(in super::super) fn lower_nested_queue_end(
         &mut self,
         path: &str,
         container: usize,
         indices: Vec<NodeId>,
     ) -> Result<IrExpr, String> {
-        if let Some(index) = indices.iter().find(|index| !self.side_effect_free(**index)) {
-            return Err(self.locate_error(
-                *index,
-                format!(
-                    "`$` of a queue nested in an element selected with side effects in `{path}` is not supported; select the element with a variable first"
-                ),
-            ));
-        }
         let indices = self.lower_container_path_indices(path, container, indices)?;
         let size = IrExpr::new(
             IrExprKind::Container(Box::new(IrContainerExpr::NestedSize { container, indices })),

@@ -809,8 +809,6 @@ subroutine, object or nesting boundary works. See
   a container record element is only supported in assignment, call and
   system-task statements".
 - A slice of a nested queue (`qq[0][1:2]`) rejects as an assignment source.
-- `$` in the index of a nested queue whose selection has side effects
-  (`qq[f()][$]`) rejects with its location.
 - `==` between a whole fixed-array element of string, handle, record or
   container cells and a fixed-array variable (`sv[0] == sr`) rejects ("native
   record comparison ... needs record variables on both sides").
@@ -823,21 +821,18 @@ subroutine, object or nesting boundary works. See
 A statement binds one alias per container it reaches through an element or a
 fixed cell; the select below such an alias resolves one more level, so a
 container selected inside the alias's own elements, or a cell of an element
-of a nested associative array, has no alias of its own. The size of a nested
-queue is read by its selection again. A slice, an equality and a record
+of a nested associative array, has no alias of its own. A slice, an equality and a record
 variable's member cell have no form that takes a nested or companion
 container as an operand.
 
 ### Intended direction
 
 Bind every container level a select crosses, outermost first, as the single
-level does; evaluate a nested queue's selection once into locals; take nested
-and companion containers as slice and equality operands.
+level does; take nested and companion containers as slice and equality operands.
 
 ### Reproduce
 
-`tests/fixtures/sim/feature_completion/ki_simb_containers_3/neg_nested_end_effects.sv`;
-any statement naming `v[3][0][0][3]` on `int v[int][2][$][int]`.
+Any statement naming `v[3][0][0][3]` on `int v[int][2][$][int]`.
 
 ## Nested assignments in operands that may be skipped
 
