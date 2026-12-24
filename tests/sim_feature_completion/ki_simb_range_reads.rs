@@ -45,10 +45,11 @@ fn sliced_streams_keep_the_signed_cell_type() {
     );
 }
 
-/// Builds `range_scale` (checking its plain run) and returns its directory
-/// and model path.
-fn range_scale_model() -> (sim_harness::TempDir, std::path::PathBuf) {
-    let (directory, output) = sim_cli::run_case_keeping_dir(SUITE, "range_scale", true, &[], &[]);
+/// Checks the plain run of a built `range_scale` and returns its model path.
+fn range_scale_model(
+    directory: &sim_harness::TempDir,
+    output: &std::process::Output,
+) -> std::path::PathBuf {
     assert!(
         output.status.success()
             && String::from_utf8_lossy(&output.stdout)
@@ -56,13 +57,12 @@ fn range_scale_model() -> (sim_harness::TempDir, std::path::PathBuf) {
                     "../fixtures/sim/feature_completion/ki_simb_range_reads/range_scale.out"
                 ),
         "{}",
-        sim_cli::observed_output(&output)
+        sim_cli::observed_output(output)
     );
-    let model = directory.path().join(format!(
+    directory.path().join(format!(
         "build/sim/tb/build/bin/sim{}",
         std::env::consts::EXE_SUFFIX
-    ));
-    (directory, model)
+    ))
 }
 
 /// About 100,000 pending ranges (`+ranges`), most of them cut out of
@@ -71,7 +71,8 @@ fn range_scale_model() -> (sim_harness::TempDir, std::path::PathBuf) {
 /// kept in a list (each read and each write walking all of them) need hours.
 #[test]
 fn a_hundred_thousand_ranges_stay_fast() {
-    let (directory, model) = range_scale_model();
+    let (directory, output) = sim_cli::run_case_keeping_dir(SUITE, "range_scale", true, &[], &[]);
+    let model = range_scale_model(&directory, &output);
     let mut command = std::process::Command::new(&model);
     command.arg("+ranges").current_dir(directory.path());
     let output = sim_harness::run_command(&mut command, Duration::from_secs(20))
@@ -93,7 +94,8 @@ fn a_hundred_thousand_ranges_stay_fast() {
 #[test]
 fn reading_range_cells_stays_within_a_small_address_space() {
     const LIMIT_KIB: u32 = 256 << 10;
-    let (directory, model) = range_scale_model();
+    let (directory, output) = sim_cli::run_case_keeping_dir(SUITE, "range_scale", true, &[], &[]);
+    let model = range_scale_model(&directory, &output);
     let mut command = if cfg!(target_os = "linux") {
         let mut command = sim_harness::command_without_core_dumps("sh");
         command.args(["-c", &format!("ulimit -v {LIMIT_KIB} && exec \"$0\" +walk")]);
