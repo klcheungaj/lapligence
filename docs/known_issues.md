@@ -591,12 +591,15 @@ values and event arrays store only the elements written
 ### Symptom
 
 - An element read in generated code (`a[i]` in an expression, the body of
-  a `foreach`) of a cell that a pending range covers (after a row pattern,
-  a row copy or a copy of such an array) stores the cell, so a walk that
-  reads every such cell costs memory per cell, and each such read looks
-  through every pending range of the array. Runtime walks (`$writemem`,
-  `%p`, streams, reductions, comparisons, `inside`, VPI and file reads) do
-  not store it.
+  a `foreach`) of a cell of an image range (a stream with a slice or
+  between cell widths, an ambiguous conditional of arrays) stores the cell,
+  so a walk that reads every such cell costs memory per cell. Cells of
+  uniform ranges (row patterns, row copies and copies of such arrays) are
+  read in place, and runtime walks (`$writemem`, `%p`, streams,
+  reductions, comparisons, `inside`, VPI and file reads) store neither.
+- A whole-array or interval write visits every stored cell of the array to
+  find those it overwrites, so many row writes to an array with many
+  stored cells cost their product.
 - `reverse`, `foreach` and a reduction whose `with` map reads the index or
   calls a function visit every position.
 - In a model that keeps the VPI catalog (`--vpi`, or a user system task or
@@ -615,14 +618,18 @@ values and event arrays store only the elements written
 
 ### Cause
 
-A borrowed cell read returns a stable address, so a range cell gets one
-when read. The listed walks and methods are written per element. The VPI
+A borrowed cell read returns a stable address, so an image range cell,
+which is computed from its sources, gets one when read. Interval writes
+walk the array's cell blocks, whose order is the publication order. The
+listed walks and methods are written per element. The VPI
 catalog has one object row per event. Column-form records in containers
 expand their member arrays into leaves.
 
 ### Intended direction
 
-Borrowed reads of range cells with a per-site scratch value; ordering and
+Borrowed reads of image range cells with a per-site scratch value;
+interval writes that visit only the stored cells of their interval in
+publication order; ordering and
 locator methods over runs of equal cells; catalog objects for event
 elements created on use; column-form records as container elements.
 

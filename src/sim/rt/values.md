@@ -218,11 +218,20 @@ packed fixed-array view (`llg_dyn_fixed`, `llg_dyn_array_t.cells` above
 `LLG_VALUE_DENSE_CELLS`: `llg_dyn_cell_read`/`llg_dyn_cell_store` per cell,
 `llg_dyn_borrow_all`/`take_all`/`put_all` for a dense run).
 
-Reads of an integral descriptor array that must not store a cell a pending
-range covers (`scheduler/fixed_arrays.c`): `llg_fixed_array_peek_read` (valid
-until its next call, one shared scratch value), `llg_fixed_array_get` (an
-owner) and `llg_fixed_array_cells_differ`. `llg_fixed_array_peek` stores such
-a cell, so its address stays valid while generated code borrows it.
+Pending ranges of an integral descriptor array (`scheduler/fixed_arrays.c`:
+row patterns, row and array copies, stream and conditional images) are
+disjoint and kept in a treap by start, so finding the range of a cell, and
+replacing the ranges of a written interval, take O(log n) in the number of
+ranges plus the ranges removed; adjacent uniform ranges of one value merge,
+and a uniform range equal to the default is not kept. A uniform range holds
+its value in the array's cell type. Reads store no cell such a range covers:
+`llg_fixed_array_peek` (generated code) borrows the stored cell, the default
+or the range's value, valid until the array's next whole or interval write;
+`llg_fixed_array_peek_read` (runtime walks) also computes an image range cell
+into one shared scratch value, valid until its next call;
+`llg_fixed_array_get` returns an owner; `llg_fixed_array_cells_differ`
+compares two cells. `peek` stores an image range cell, whose value has no
+address of its own.
 
 Recursive equality (SIM-007) `llg_value_equality` returns unequal, equal or
 unknown: a known packed mismatch dominates, strings compare bytes, handles

@@ -272,6 +272,97 @@ static void runs_and_folds(void) {
     CHECK(value_test_live() <= 2);
 }
 
+/* The ranges of `tree` in order are disjoint, ordered as a treap, neither
+ * the default nor two meeting uniform ranges of one value; returns their
+ * count. */
+static size_t check_ranges(const llg_fixed_range_t* tree, const sv4_t* initial, uint64_t low, uint64_t high,
+                           uint64_t priority, const llg_fixed_range_t** previous) {
+    if (!tree) return 0;
+    CHECK(tree->priority <= priority && tree->start >= low && tree->start < high && tree->count);
+    size_t count = check_ranges(tree->left, initial, low, tree->start, tree->priority, previous);
+    CHECK(tree->image || !sv4_same(tree->value, *initial));
+    if (*previous) {
+        CHECK((*previous)->start + (*previous)->count <= tree->start);
+        CHECK(!fixed_ranges_meet(*previous, tree));
+    }
+    *previous = tree;
+    return count + 1 + check_ranges(tree->right, initial, tree->start + tree->count, high, tree->priority, previous);
+}
+
+static uint64_t range_random(uint64_t* state) {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    return *state;
+}
+
+/* Random interval patterns, interval copies (also overlapping ones), cell
+ * writes and whole-array patterns against an array of plain numbers: reads
+ * store no cell, and the ranges stay a valid treap. */
+static void range_oracle(void) {
+    llg_rt_init();
+    enum { TOTAL = 3000, OPERATIONS = 4000 };
+    static uint64_t oracle[TOTAL], moved[TOTAL];
+    llg_fixed_array_t array = {0};
+    llg_fixed_array_init(&array, TOTAL, sv4_zero(16, 0), NULL);
+    memset(oracle, 0, sizeof(oracle));
+    uint64_t state = UINT64_C(0x9e3779b97f4a7c15);
+    for (uint32_t step = 0; step < OPERATIONS; ++step) {
+        uint64_t kind = range_random(&state) % 16;
+        uint64_t first = range_random(&state) % TOTAL;
+        uint64_t count = 1 + range_random(&state) % (kind < 4 ? 8 : 400);
+        if (count > TOTAL - first) count = TOTAL - first;
+        uint64_t number = range_random(&state) % 4;
+        if (kind == 0) {
+            first = 0;
+            count = TOTAL;
+        }
+        if (kind < 12) {
+            llg_fixed_array_t view = {0};
+            llg_fixed_array_view_init(&view, &array, first, count, 0);
+            sv4_t value = sv4_from_u64(number, 16, 0);
+            llg_fixed_array_fill(&view, value, 0, 0);
+            sv4_destroy(&value);
+            llg_fixed_array_destroy(&view);
+            for (uint64_t i = first; i < first + count; ++i) oracle[i] = number;
+        } else if (kind < 15) {
+            uint64_t from = range_random(&state) % (TOTAL - count + 1);
+            llg_fixed_array_t target = {0}, source = {0};
+            llg_fixed_array_view_init(&target, &array, first, count, 0);
+            llg_fixed_array_view_init(&source, &array, from, count, 0);
+            llg_fixed_array_copy(&target, &source, 0, 0);
+            llg_fixed_array_destroy(&target);
+            llg_fixed_array_destroy(&source);
+            memcpy(moved, &oracle[from], (size_t)count * sizeof(*moved));
+            memcpy(&oracle[first], moved, (size_t)count * sizeof(*moved));
+        } else {
+            sv4_t value = sv4_from_u64(number + 10, 16, 0);
+            llg_ba(llg_fixed_array_cell(&array, first), value);
+            sv4_destroy(&value);
+            oracle[first] = number + 10;
+        }
+        const llg_fixed_range_t* previous = NULL;
+        size_t ranges = check_ranges(array.ranges, &array.initial, 0, TOTAL, UINT64_MAX, &previous);
+        CHECK(ranges <= TOTAL);
+        if (step % 64) continue;
+        size_t stored = array.count;
+        for (uint64_t i = 0; i < TOTAL; ++i) expect_number(sv4_clone(llg_fixed_array_peek(&array, i)), oracle[i]);
+        CHECK(array.count == stored);
+        uint64_t at = 0;
+        llg_fixed_runs_t walk;
+        llg_fixed_runs_begin(&walk, &array, 0, TOTAL, NULL);
+        const sv4_t* value = NULL;
+        uint64_t length = 0;
+        while (llg_fixed_runs_next(&walk, &value, &length))
+            for (uint64_t i = 0; i < length; ++i) expect_number(sv4_clone(value), oracle[at++]);
+        llg_fixed_runs_end(&walk);
+        CHECK(at == TOTAL);
+    }
+    llg_fixed_array_destroy(&array);
+    llg_rt_cleanup();
+    CHECK(value_test_live() <= 2);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "invalid-index") == 0) {
         llg_fixed_array_t value = {0};
@@ -284,6 +375,7 @@ int main(int argc, char** argv) {
     block_storage();
     paging_growth();
     runs_and_folds();
+    range_oracle();
     puts("fixed array storage: OK");
     return 0;
 }

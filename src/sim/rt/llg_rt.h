@@ -129,7 +129,9 @@ typedef struct llg_fixed_array {
 extern "C" {
 #endif
 
-/* init/reset consume a fresh default; peek borrows until the next mutation.
+/* init/reset consume a fresh default; peek borrows until the next mutation: a
+ * stored cell, the default or the value of a uniform pending range, without
+ * storing the cell (an image range cell is stored to be borrowed).
  * cell remains stable until array destruction. Destroy globals after runtime cleanup.
  * copy snapshots its entire source before publishing any destination. */
 void llg_fixed_array_init(llg_fixed_array_t*, uint64_t, sv4_t, sv4_t*);
@@ -150,7 +152,7 @@ void llg_fixed_array_merge(llg_fixed_array_t*, const llg_fixed_array_t*, const l
 const sv4_t* llg_fixed_array_peek(const llg_fixed_array_t*, uint64_t);
 /* Reads that store no cell a pending range covers: `peek_read` is valid only
  * until its next call or the array's next change (one shared scratch value
- * holds a range cell); `get` returns an owner. */
+ * holds an image range cell); `get` returns an owner. */
 const sv4_t* llg_fixed_array_peek_read(const llg_fixed_array_t*, uint64_t);
 sv4_t llg_fixed_array_get(const llg_fixed_array_t*, uint64_t);
 /* Whether cells `i` and `j` hold different values; stores no cell. */
