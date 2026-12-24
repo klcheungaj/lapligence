@@ -2288,6 +2288,16 @@ impl Codegen<'_> {
                     self.collect_staged_members(child, child == base || chain, out, nested);
                 }
             }
+            // A slice of a queue nested in an element (`qq[0][1:2]`) reads
+            // the queue through its alias.
+            NodeKind::Expr(ExprKind::PartSelect { base, .. }) => {
+                let base = *base;
+                for child in children {
+                    if child != base || !self.stage_whole_read(child, out, nested) {
+                        self.collect_staged_members(child, false, out, nested);
+                    }
+                }
+            }
             // A member of an element of the staged container (`a[1].q[0].s`).
             NodeKind::Expr(ExprKind::HierPath { .. }) if mutated => {
                 for child in children {

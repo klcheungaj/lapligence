@@ -55,9 +55,6 @@ the legacy and compact (portable and GMP) value backends.
   "The order of evaluation of the expressions and ranges is nondeterministic",
   so no other evaluation count is printed. §11.4.13 L15392-15394: `4'b0000`
   against `4'b1x00, 4'b0011` is 0 (a known bit differs), `4'b1100` is 1.
-- `neg_inside_nested_slice` (llg limitation, [known issue](../../../../../docs/known_issues.md#set-membership-items-outside-packed-storage)):
-  a slice of an element of a container of containers is a legal set item
-  (§11.4.13 L15365-15366) with no operand form.
 - `large`: 100,000-element hashed unique and a captured-bound locator,
   30,000-string unique, sort and keyed rsort, and a 20,000-record keyed sort.
 - `fixed_rows` (FIN-001 G3): locator, min/max, unique and shuffle methods on

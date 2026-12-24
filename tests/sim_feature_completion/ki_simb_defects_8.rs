@@ -15,3 +15,13 @@ fn whole_elements_compare_with_array_variables() {
     );
     sim_cli::run_case_backend_parity(SUITE, "whole_element_equality", expected, &[], &[]);
 }
+
+/// Slices of queues nested in container elements (`qq[0][1:2]`) as the
+/// source of queue, dynamic-array and nested whole-element assignments.
+#[test]
+fn nested_queue_slices_assign() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_8/nested_queue_slices.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "nested_queue_slices", expected, &[], &[]);
+}

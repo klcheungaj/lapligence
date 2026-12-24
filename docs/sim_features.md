@@ -603,15 +603,16 @@ Macros, includes and their edition-specific behavior are counted in §11.
   writes (`sa[k][i]`)
   ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
   [ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)).
-  Dynamic arrays and queues assign to each other whole, and records holding
+  Dynamic arrays and queues assign to each other whole (a dynamic array also
+  from a queue slice, `d = q[a:b]`), and records holding
   queue, dynamic or associative members copy them whole, also into a selected
   record member (`w.inner = src`)
   ([sim_019](../tests/fixtures/sim/feature_completion/sim_019/readme.md)).
   A queue or dynamic array nested in an element (`qq[i]`, `sq["k"]`), and a
   queue or dynamic-array member of a record element (`rq[i].m`), takes
-  every method and is read or written whole (`row = qq[i]`, `sq["k"] = src`,
-  `qq.push_back(qq[0])`, `$display("%p", qq[i])`) in assignment, call and
-  system-task statements. It is not copied: the statement binds a lexical
+  every method, is read or written whole (`row = qq[i]`, `sq["k"] = src`,
+  `qq.push_back(qq[0])`, `$display("%p", qq[i])`) and is sliced as a source
+  (`t = qq[i][a:b]`) in assignment, call and system-task statements. It is not copied: the statement binds a lexical
   alias to the element's own storage, pinned for the statement, so two names
   of one element in a statement change the same array
   (`sq[a].push_back(sq[b].pop_front())`), a selector may call a function

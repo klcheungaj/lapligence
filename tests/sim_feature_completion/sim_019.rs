@@ -151,14 +151,3 @@ fn inside_traverses_nested_containers_call_results_reals_and_handles() {
     let expected = include_str!("../fixtures/sim/feature_completion/sim_019/inside_arrays.out");
     sim_cli::run_case_backend_parity(SUITE, "inside_arrays", expected, &[], &[]);
 }
-
-#[test]
-fn neg_inside_slice_of_a_nested_container() {
-    sim_cli::reject_case_with_id(
-        SUITE,
-        "neg_inside_nested_slice",
-        "CODEGEN-001",
-        Some("7:33"),
-        "resizable container assignment in `tb` from `qq[0][0:1]` is not supported",
-    );
-}

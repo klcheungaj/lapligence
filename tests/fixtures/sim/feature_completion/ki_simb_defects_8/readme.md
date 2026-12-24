@@ -29,3 +29,31 @@ value (x)."
 is used during a read operation or an attempt is made to read a nonexistent
 entry, then a warning shall be issued; and the default initial value for the
 array type shall be returned, as shown in Table 7-1."
+
+## Slices of nested queues as sources (`nested_queue_slices`)
+
+`t = qq[0][1:2]`, a slice of a queue nested in a container element, rejected
+as an assignment source ("resizable container assignment ... is not
+supported"): the statement bound no alias for the element under a slice. It
+now binds the nested queue once, as for a whole read, and the slice reads
+it, into a queue, a concatenation, a string-keyed element, a nested element
+written whole or an `inside` set (`sim_019/neg_inside_nested_slice`, which
+rejected that form, is removed). A queue slice into a dynamic array (`d = q[1:2]`, and the
+dynamic temporary a whole nested-element write fills) also rejected; it is
+now an element copy through a queue temporary.
+
+7.6 (L8421-8423): "A fixed-size unpacked array, dynamic array or queue, or a
+slice of such an array, shall be assignment compatible with any other such
+array or slice if all the following conditions are satisfied:"
+
+7.6 (L8439-8441): "If the target of the assignment is a queue or dynamic
+array, it shall be resized to have the same number of elements as the source
+expression and assignment shall then follow the same left-to-right element
+correspondence as described above."
+
+7.10.1 (L9040-9041): "Q[ a : b ] where a < 0 is the same as Q[ 0 : b ]." and
+"Q[ a : b ] where b > $ is the same as Q[ a : $ ]."
+
+11.4.13 (L15365-15367): "If an expression in the list is an unpacked array,
+its elements are traversed by descending into the array until reaching a
+singular value."
