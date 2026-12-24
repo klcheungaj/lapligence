@@ -55,3 +55,13 @@ fn four_level_selects_bind_every_level() {
         include_str!("../fixtures/sim/feature_completion/ki_simb_defects_8/four_level_selects.out");
     sim_cli::run_case_backend_parity(SUITE, "four_level_selects", expected, &[], &[]);
 }
+
+/// Containers nested three levels deep copy and compare between variables
+/// whose inner element types are declared apart.
+#[test]
+fn nested_containers_copy_between_declarations() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_8/nested_container_copies.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "nested_container_copies", expected, &[], &[]);
+}

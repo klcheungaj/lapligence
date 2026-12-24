@@ -114,3 +114,24 @@ Multidimensional arrays can be declared by including multiple dimensions in
 a single declaration. The dimensions preceding the identifier set the packed
 dimensions. The dimensions following the identifier set the unpacked
 dimensions."
+
+## Copies of containers nested three levels deep (`nested_container_copies`)
+
+Found while writing a `foreach` case: `b3 = a3` on two variables
+`int a3[int][int][int], b3[int][int][int]` aborted at run time with
+"incompatible recursive associative-array types", and `r3 = q3` on
+`int q3[$][$][$]` with "incompatible recursive queue assignment source". A
+nested container's run-time identity is its element type's, and the
+`int [int]` inside each declaration is a type of its own, so the run-time
+check refused what the generator had accepted. It now compares the element
+types when the identities differ: whole copies of associative arrays,
+queues and string-keyed arrays of queues, a pushed element, a class
+property, a formal and a result, and equality.
+
+7.6 (L8424): "The element types of source and target shall be equivalent."
+
+7.6 (L8428-8430): "Here element refers to elements of the slowest-varying
+array dimension. These elements may themselves be of some unpacked array
+type. Consequently, for two arrays to be assignment compatible it is
+necessary (but not sufficient) that they have the same number of unpacked
+dimensions."
