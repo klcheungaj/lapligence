@@ -1,8 +1,8 @@
 //! Reduced cases of simb-arrays-big: fixed arrays above 2^24 cells and the
 //! named limits on what such arrays support (C28), and container dimensions
 //! followed by fixed ones (C47). The fixture readme says what each exercises
-//! and quotes the clauses; every `.out` but `index64.out` is the output of an
-//! industry-standard simulator.
+//! and quotes the clauses; every `.out` but `index64.out` and
+//! `automatic_huge.out` is the output of an industry-standard simulator.
 use super::sim_cli;
 
 const SUITE: &str = "feature_completion/ki_simb_arrays_big";
@@ -40,6 +40,40 @@ fn cell_positions_past_32_bits_stay_distinct() {
         &finish("index64", "15:9", 0),
         &[],
     );
+}
+
+/// Automatic arrays of more than 2^31 - 1 elements run without a VPI
+/// application; with the VPI catalog, whose frame rows number elements in 32
+/// bits, they reject at the first one, and one of 2^31 - 1 elements runs.
+#[test]
+fn automatic_arrays_past_32_bits_and_the_vpi_frame_limit() {
+    sim_cli::run_case(
+        SUITE,
+        "automatic_huge",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_arrays_big/automatic_huge.out"),
+        &finish("automatic_huge", "23:9", 0),
+        &[],
+    );
+    sim_cli::reject_case_with_args(
+        SUITE,
+        "automatic_huge",
+        "automatic_huge.sv:9:46 automatic array `a` has more than 2147483647 elements, the limit \
+         of an automatic fixed-size array a VPI application reaches (its vpiSize is a PLI_INT32)",
+        &["--vpi"],
+    );
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_arrays_big/automatic_vpi_size.out"
+    );
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "automatic_vpi_size",
+            expected,
+            &finish("automatic_vpi_size", "12:9", 0),
+            &[],
+            args,
+        );
+    }
 }
 
 /// Patterns into rows of descriptor arrays, blocking and nonblocking, and

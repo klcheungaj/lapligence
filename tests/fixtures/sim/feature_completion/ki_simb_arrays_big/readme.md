@@ -1,7 +1,7 @@
 # simb-arrays-big: fixed arrays above 2^24 cells, container and fixed dimensions
 
-Reduced cases, one group per item. Every `.out` file but `index64.out` is the
-output of an industry-standard simulator on the same source. Positive sources
+Reduced cases, one group per item. Every `.out` file but `index64.out` and
+`automatic_huge.out` is the output of an industry-standard simulator on the same source. Positive sources
 run through the public CLI in both optimizer modes
 ([suite](../../../../sim_feature_completion/ki_simb_arrays_big.rs)). Line
 numbers refer to `docs/specification/SystemVerilog-1800-2009.txt`.
@@ -28,6 +28,15 @@ form when the `with` map does not read the index, comparisons pair runs, and
   modulo 2^32 (`w[0][0]`, `w[65535][65535]`). The simulator that gave the
   other outputs rejects memories of 2 GB or more, so `index64.out` follows
   from the clauses: written cells read 1, unwritten ones 0.
+- `automatic_huge.sv`: automatic arrays of 2^32 cells, a task's local and a
+  function's input formal, number their cells in 64 bits like `index64.sv`:
+  written cells read 1, unwritten ones 0, and the formal is a copy, so the
+  caller's cell stays 0. The simulator that gave the other outputs rejects
+  memories of 2 GB or more, so `automatic_huge.out` follows from the clauses.
+  With `--vpi` the same source rejects at the formal: a VPI frame numbers the
+  elements of an automatic array in 32 bits (a `PLI_INT32` `vpiSize`), a
+  limit of the VPI catalog alone. `automatic_vpi_size.sv`, an automatic array
+  of 2^31 - 1 elements, runs with and without `--vpi`.
 - `huge_rows.sv`: patterns into rows of 2^14 cells of a 2^27-cell array and
   into a row of a three-dimensional one are built whole and stored like a
   row copy, blocking and nonblocking; folds of a row with and without the
@@ -54,6 +63,14 @@ Clauses:
 - 11.4.13 L15365-15368: "If an expression in the list is an unpacked array,
   its elements are traversed by descending into the array until reaching a
   singular value."
+- 13.5.1 L19086-19089: "This argument passing mechanism works by copying
+  each argument into the subroutine area. If the subroutine is automatic,
+  then the subroutine retains a local copy of the arguments in its stack. If
+  the arguments are changed within the subroutine, the changes are not
+  visible outside the subroutine."
+- 37.17 detail 9 (L58760): "vpiSize for a variable array shall return the
+  number of variables in the array."; the diagram types it `int: vpiSize`
+  (L58727), a `PLI_INT32` from `vpi_get`.
 - 21.7.2.1 L38065-38066: "Strength information and memories are not dumped."
 
 ## 2. Container dimensions followed by fixed ones (C47)

@@ -1572,7 +1572,7 @@ impl<'a, 'm> Frame<'a, 'm> {
         if !(1..=u64::BITS).contains(&width) {
             self.assign(
                 address,
-                &super::expressions::packed_default(width, signed, two_state),
+                &super::constants::packed_default(width, signed, two_state),
             );
         } else if two_state {
             self.line(format!(
@@ -1609,7 +1609,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             let address = self.scalar("sv4_t*", format!("llg_frame_value_address(*{owner}, 0u)"));
             self.assign(
                 &address,
-                &super::expressions::packed_default(width, signed, two_state),
+                &super::constants::packed_default(width, signed, two_state),
             );
             address
         };

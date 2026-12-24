@@ -69,14 +69,13 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// Give the descriptor at `pointer` the `total` initial cells of array
     /// `index`.
     fn init_fixed_array(&mut self, index: usize, pointer: &str, total: u64) {
-        let initial = super::super::expressions::fixed_array_initial(self.ctx.model.array(index));
+        let initial = super::super::constants::fixed_array_initial(self.ctx.model.array(index));
         self.line(format!(
             "llg_fixed_array_init({pointer}, {total}ULL, {initial}, NULL);"
         ));
-        if let Some(cells) = super::super::expressions::fixed_array_initial_cells(
-            self.ctx.model.array(index),
-            pointer,
-        ) {
+        if let Some(cells) =
+            super::super::constants::fixed_array_initial_cells(self.ctx.model.array(index), pointer)
+        {
             self.line(cells);
         }
     }
@@ -981,7 +980,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     "({}) ? sv4_clone({}) : {}",
                     target.valid,
                     target.binding.address,
-                    super::super::expressions::packed_default(
+                    super::super::constants::packed_default(
                         target.binding.width,
                         target.binding.signed,
                         target.binding.two_state,
@@ -1001,7 +1000,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 "({}) ? {} : {}",
                 target.valid,
                 self.select_code(target, &format!("*({})", target.binding.address)),
-                super::super::expressions::packed_default(
+                super::super::constants::packed_default(
                     target.width,
                     target.signed,
                     target.binding.two_state
@@ -1671,7 +1670,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             .as_ref()
             .map(emit_const)
             .unwrap_or_else(|| {
-                super::super::expressions::packed_default(width, signed, info.two_state)
+                super::super::constants::packed_default(width, signed, info.two_state)
             });
         let (binding, valid) = self.array_cell(array, indices, false)?;
         let address = if valid == "1" {
