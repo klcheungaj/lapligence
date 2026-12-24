@@ -741,7 +741,7 @@ impl<'a> Codegen<'a> {
                 params.push(format!("{ty} a{idx}"));
             }
         }
-        params.push("int depth".to_string());
+        params.push("int32_t depth".to_string());
         Ok((
             format!("static {ret_t} {c_name}({}", params.join(", ")),
             formals,

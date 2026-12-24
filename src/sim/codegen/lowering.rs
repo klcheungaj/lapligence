@@ -936,12 +936,9 @@ fn lower_model_with(
         cg.warn_undumped_arrays(&model);
     }
     check_wave_variable_targets(&cg.wave_variable_targets, &model)?;
-    // The timing rows serve only the catalog.
-    let timing = if keeps_vpi_catalog(options, &model) {
-        cg.vpi_timing_metadata(&tops)
-    } else {
-        Default::default()
-    };
+    // Only a model a VPI application can reach reads the catalog and its
+    // timing rows.
+    let timing = keeps_vpi_catalog(options, &model).then(|| cg.vpi_timing_metadata(&tops));
     model.vpi_delays_writable = options.vpi;
     model.vpi_delay_select = match db.delay_selection() {
         crate::ffi::slang::DelaySelection::Min => 0,
@@ -953,8 +950,10 @@ fn lower_model_with(
     cg.populate_assertion_coverage(&mut model);
     cg.populate_fsm_coverage(&mut model)?;
     cg.populate_code_coverage(&mut model);
-    cg.populate_vpi_metadata(&mut model, &tops, timing, options.vpi)?;
-    cg.link_toggle_objects(&mut model);
+    if let Some(timing) = timing {
+        cg.populate_vpi_metadata(&mut model, &tops, timing, options.vpi)?;
+        cg.link_toggle_objects(&mut model);
+    }
     cg.populate_vpi_builtin_calls(&mut model);
     cg.finish_dpi(&mut model)?;
     if cg.class_event_ref_bound && cg.class_event_identity_read {
@@ -1150,28 +1149,14 @@ fn finish_generation(
         monitor_reads,
         ..
     } = lowered;
+    // Subroutine lowering lists the automatic variables of every frame
+    // before the model's user system calls are known; the rest of the
+    // catalog is built only for a model a VPI application can reach.
     if !keeps_vpi_catalog(options, &model) {
-        model.vpi_objects.clear();
-        model.vpi_typespecs.clear();
-        model.vpi_dynamic = Default::default();
-        model.vpi_code.clear();
-        model.vpi_code_files.clear();
-        model.vpi_udps.clear();
-        model.vpi_call_rows.clear();
         for function in &mut model.funcs {
             function.vpi_automatics = Vec::new();
         }
         model.vpi_catalog = false;
-        if let Some(coverage) = model.assertion_coverage.as_mut() {
-            coverage
-                .statements
-                .iter_mut()
-                .for_each(|item| item.code = None);
-            coverage
-                .toggles
-                .iter_mut()
-                .for_each(|toggle| toggle.object = None);
-        }
     }
     // Assertion coverage tables serve only `$coverage_*` calls and VPI
     // applications; any other model is generated without them.
@@ -5030,5 +5015,53 @@ mod user_system_function_name_tests {
         assert_eq!(user_system_function_name("task $t(int a)"), None);
         assert_eq!(user_system_function_name("functional $f"), None);
         assert_eq!(user_system_function_name("function int $(x)"), None);
+    }
+}
+
+#[cfg(test)]
+mod vpi_catalog_tests {
+    use super::*;
+    use crate::core::compile::{compile_sources_checked, CompileOpts, OwnedSource};
+    use crate::work::{counted, Work};
+
+    /// Catalog nodes visited lowering `body` with `vpi`, and whether the
+    /// model keeps the catalog.
+    fn catalog_walk(body: &str, system_subroutines: &[&str], vpi: bool) -> (usize, bool) {
+        let output = compile_sources_checked(
+            &[OwnedSource::compilation_unit(
+                "catalog.sv",
+                format!("module tb; logic [7:0] a, b; assign b = a + 1; {body} endmodule"),
+            )],
+            &CompileOpts {
+                top: Some("tb".to_owned()),
+                system_subroutines: system_subroutines.iter().map(|s| (*s).to_owned()).collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let db = Db::from_slang(&output.snapshot).unwrap();
+        let options = CodegenOptions {
+            vpi,
+            ..Default::default()
+        };
+        let mut kept = false;
+        let visited = counted(Work::VpiCatalogNodes, || {
+            let lowered = lower_model(&db, &options).unwrap();
+            kept = keeps_vpi_catalog(&options, &lowered.model);
+            assert_eq!(lowered.model.vpi_objects.is_empty(), !kept);
+        });
+        (visited, kept)
+    }
+
+    #[test]
+    fn only_a_model_a_vpi_application_reaches_builds_the_catalog() {
+        let plain = "initial a = 3;";
+        assert_eq!(catalog_walk(plain, &[], false), (0, false));
+        let (visited, kept) = catalog_walk(plain, &[], true);
+        assert!(kept && visited > 0);
+        // A user system task reaches the model through VPI without `--vpi`.
+        let call = "initial $my_task(a);";
+        let (visited, kept) = catalog_walk(call, &["task $my_task(input logic [7:0] v);"], false);
+        assert!(kept && visited > 0);
     }
 }

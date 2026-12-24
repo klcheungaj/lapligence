@@ -263,7 +263,7 @@ static inline void comb_enqueue(llg_comb_t* comb, uint32_t member) {
 // pending_count. `low` is that rank or a bound below it: it moves down when
 // a rank below it becomes pending and up when its queue empties, so a pass
 // that finds the next rank pending touches no bitmap word to find it.
-static uint32_t comb_take_member(llg_comb_t* comb) {
+static LLG_HOT uint32_t comb_take_member(llg_comb_t* comb) {
     uint32_t index = comb->low;
     uint32_t member = comb->heads[index];
     if (member == LLG_COMB_NONE) {
@@ -318,8 +318,8 @@ static inline int32_t comb_bits_same(sv4_t a, sv4_t b, uint32_t lsb, uint32_t wi
 // Mark the readers of `fanout` whose bits differ between `old` and `value`,
 // every reader when `old` is not the complete old value (NULL, or another
 // width than `value`), except member `writer` - 1 (none when `writer` is 0).
-static void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
-                              const sv4_t* value, uint32_t writer) {
+static LLG_HOT void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
+                                      const sv4_t* value, uint32_t writer) {
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
     const llg_comb_reader_t* end = reader + fanout->count;
     int32_t complete = old && value && llg_sv4_width(*old) == llg_sv4_width(*value);
@@ -350,8 +350,8 @@ static void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
 // record a member's evaluation opened does not mark that member.
 // `old` is the value before the change (or NULL); `target` the packed
 // storage, or NULL for a real one.
-static void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* target,
-                           const sv4_t* old, uint64_t serial) {
+static LLG_HOT void comb_published(const llg_wait_subscription_t* cursor, const sv4_t* target,
+                                   const sv4_t* old, uint64_t serial) {
     // The walk inserts its cursor right behind the subscription it returns,
     // so `prev_link` is that subscription's `next`, its first member; the
     // subscription is the fanout's first member.
@@ -489,8 +489,8 @@ static inline void comb_plain_store(llg_comb_fanout_t* fanout, sv4_t* target,
 // change; the record of the write then tells its check that every write it
 // covers marked them (llg_change_t.comb_marked), unless another writer
 // changed the signal in this turn.
-static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* target,
-                                              sv4_t value) {
+static LLG_HOT LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* target,
+                                                      sv4_t value) {
     llg_wait_source_t* row = fanout->node.source;
 #ifdef LLG_CO_DEBUG
     if (row->key != target) {
@@ -523,8 +523,8 @@ static LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout, sv4_t* 
 // time-0 hold, where a mark queues the carrier among the processes the check
 // wakes, keep the ordinary commit. Returns whether the commit is done. Out of
 // line, so that the commit loop and the functions behind it keep their layout.
-static LLG_OUTLYING int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
-                                              const sv4_t* value) {
+static LLG_HOT LLG_NOINLINE int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
+                                                      const sv4_t* value) {
     llg_wait_subscription_t* head = row->head;
     if (!head || head->wait != &g.comb.sentinel || row->late || g.comb.hold) return 0;
     uint32_t width = llg_sv4_width(*target);
@@ -546,7 +546,7 @@ static LLG_OUTLYING int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* tar
 }
 
 // A changing store of `value` into a member's output `output`.
-static void comb_store_changed(sv4_t* target, const sv4_t* value, uint32_t output) {
+static LLG_HOT void comb_store_changed(sv4_t* target, const sv4_t* value, uint32_t output) {
     llg_comb_t* comb = &g.comb;
     llg_comb_fanout_t* fanout = comb->outputs[comb->output_base + output];
     if (comb_plain(fanout, target, value)) {
@@ -556,12 +556,12 @@ static void comb_store_changed(sv4_t* target, const sv4_t* value, uint32_t outpu
     comb_store_published(fanout, target, *value);
 }
 
-LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output) {
+LLG_INTERNAL LLG_HOT void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t output) {
     if (llg_sv4_width(*target) == llg_sv4_width(*value) && sv4_same(*target, *value)) return;
     comb_store_changed(target, value, output);
 }
 
-LLG_INTERNAL void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t output) {
+LLG_INTERNAL LLG_HOT void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t output) {
     uint32_t width = llg_sv4_width(*target);
     int8_t is_signed = llg_sv4_signed(*target);
     if (LLG_NV_A(target, width, is_signed) == a && LLG_NV_B(target, width, is_signed) == b) return;
@@ -583,8 +583,8 @@ LLG_INTERNAL void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32
 
 // Mark the readers of `fanout` whose bits among [lsb, lsb + width of
 // `value`) differ between `target` and `value`, which is to be stored there.
-static void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
-                                   uint32_t lsb, const sv4_t* value) {
+static LLG_HOT void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
+                                           uint32_t lsb, const sv4_t* value) {
     uint32_t end = lsb + llg_sv4_width(*value);
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
     const llg_comb_reader_t* last = reader + fanout->count;
@@ -693,7 +693,7 @@ static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_subscriptio
 // limit and runs with a fresh process step budget, as one member turn did;
 // messages name the member. Stops early when the run ends, stops or the
 // runner must exit; members still pending wait for the next pass.
-static void comb_settle(llg_proc_t* runner) {
+static LLG_HOT void comb_settle(llg_proc_t* runner) {
     llg_comb_t* comb = &g.comb;
     comb->passing = 1;
     while (comb->pending_count) {
@@ -724,7 +724,7 @@ static void comb_settle(llg_proc_t* runner) {
     else enqueue_region(comb->carrier, LLG_REGION_ACTIVE);
 }
 
-static llg_co_status_t comb_carrier_body(llg_co_frame_t* co, llg_co_chain_t* ch) {
+static LLG_HOT llg_co_status_t comb_carrier_body(llg_co_frame_t* co, llg_co_chain_t* ch) {
     llg_proc_t* self = LLG_CO_OWNER(ch, llg_proc_t);
     co->state = 0;
     comb_settle(self);
@@ -769,7 +769,7 @@ static void comb_start_members(llg_proc_t* runner, uint32_t first, uint32_t coun
     }
 }
 
-static llg_co_status_t comb_token_body(llg_co_frame_t* co, llg_co_chain_t* ch) {
+static LLG_HOT llg_co_status_t comb_token_body(llg_co_frame_t* co, llg_co_chain_t* ch) {
     llg_comb_token_frame_t* F = (llg_comb_token_frame_t*)co;
     llg_proc_t* self = LLG_CO_OWNER(ch, llg_proc_t);
     co->state = 0;

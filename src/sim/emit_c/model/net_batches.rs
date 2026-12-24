@@ -32,7 +32,7 @@ pub(super) fn collect(
             .push((site.name.clone(), site.ty, site.len));
     }
     if processes.iter().any(|process| !process.batches.is_empty()) {
-        tables.declarations.push_str("typedef struct { llg_net_t* net; int slot; int64_t left, right; uint32_t cast_width; uint8_t cast_signed; } llg_net_drive_row_t;\n");
+        tables.declarations.push_str("typedef struct { llg_net_t* net; int32_t slot; int64_t left, right; uint32_t cast_width; uint8_t cast_signed; } llg_net_drive_row_t;\n");
     }
     for process in processes {
         for batch in &process.batches {

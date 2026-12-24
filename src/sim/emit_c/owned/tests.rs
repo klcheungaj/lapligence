@@ -315,7 +315,7 @@ fn model_has_dynamic_start_close_and_no_width_abi() {
     assert!(source.contains("#define LLG_MODEL_VALUE_ABI 5"));
     assert!(source.contains("sv4_t G_value = SV4_EMPTY;"));
     assert!(source.contains("sv4_copy(_llg_result, "));
-    assert!(source.contains("int llg_model_start("));
+    assert!(source.contains("int32_t llg_model_start("));
     assert!(source.contains("if (llg_rt_is_suspended()) return 2;"));
     assert!(source.contains("llg_rt_cleanup();\n    llg_model_storage_destroy();"));
     assert!(source.contains("#ifndef LLG_MODEL_NO_MAIN"));

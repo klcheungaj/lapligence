@@ -46,7 +46,7 @@ fn atom_callback(
         if value.width == 0 {
             return Err("property atom must be packed".to_owned());
         }
-        let result = frame.scalar("int", value.truth());
+        let result = frame.scalar("int32_t", value.truth());
         frame.discard(value);
         frame.end_frame_scopes();
         frame.line(format!("return {result}; }}"));
@@ -58,7 +58,7 @@ fn atom_callback(
         let value = frame.expression(&property.atoms()[condition as usize]);
         frame.sampled_reads = true;
         let value = value?;
-        let result = frame.scalar("int", value.truth());
+        let result = frame.scalar("int32_t", value.truth());
         frame.discard(value);
         frame.end_frame_scopes();
         frame.line(format!("return {result}; }}"));
@@ -67,7 +67,7 @@ fn atom_callback(
     frame.end_frame_scopes();
     frame.line("return 0;");
     Ok(format!(
-        "static int {name}(uint32_t atom, void* data) {{\n{}\n}}\n\n",
+        "static int32_t {name}(uint32_t atom, void* data) {{\n{}\n}}\n\n",
         frame.callback_code("return 0;")
     ))
 }

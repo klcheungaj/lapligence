@@ -816,7 +816,7 @@ impl Frame<'_, '_> {
         self.net_batches.statics.extend(tables.statics);
         let (parameters, arguments, unused) = if depth {
             (
-                "sv4_t* _llg_t, int depth",
+                "sv4_t* _llg_t, int32_t depth",
                 "_llg_t, depth",
                 "    (void)_llg_t;\n    (void)depth;\n",
             )
@@ -839,7 +839,7 @@ impl Frame<'_, '_> {
             ("", "")
         };
         let source = format!(
-            "static int {name}({parameters}) {{\n{}    int _llg_exit = 1;\n{mark}{unused}{}    _llg_exit = 0;\n    if (0) goto _llg_return;\n    _llg_return: ;\n{end}    return _llg_exit;\n}}\n",
+            "static int32_t {name}({parameters}) {{\n{}    int32_t _llg_exit = 1;\n{mark}{unused}{}    _llg_exit = 0;\n    if (0) goto _llg_return;\n    _llg_return: ;\n{end}    return _llg_exit;\n}}\n",
             helper.stack_cells,
             helper.body()
         );

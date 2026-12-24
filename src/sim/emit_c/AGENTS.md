@@ -58,6 +58,9 @@ the embedded [runtime](../rt/AGENTS.md); `units.rs` cuts a large one into
 - Generated identifiers are standard C (never `$`) and at most 32 characters;
   runtime API names and foreign DPI symbols keep their exact spelling. Labels,
   VPI/waveform names and diagnostics stay source-derived.
+- Generated C spells integers with fixed-width types, as the runtime does
+  ([rule](../rt/AGENTS.md)); only `main` keeps `int`
+  (`generated_c_frame_lint` scans every fixture model).
 - The owned (production) and borrowed (test) paths must produce
   byte-identical `model.c` and `model.symbols.tsv`.
 - The unit split reads only top-level C items: emit new file-scope text in

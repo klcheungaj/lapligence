@@ -21,7 +21,7 @@ pub(super) fn render(
         if value.width == 0 {
             return Err("sequence atom must be packed".to_owned());
         }
-        let result = frame.scalar("int", value.truth());
+        let result = frame.scalar("int32_t", value.truth());
         frame.discard(value);
         frame.end_frame_scopes();
         frame.line(format!("return {result}; }}"));
@@ -31,7 +31,7 @@ pub(super) fn render(
     frame.line("return 0;");
     let atom_name = format!("llg_assertion_sequence_{index}_{role}_atom");
     let mut out = format!(
-        "static int {atom_name}(uint32_t atom, void* data) {{\n{}\n}}\n\n",
+        "static int32_t {atom_name}(uint32_t atom, void* data) {{\n{}\n}}\n\n",
         frame.callback_code("return 0;")
     );
     let init_name = format!("llg_assertion_sequence_{index}_{role}_init");

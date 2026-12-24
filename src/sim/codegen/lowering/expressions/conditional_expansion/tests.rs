@@ -46,7 +46,7 @@ fn generated(source: &str) -> String {
     let model = generate(&database).expect("the design generates");
     let start = model
         .model_c
-        .find("static void fn_tb_go(int depth) {")
+        .find("static void fn_tb_go(int32_t depth) {")
         .expect("the task");
     model.model_c[start..]
         .split("\n}\n")

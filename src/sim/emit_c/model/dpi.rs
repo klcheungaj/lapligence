@@ -127,7 +127,7 @@ fn formal_type(dpi: &IrDpiImport, index: usize) -> Result<&IrDpiType, String> {
 pub(super) fn int_c_type(bytes: u8, signed: bool) -> Result<&'static str, String> {
     Ok(match (bytes, signed) {
         (1, true) => "char",
-        (1, false) => "unsigned char",
+        (1, false) => "uint8_t",
         (2, true) => "int16_t",
         (2, false) => "uint16_t",
         (4, true) => "int32_t",
@@ -296,7 +296,7 @@ pub(super) fn internal_return_type(f: &IrFunc) -> &'static str {
 /// function of the disable protocol (SV 35.5.4, 35.9).
 fn dpi_external_return_type(f: &IrFunc, dpi: &IrDpiImport) -> Result<&'static str, String> {
     if f.is_task {
-        return Ok("int");
+        return Ok("int32_t");
     }
     dpi.ret().map_or(Ok("void"), small_c_type)
 }
@@ -377,7 +377,7 @@ static void llg_dpi_sv4_from_logic_to(sv4_t* dst, svLogic value, int8_t is_signe
 }\n\
 /* SV byte from a C char (Table H.1) whatever the ABI's char signedness. */\n\
 static int64_t llg_dpi_byte_value(char value) {\n\
-    return (int64_t)((unsigned char)value ^ 0x80u) - 0x80;\n\
+    return (int64_t)((uint8_t)value ^ 0x80u) - 0x80;\n\
 }\n\n"
 }
 
@@ -1038,7 +1038,7 @@ fn render_thunk(
                     (format!("&{table}"), format!("sizeof({c_type})"))
                 };
                 out.push_str(&format!(
-                    "    unsigned char* _dpi_b{index} = (unsigned char*)llg_value_scope_object(llg_value_scope_begin_object({bytes}, NULL));\n"
+                    "    uint8_t* _dpi_b{index} = (uint8_t*)llg_value_scope_object(llg_value_scope_begin_object({bytes}, NULL));\n"
                 ));
                 if copy_in {
                     out.push_str(&match &stored {
@@ -1086,7 +1086,7 @@ fn render_thunk(
                     .ok_or("DPI aggregate formal without a layout table")?;
                 let (c_type, table) = (&layout.c_type, &layout.table);
                 out.push_str(&format!(
-                    "    unsigned char* _dpi_b{index} = (unsigned char*)llg_value_scope_object(llg_value_scope_begin_object(sizeof({c_type}), NULL));\n"
+                    "    uint8_t* _dpi_b{index} = (uint8_t*)llg_value_scope_object(llg_value_scope_begin_object(sizeof({c_type}), NULL));\n"
                 ));
                 if copy_in {
                     out.push_str(&format!(
@@ -1157,7 +1157,7 @@ fn render_thunk(
             small_c_type(scalar)?
         ));
     } else if f.is_task {
-        out.push_str(&format!("    int _dpi_status = {call};\n"));
+        out.push_str(&format!("    int32_t _dpi_status = {call};\n"));
     } else {
         out.push_str(&format!("    {call};\n"));
     }
@@ -1191,7 +1191,7 @@ fn render_thunk(
         out.push_str(&format!(
             "    {}llg_dpi_task_status(_dpi_status, {c_name_literal});\n",
             if has_outputs {
-                "int _dpi_skip = "
+                "int32_t _dpi_skip = "
             } else {
                 "(void)"
             }

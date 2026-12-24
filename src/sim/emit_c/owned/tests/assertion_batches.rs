@@ -232,7 +232,7 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
     );
     assert_eq!(
         source
-            .matches("const int llg_disabled_0 = sv4_to_bool(G_dis);")
+            .matches("const int32_t llg_disabled_0 = sv4_to_bool(G_dis);")
             .count(),
         3,
         "{source}"

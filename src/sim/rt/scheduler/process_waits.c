@@ -283,7 +283,7 @@ static void free_delayed_calls(void) {
     while (g.delayed_calls) delayed_call_discard(g.delayed_calls);
 }
 
-static void proc_complete(llg_proc_t* self) {
+static LLG_HOT void proc_complete(llg_proc_t* self) {
     if (!self || self->completed || self->killed) return;
     // Natural process termination is the other join_none eligibility
     // boundary.  Release children before unwinding the creator's activation
@@ -317,7 +317,7 @@ static void proc_complete(llg_proc_t* self) {
     service_program_completions();
 }
 
-llg_co_arm_t llg_arm_time(llg_proc_t* self, uint64_t ticks) {
+LLG_HOT llg_co_arm_t llg_arm_time(llg_proc_t* self, uint64_t ticks) {
     llg_runtime_service_enter(self, "delay");
     if (!self || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -377,7 +377,7 @@ void llg_wait_resume_in_region(llg_region_t region) {
     p->has_wait_resume_region = 1;
 }
 
-llg_co_arm_t llg_arm_any(llg_proc_t* self, sv4_t** sigs, int32_t n) {
+LLG_HOT llg_co_arm_t llg_arm_any(llg_proc_t* self, sv4_t** sigs, int32_t n) {
     llg_runtime_service_enter(self, "signal wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -434,9 +434,9 @@ static llg_wait_retained_t* wait_retained_for(llg_proc_t* self,
     return retained;
 }
 
-llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
-                                      const llg_wait_dependency_t* deps,
-                                      int32_t n) {
+LLG_WARM llg_co_arm_t llg_arm_any_dependencies(llg_proc_t* self,
+                                               const llg_wait_dependency_t* deps,
+                                               int32_t n) {
     llg_runtime_service_enter(self, "dependency wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -530,8 +530,8 @@ int32_t llg_wait_refreshed(const llg_proc_t* self) {
     return self && self->wait_refreshed;
 }
 
-llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
-                                const llg_event_spec_t* specs, int32_t n) {
+LLG_WARM llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
+                                         const llg_event_spec_t* specs, int32_t n) {
     llg_runtime_service_enter(self, "edge wait");
     if (!self || n < 0 || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -562,14 +562,14 @@ llg_co_arm_t llg_arm_any_events(llg_proc_t* self,
     return LLG_CO_ARM_SUSPEND;
 }
 
-llg_co_arm_t llg_arm_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge) {
+LLG_HOT llg_co_arm_t llg_arm_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge) {
     llg_event_spec_t spec;
     spec.sig = sig;
     spec.kind = posedge ? LLG_EV_POSEDGE : LLG_EV_NEGEDGE;
     return llg_arm_any_events(self, &spec, 1);
 }
 
-llg_co_arm_t llg_arm_level(llg_proc_t* self, sv4_t* sig, sv4_t value) {
+LLG_HOT llg_co_arm_t llg_arm_level(llg_proc_t* self, sv4_t* sig, sv4_t value) {
     llg_runtime_service_enter(self, "level wait");
     if (!self || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;

@@ -6,7 +6,7 @@ static void llg_kill_proc_tree(llg_proc_t* p); // mutual recursion below
 // `hold`: the process finished with live descendants and keeps its handle
 // linked, with the process-owned reference, until they end (see "Holding
 // descendants" below).
-static void process_handle_terminal(llg_proc_t* proc, int32_t status, int32_t hold) {
+static LLG_WARM void process_handle_terminal(llg_proc_t* proc, int32_t status, int32_t hold) {
     llg_process_handle_t* handle = proc ? proc->handle : NULL;
     if (!handle) return;
     proc->status = status;
@@ -165,7 +165,7 @@ static void llg_kill_proc(llg_proc_t* p, int32_t notify_parent) {
 // The active coroutine's frames must survive until llg_co_run returns to the
 // scheduler. Other cancelled or completed processes can be reclaimed after
 // cancellation traversal, including within a long-running caller.
-static void reap_retired_procs(void) {
+static LLG_HOT void reap_retired_procs(void) {
     llg_proc_t* current = llg_current();
     llg_proc_t** slot = &g.retired_procs;
     while (*slot) {
@@ -188,7 +188,7 @@ static void reap_retired_procs(void) {
 // the parent; fork_group_unlink retries when the last one detaches.
 // Destruction waits for the next reap_retired_procs boundary, so callers may
 // keep reading the record until then.
-static void proc_retire_completed(llg_proc_t* proc) {
+static LLG_HOT void proc_retire_completed(llg_proc_t* proc) {
     if (!proc || !proc->completed || proc->killed || proc->grp ||
         proc->fork_child || proc->queued || proc->wait.kind != W_NONE ||
         proc == g.stop_proc)
@@ -338,7 +338,7 @@ void llg_process_retain(llg_process_handle_t* handle) {
     handle->refs++;
 }
 
-void llg_process_release(llg_process_handle_t* handle) {
+LLG_WARM void llg_process_release(llg_process_handle_t* handle) {
     if (!handle) return;
     if (handle->refs == 0) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "process handle reference count underflow");

@@ -46,7 +46,7 @@ static void sampled_history_record(llg_sampled_value_t* item, const sv4_t* value
     }
 }
 
-static void sampled_record_write(sv4_t* signal) {
+static LLG_WARM void sampled_record_write(sv4_t* signal) {
     llg_sampled_value_t* item = find_sampled_value(signal);
     if (item) sampled_history_record(item, signal);
 }
@@ -504,7 +504,7 @@ static void sampled_domain_grow(llg_sampled_domain_t* domain) {
 
 // Record the clock's tick in every domain on it. A tick repeated within a
 // time step overwrites that step's sample, so each step counts once.
-static void sampled_clock_record(llg_sampled_clock_t* clock) {
+static LLG_WARM void sampled_clock_record(llg_sampled_clock_t* clock) {
     clock->tick_time1 = g.now + 1;
     for (size_t index = 0; index < clock->n_domains; index++) {
         llg_sampled_domain_t* domain = clock->domains[index];
@@ -544,7 +544,7 @@ static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users,
  * reaches only at its check. A change that ends on the clock's edge ended on a
  * write matching it, so the last matching write is the one that counts. Only
  * models with a gated edge clock call this, at every deferred write. */
-static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
+static LLG_WARM void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value) {
     const llg_clock_signal_t* users = clock_signal_find(signal);
     if (!users) return;
     for (llg_sampled_clock_t* clock = users->sampled; clock; clock = clock->next_signal) {
@@ -576,7 +576,7 @@ sv4_t llg_sampled_domain_past(uint64_t identity, uint64_t ticks) {
     return sv4_clone(prior ? prior : &domain->initial);
 }
 
-void llg_sampled_domain_past_to(sv4_t* dst, uint64_t identity, uint64_t ticks) {
+LLG_WARM void llg_sampled_domain_past_to(sv4_t* dst, uint64_t identity, uint64_t ticks) {
     llg_sampled_domain_t* domain = find_sampled_domain(identity);
     if (!domain) {
         report_sampled_failure("sampled-value domain is not registered", identity);
@@ -610,7 +610,7 @@ static const sv4_t* sampled_domain_current(llg_sampled_domain_t* domain) {
     return &domain->current;
 }
 
-int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
+LLG_WARM int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
     llg_sampled_domain_t* domain = find_sampled_domain(identity);
     if (!domain) {
         report_sampled_failure("sampled-value domain is not registered", identity);
