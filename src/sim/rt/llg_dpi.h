@@ -114,6 +114,10 @@ void llg_dpi_items_to_c(const llg_dpi_type_t* type, const llg_value_desc_t* elem
                         const llg_value_t* items, size_t count, void* out);
 void llg_dpi_items_from_c(const llg_dpi_type_t* type, const void* in,
                           const llg_value_desc_t* element, llg_value_t* items, size_t count);
+/* llg_dpi_items_to_c/_from_c of every element of a dynamic or fixed array,
+ * which may keep lazy cells. */
+void llg_dpi_values_to_c(const llg_dpi_type_t* type, const llg_dyn_value_array_t* array, void* out);
+void llg_dpi_values_from_c(const llg_dpi_type_t* type, const void* in, llg_dyn_value_array_t* array);
 void llg_dpi_cells_to_c(const llg_dpi_type_t* type, const sv4_t* cells, size_t count, void* out);
 void llg_dpi_cells_from_c(const llg_dpi_type_t* type, const void* in, sv4_t* cells, size_t count);
 /* Fill `level`, the first dimension of an open array over a dynamic array or

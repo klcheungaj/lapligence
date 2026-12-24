@@ -628,11 +628,11 @@ static int32_t llg_value_reorder(llg_value_t* data, size_t count,
 
 void llg_dyn_value_method(llg_dyn_value_array_t* array, int32_t method) {
     if (!array) llg_container_fatal("null dynamic-array method target");
-    llg_native_refs_mark(array->references, array->data);
-    int32_t changed = llg_value_reorder(array->data, array->size, array->element,
-                                    method);
-    llg_native_refs_unmark(array->references, array->data, array->size,
-                           array->element);
+    llg_value_t* data = llg_dyn_value_take_all(array);
+    llg_native_refs_mark(array->references, data);
+    int32_t changed = llg_value_reorder(data, array->size, array->element, method);
+    llg_native_refs_unmark(array->references, data, array->size, array->element);
+    llg_dyn_value_put_all(array, data);
     if (changed)
         llg_notify(array->notify, array->contents_dependency,
                    array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);

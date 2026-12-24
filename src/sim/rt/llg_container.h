@@ -268,6 +268,11 @@ void llg_native_roots_trace(llg_value_visit_fn visit, void* context);
 
 struct llg_native_ref;
 
+typedef struct llg_value_cells llg_value_cells_t;
+
+/* A dynamic array, or a fixed array of values (SIM-011). A fixed array above
+ * LLG_VALUE_DENSE_CELLS elements keeps its elements in lazy `cells` and has
+ * no `data` (container/value_cells.c); every other array is dense. */
 struct llg_dyn_value_array_t {
     llg_value_t* data;
     size_t size;
@@ -277,15 +282,46 @@ struct llg_dyn_value_array_t {
     llg_container_notify_fn notify;
     /* Live element references (llg_native_ref), NULL for almost every array. */
     struct llg_native_ref* references;
+    llg_value_cells_t* cells;
 };
+
+/* The cell at `position` (below the size) of an array with lazy cells:
+ * `cell` creates it for a write, `cell_read` gives the array's read-only
+ * default for a position never written. */
+llg_value_t* llg_dyn_value_cell(const llg_dyn_value_array_t* array, uint64_t position);
+llg_value_t* llg_dyn_value_cell_read(const llg_dyn_value_array_t* array, uint64_t position);
 
 /* Element access at a position known not to be negative, X or Z: inline, so
  * a constant select costs one bound check. Without an element, a read gives
- * the default and a write changes nothing. */
+ * the default and a write changes nothing. `element_at` is the element a
+ * write stores into; `read_at` may be the read-only default instead. */
 static inline llg_value_t* llg_dyn_value_element_at(const llg_dyn_value_array_t* array,
                                                     uint64_t position) {
-    return position < array->size ? &array->data[position] : NULL;
+    if (position >= array->size) return NULL;
+    return array->data ? &array->data[position] : llg_dyn_value_cell(array, position);
 }
+static inline llg_value_t* llg_dyn_value_read_at(const llg_dyn_value_array_t* array,
+                                                 uint64_t position) {
+    if (position >= array->size) return NULL;
+    return array->data ? &array->data[position] : llg_dyn_value_cell_read(array, position);
+}
+/* A fixed array of `count` elements, each holding its initial value; `array`
+ * is empty (just initialized). */
+void llg_dyn_value_fixed(llg_dyn_value_array_t* array, uint64_t count);
+/* Every element in one contiguous run for a reader that takes a pointer and
+ * a count: the dense storage, or shallow copies that borrow the cells and the
+ * default. free() `*scratch` once read, before the array changes. */
+const llg_value_t* llg_dyn_value_borrow_all(const llg_dyn_value_array_t* array,
+                                            llg_value_t** scratch);
+/* Every element as one dense run of owners for a writer that may store into
+ * any of them; llg_dyn_value_put_all ends the write (a no-op for dense
+ * storage, which `take_all` returns itself). Notifies nothing. */
+llg_value_t* llg_dyn_value_take_all(llg_dyn_value_array_t* array);
+void llg_dyn_value_put_all(llg_dyn_value_array_t* array, llg_value_t* data);
+/* Visit every stored element (a lazy array's cells, not its default). */
+typedef void (*llg_dyn_value_visit_fn)(void* context, const llg_value_t* value);
+void llg_dyn_value_visit(const llg_dyn_value_array_t* array, llg_dyn_value_visit_fn visit,
+                         void* context);
 
 void llg_dyn_value_init(llg_dyn_value_array_t* array,
                         const llg_value_desc_t* element);
@@ -329,16 +365,17 @@ void* llg_dyn_value_get_chandle(const llg_dyn_value_array_t* array,
                                 sv4_t index);
 static inline void* llg_dyn_value_chandle_at(const llg_dyn_value_array_t* array,
                                              uint64_t position) {
-    const llg_value_t* value = llg_dyn_value_element_at(array, position);
+    const llg_value_t* value = llg_dyn_value_read_at(array, position);
     return value ? value->value.handle : NULL;
 }
 int32_t llg_dyn_value_store_chandle_at(llg_dyn_value_array_t* array, llg_value_t* target,
                                    void* value);
 static inline int32_t llg_dyn_value_set_chandle_at(llg_dyn_value_array_t* array, uint64_t position,
                                                void* value) {
-    llg_value_t* target = llg_dyn_value_element_at(array, position);
-    if (!target) return 0;
-    return target->value.handle == value ? 1 : llg_dyn_value_store_chandle_at(array, target, value);
+    const llg_value_t* current = llg_dyn_value_read_at(array, position);
+    if (!current) return 0;
+    if (current->value.handle == value) return 1;
+    return llg_dyn_value_store_chandle_at(array, llg_dyn_value_element_at(array, position), value);
 }
 /* Store the string owner `*value`, leaving it empty. */
 int32_t llg_dyn_value_move_string_at(llg_dyn_value_array_t* array, uint64_t position,
@@ -631,6 +668,10 @@ const llg_value_desc_t* llg_value_element_desc(const llg_value_desc_t* element,
                                                size_t count);
 llg_value_t* llg_dyn_value_element(llg_dyn_value_array_t* array,
                                    const sv4_t* indices, size_t count);
+/* As llg_dyn_value_element, for a caller that may store into the element:
+ * a lazy cell is created; nested levels are read as there. */
+llg_value_t* llg_dyn_value_element_cell(llg_dyn_value_array_t* array,
+                                        const sv4_t* indices, size_t count);
 llg_value_t* llg_queue_value_element(llg_queue_value_array_t* queue,
                                      const sv4_t* indices, size_t count);
 /* The locators above for a write: a queue at any level (the array's own,
@@ -1526,13 +1567,13 @@ void llg_assoc_get_string_to(sv4_t* dst, const llg_assoc_t* array, const void* k
 static inline void llg_dyn_value_string_at_to(llg_string_t* dst, const llg_dyn_value_array_t* array, uint64_t position);
 static inline void llg_dyn_value_string_at_to(llg_string_t* dst, const llg_dyn_value_array_t* array,
                                               uint64_t position) {
-    const llg_value_t* value = llg_dyn_value_element_at(array, position);
+    const llg_value_t* value = llg_dyn_value_read_at(array, position);
     if (value) llg_string_clone_to(dst, &value->value.string);
     else llg_string_replace(dst, (llg_string_t){0});
 }
 static inline llg_string_t llg_dyn_value_string_at(const llg_dyn_value_array_t* array,
                                                    uint64_t position) {
-    const llg_value_t* value = llg_dyn_value_element_at(array, position);
+    const llg_value_t* value = llg_dyn_value_read_at(array, position);
     return value ? llg_string_clone(&value->value.string) : (llg_string_t){0};
 }
 void llg_dyn_value_get_string_to(llg_string_t* dst, const llg_dyn_value_array_t* array, const sv4_t* index);

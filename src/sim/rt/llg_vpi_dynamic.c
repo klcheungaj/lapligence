@@ -890,7 +890,7 @@ static LLG_OUTLYING llg_value_t* dyn_locate_step(const dyn_place_t* place, const
         if (!shape->values) return NULL;
         sv4_t index = sv4_from_u64(step->element, 64, 0);
         llg_value_t* element = (shape->array_type == vpiDynamicArray || shape->array_type == vpiStaticArray)
-            ? llg_dyn_value_element((llg_dyn_value_array_t*)place->storage, &index, 1)
+            ? llg_dyn_value_element_cell((llg_dyn_value_array_t*)place->storage, &index, 1)
             : llg_queue_value_element((llg_queue_value_array_t*)place->storage, &index, 1);
         sv4_destroy(&index);
         *exists = element != NULL;

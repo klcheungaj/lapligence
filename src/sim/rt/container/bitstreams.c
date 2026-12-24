@@ -286,8 +286,21 @@ void llg_bitstream_append_dyn_values(llg_bitstream_t* stream,
                                      const llg_dyn_value_array_t* array,
                                      int32_t selector_kind, sv4_t first,
                                      sv4_t second) {
-    llg_bitstream_append_items(stream, array->data, array->size,
-                               array->element, selector_kind, first, second);
+    if (!array->cells) {
+        llg_bitstream_append_items(stream, array->data, array->size,
+                                   array->element, selector_kind, first, second);
+        return;
+    }
+    int64_t left;
+    int64_t right;
+    size_t count;
+    llg_stream_bounds(selector_kind, first, second, array->size, &left, &right, &count);
+    for (size_t offset = 0; offset < count; ++offset) {
+        int64_t index = llg_stream_index_at(left, right, offset);
+        int32_t in_range = index >= 0 && (uint64_t)index < (uint64_t)array->size;
+        llg_bitstream_append_item(stream, in_range ? llg_dyn_value_cell_read(array, (uint64_t)index) : NULL,
+                                  array->element);
+    }
 }
 
 void llg_bitstream_append_queue_values(llg_bitstream_t* stream,

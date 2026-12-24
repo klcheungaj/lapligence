@@ -180,16 +180,13 @@ impl Frame<'_, '_> {
             ));
             self.line(format!("{target}.notify = llg_dependency_notify;"));
         }
-        if let Some(size) = container.initial_size {
-            // A fixed-array view starts with its declared default elements.
-            let function = if container.element.is_packed() {
-                "llg_dyn_new"
-            } else {
-                "llg_dyn_value_new"
-            };
+        // A fixed-array view starts with its declared default elements.
+        if let Some(start) = super::super::containers::fixed_value_elements(container, &target) {
+            self.line(start);
+        } else if let Some(size) = container.initial_size {
             // The size is a frame temporary: a coroutine addresses no C local.
             let size = self.value(format!("sv4_from_u64({size}ULL, 64, 0)"), 64, false);
-            self.line(format!("{function}(&{target}, {}, NULL);", size.code));
+            self.line(format!("llg_dyn_new(&{target}, {}, NULL);", size.code));
             self.discard(size);
         }
         Ok(target)

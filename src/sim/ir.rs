@@ -203,7 +203,8 @@ pub const LLG_MAX_VPI_ARGS: usize = 256;
 /// Maximum number of cells in one generated fixed unpacked array.
 ///
 /// Large integral variable arrays use lazy stable cells and an owned default,
-/// allocated only as cells are written (`rt/scheduler/fixed_arrays.c`), and
+/// allocated only as cells are written (`rt/scheduler/fixed_arrays.c`), as do
+/// large arrays of value elements (`rt/container/value_cells.c`), and both
 /// index cells in 64 bits. The bound keeps the bit count of a whole array
 /// (cells times an element below 2^20 bits) within 64 bits; the frontend's
 /// object size limit (2^34 bits) is lower. It is a generated-model

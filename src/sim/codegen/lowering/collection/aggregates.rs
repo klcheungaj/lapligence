@@ -1202,7 +1202,7 @@ impl<'a> Codegen<'a> {
         let total = if real || meta.net_type().is_some() {
             fixed_values::fixed_array_cell_count(&dims)
         } else {
-            fixed_values::integral_array_cell_count(&dims)
+            fixed_values::lazy_array_cell_count(&dims)
         }
         .map_err(|error| format!("array `{name}` in `{path}`: {error}"))?;
         let init = match meta.init {

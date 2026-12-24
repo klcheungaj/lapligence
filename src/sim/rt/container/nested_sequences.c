@@ -41,9 +41,9 @@ static llg_seq_view_t llg_seq_view_of_queue(const llg_queue_t* source) {
 }
 
 static llg_seq_view_t llg_seq_view_of_dyn_value(
-    const llg_dyn_value_array_t* source) {
+    const llg_dyn_value_array_t* source, llg_value_t** scratch) {
     llg_seq_view_t view = {0};
-    view.values = source->data;
+    view.values = llg_dyn_value_contiguous(source, scratch);
     view.size = source->size;
     view.element = source->element;
     return view;

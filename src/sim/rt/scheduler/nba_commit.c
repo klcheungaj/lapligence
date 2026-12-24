@@ -135,8 +135,8 @@ static void apply_located_nba(llg_nba_t* next) {
     }
     llg_value_t* item = locator->root;
     if (locator->array)
-        item = llg_dyn_value_element(locator->array, locator->indices,
-                                     locator->index_count);
+        item = llg_dyn_value_element_cell(locator->array, locator->indices,
+                                          locator->index_count);
     if (!item) return;
     for (size_t step = 0; step < locator->item_count; ++step) {
         if (locator->items[step] == LLG_NATIVE_ITEM_INVALID) return;

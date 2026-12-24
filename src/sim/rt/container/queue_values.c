@@ -191,8 +191,10 @@ static llg_value_t llg_value_from_container(
     if (desc->kind != LLG_VALUE_CONTAINER || !source ||
         !llg_value_desc_compatible(desc->element, source->element))
         llg_container_fatal("container value used with an incompatible element");
+    llg_value_t* scratch;
     result.value.container =
-        llg_nested_seq_from_view(desc, llg_seq_view_of_dyn_value(source));
+        llg_nested_seq_from_view(desc, llg_seq_view_of_dyn_value(source, &scratch));
+    free(scratch);
     return result;
 }
 
@@ -628,8 +630,10 @@ int32_t llg_queue_value_set_nested_container(
         return 0;
     llg_value_t* target =
         llg_queue_value_nested_target(queue, indices, count, &change);
-    if (target && llg_nested_seq_store(target, llg_seq_view_of_dyn_value(source)))
+    llg_value_t* scratch = NULL;
+    if (target && llg_nested_seq_store(target, llg_seq_view_of_dyn_value(source, &scratch)))
         change |= LLG_CONTAINER_CHANGED_CONTENTS;
+    free(scratch);
     /* No temporary owner may remain live across the callback. */
     llg_notify(queue->notify, queue->contents_dependency,
                queue->shape_dependency, change);

@@ -95,9 +95,21 @@ int32_t llg_value_inside(const llg_value_t* value, llg_inside_selector_t selecto
     }
 }
 
+/* Lazy cells: each stored page, then the default once for the positions no
+ * page holds; an unstored event element would be a new event, which equals
+ * no existing handle. */
 int32_t llg_dyn_value_inside(const llg_dyn_value_array_t* array,
                              llg_inside_selector_t selector) {
-    return llg_inside_items(&selector, array->data, array->size);
+    if (!array->cells) return llg_inside_items(&selector, array->data, array->size);
+    int32_t result = LLG_VALUE_UNEQUAL;
+    llg_value_pages_walk_t walk = llg_value_pages_begin(array->cells);
+    for (llg_value_page_t* page; result != LLG_VALUE_EQUAL && (page = llg_value_pages_next(&walk));)
+        result = llg_inside_fold(result, llg_inside_items(&selector, page->cells,
+                                                          llg_value_page_count(array, page->number)));
+    if (result != LLG_VALUE_EQUAL && !array->cells->identities &&
+        !llg_value_cells_cover(array, array->cells->pages))
+        result = llg_inside_fold(result, llg_value_inside(&array->cells->empty, selector));
+    return result;
 }
 
 int32_t llg_queue_value_inside(const llg_queue_value_array_t* queue,

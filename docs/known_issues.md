@@ -583,8 +583,10 @@ with `--gen-only`, then measure `model.c`.
 
 ## Fixed arrays above 2^24 cells: costs that still follow the declared size
 
-**Status:** open; integral fixed arrays reach 2^44 cells and store only the
-cells written ([sim_features](sim_features.md#resource-limits)).
+**Status:** open; integral fixed arrays and fixed arrays of strings,
+handles, records, queues, dynamic or associative arrays reach 2^44 cells
+and store only the cells written
+([sim_features](sim_features.md#resource-limits)).
 
 ### Symptom
 
@@ -594,25 +596,24 @@ cells written ([sim_features](sim_features.md#resource-limits)).
   comparisons and `inside` do not.
 - `reverse`, `foreach` and a reduction whose `with` map reads the index or
   calls a function visit every position.
-- Fixed arrays of strings, handles, queues, dynamic or associative arrays
-  are allocated whole when the model starts (about 40 bytes per element:
-  1.3 GB at 2^25 elements).
-- A fixed event array declares every element in the generated C (about
-  1.7 KiB of generator memory and 80 bytes of C per element).
+- A fixed event array other than a class property declares every element
+  in the generated C (about 1.7 KiB of generator memory and 80 bytes of C
+  per element).
 - `sort`, `rsort`, `shuffle`, `reverse` and the locator methods reject an
-  array above 2^24 elements (`LLG_MAX_ARRAY_METHOD_CELLS`).
+  array above 2^24 elements (`LLG_MAX_ARRAY_METHOD_CELLS`); on an array of
+  values stored on use they, `$readmemh` and a DPI array argument work on a
+  temporary dense copy of every element.
 
 ### Cause
 
 A cell read returns a stable address, so a range cell gets one when read.
-The listed walks and methods are written per element; container-element
-arrays and event arrays have no lazy storage form.
+The listed walks and methods are written per element; event arrays other
+than class properties have no lazy storage form.
 
 ### Intended direction
 
 Range values read without storing the cell; ordering and locator methods
-over runs of equal cells; lazy storage for container-element and event
-arrays.
+over runs of equal cells; lazy storage for every event array.
 
 ## Whole parameter arrays of strings or reals
 
