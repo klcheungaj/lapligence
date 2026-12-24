@@ -3424,7 +3424,15 @@ processes or clock edges, at the cost of a few bytes per object.
   counter is not the cause (+11.9% without it); the same code before the
   latest base merge measured +0.1%, and with only the pool's 32 bytes of
   static data added to the base it measured +0.8%, so the plain build moves
-  with where the linked model's code lands. Three clocked design
+  with where the linked model's code lands. With the code placement of the
+  runtime (above) on both sides, ten rounds per row, plain, rows in
+  parallel at load 6 to 25: `scheduler.sv` -7.8% (10/10), its ten-times row
+  -11.0% (10/10), the masked corpus row -3.9% (9/10), `prio_mux` -0.1%
+  (5/10, min-sample ratio +3.2%); above +1.5% only rows that open no record
+  and have spreads of 5-17% (`testbench_tasks.sv` +3.6%, `fifo.sv` +3.1%,
+  `rtl_datapath` wide +2.1%, each 3/10), whose only changed hot code is the
+  time-step counter in `llg_rt_run` (the hot functions placed after the
+  take and give move by whole lines). Three clocked design
   testbenches, ten alternating pairs (five for the third) at load 7 to 26,
   same outputs: 0.989x, 0.993x and 1.029x paired (min-sample ratios 0.982x,
   1.002x, 1.004x); their pools held at most 2, 16 and 8 records.
