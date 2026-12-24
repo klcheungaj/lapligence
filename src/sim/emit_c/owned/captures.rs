@@ -207,7 +207,8 @@ impl Frame<'_, '_> {
                             continue;
                         } else {
                             captured_formals.push(*index);
-                            self.scalar("void*", format!("(void*)(uintptr_t)r{index}"))
+                            let parameter = self.ref_formal_param(*index)?;
+                            self.scalar("void*", format!("(void*)(uintptr_t){parameter}"))
                         }
                     }
                     IrExprKind::ObjectQuery(query) => match query.as_ref() {
@@ -627,8 +628,9 @@ impl Frame<'_, '_> {
         let name = if marker {
             super::super::model::handle_marker_param(index)
         } else {
-            format!("r{index}")
+            self.ref_formal_param(index)?
         };
+        let container = formal.container;
         let ty = super::super::model::owned_frame_param_fields(function)
             .into_iter()
             .find(|(_, field)| *field == name)
@@ -653,11 +655,35 @@ impl Frame<'_, '_> {
         } else {
             self.line(format!("{ty} {name} = {load};"));
         }
+        if let Some(container) = container {
+            let (ty, _, _) = super::super::containers::activation_storage(
+                &self.ctx.model.containers[container],
+                "",
+            )?;
+            self.containers
+                .insert(container, format!("(*({ty}*){name})"));
+            return Ok(());
+        }
         if formal.event && !marker {
             self.event_bindings
                 .insert_outermost(&super::events::event_formal_binding(index), name);
         }
         Ok(())
+    }
+
+    /// The parameter through which the subroutine whose formals this frame
+    /// names reaches `ref` formal `index`: a container's address (`o<index>`)
+    /// or another formal's descriptor (`r<index>`).
+    fn ref_formal_param(&self, index: usize) -> Result<String, String> {
+        let formal = self
+            .formal_function()
+            .and_then(|function| function.formals.get(index))
+            .ok_or("captured `ref` formal outside its subroutine")?;
+        Ok(if formal.container.is_some() {
+            format!("o{index}")
+        } else {
+            format!("r{index}")
+        })
     }
 
     /// Bind `alias` to the cell already bound as `name` in the innermost

@@ -112,7 +112,7 @@ fn debug_loop_break_and_common_return_poison_without_rereading_dead_fields() {
         .lines()
         .filter(|line| line.contains("LLG_CO_DEBUG_POISON_LOOP_EXIT("))
     {
-        assert!(line.contains("(!_llg_pi_0, &F->u"), "{line}");
+        assert!(line.contains("(!_llg_pi32_0, &F->u"), "{line}");
     }
     let returned = source.find("return LLG_CO_DONE;").unwrap();
     let prefix = &source[..returned];

@@ -94,6 +94,7 @@ mod dpi_link;
 mod import_library;
 mod legacy_pli;
 mod pgo;
+mod placement;
 mod timings;
 mod toolchain_seed;
 mod tree_template;
@@ -144,7 +145,7 @@ include_directories(${CMAKE_SOURCE_DIR})
 # One message reporter per model, in llg_rt.c (llg_msg.h).
 add_compile_definitions(LLG_MSG_SHARED)
 set_source_files_properties(llg_co.c PROPERTIES COMPILE_DEFINITIONS LLG_CO_HOST_ALLOC=1)
-if(LLG_RUNTIME_LIBRARY)
+{PLACEMENT_COMPILE}if(LLG_RUNTIME_LIBRARY)
   add_library(llg_runtime STATIC IMPORTED)
   set_target_properties(llg_runtime PROPERTIES IMPORTED_LOCATION "${LLG_RUNTIME_LIBRARY}")
   add_executable(sim {MODEL_SOURCES})
@@ -155,7 +156,7 @@ else()
   target_link_libraries(sim PRIVATE llg_runtime)
 endif()
 set_target_properties(sim PROPERTIES ENABLE_EXPORTS ON)
-{MODEL_LTO}{MODEL_SOURCE_OPTIONS}if(MSVC)
+{MODEL_LTO}{MODEL_SOURCE_OPTIONS}{PLACEMENT_LINK}if(MSVC)
   # The estimate matches LLG_HOST_STACK_ESTIMATE_BYTES in llg_rt.h. /STACK only
   # reserves address space, and it is also the default size of threads created
   # with size 0 (the waveform writer) and the stack user DPI code expects, so
@@ -224,7 +225,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 add_compile_definitions(LLG_MSG_SHARED)
 set_source_files_properties(llg_co.c PROPERTIES COMPILE_DEFINITIONS LLG_CO_HOST_ALLOC=1)
-add_library(llg_runtime STATIC {RUNTIME_SOURCES})
+{PLACEMENT_COMPILE}add_library(llg_runtime STATIC {RUNTIME_SOURCES})
 target_include_directories(llg_runtime PRIVATE ${CMAKE_SOURCE_DIR})
 {WAVE_DEFINITION}
 "#;
@@ -1254,7 +1255,7 @@ fn directory_is_empty(directory: &Path) -> bool {
 
 /// File names [`super::write_sim_sources`] always writes (must mirror its
 /// fixed list there) plus this module's own `CMakeLists.txt`.
-const FIXED_SOURCE_NAMES: [&str; 32] = [
+const FIXED_SOURCE_NAMES: [&str; 33] = [
     "llg_rt.h",
     "llg_rt.c",
     "llg_value.h",
@@ -1287,6 +1288,7 @@ const FIXED_SOURCE_NAMES: [&str; 32] = [
     "CMakeLists.txt",
     "llg_value_build.h",
     import_library::DEF_FILE,
+    placement::SCRIPT,
 ];
 
 /// Delete every direct child of `out_dir` that is neither a current source
@@ -1583,6 +1585,13 @@ fn write_cmakelists(
             .replace("{MODEL_SOURCES}", &model_sources.join(" "))
             .replace("{BRACKET_DEPTH}", &MODEL_BRACKET_DEPTH.to_string())
     };
+    let runtime_units = runtime_source_names_for(wave.enabled(), opts.value_config.backend);
+    // The runtime's unit tests keep every mark valid, so the marks always parse.
+    let marks = placement::marks(super::rt::runtime_sources().1).unwrap_or_default();
+    writer.write(
+        &out_dir.join(placement::SCRIPT),
+        placement::script(&marks, &runtime_units),
+    )?;
     let cmakelists = CMAKELISTS_TEMPLATE
         .replace(
             "{OPTIMIZATION_SETUP}",
@@ -1599,11 +1608,10 @@ fn write_cmakelists(
         )
         .replace("{MODEL_PGO}", pgo::CMAKE)
         .replace("{MODEL_SOURCE_OPTIONS}", &model_source_options)
+        .replace("{PLACEMENT_COMPILE}", placement::RUNTIME_CMAKE)
+        .replace("{PLACEMENT_LINK}", placement::MODEL_CMAKE)
         .replace("{MODEL_SOURCES}", &model_sources.join(" "))
-        .replace(
-            "{RUNTIME_SOURCES}",
-            &runtime_source_names_for(wave.enabled(), opts.value_config.backend).join(" "),
-        )
+        .replace("{RUNTIME_SOURCES}", &runtime_units.join(" "))
         .replace(
             "{WAVE_SETUP}",
             &match wave {
@@ -1915,6 +1923,7 @@ fn prepare_runtime_cache(
             "{OPTIMIZATION_SETUP}",
             &optimization_setup(opts.model_opt_level),
         )
+        .replace("{PLACEMENT_COMPILE}", placement::RUNTIME_CMAKE)
         .replace("{RUNTIME_SOURCES}", &runtime_sources)
         .replace(
             "{WAVE_DEFINITION}",
@@ -1970,12 +1979,21 @@ fn prepare_runtime_cache(
     Ok(library)
 }
 
+/// The runtime units in archive order, which is also the order
+/// `llg_placement.ld` gives them: the value units, which every model calls,
+/// right behind `llg_value.c` ([code placement](rt/readme.md#code-placement)).
 fn runtime_source_names_for(
     waveform: bool,
     backend: super::value_backend::ValueBackend,
 ) -> Vec<&'static str> {
-    let mut sources = vec![
-        "llg_value.c",
+    let mut sources = vec!["llg_value.c"];
+    sources.extend(
+        super::rt::value_backend_sources(backend)
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| name.ends_with(".c")),
+    );
+    sources.extend([
         "llg_rng.c",
         "llg_constraint.c",
         "llg_co.c",
@@ -1985,13 +2003,7 @@ fn runtime_source_names_for(
         "llg_dpi_context.c",
         "llg_container.c",
         "llg_string.c",
-    ];
-    sources.extend(
-        super::rt::value_backend_sources(backend)
-            .iter()
-            .map(|(name, _)| *name)
-            .filter(|name| name.ends_with(".c")),
-    );
+    ]);
     if waveform {
         sources.extend(
             super::rt::waveform_sources()
@@ -2092,6 +2104,7 @@ fn runtime_cache_key_with_compiler(
     let launcher = resolve_launcher(opts);
     for text in [
         RUNTIME_CMAKELISTS_TEMPLATE,
+        placement::RUNTIME_CMAKE,
         include_str!("build/value.rs"),
         OPTIMIZATION_CMAKE_TEMPLATE,
         FP_CONTRACT_FLAG,
@@ -2133,6 +2146,12 @@ fn runtime_cache_key_with_compiler(
     ] {
         hash.bytes(text.as_bytes());
     }
+    // The archive order is the code layout of every model linked with it.
+    hash.bytes(
+        runtime_source_names_for(wave.enabled(), opts.value_config.backend)
+            .join(" ")
+            .as_bytes(),
+    );
     for (name, source) in super::rt::platform_headers()
         .iter()
         .chain(super::rt::message_headers())
@@ -2670,6 +2689,28 @@ mod tests {
         assert!(cached_runtime_library(&directory, &portable).is_none());
         assert!(cached_runtime_library(&directory, &legacy).is_some());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Code placement (rt/readme.md): the value units come right after
+    /// `llg_value.c` and before the scheduler unit, so a linker that pulls
+    /// archive members in order places them behind the model.
+    #[test]
+    fn runtime_archive_links_value_units_ahead_of_the_scheduler() {
+        use crate::sim::value_backend::ValueBackend;
+        for backend in [ValueBackend::Legacy, ValueBackend::Compact] {
+            for waveform in [false, true] {
+                let names = runtime_source_names_for(waveform, backend);
+                let scheduler = names.iter().position(|name| *name == "llg_rt.c").unwrap();
+                let units: Vec<&str> = super::super::rt::value_backend_sources(backend)
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .filter(|name| name.ends_with(".c"))
+                    .collect();
+                assert_eq!(names[0], "llg_value.c");
+                assert_eq!(names[1..=units.len()], units[..]);
+                assert!(units.len() < scheduler);
+            }
+        }
     }
 
     #[test]

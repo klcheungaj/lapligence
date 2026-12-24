@@ -9,7 +9,6 @@ use super::expressions::{
 };
 use super::names::is_c_identifier_byte;
 use super::EmitError;
-use crate::sim::execution::ScheduleRegion;
 use crate::sim::ir::{
     IrAssertionControlKind, IrCallArg, IrClockingSampleMode, IrDependency, IrDisplayArg, IrEdge,
     IrExpr, IrExprKind, IrFileOp, IrImmediateAssertionKind, IrLhs, IrMemoryAddressingPolicy,
@@ -29,12 +28,12 @@ use events::activation_guard;
 use events::display_dependency_pointer;
 pub(super) use events::event_ref_code;
 pub(super) use events::render_delay as render_runtime_delay;
+pub(super) use events::wait_any_text;
 use events::{
     clocking_cycle_wait_text, event_capture_code, format_frame_capture,
     nonblocking_event_assignment_when_text, nonblocking_event_trigger_when_text, render_delay,
     wait_events_text,
 };
-pub(super) use events::{wait_any_text, wait_any_text_in_region};
 mod formatting;
 use formatting::{render_severity, render_typed_display};
 mod callbacks;
@@ -561,10 +560,10 @@ fn render_stmt_scoped(
                 conditions.push((next_cond, next_then));
                 fallback = next_els.as_deref();
             }
-            let mut out = String::from("{\n    int _llg_if_selected = -1;\n");
+            let mut out = String::from("{\n    int32_t _llg_if_selected = -1;\n");
             let check_all_conditions = !check.is_priority();
             if check_all_conditions {
-                out.push_str("    int _llg_if_matches = 0;\n");
+                out.push_str("    int32_t _llg_if_matches = 0;\n");
             }
             for (index, (condition, _)) in conditions.iter().enumerate() {
                 let rc = render_expr(ctx, condition)?;
@@ -674,7 +673,7 @@ fn render_stmt_scoped(
             let mut out = format!("{{ {value_type} _llg_case_value = {};\n", rs.code);
             if !check.is_none() {
                 if check.is_priority() {
-                    out.push_str("    int _llg_case_found = 0;\n");
+                    out.push_str("    int32_t _llg_case_found = 0;\n");
                 }
                 let mut matches = Vec::new();
                 let mut default_item = None;
@@ -687,7 +686,7 @@ fn render_stmt_scoped(
                     }
                     let match_name = format!("_llg_case_match_{item_index}");
                     matches.push(match_name.clone());
-                    out.push_str(&format!("    int {match_name} = 0;\n"));
+                    out.push_str(&format!("    int32_t {match_name} = 0;\n"));
                     if check.is_priority() {
                         out.push_str("    if (!_llg_case_found) {\n");
                     }
@@ -901,7 +900,7 @@ fn render_stmt_scoped(
                 "        const llg_event_t* _wait_order_events[] = {{ {} }};\n",
                 entries.join(", ")
             ));
-            out.push_str("        int _wait_order_result = 0;\n");
+            out.push_str("        int32_t _wait_order_result = 0;\n");
             out.push_str(&format!(
                 "        llg_wait_order(_wait_order_events, {}, &_wait_order_result);\n",
                 events.len()

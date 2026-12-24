@@ -33,9 +33,7 @@ use super::*;
 pub(super) enum Pooled {
     /// `uint32_t`: a conditional chain's state and kept flag.
     U32,
-    /// `int`: a condition's truth.
-    Int,
-    /// `int32_t`: a run-time dimension index's validity.
+    /// `int32_t`: a condition's truth, a run-time dimension index's validity.
     I32,
     /// `int64_t`: a run-time dimension index, written through its address.
     I64,
@@ -56,9 +54,8 @@ pub(super) enum Pooled {
     ConstRealCell,
 }
 
-const POOLED: [Pooled; 13] = [
+const POOLED: [Pooled; 12] = [
     Pooled::U32,
-    Pooled::Int,
     Pooled::I32,
     Pooled::I64,
     Pooled::U64,
@@ -80,7 +77,6 @@ impl Pooled {
     fn spelling(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::U32 => ("uint32_t", "0u", "u32"),
-            Self::Int => ("int", "0", "i"),
             Self::I32 => ("int32_t", "0", "i32"),
             Self::I64 => ("int64_t", "0", "i64"),
             Self::U64 => ("uint64_t", "0u", "u64"),
@@ -401,7 +397,7 @@ mod tests {
         assert_eq!(slot, 0);
         let (_, second) = pools.reserve(Pooled::U32, false);
         assert_eq!(second, 1);
-        assert_eq!(pools.reserve(Pooled::Int, false).1, 0);
+        assert_eq!(pools.reserve(Pooled::I32, false).1, 0);
         pools.release(first);
         pools.release(first);
         assert_eq!(pools.reserve(Pooled::U32, false).1, 0);
@@ -421,28 +417,28 @@ mod tests {
     #[test]
     fn a_reservation_across_a_suspension_resolves_to_a_field() {
         let mut pools = ScalarPools::default();
-        let (local, _) = pools.reserve(Pooled::Int, false);
+        let (local, _) = pools.reserve(Pooled::I32, false);
         pools.release(local);
-        let (crossing, _) = pools.reserve(Pooled::Int, false);
+        let (crossing, _) = pools.reserve(Pooled::I32, false);
         pools.suspended();
         pools.release(crossing);
-        let (open, _) = pools.reserve(Pooled::Int, false);
+        let (open, _) = pools.reserve(Pooled::I32, false);
         pools.suspended();
         let code = format!(
             "{PLACEHOLDER}{local}__ = 1; {PLACEHOLDER}{crossing}__ = 2; {PLACEHOLDER}{open}__ = 3;"
         );
         assert_eq!(
             pools.resolve(&code).unwrap(),
-            "_llg_pi_0 = 1; _llg_qi_0 = 2; _llg_qi_0 = 3;"
+            "_llg_pi32_0 = 1; _llg_qi32_0 = 2; _llg_qi32_0 = 3;"
         );
         assert_eq!(
-            pools.local_declarations("_llg_pi_0 = 1; _llg_pi_10 = 2;"),
-            "    int _llg_pi_0 = 0; (void)_llg_pi_0;\n"
+            pools.local_declarations("_llg_pi32_0 = 1; _llg_pi32_10 = 2;"),
+            "    int32_t _llg_pi32_0 = 0; (void)_llg_pi32_0;\n"
         );
-        assert_eq!(pools.local_declarations("_llg_pi_00 = 1;"), "");
+        assert_eq!(pools.local_declarations("_llg_pi32_00 = 1;"), "");
         assert_eq!(
             pools.field_declarations(),
-            vec![("int", "_llg_qi_0".to_owned())]
+            vec![("int32_t", "_llg_qi32_0".to_owned())]
         );
     }
 

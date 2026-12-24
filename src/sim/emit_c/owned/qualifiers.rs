@@ -45,8 +45,8 @@ impl Frame<'_, '_> {
             branches.push((cond, then_.as_slice()));
             fallback = els.as_deref();
         }
-        let selected = self.pooled_scalar(Pooled::Int, "-1".to_owned());
-        let count = self.pooled_scalar(Pooled::Int, "0".to_owned());
+        let selected = self.pooled_scalar(Pooled::I32, "-1".to_owned());
+        let count = self.pooled_scalar(Pooled::I32, "0".to_owned());
         for (i, (cond, _)) in branches.iter().enumerate() {
             if check.is_priority() {
                 self.line(format!("if ({selected} < 0) {{"));
@@ -85,8 +85,8 @@ impl Frame<'_, '_> {
         if let Some(labels) = super::statements::case_labels(kind, selector.width, items) {
             return self.case_dispatch(selector, kind, items, &labels, check);
         }
-        let selected = self.pooled_scalar(Pooled::Int, "-1".to_owned());
-        let count = self.pooled_scalar(Pooled::Int, "0".to_owned());
+        let selected = self.pooled_scalar(Pooled::I32, "-1".to_owned());
+        let count = self.pooled_scalar(Pooled::I32, "0".to_owned());
         let mut branches = Vec::new();
         for (index, item) in items
             .iter()
@@ -97,7 +97,7 @@ impl Frame<'_, '_> {
             if check.is_priority() {
                 self.line(format!("if ({selected} < 0) {{"));
             }
-            let (hit_id, hit) = self.pooled(Pooled::Int, "0".to_owned());
+            let (hit_id, hit) = self.pooled(Pooled::I32, "0".to_owned());
             for expression in &item.exprs {
                 // A comma-separated group is one candidate, not one candidate
                 // per matching expression. Later groups are still diagnosed.

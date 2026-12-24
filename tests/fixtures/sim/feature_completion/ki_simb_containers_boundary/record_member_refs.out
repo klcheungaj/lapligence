@@ -1,0 +1,10 @@
+0 A enter '{7, 2} 
+1 A late 3
+rq 1 '{7, 2, 1}  3
+1 B enter '{}
+2 B late 2
+ra '{9, 1, 2} 
+2 C enter '{2} 
+3 C late 2
+rf 3 '{} '{2, 1} 
+5 D watched '{7, 2, 1, 4} 

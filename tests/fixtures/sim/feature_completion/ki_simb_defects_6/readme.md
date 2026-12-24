@@ -28,12 +28,11 @@ select form is an extension (the frontend warns `-Wnonstandard-foreach`)
 that llg and the other simulator accept with the same meaning. Changing the
 array's size inside the loop is undefined, so the cases do not.
 
-Two forms stop with a located error: a fixed level holding containers
-(`foreach (af[3][j, i])` over `int af[int][2][$]`,
-`foreach_element_fixed_level.sv`; the other simulator iterates it, and a
-run-time index below a fixed element is a known llg limit), and a selection
-that calls a function (`foreach (aq[next()][i])`,
-`foreach_element_call_index.sv`), which every bound test would call again.
+A fixed level holding containers (`foreach (af[3][j, i])` over
+`int af[int][2][$]`) and a selection that calls a function
+(`foreach (aq[next()][i])`) are iterated since simb-containers-boundary
+(`ki_simb_containers_boundary/foreach_fixed_cells.sv`,
+`foreach_call_steps.sv`).
 
 - 12.7.3 L18183-18184: "The foreach-loop construct specifies iteration over
   the elements of an array. Its argument is an identifier that designates any

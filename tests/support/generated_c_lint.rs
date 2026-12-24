@@ -3,12 +3,33 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::c_integer_types::{c_code_only, platform_integer_type_lines};
+
 /// Check address-taking and overlaid-block access in every coroutine function.
 pub(crate) fn lint_generated_coroutine_c(source: &str) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     for (name, body) in coroutine_bodies(source) {
         lint_coroutine_body(&name, body, &mut errors);
     }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// Reject a platform-width integer type (`int`, `unsigned`, `signed`,
+/// `short`, `long`, `long long`) outside the forms
+/// [`platform_integer_type_lines`] allows (`main`'s signature, `long double`,
+/// the `(long long)` printf casts): generated C follows the fixed-width rule
+/// of `src/sim/rt/AGENTS.md`.
+pub(crate) fn lint_fixed_width_integers(source: &str) -> Result<(), Vec<String>> {
+    let code = c_code_only(source);
+    let lines = code.lines().collect::<Vec<_>>();
+    let errors = platform_integer_type_lines(&code, true, &BTreeSet::new())
+        .into_iter()
+        .map(|line| format!("line {}: {}", line + 1, lines[line].trim()))
+        .collect::<Vec<_>>();
     if errors.is_empty() {
         Ok(())
     } else {
@@ -680,8 +701,8 @@ fn overlay_blocks(access: &str) -> Vec<usize> {
 /// `POOLED_STEMS` lists). Numeric components must match the generator
 /// exactly; lookalike prefixes are not accepted.
 /// The name stems of `owned/pooled.rs`'s scalar pools.
-const POOLED_STEMS: [&str; 13] = [
-    "u32", "i", "i32", "i64", "u64", "d", "sp", "vs", "s", "c", "cc", "r", "cr",
+const POOLED_STEMS: [&str; 12] = [
+    "u32", "i32", "i64", "u64", "d", "sp", "vs", "s", "c", "cc", "r", "cr",
 ];
 
 fn allowed_address_operand(body: &str, operand_start: usize) -> Result<(), String> {

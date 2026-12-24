@@ -301,7 +301,7 @@ impl Frame<'_, '_> {
             // A null source handle is a successful cast that assigns null
             // (decision S11-D1).
             let success = self.scalar(
-                "int",
+                "int32_t",
                 format!("!{source} || llg_class_is_a({source}, {expected})"),
             );
             self.line(format!("if ({success}) *({}) = {source};", target.address));
@@ -315,7 +315,7 @@ impl Frame<'_, '_> {
         let target = self.target(&cast.lhs)?;
         let source = self.expression(&cast.rhs)?;
         let success = self.scalar(
-            "int",
+            "int32_t",
             if cast.valid_values.is_empty() {
                 "1"
             } else {

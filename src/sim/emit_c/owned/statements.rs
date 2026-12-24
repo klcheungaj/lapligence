@@ -77,7 +77,7 @@ impl Frame<'_, '_> {
             return Ok(result);
         }
         let value = self.operand(expr)?;
-        let result = self.pooled_scalar(Pooled::Int, value.truth());
+        let result = self.pooled_scalar(Pooled::I32, value.truth());
         self.discard(value);
         Ok(result)
     }
@@ -1379,10 +1379,10 @@ impl Frame<'_, '_> {
                 &IrUniquePriorityCheck::None,
             );
         }
-        let matched = self.pooled_scalar(Pooled::Int, "0".to_owned());
+        let matched = self.pooled_scalar(Pooled::I32, "0".to_owned());
         for item in items.iter().filter(|item| !item.exprs.is_empty()) {
             self.line(format!("if (!{matched}) {{"));
-            let (hit_id, hit) = self.pooled(Pooled::Int, "0".to_owned());
+            let (hit_id, hit) = self.pooled(Pooled::I32, "0".to_owned());
             for expression in &item.exprs {
                 self.line(format!("if (!{hit}) {{"));
                 let value = self.expression(expression)?;
@@ -1435,9 +1435,9 @@ impl Frame<'_, '_> {
         labels: &[(u64, usize, usize)],
         check: &IrUniquePriorityCheck,
     ) -> Result<(), String> {
-        let arm = self.pooled_scalar(Pooled::Int, "-1".to_owned());
+        let arm = self.pooled_scalar(Pooled::I32, "-1".to_owned());
         let count = (!check.is_none() && !check.is_priority())
-            .then(|| self.pooled_scalar(Pooled::Int, "0".to_owned()));
+            .then(|| self.pooled_scalar(Pooled::I32, "0".to_owned()));
         let leaf = format!(
             "&{}, {}, {}",
             selector.code,
@@ -1475,7 +1475,7 @@ impl Frame<'_, '_> {
                 continue;
             }
             // One candidate per item, however many of its values match.
-            let (hit_id, hit) = self.pooled(Pooled::Int, "0".to_owned());
+            let (hit_id, hit) = self.pooled(Pooled::I32, "0".to_owned());
             for expression in &item.exprs {
                 self.line(format!("if (!{hit}) {{"));
                 let value = self.expression(expression)?;
@@ -1552,7 +1552,7 @@ impl Frame<'_, '_> {
                 &addresses.join(", "),
             )
         };
-        let success_flag = self.scalar("int", "0".to_owned());
+        let success_flag = self.scalar("int32_t", "0".to_owned());
         let await_mark = self.cancellation_mark();
         self.await_event_arm(
             SuspensionOperation::WaitOrder,

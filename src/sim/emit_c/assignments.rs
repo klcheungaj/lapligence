@@ -464,7 +464,7 @@ fn clocking_drive_sources_text(
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(format!(
-        "llg_wait_src_t _clocking_drive_sources[] = {{{}}}; int _clocking_drive_source_count = {};",
+        "llg_wait_src_t _clocking_drive_sources[] = {{{}}}; int32_t _clocking_drive_source_count = {};",
         entries.join(", "),
         entries.len()
     ))

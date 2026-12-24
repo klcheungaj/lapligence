@@ -265,7 +265,7 @@ pub(super) fn render_expr_impl(ctx: &RCtx<'_>, e: &IrExpr) -> Result<RenderedExp
                         )
                     } else if ra.width == 0 {
                         format!(
-                            "({{ int _llg_logic_left = llg_real_to_bool({}); \
+                            "({{ int32_t _llg_logic_left = llg_real_to_bool({}); \
                              _llg_logic_left ? sv4_logimpl(sv4_from_u64(1, 1, 0), {}) \
                              : sv4_from_u64(1, 1, 0); }})",
                             ra.code, rb.code

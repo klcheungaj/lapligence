@@ -227,12 +227,12 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
     // A `|=>` member with a true antecedent hands it over without reading
     // its consequent; the disable condition is read once per chunk.
     assert!(
-        source.contains("llg_assertion_batch_values(2u, (_llg_pi_"),
+        source.contains("llg_assertion_batch_values(2u, (_llg_pi32_"),
         "{source}"
     );
     assert_eq!(
         source
-            .matches("const int llg_disabled_0 = sv4_to_bool(G_dis);")
+            .matches("const int32_t llg_disabled_0 = sv4_to_bool(G_dis);")
             .count(),
         3,
         "{source}"

@@ -63,7 +63,7 @@ static void llg_fork_group_child_done(llg_fork_group_t* grp) {
     }
 }
 
-static void start_pending_fork_children(llg_proc_t* parent) {
+static LLG_WARM void start_pending_fork_children(llg_proc_t* parent) {
     if (!parent) return;
     llg_fork_group_t* pending = parent->pending_fork_groups;
     parent->pending_fork_groups = NULL;
@@ -242,7 +242,7 @@ llg_proc_t* llg_spawn_detached_with_frame(const llg_co_desc_t* desc,
     return p;
 }
 
-llg_co_arm_t llg_arm_join(llg_proc_t* self, llg_fork_group_t* grp) {
+LLG_WARM llg_co_arm_t llg_arm_join(llg_proc_t* self, llg_fork_group_t* grp) {
     llg_runtime_service_enter(self, "join");
     if (!grp || !region_can_mutate("fork wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -443,7 +443,7 @@ void llg_disable_target(llg_proc_t* self, uint32_t declaration,
 // Free completed/killed fork groups: their child procs that were not already
 // freed by disable_fork, the child list nodes and the group struct.  Called
 // from llg_rt_run with no coroutine running.
-static void process_zombie_groups(void) {
+static LLG_HOT void process_zombie_groups(void) {
     llg_fork_group_t* grp = g.zombie_groups;
     g.zombie_groups = NULL;
     while (grp) {

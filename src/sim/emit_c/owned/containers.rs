@@ -418,10 +418,13 @@ impl Frame<'_, '_> {
             // A live alias forwards its changes to the waiters of the
             // container whose element it binds until it is unpinned.
             let owner = match (live, root) {
-                (
-                    true,
-                    IrValueItemRoot::Element(IrChandleExpr::ContainerElement { container, .. }),
-                ) => Some(self.container_name(*container)?),
+                (true, IrValueItemRoot::Element(element)) => Some(
+                    self.container_name(
+                        element
+                            .located_container()
+                            .ok_or("a live alias needs a container element")?,
+                    )?,
+                ),
                 (true, _) => return Err("a live alias needs a container element".to_owned()),
                 (false, _) => None,
             };

@@ -1029,7 +1029,7 @@ static void llg_net_commit_range(llg_net_t* net, uint32_t low, uint32_t high) {
 // Resolve every queued net in first-write order. Publication wakes waiters
 // into their region queues; writes made by callbacks meanwhile publish at
 // once.
-static int32_t llg_net_flush_deferred(void) {
+static LLG_HOT int32_t llg_net_flush_deferred(void) {
     if (!net_deferred_count) return switches_flush();
     int32_t outer = net_defer_active;
     net_defer_active = 0;

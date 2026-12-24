@@ -861,7 +861,7 @@ fn array_query(
             choices = format!("(_llg_qindex == {} ? {value} : {choices})", index + 1);
         }
         return Ok(format!(
-            "({{ sv4_t _llg_qdim = {dimension}; int64_t _llg_qindex = 0; int _llg_qvalid = sv4_to_index_i64(_llg_qdim, &_llg_qindex); (!_llg_qvalid || _llg_qindex < 1 || _llg_qindex > {}) ? {unknown} : {choices}; }})",
+            "({{ sv4_t _llg_qdim = {dimension}; int64_t _llg_qindex = 0; int32_t _llg_qvalid = sv4_to_index_i64(_llg_qdim, &_llg_qindex); (!_llg_qvalid || _llg_qindex < 1 || _llg_qindex > {}) ? {unknown} : {choices}; }})",
             dimensions.len()
         ));
     }

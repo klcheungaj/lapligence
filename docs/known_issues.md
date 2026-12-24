@@ -792,56 +792,36 @@ automatic records a fork shares.
 
 ## Resizable containers at subroutine, object and nesting boundaries
 
-**Status:** open for the forms below; every other container form at a
+**Status:** open for the form below; every other container form at a
 subroutine, object or nesting boundary works. See
 [sim_features](sim_features.md).
 
 ### Symptom
 
-These legal forms reject with explicit diagnostics:
-
-- a class property read outside a procedural statement (`assign n = h.q.size()`);
-- a class property selected through a computed handle in a `wait`, whose
-  condition is evaluated again after the statement that read the handle ended;
-- `foreach` over a keyed or nested array whose handle comes from a call;
-- `foreach` with a dynamic level below a string key and a queue or dynamic
-  array (`foreach (s[k, i, j])` over `int s[string][$][$]`);
-- a `ref` actual that is a queue or dynamic array nested in a container
-  element, for a task or function formal, `const` or not, reported at the
-  actual, and a `ref` actual that is a queue or dynamic-array member of a
-  container record element;
-- `%p` of a nested queue or dynamic array in a report formatted after its
-  statement (`$strobe`, `$monitor`);
-- a queue, dynamic or associative member of a fixed-array element of a
-  container selected with a run-time index (`afq[k][i]` or
-  `afq[k][i].push_back(v)` on `logic [7:0] afq[int][2][$]`, a non-constant
-  `i`); a constant index works;
-- `foreach` over an element whose fixed level holds containers
-  (`foreach (af[3][j, i])` on `int af[int][2][$]`), and over an element
-  selected by a call (`foreach (aq[f()][i])`, which each bound test would
-  call again);
-- a `ref` formal named in a plain `fork`/`join`.
+An associative array in a fixed array inside a container element, or in a
+member array of a container record element (`v[k][i][j]` on
+`logic [15:0] v[int][2][int]`, the level mixes AFA, DFA and QFA, or a record
+member `int m[2][int]`), rejects with "the element value has no nested
+associative form", for any access to the element.
 
 ### Cause
 
-Container operations name their storage by a container index. A property
-selected through a plain handle read is an alias that re-reads the handle at
-each use (SIM-011). A nested queue, dynamic or associative array is bound in
-place to a lexical alias that pins it for one statement, so a report
-formatted later has no alias. A `ref` formal of a task takes a nested queue,
-dynamic or associative array an element of fixed-array storage holds whole
-as a live alias; for the forms listed above the binding of a reference that
-outlives the statement (a task that suspends, a change of the element through
-another name) is not decided, and the actual rejects.
+A container element holds its queue and dynamic-array members as nested
+sequences, and its whole-element reads, writes and copies move each member
+between the element and a companion container
+(`llg_value_item_to_*`/`llg_value_item_from_*`), which exist only for
+sequences. The binding of a member alone would work.
 
 ### Intended direction
 
-A `ref` to a nested queue or dynamic array through the in-place alias, with
-the pin held by the formal (SIM-008); fork capture pins (SIM-010).
+Give associative members the nested value form sequences have: item
+transfers to and from associative companions, so whole-element operations
+copy them.
 
 ### Reproduce
 
-`tests/fixtures/sim/feature_completion/sim_006/neg_*.sv`.
+`ki_simb_defects_7/level_mixes` leaves out AFA, DFA and QFA; any statement
+naming `v[3][0][5]` on `int v[int][2][int]` rejects.
 
 ## Nested assignments in operands that may be skipped
 
@@ -2137,8 +2117,7 @@ function in a set of class handles (`h inside {g, mk()}`).
 The item is copied into a temporary container first
 (`lower_inside_array`, `src/sim/codegen/lowering/expressions/membership.rs`), and
 no container assignment has these forms as a source outside a statement that
-stages the element (see
-[resizable containers](#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
+stages the element.
 
 ### Intended direction
 

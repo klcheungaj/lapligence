@@ -841,7 +841,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             "sv4_select_plan_t",
             format!("sv4_select_plan_init({root_width})"),
         );
-        let valid = self.scalar("int", format!("({})", target.valid));
+        let valid = self.scalar("int32_t", format!("({})", target.valid));
         let root_value = target.reference.as_ref().map_or_else(
             || format!("sv4_clone({})", target.binding.address),
             |reference| format!("llg_rt_ref_read({reference})"),

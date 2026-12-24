@@ -287,31 +287,6 @@ impl Codegen<'_> {
             NodeKind::FuncArg { direction, .. } => *direction,
             _ => return Err(format!("container formal `{name}` is not an argument")),
         };
-        // A member of a container record element is bound for one statement;
-        // no `ref` formal takes it (docs/known_issues.md).
-        if direction == DbDirection::Ref
-            && self
-                .staged_element_member(self.p30_unwrap_cast(actual))
-                .is_some()
-        {
-            return Err(format!(
-                "a queue or dynamic-array member of a container record element as the ref actual of `{name}` in `{path}` is not supported"
-            ));
-        }
-        // A `ref` formal takes a nested queue or dynamic array only as the
-        // alias of a fixed-array cell, which a function call stages: a task
-        // that waits would publish its writes only when it returns
-        // (docs/known_issues.md). A nested associative array is a reference.
-        let unwrapped = self.p30_unwrap_cast(actual);
-        if direction == DbDirection::Ref
-            && self.names_nested_sequence(unwrapped)
-            && !self.staged_fixed_cell(unwrapped)
-        {
-            let what = format!(
-                "a queue or dynamic array nested in a container element as the ref actual of `{name}` is not supported; pass a variable"
-            );
-            return Err(self.source_site(&what, path, actual));
-        }
         if let Some(source) = self.container_of(self.p30_unwrap_cast(actual)) {
             if self.model.containers[source.ir].same_storage_type(&self.model.containers[like]) {
                 return Ok(IrCallArg::Container(source.ir));
