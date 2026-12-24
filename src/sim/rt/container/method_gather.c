@@ -122,9 +122,11 @@ static void llg_method_gather_values(llg_queue_value_array_t* dst,
         llg_container_warning("bounded queue assignment discarded tail elements");
 }
 
+/* `data` is NULL for the lazy cells of `lazy`. */
 static void llg_method_gather_value_array(llg_queue_value_array_t* dst,
                                           const llg_value_t* data, size_t count,
-                                          const llg_queue_t* positions) {
+                                          const llg_queue_t* positions,
+                                          const llg_dyn_value_array_t* lazy) {
     llg_method_check_positions(positions);
     if (!dst) llg_container_fatal("null array-method result");
     const llg_value_t** items = llg_alloc_items(positions->size, sizeof(*items));
@@ -132,7 +134,7 @@ static void llg_method_gather_value_array(llg_queue_value_array_t* dst,
     for (size_t slot = 0; slot < positions->size; ++slot) {
         size_t position;
         if (llg_method_position(positions, slot, count, &position))
-            items[used++] = &data[position];
+            items[used++] = data ? &data[position] : llg_dyn_value_cell_read(lazy, position);
     }
     llg_method_gather_values(dst, items, used);
     free(items);
@@ -142,14 +144,14 @@ void llg_dyn_value_gather(llg_queue_value_array_t* dst,
                           const llg_dyn_value_array_t* src,
                           const llg_queue_t* positions) {
     if (!src) llg_container_fatal("null dynamic-array method source");
-    llg_method_gather_value_array(dst, src->data, src->size, positions);
+    llg_method_gather_value_array(dst, src->cells ? NULL : src->data, src->size, positions, src);
 }
 
 void llg_queue_value_gather(llg_queue_value_array_t* dst,
                             const llg_queue_value_array_t* src,
                             const llg_queue_t* positions) {
     if (!src) llg_container_fatal("null queue method source");
-    llg_method_gather_value_array(dst, src->data, src->size, positions);
+    llg_method_gather_value_array(dst, src->data, src->size, positions, NULL);
 }
 
 void llg_assoc_value_gather(llg_queue_value_array_t* dst,
@@ -529,11 +531,13 @@ void llg_dyn_value_sort_by_keys(llg_dyn_value_array_t* array,
                                 int32_t descending) {
     if (!array || (!packed_keys == !value_keys))
         llg_container_fatal("malformed dynamic-array ordering");
-    llg_native_refs_mark(array->references, array->data);
+    llg_value_t* data = llg_dyn_value_take_all(array);
+    llg_native_refs_mark(array->references, data);
     int32_t changed = llg_method_sort_values_by_keys(
-        array->data, array->size, packed_keys, value_keys, descending);
-    llg_native_refs_unmark(array->references, array->data, array->size,
+        data, array->size, packed_keys, value_keys, descending);
+    llg_native_refs_unmark(array->references, data, array->size,
                            array->element);
+    llg_dyn_value_put_all(array, data);
     if (changed)
         llg_notify(array->notify, array->contents_dependency,
                    array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);

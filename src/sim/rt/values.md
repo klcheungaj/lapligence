@@ -199,6 +199,19 @@ as a copy of it when one is set (SV 7.9.11). Invalid-key writes warn and do
 nothing. Activation and class-property
 containers run without dependencies or notification.
 
+Fixed arrays of values (`llg_dyn_value_fixed`) above `LLG_VALUE_DENSE_CELLS`
+elements store them on use (`container/value_cells.c`): pages of 16 elements
+in a hash table keyed by page number, each page created by the first write
+into it and initialized to the element's Table 6-7 value. Reads of a missing
+position return a shared element default (`llg_dyn_value_read_at`); write
+locators (`llg_dyn_value_element_at`, `llg_dyn_value_element_cell` for NBA
+commits and VPI) create the page. Elements that contain an event are created
+on every access, so each read sees its own event. Copies, comparisons,
+membership, merges, `%p`, streams and GC tracing walk pages and treat the
+positions no page covers as one default; methods, `$readmem`/`$writemem` and
+DPI transport take a dense copy (`llg_dyn_value_take_all`/`put_all`), which
+the array method limit bounds.
+
 Recursive equality (SIM-007) `llg_value_equality` returns unequal, equal or
 unknown: a known packed mismatch dominates, strings compare bytes, handles
 identities and reals numerically; `llg_{dyn,queue}[_value]_equal` compare

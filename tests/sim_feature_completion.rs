@@ -448,6 +448,8 @@ mod ki_simb_defects_5;
 mod ki_simb_defects_6;
 #[path = "sim_feature_completion/ki_simb_defects_7.rs"]
 mod ki_simb_defects_7;
+#[path = "sim_feature_completion/ki_simb_desc_arrays.rs"]
+mod ki_simb_desc_arrays;
 #[path = "sim_feature_completion/ki_simb_fuse.rs"]
 mod ki_simb_fuse;
 #[path = "sim_feature_completion/ki_simb_hybrid.rs"]

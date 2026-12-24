@@ -66,10 +66,7 @@ static void gc_trace_nba(llg_gc_tracer_t* tracer, const llg_nba_t* nba) {
         break;
     case LLG_NBA_KIND_VALUES: {
         llg_gc_visit_interior(tracer, nba->native.values.target);
-        const llg_dyn_value_array_t* payload = nba->native.values.payload;
-        if (payload)
-            for (size_t i = 0; i < payload->size; ++i)
-                llg_gc_visit_value(tracer, &payload->data[i]);
+        llg_gc_trace_dyn_values(nba->native.values.payload, tracer);
         break;
     }
     case LLG_NBA_KIND_CONTAINER: {

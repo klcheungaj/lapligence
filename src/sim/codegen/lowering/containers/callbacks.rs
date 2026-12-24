@@ -160,6 +160,9 @@ impl<'a> Codegen<'a> {
                 "array method `{name}` in `{path}` returns a queue and requires a queue destination"
             ));
         }
+        if let Some(source) = &source {
+            self.lazy_view_method_extent(path, source.ir)?;
+        }
         let Some(source) = source else {
             // A stored packed or real fixed array is copied once into a
             // queue; the generated loop then reports declared indices.

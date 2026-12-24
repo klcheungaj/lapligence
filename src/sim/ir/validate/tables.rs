@@ -677,6 +677,14 @@ impl Validator<'_> {
                         "only dynamic containers may have an initial size",
                     );
                 }
+                if !container.element.is_packed() && size > LLG_MAX_FIXED_ARRAY_CELLS {
+                    return self.fail(
+                        format_args!("containers[{idx}].initial_size"),
+                        format!(
+                            "fixed-array cell count {size} exceeds selected cell-wise storage limit {LLG_MAX_FIXED_ARRAY_CELLS}"
+                        ),
+                    );
+                }
             }
         }
         for object in &self.model.objects {

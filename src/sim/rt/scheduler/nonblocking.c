@@ -934,12 +934,10 @@ void llg_dyn_value_nba_after(llg_dyn_value_array_t* target, sv4_t dst_start,
     if (whole) {
         llg_dyn_value_copy(payload, src);
     } else {
-        sv4_t size = sv4_from_u64(count, 64, 0);
         sv4_t zero = sv4_from_u64(0, 64, 1);
-        llg_dyn_value_new(payload, size, NULL);
+        llg_dyn_value_fixed(payload, count);
         llg_dyn_value_copy_range(payload, zero, src, src_start, count);
         sv4_destroy(&zero);
-        sv4_destroy(&size);
         n->value = sv4_clone(&dst_start);
     }
     n->kind = LLG_NBA_KIND_VALUES;

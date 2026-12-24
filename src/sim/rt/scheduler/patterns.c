@@ -282,9 +282,12 @@ static const llg_pattern_type_t* llg_pattern_member_type(
 }
 
 // Items of a fixed array stored row-major in one item list.
+// `items` is NULL for the elements of `lazy` from position `base`, which are
+// read one at a time.
 static void llg_pattern_value_items(llg_pattern_out_t* out,
                                     const llg_pattern_type_t* type, size_t dim,
-                                    const llg_value_t* items, size_t count) {
+                                    const llg_value_t* items, size_t count,
+                                    const llg_dyn_value_array_t* lazy, size_t base) {
     size_t dims = type && type->kind == LLG_PATTERN_FIXED_ARRAY ? type->count : 1u;
     uint64_t extent = type && type->kind == LLG_PATTERN_FIXED_ARRAY
                           ? llg_pattern_extent(type->bounds[2 * dim], type->bounds[2 * dim + 1])
@@ -294,10 +297,11 @@ static void llg_pattern_value_items(llg_pattern_out_t* out,
     for (uint64_t i = 0; i < extent && !out->truncated; ++i) {
         if (i) llg_pattern_separator(out);
         if (dim + 1 < dims)
-            llg_pattern_value_items(out, type, dim + 1, items + i * stride, stride);
+            llg_pattern_value_items(out, type, dim + 1, items ? items + i * stride : NULL, stride,
+                                    lazy, base + (size_t)i * stride);
         else
             llg_pattern_value(out, type ? llg_pattern_at(out, type->element) : NULL,
-                              &items[i]);
+                              items ? &items[i] : llg_dyn_value_read_at(lazy, base + (size_t)i));
     }
     llg_pattern_close_array(out, dim == 0 ? type : NULL, extent != 0);
 }
@@ -398,10 +402,10 @@ static void llg_pattern_value(llg_pattern_out_t* out,
         for (size_t d = 0; array && d < array->count; ++d)
             total *= (size_t)llg_pattern_extent(array->bounds[2 * d], array->bounds[2 * d + 1]);
         if (!array || total != desc->item_count) {
-            llg_pattern_value_items(out, NULL, 0, value->value.items, desc->item_count);
+            llg_pattern_value_items(out, NULL, 0, value->value.items, desc->item_count, NULL, 0);
             return;
         }
-        llg_pattern_value_items(out, array, 0, value->value.items, desc->item_count);
+        llg_pattern_value_items(out, array, 0, value->value.items, desc->item_count, NULL, 0);
         return;
     }
     case LLG_VALUE_CONTAINER: {
@@ -420,7 +424,7 @@ static void llg_pattern_value(llg_pattern_out_t* out,
                 llg_pattern_flat(out, element, seq->array.queue.data[i], 0);
                 break;
             case LLG_NESTED_SEQ_DYN_VALUES:
-                llg_pattern_value(out, element, &seq->array.dyn_values.data[i]);
+                llg_pattern_value(out, element, llg_dyn_value_read_at(&seq->array.dyn_values, i));
                 break;
             default:
                 llg_pattern_value(out, element, &seq->array.queue_values.data[i]);
@@ -480,7 +484,7 @@ static void llg_pattern_container(llg_pattern_out_t* out,
         type && type->kind == LLG_PATTERN_FIXED_ARRAY) {
         // A fixed array of native elements uses dynamic-array storage.
         const llg_dyn_value_array_t* array = container;
-        llg_pattern_value_items(out, type, 0, array->data, array->size);
+        llg_pattern_value_items(out, type, 0, array->data, array->size, array, 0);
         return;
     }
     if (container && storage == LLG_PATTERN_FROM_PACKED_CONTAINER && !assoc && !queue &&
@@ -539,18 +543,20 @@ static void llg_pattern_container(llg_pattern_out_t* out,
         // containers nested in a value (always dynamic-array storage) keep
         // their elements in order.
         const llg_value_t* data;
+        const llg_dyn_value_array_t* lazy = NULL;
         size_t size;
         if (queue && storage == LLG_PATTERN_FROM_VALUE_CONTAINER) {
             data = ((const llg_queue_value_array_t*)container)->data;
             size = ((const llg_queue_value_array_t*)container)->size;
         } else {
-            data = ((const llg_dyn_value_array_t*)container)->data;
-            size = ((const llg_dyn_value_array_t*)container)->size;
+            lazy = (const llg_dyn_value_array_t*)container;
+            data = lazy->data;
+            size = lazy->size;
         }
         printed = size;
         for (size_t i = 0; i < size && !out->truncated; ++i) {
             if (i) llg_pattern_separator(out);
-            llg_pattern_value(out, element, &data[i]);
+            llg_pattern_value(out, element, data ? &data[i] : llg_dyn_value_read_at(lazy, i));
         }
     }
     llg_pattern_close_array(out, type, printed != 0);

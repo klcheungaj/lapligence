@@ -1,0 +1,8 @@
+tb.big size=5000 [10]="ten" [4999]="last"
+tb.big element 10 "ten"
+tb.big element 4999 "last"
+tb.big iterated 5000, 2 not empty
+tb.few size=4 [1]="one" [2]=""
+tb.few element 1 "one"
+tb.few iterated 4, 1 not empty
+after put|last||two|

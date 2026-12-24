@@ -603,10 +603,13 @@ static void gc_release_registrations(void) {
     llg_gc_pending = 0;
 }
 
+static void gc_visit_dyn_value(void* context, const llg_value_t* value) {
+    llg_gc_visit_value((llg_gc_tracer_t*)context, value);
+}
+
+// A lazy array's default holds no object handle: only its cells are traced.
 void llg_gc_trace_dyn_values(const void* payload, llg_gc_tracer_t* tracer) {
-    const llg_dyn_value_array_t* array = (const llg_dyn_value_array_t*)payload;
-    for (size_t i = 0; array && i < array->size; ++i)
-        llg_gc_visit_value(tracer, &array->data[i]);
+    llg_dyn_value_visit((const llg_dyn_value_array_t*)payload, gc_visit_dyn_value, tracer);
 }
 
 void llg_gc_trace_queue_values(const void* payload, llg_gc_tracer_t* tracer) {
