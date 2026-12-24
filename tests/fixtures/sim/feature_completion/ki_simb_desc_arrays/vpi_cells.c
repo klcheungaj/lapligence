@@ -25,9 +25,11 @@ static void put(vpiHandle array, PLI_INT32 index, const char* string)
 static void walk_array(const char* name, PLI_INT32 first, PLI_INT32 last)
 {
     vpiHandle array = vpi_handle_by_name((PLI_BYTE8*)name, NULL);
-    vpi_printf("%s size=%d [%d]=\"%s\" [%d]=\"%s\"\n", name, (int)vpi_get(vpiSize, array),
-               (int)first, text(vpi_handle_by_index(array, first)), (int)last,
-               text(vpi_handle_by_index(array, last)));
+    /* "The string buffer used by vpi_get_value() is overwritten with each
+     * call" (38.15): one value per vpi_printf. */
+    vpi_printf("%s size=%d [%d]=\"%s\"", name, (int)vpi_get(vpiSize, array), (int)first,
+               text(vpi_handle_by_index(array, first)));
+    vpi_printf(" [%d]=\"%s\"\n", (int)last, text(vpi_handle_by_index(array, last)));
     vpiHandle elements = vpi_iterate(vpiReg, array);
     int count = 0;
     int shown = 0;
