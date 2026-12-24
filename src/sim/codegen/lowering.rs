@@ -1414,6 +1414,19 @@ struct CallOperands {
     result: Option<NodeId>,
 }
 
+/// The queue a `$` names (see `Codegen::queue_end`).
+#[derive(Clone)]
+enum QueueEnd {
+    /// A queue container.
+    Container(usize),
+    /// The queue nested in the element of `container` that `indices` select
+    /// (`qq[i][$]`).
+    Nested {
+        container: usize,
+        indices: Vec<NodeId>,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum ReceiverScope {
     /// Evaluated once with the statement.
@@ -2185,9 +2198,10 @@ struct Codegen<'a> {
     /// (`h.q`), keyed by the selecting path expression: receiver-qualified
     /// aliases of the property's container (SIM-011).
     receiver_containers: HashMap<NodeId, usize>,
-    /// The queue whose last index `$` stands for while a memory-task slice
-    /// bound is lowered (IEEE 1800-2009 7.10.1); `None` elsewhere.
-    queue_end: Option<usize>,
+    /// The queue whose last index `$` stands for while a queue index or a
+    /// memory-task slice bound is lowered (IEEE 1800-2009 7.10.1); `None`
+    /// elsewhere.
+    queue_end: Option<QueueEnd>,
     /// Native record class properties by declaration: their per-object
     /// value (SIM-011).
     class_native_fields: HashMap<NodeId, usize>,

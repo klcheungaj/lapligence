@@ -711,6 +711,9 @@ impl<'a> Codegen<'a> {
                     return Ok(IrStmt::Block(statements));
                 }
             }
+            if let Some(statement) = self.view_from_element(path, dst.ir, rhs)? {
+                return Ok(statement);
+            }
             self.reject_native_row_copy(path, rhs)?;
             return Err(format!(
                 "resizable container assignment in `{path}` from `{}` is not supported",
@@ -819,6 +822,51 @@ impl<'a> Codegen<'a> {
     /// `dst = q.pop_front()` over a queue of containers: the end element is
     /// read into `dst` and then removed, so an empty queue leaves `dst` empty
     /// (SV 7.10.2.4) and reports the removal. `None` for other sources.
+    /// The position `pop_back` (`back`) or `pop_front` removes from `queue`.
+    fn queue_pop_position(queue: usize, back: bool) -> IrExpr {
+        if !back {
+            return pattern_key_expr(0, 32, true, true);
+        }
+        crate::sim::codegen::lowering::common_bin_expr(
+            IrBinOp::Sub,
+            Self::queue_size(queue),
+            pattern_key_expr(1, 32, true, true),
+        )
+    }
+
+    fn queue_size(queue: usize) -> IrExpr {
+        IrExpr::new(
+            IrExprKind::Container(Box::new(IrContainerExpr::Size(queue))),
+            32,
+            true,
+            None,
+        )
+    }
+
+    /// The removal of the element `pop_back` (`back`) or `pop_front` takes
+    /// from `queue`: an empty queue is left as it is, without a warning, as
+    /// a pop of one returns its default (SV 7.10.2.4-5).
+    pub(in super::super) fn queue_pop_removal(queue: usize, back: bool) -> IrStmt {
+        IrStmt::If {
+            cond: IrExpr::new(
+                IrExprKind::Bin {
+                    op: IrBinOp::Neq,
+                    a: Box::new(Self::queue_size(queue)),
+                    b: Box::new(pattern_key_expr(0, 32, true, true)),
+                },
+                1,
+                false,
+                None,
+            ),
+            then_: vec![IrStmt::Container(Box::new(IrContainerStmt::DeleteIndex {
+                container: queue,
+                index: Self::queue_pop_position(queue, back),
+            }))],
+            els: None,
+            check: crate::sim::ir::IrUniquePriorityCheck::None,
+        }
+    }
+
     fn nested_pop_into(&mut self, dst: usize, rhs: NodeId) -> Option<IrStmt> {
         let NodeKind::MethodCall {
             name,
@@ -840,21 +888,7 @@ impl<'a> Codegen<'a> {
         else {
             return None;
         };
-        let index = if back {
-            let size = IrExpr::new(
-                IrExprKind::Container(Box::new(IrContainerExpr::Size(queue))),
-                32,
-                true,
-                None,
-            );
-            crate::sim::codegen::lowering::common_bin_expr(
-                IrBinOp::Sub,
-                size,
-                pattern_key_expr(1, 32, true, true),
-            )
-        } else {
-            pattern_key_expr(0, 32, true, true)
-        };
+        let index = Self::queue_pop_position(queue, back);
         let root = |write: bool| {
             crate::sim::ir::IrValueItemRoot::Element(IrChandleExpr::ContainerElement {
                 container: queue,
@@ -882,10 +916,7 @@ impl<'a> Codegen<'a> {
             })),
             IrStmt::Container(Box::new(IrContainerStmt::Copy { dst, src: alias })),
         ];
-        statements.push(IrStmt::Container(Box::new(IrContainerStmt::DeleteIndex {
-            container: queue,
-            index,
-        })));
+        statements.push(Self::queue_pop_removal(queue, back));
         Some(IrStmt::Block(statements))
     }
 

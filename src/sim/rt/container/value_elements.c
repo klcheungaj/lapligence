@@ -633,3 +633,86 @@ void llg_value_item_from_queue_value(llg_value_t* item,
     llg_value_item_check(item);
     (void)llg_nested_seq_store(item, llg_seq_view_of_queue_value(src));
 }
+
+/* ---- Associative members of record values (SIM-007) ---------------------- */
+
+static LLG_OUTLYING llg_nested_assoc_t* llg_value_item_assoc(
+    const llg_value_t* item, int32_t packed) {
+    if (!item || !item->desc || item->desc->kind != LLG_VALUE_ASSOC ||
+        (item->desc->element->kind == LLG_VALUE_PACKED) != packed)
+        llg_container_fatal("record associative member has no associative slot");
+    return item->value.assoc;
+}
+
+LLG_OUTLYING void llg_value_item_to_assoc(llg_assoc_t* dst,
+                                          const llg_value_t* item) {
+    const llg_nested_assoc_t* nested = llg_value_item_assoc(item, 1);
+    if (nested) {
+        llg_assoc_copy(dst, &nested->array.packed);
+        return;
+    }
+    llg_assoc_delete(dst);
+    llg_assoc_reset_default(dst);
+}
+
+LLG_OUTLYING void llg_value_item_to_assoc_value(llg_assoc_value_t* dst,
+                                                const llg_value_t* item) {
+    const llg_nested_assoc_t* nested = llg_value_item_assoc(item, 0);
+    if (nested) {
+        llg_assoc_value_copy(dst, &nested->array.values);
+        return;
+    }
+    llg_assoc_value_delete(dst);
+    llg_assoc_value_reset_default(dst);
+}
+
+/* The slot's array, allocated for a source that is not the null default
+ * (entries or a `default:` value, SV 7.9.11). NULL leaves the slot null. A
+ * live alias's forwarding is suspended by the caller around the copy: the
+ * owner publishes the whole store. */
+static LLG_OUTLYING llg_nested_assoc_t* llg_value_item_assoc_target(
+    llg_value_t* item, int32_t packed, int32_t empty) {
+    llg_nested_assoc_t* nested = llg_value_item_assoc(item, packed);
+    if (!nested && !empty) {
+        nested = llg_nested_assoc_new(item->desc);
+        item->value.assoc = nested;
+    }
+    return nested;
+}
+
+/* Emptied and unaliased: back to the null default. */
+static LLG_OUTLYING void llg_value_item_assoc_settle(llg_value_t* item,
+                                                     size_t size,
+                                                     int32_t has_default) {
+    llg_nested_assoc_t* nested = item->value.assoc;
+    if (nested && nested->pins == 1 && !size && !has_default) {
+        llg_nested_assoc_release(nested);
+        item->value.assoc = NULL;
+    }
+}
+
+LLG_OUTLYING void llg_value_item_from_assoc(llg_value_t* item,
+                                            const llg_assoc_t* src) {
+    llg_nested_assoc_t* nested = llg_value_item_assoc_target(
+        item, 1, !src->size && !src->has_default_value);
+    if (!nested) return;
+    llg_assoc_t* array = &nested->array.packed;
+    llg_container_notify_fn forward = array->notify;
+    array->notify = NULL;
+    llg_assoc_copy(array, src);
+    array->notify = forward;
+    llg_value_item_assoc_settle(item, array->size, array->has_default_value);
+}
+
+LLG_OUTLYING void llg_value_item_from_assoc_value(llg_value_t* item,
+                                                  const llg_assoc_value_t* src) {
+    llg_nested_assoc_t* nested = llg_value_item_assoc_target(
+        item, 0, !src->size && !src->has_default_value);
+    if (!nested) return;
+    llg_assoc_value_t* array = &nested->array.values;
+    llg_container_notify_fn forward = array->notify;
+    array->notify = NULL;
+    llg_assoc_value_copy(array, src);
+    array->notify = forward;
+    llg_value_item_assoc_settle(item, array->size, array->has_default_value);
+}

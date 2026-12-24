@@ -987,18 +987,7 @@ impl Codegen<'_> {
         };
         crate::sim::ir::validate_native_type(&element, format_args!("{path}"))
             .map_err(|error| format!("record native leaves in `{path}`: {error:?}"))?;
-        let ty = match self
-            .model
-            .native_types
-            .iter()
-            .position(|existing| *existing == element)
-        {
-            Some(ty) => ty,
-            None => {
-                self.model.native_types.push(element);
-                self.model.native_types.len() - 1
-            }
-        };
+        let ty = self.native_type_index(element);
         let index = self.model.native_values.len();
         self.model
             .native_values

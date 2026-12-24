@@ -743,8 +743,8 @@ void* llg_assoc_value_ref_acquire_string(llg_assoc_value_t* array,
                                          const void* key, size_t length);
 void llg_native_ref_release(void* reference);
 void llg_native_ref_scope_release(void* object);
-/* A record element's queue or dynamic-array member lives in a nested slot,
- * not in the standalone container its `ref` formal addresses. A mirror keeps
+/* A record element's queue, dynamic-array or associative member lives in a
+ * nested slot, not in the standalone container its `ref` formal addresses. A mirror keeps
  * the two equal while the formal lives: changes of
  * `container` (a call-owned companion) assign the slot `item`, whole, and
  * tell the element's container; changes of the element's container recopy the
@@ -756,6 +756,8 @@ enum {
     LLG_NATIVE_MIRROR_QUEUE = 1,
     LLG_NATIVE_MIRROR_DYN_VALUE = 2,
     LLG_NATIVE_MIRROR_QUEUE_VALUE = 3,
+    LLG_NATIVE_MIRROR_ASSOC = 4,
+    LLG_NATIVE_MIRROR_ASSOC_VALUE = 5,
 };
 void* llg_native_ref_mirror(void* reference, llg_value_t* item, void* container,
                             int32_t kind);
@@ -1347,7 +1349,8 @@ llg_nested_assoc_t* llg_nested_assoc_new(const llg_value_desc_t* desc);
 llg_nested_assoc_t* llg_nested_assoc_clone(const llg_nested_assoc_t* source);
 void llg_nested_assoc_release(llg_nested_assoc_t* nested);
 size_t llg_nested_assoc_size(const llg_nested_assoc_t* nested);
-/* Whether two arrays hold equal keys and elements; null is empty. */
+/* Whether two arrays hold equal keys and elements and the same `default:`
+ * value; null is empty without one. */
 int32_t llg_nested_assoc_equal(const llg_nested_assoc_t* a,
                            const llg_nested_assoc_t* b);
 /* SystemVerilog equality (LLG_VALUE_EQUAL and friends); null is empty. */
@@ -1369,6 +1372,17 @@ void llg_nested_assoc_unpin(void* pin);
 void* llg_nested_assoc_bind_live(llg_value_t* value, llg_nested_assoc_t** pin,
                                  sv4_t* contents, llg_container_notify_fn notify);
 void llg_nested_assoc_unpin_live(void* pin);
+/* An associative member of a record value is the array nested in its slot
+ * (LLG_VALUE_ASSOC; null is the empty array without a default). As
+ * llg_value_item_to_dyn and its siblings, `to` replaces `dst` with a copy of
+ * the entries and the `default:` value (SV 7.9.11) and `from` copies `src`
+ * into the slot's array in place; neither notifies the slot's owner. */
+void llg_value_item_to_assoc(llg_assoc_t* dst, const llg_value_t* item);
+void llg_value_item_to_assoc_value(llg_assoc_value_t* dst,
+                                   const llg_value_t* item);
+void llg_value_item_from_assoc(llg_value_t* item, const llg_assoc_t* src);
+void llg_value_item_from_assoc_value(llg_value_t* item,
+                                     const llg_assoc_value_t* src);
 /* A queue or dynamic array nested in a value (element or record member) keeps its
  * storage in one stable allocation, so container operations address it in place
  * and a bounded queue keeps its bound. The owning value holds one pin and a lexical

@@ -1275,9 +1275,8 @@ impl Frame<'_, '_> {
             (IrContainerKind::Queue { .. }, true) => "LLG_NATIVE_MIRROR_QUEUE",
             (IrContainerKind::Dynamic, false) => "LLG_NATIVE_MIRROR_DYN_VALUE",
             (IrContainerKind::Queue { .. }, false) => "LLG_NATIVE_MIRROR_QUEUE_VALUE",
-            (IrContainerKind::Associative { .. }, _) => {
-                return Err("an associative record member has no nested value form".into())
-            }
+            (IrContainerKind::Associative { .. }, true) => "LLG_NATIVE_MIRROR_ASSOC",
+            (IrContainerKind::Associative { .. }, false) => "LLG_NATIVE_MIRROR_ASSOC_VALUE",
         };
         let item = self.value_item(value, items)?;
         let scope = self.scalar(

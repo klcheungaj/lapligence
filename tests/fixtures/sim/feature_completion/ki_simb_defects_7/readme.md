@@ -97,12 +97,11 @@ access below an element of a multidimensional fixed array of containers
 `v[2][2][int]`, which overflowed llg's stack.
 
 Nine mixes are left out: a fixed level inside a container element that holds
-an associative array (`xFA`: "the element value has no nested associative
-form"), and a run-time index at such a fixed level when it holds a queue or
-dynamic array (`xFD`, `xFQ` with `v[k0][k1][k2]`); both are listed in
-`docs/known_issues.md` ("Resizable containers at subroutine, object and
-nesting boundaries" and "Unpacked records with string, real, chandle or
-class-handle leaves").
+an associative array (`xFA`, then "the element value has no nested
+associative form"), and a run-time index at such a fixed level when it holds a
+queue or dynamic array (`xFD`, `xFQ` with `v[k0][k1][k2]`). They are covered
+by `ki_simb_containers_3/xfa_level_mixes` and
+`ki_simb_containers_boundary/level_mixes_runtime_cells`.
 
 `class_property_cell_bits`: a bit or part select of one element of a
 multidimensional class property (`o.g[i][j][3]`) takes the same view path,

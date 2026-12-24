@@ -472,6 +472,25 @@ impl Codegen<'_> {
         Some(element)
     }
 
+    /// The model's index of native type `element`, added on first use.
+    pub(in crate::sim::codegen) fn native_type_index(
+        &mut self,
+        element: IrContainerElement,
+    ) -> usize {
+        match self
+            .model
+            .native_types
+            .iter()
+            .position(|existing| *existing == element)
+        {
+            Some(ty) => ty,
+            None => {
+                self.model.native_types.push(element);
+                self.model.native_types.len() - 1
+            }
+        }
+    }
+
     /// Intern the type and leaf layout of a native declaration.
     pub(in super::super) fn native_layout(
         &mut self,
@@ -493,18 +512,7 @@ impl Codegen<'_> {
         };
         collect_native_root_leaves(&descriptor, &element, &mut leaves)
             .map_err(|error| format!("{error} (`{}`)", self.node(node).name))?;
-        let ty = match self
-            .model
-            .native_types
-            .iter()
-            .position(|existing| *existing == element)
-        {
-            Some(ty) => ty,
-            None => {
-                self.model.native_types.push(element);
-                self.model.native_types.len() - 1
-            }
-        };
+        let ty = self.native_type_index(element);
         let layout = NativeLayout {
             ty,
             descriptor,

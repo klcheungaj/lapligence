@@ -240,9 +240,12 @@ and `llg_nba_hold_close`), traced by the GC and freed at cleanup, and
 `llg_nba_hold_release` queues them when the control fires. These requests are
 for whatever NBA comes next, so a model evaluates the operands of a write,
 which may queue updates of their own, before it makes one.
-`llg_value_item_{to,from}_{dyn,queue,dyn_value,queue_value}` move a record's
-queue or dynamic-array member between its nested slot in a value (null when
-empty) and a standalone container; they never notify the slot's owner.
+`llg_value_item_{to,from}_{dyn,queue,assoc,dyn_value,queue_value,assoc_value}`
+move a record's queue, dynamic-array or associative member between its nested
+slot in a value and a standalone container; they never notify the slot's
+owner. A null slot is the empty array; an associative one also has no
+`default:` value, so a slot whose array has one stays allocated when empty
+(SV 7.9.11), and equality compares the defaults too.
 
 Method result helpers (SIM-019, `container/method_gather.c`; `gather` and the
 no-callback rule: `llg_container.h` comment). `llg_method_unique_positions` and `..._value_positions` keep the
