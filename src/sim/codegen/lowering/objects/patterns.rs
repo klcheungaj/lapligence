@@ -394,6 +394,7 @@ impl Codegen<'_> {
     /// The rows of `dimensions` of a member array; `(abbreviated, rows,
     /// row)`: the `%0p` form, whether an inner row is followed by a space
     /// ([`IrPatternType::spacing`]) and whether this is such a row.
+    #[allow(clippy::too_many_arguments)]
     fn record_array_template(
         &mut self,
         dimensions: &[(i32, i32)],
