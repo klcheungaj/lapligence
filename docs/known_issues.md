@@ -125,7 +125,9 @@ number of bits: RTL-011's same-depth collapse batches are linear in edges.
 
 Carry range bindings through partitioning and the IR so lowering work is
 proportional to connected ranges, preserving exact bit correspondence, source
-names and observation/dependency behavior. The undriven-cell classification in
+names and observation/dependency behavior. The emitter already publishes
+the cells from one table (`llg_array_net_cells`, a row per cell and one
+loop). The undriven-cell classification in
 [`collection/net_cells.rs`](../src/sim/codegen/lowering/collection/net_cells.rs)
 already works on cells and shape classes; the remaining steps are, in order:
 (1) an interval union-find over `(owner, element range, bit range)` replacing
@@ -2250,30 +2252,61 @@ halves it.
 
 ## Driven net-array cells emit per-cell electrical code
 
-**Status:** open for driven cells. RTL-010 removed the quadratic net-array
+**Status:** narrowed (simb-net-cells). RTL-010 removed the quadratic net-array
 driver discovery; KI-NET-INTERVAL removed all per-cell cost of undriven cells.
+Driven cells now cost generated code only as table rows, and their lowering is
+linear: a continuous target's cells are one range and a cell's signal is found
+by binary search, where each used to scan the whole array.
 
 ### Symptom
 
-Driven cells still cost about 2.4 KB of C each: every driven cell owns an
-electrical group, a declared-view alias row and an observation cell, and a
-whole-array continuous driver gathers its RHS cells into one packed value with
-one element read per cell (19.8 MB for an 8,192-cell
-`wire [7:0] n[8192]; assign n = src;`). Lowering is linear in the cell count:
-driver sources are indexed by the cells they drive once.
+What a driven cell still costs depends on its electrical form:
 
-Input-port links into a net-array formal and `unconnected_drive` pulls on one
-(RTL-012) gather the cells into one packed contribution the same way. Above
-the packed width limit they keep the older per-element storage write, which
-bypasses the formal's internal drivers.
+- A cell whose one strong, undelayed driver is a whole-array assignment keeps
+  its value in the cell (`plain_groups/cells.rs`). The assignment is one
+  cell-run store (`llg_dense_cells_store`, or `llg_comb_store_cells` with one
+  output-run entry in a combinational member): O(1) C.
+- A loop-generate iteration's own driver is one record of a body all
+  iterations share (about 60 bytes per cell).
+- A cell with several drivers, a whole-array inout peer, or any driven cell
+  in a model with the VPI catalog keeps an electrical group: about 450 to
+  700 bytes of tables per cell, growing with the length of its names (its `llg_net_t` and storage row, the storage-less view of
+  the cell's signal, contribution rows, the publication row and its parts).
+
+Measured on a quick build (`--gen-only`, `model.c` bytes and seconds):
+
+| 4,096 cells | Before | After |
+| --- | ---: | ---: |
+| `assign n = src` | 1,414,346 / 1.4 s | 18,018 / 1.0 s |
+| one loop-generate driver per cell | 4,542,081 / 8.9 s | 499,801 / 3.2 s |
+| child inout, one generate driver per cell | 11,083,960 / 9.6 s | 1,977,803 / 6.4 s |
+| whole inout, a whole driver on each side | 6,529,021 / 3.1 s | 1,889,670 / 2.8 s |
+
+| 65,536 cells (peak RSS) | Before | After |
+| --- | ---: | ---: |
+| `assign n = src` | 20.3 MB / 146 s (383 MB) | 18.5 KB / 15 s (383 MB) |
+| one loop-generate driver per cell | 164 MB / 1,453 s (1.38 GB) | 4.1 MB / 66 s (0.88 GB) |
+| child inout, one generate driver per cell | 273 MB / 1,487 s (1.82 GB) | 34.7 MB / 215 s (1.17 GB) |
+| whole inout, a whole driver on each side | 78.4 MB / 175 s (0.70 GB) | 37.3 MB / 88 s (0.70 GB) |
+
+At 200,000 cells one generate driver per cell takes 13.2 MB and 328 s (2.2 GB
+peak RSS), and the child inout 137 MB and 366 s (3.0 GB). Generation is linear
+but still lowers every driven cell and every generate iteration one by one,
+with per-bit alias maps for electrical cells (about 1 ms per per-cell driver
+in a quick build).
+
+A whole-array continuous assignment whose value exceeds the packed width
+limit (2^20 - 1 bits, for example 200,000 cells of 8 bits) is rejected with
+"cannot resolve assignment target", as before: its value is gathered into one
+packed value. Input-port links into a net-array formal and
+`unconnected_drive` pulls on one (RTL-012) gather the cells the same way;
+above the packed width limit they keep the older per-element storage write,
+which bypasses the formal's internal drivers.
 
 ### Cause
 
-A driven cell keeps its electrical group, declared-view alias row and
-observation cell, and whole-array drivers gather their sources into one packed
-value. Undriven cells already avoid all of it:
-
-Lowering first classifies net-array cells by interval
+Undriven cells cost nothing per cell. Lowering first classifies net-array
+cells by interval
 ([`collection/net_cells.rs`](../src/sim/codegen/lowering/collection/net_cells.rs)).
 A cell that no structural driver, true alias, selected inout connection or
 force/release target reaches, together with every whole-array inout peer of
@@ -2283,34 +2316,30 @@ group, declared view, bit-level alias/type-plan entry or generated C. Only one
 representative class per connection shape enters the port type plan. A `%v`
 read of an undriven cell materializes just that cell's group. The runtime
 indexes dependency bindings by target, so dense net arrays no longer make
-startup binding quadratic or every signal write linear in the cell count.
+startup binding quadratic or every signal write linear in the cell count
+(a 200,000-cell array with one UDP output bit: 21 KB of `model.c`, 0.36 s of
+generation, 0.14 s of run time).
 
-Measured on a quick build (`--gen-only`; whole-array inout with one driver on
-each side, and one UDP output bit in a `wire [7:0]` array):
-
-| Fixture | Before | After |
-| --- | ---: | ---: |
-| inout, 4,096 cells | 2.1 s / 8.7 MB | 0.06 s / 31 KB |
-| inout, 65,537 cells | 28.0 s / 140.5 MB | 0.57 s / 31 KB (37 MB RSS) |
-| UDP, 4,096 cells | 1.1 s / 6.6 MB | 0.04 s / 21 KB |
-| UDP, 200,000 cells | > 500 s / 328 MB | 0.36 s / 21 KB (39 MB RSS) |
-
-The 200,000-cell model then ran in 217 s before the dependency index and
-0.14 s after. [`sim_net_interval`](../tests/sim_net_interval.rs) caps both
-large fixtures' `model.c` at 1 MiB and codegen at 20 s per optimizer mode.
+Each electrical group is its own `llg_net_t` object, so everything that names
+a group (its storage row, contribution rows, publication parts) is a row per
+cell even where consecutive cells have the same shape. Every net-array cell's
+signal also keeps a storage-less view on its group that code reads only when
+it names that signal. A whole-array driver's value is one packed value.
 
 ### Intended direction
 
-For driven cells: a descriptor-backed net-array cell table with a loop over a
-contiguous RHS view, keeping per-cell resolution state but not per-cell
-generated code; see the remaining steps in "Declared net views retain per-bit
-lowering bindings".
+Declare a run of same-shaped cell groups as one `llg_net_t` array, so storage,
+contribution and publication rows become run rows; drop the cell views nothing
+reads; lower a whole-array driver cell by cell (reads of the source cells)
+instead of through one packed value, which also lifts the width limit. See
+the remaining steps in "Declared net views retain per-bit lowering bindings".
 
 ### Reproduce
 
-`wire [7:0] n[8192]; assign n = src;` with `--gen-only`, then measure
-`model.c`; [`sim_net_interval`](../tests/sim_net_interval.rs) holds the
-undriven caps.
+`wire [7:0] n[4096]; assign n = src;` with `--gen-only`, then measure
+`model.c`; [`sim_net_interval`](../tests/sim_net_interval.rs) caps the
+undriven, per-cell, whole-array and inout fixtures (`cell_drivers_4500`,
+`whole_drivers`, `inout_cells_4500`: 640 bytes per electrical cell).
 
 ## Unpacked records with dense member arrays emit per-cell code
 
@@ -2407,36 +2436,35 @@ and `neg_record_ref_element_select_product.sv`; in
 `neg_record_ref_member_wait_automatic.sv`. Forms formerly listed here that
 run: `record_member_forms.sv`.
 
-## Gate and UDP array elements emit one process function each
+## Gate and UDP array elements are lowered one by one
 
-**Status:** open; found by RTL-020.
+**Status:** narrowed; found by RTL-020. Generated C is one shared body per
+array (instance body sharing): each element is one record of its bit offsets
+and one combinational member row, about 106 bytes (a 4,096-element `mux3`
+array over 4,096-bit vectors: 436 KB of `model.c`, measured at simb-net-cells).
 
 ### Symptom
 
-A 4,096-element mux UDP array produces 9.8 MB of `model.c`
-(about 2.4 KB per element) after RTL-020's dense-index lookup, which already
-removed the per-evaluation input copies (15.8 MB before). Evaluation cost per
-element is constant; the cost is C size and compile time, linear in the
-element count. Sequential UDP arrays (ADV-003) follow the same pattern: each
-element also owns one small state record, while the next-state table and the
-step function are shared per definition.
+Generation still lowers, executes and renders every element: in a quick build
+about 0.5 ms and 8 KB of memory per element (65,536 `and` gates: 35 to 45 s
+and 554 MB peak RSS; 200,000 UDP elements: 21.7 MB of `model.c`). Sequential UDP
+arrays (ADV-003) also own one small state record per element, while the
+next-state table and the step function are shared per definition.
 
 ### Cause
 
-Each element of a gate or UDP instance array is lowered to its own
-continuous process, and each process gets its own C function because the
-elements read and write different constant bits, so exact body sharing does
-not merge them.
+Each element of a gate or UDP instance array is lowered to its own continuous
+process; the emitter renders each body before sharing finds that they agree.
 
 ### Intended direction
 
-One shared process body per array declaration, parameterized by the element's
-bit offsets, like the table-driven net-contribution batches.
+Lower one element per array declaration and derive the others' records from
+their bit offsets, without a process and a rendered body per element.
 
 ### Reproduce
 
 `mux3 m[4095:0] (y, sel, a, b);` over 4,096-bit vectors and `--gen-only`, then
-measure `model.c`.
+measure generation time, peak RSS and `model.c`.
 
 ## Unsupported force and release targets
 

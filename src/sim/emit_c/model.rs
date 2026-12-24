@@ -1864,30 +1864,7 @@ fn render_model(
             ));
         }
     }
-    for (array_index, array) in model.arrays.iter().enumerate() {
-        for (index, signal) in &array.net_elements {
-            let signal = &model.signals[*signal];
-            let name = format!("llg_array_net_{array_index}_{index}");
-            let bindings = if let Some((group, slot)) = signal.net_driver {
-                (0..array.elem_width)
-                    .map(|bit| crate::sim::ir::IrNetAliasBinding {
-                        group,
-                        slot,
-                        signal_bit: bit,
-                        group_bit: bit,
-                    })
-                    .collect::<Vec<_>>()
-            } else {
-                signal.net_alias.clone()
-            };
-            let (parts, part_count) = storage::render_alias_parts(model, &bindings);
-            out.push_str(&format!(
-                "static const llg_net_alias_part_t {name}_parts[] = {{ {parts} }};\n"
-            ));
-            out.push_str(&format!("static llg_net_alias_t {name} = {{ .storage = &{}[{index}], .width = {}, .is_signed = {}, .parts = {name}_parts, .n_parts = {}, .publication_target = &{}[{index}] }};\n",
-                array.c_name, array.elem_width, u8::from(array.signed), part_count, array.c_name));
-        }
-    }
+    storage::render_array_net_cells(model, &mut out);
     for container in model
         .containers
         .iter()

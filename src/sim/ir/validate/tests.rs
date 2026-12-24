@@ -106,6 +106,42 @@ fn undriven_net_cell_runs_cover_each_cell_exactly_once() {
 }
 
 #[test]
+fn stored_net_cells_are_ascending() {
+    use crate::sim::ir::IrNetArray;
+    let check = |stored: Vec<(u64, usize)>| {
+        let mut model = valid_model();
+        let first = model.signals.len();
+        for cell in [0, 1] {
+            model.signals.push(
+                IrSignal::new(
+                    format!("a[{cell}]"),
+                    None,
+                    IrType::packed(4, false).unwrap(),
+                    None,
+                )
+                .unwrap(),
+            );
+        }
+        let stored = stored
+            .into_iter()
+            .map(|(cell, signal)| (cell, first + signal))
+            .collect();
+        let mut array = IrArray::new("a".into(), "a".into(), 4, false, vec![(0, 1)]).unwrap();
+        array.net = Some(IrNetArray {
+            constant_cells: Vec::new(),
+            stored,
+        });
+        model.arrays.push(array);
+        model.validate().map_err(|error| error.to_string())
+    };
+    assert!(check(vec![(0, 0), (1, 1)]).is_ok());
+    // Group stored-cell lookups binary-search this list.
+    assert!(check(vec![(1, 1), (0, 0)])
+        .unwrap_err()
+        .contains("stored net-array cells are not ascending"));
+}
+
+#[test]
 fn selected_const_references_cannot_hide_a_writable_binding() {
     let mut model = valid_model();
     let mut formal = IrFormal::new(false, 1, false).unwrap();

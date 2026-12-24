@@ -11,6 +11,47 @@ type ArrayNetSelection = ((usize, u64), Vec<u32>);
 /// One structural driver of a net-array cell and its drive strengths.
 type CellSource = (NodeId, (u8, u8));
 
+/// Linear (declared-order) indices of the cells that fixed leading indices
+/// `prefix`, and an optional slice of the next dimension, select. They are one
+/// contiguous range: fixed dimensions, at most one partial one, then whole
+/// ones. A fixed index outside its dimension selects nothing; `None` reports
+/// an index range that overflows.
+fn net_array_selected_range(
+    dims: &[(i32, i32)],
+    prefix: &[i128],
+    slice: Option<(i128, i128)>,
+) -> Option<std::ops::Range<u64>> {
+    let (mut first, mut last) = (0u64, 0u64);
+    for (dimension, &(left, right)) in dims.iter().enumerate() {
+        let (low, high) = (i128::from(left.min(right)), i128::from(left.max(right)));
+        let offset = |index: i128| {
+            u64::try_from(if left >= right {
+                i128::from(left) - index
+            } else {
+                index - i128::from(left)
+            })
+            .ok()
+        };
+        let extent = (i64::from(left) - i64::from(right)).unsigned_abs() + 1;
+        let (from, to) = match (prefix.get(dimension), slice) {
+            (Some(index), _) if *index < low || *index > high => return Some(0..0),
+            (Some(index), _) => (offset(*index)?, offset(*index)?),
+            (None, Some((from, to))) if dimension == prefix.len() => {
+                let (from, to) = (from.max(low), to.min(high));
+                if from > to {
+                    return Some(0..0);
+                }
+                let (a, b) = (offset(from)?, offset(to)?);
+                (a.min(b), a.max(b))
+            }
+            (None, _) => (0, extent - 1),
+        };
+        first = first.checked_mul(extent)?.checked_add(from)?;
+        last = last.checked_mul(extent)?.checked_add(to)?;
+    }
+    Some(first..last.checked_add(1)?)
+}
+
 impl Codegen<'_> {
     /// Return the fixed-array cells covered by a constant array lvalue.
     ///
@@ -51,33 +92,11 @@ impl Codegen<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let slice = self.array_net_slice_bounds(node, &array, selected.len())?;
-        let mut elements = Vec::new();
-        for coordinates in super::port_array_index_vectors(&array.dims) {
-            if coordinates
-                .iter()
-                .take(prefix.len())
-                .zip(&prefix)
-                .any(|(coordinate, selected)| i128::from(*coordinate) != *selected)
-            {
-                continue;
-            }
-            if let Some((low, high)) = slice {
-                let coordinate = i128::from(coordinates[prefix.len()]);
-                if coordinate < low || coordinate > high {
-                    continue;
-                }
-            }
-            let indices = coordinates
-                .iter()
-                .copied()
-                .map(i128::from)
-                .map(lhs_integer_expr)
-                .collect::<Vec<_>>();
-            let element = Self::array_constant_linear_index(&array, &indices)
-                .ok_or("net-array target coordinate is out of bounds")?;
-            elements.push(element);
-        }
-        Ok(Some(elements))
+        Ok(Some(
+            net_array_selected_range(&array.dims, &prefix, slice)
+                .ok_or("net-array target coordinate is out of bounds")?
+                .collect(),
+        ))
     }
 
     /// Return the inclusive index interval of an unpacked slice (SV 7.4.6)
