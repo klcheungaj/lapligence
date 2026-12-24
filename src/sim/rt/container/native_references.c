@@ -83,7 +83,8 @@ static void llg_native_ref_link_all(llg_native_ref_t* ref) {
 
 static int32_t llg_native_ref_has_items(const llg_native_ref_t* ref) {
     uint8_t kind = ref->value.desc->kind;
-    return kind == LLG_VALUE_AGGREGATE || kind == LLG_VALUE_FIXED_ARRAY;
+    return kind == LLG_VALUE_AGGREGATE || kind == LLG_VALUE_FIXED_ARRAY ||
+           kind == LLG_VALUE_FIXED_CELLS;
 }
 
 static void llg_native_ref_owner_fields(llg_native_ref_t* ref,
@@ -148,8 +149,8 @@ static llg_native_ref_t* llg_native_ref_new(const llg_value_desc_t* desc,
     ref->refs = 1;
     ref->kind = kind;
     ref->valid = element != NULL;
-    if (element && (desc->kind == LLG_VALUE_AGGREGATE ||
-                    desc->kind == LLG_VALUE_FIXED_ARRAY)) {
+    if (element && (desc->kind == LLG_VALUE_AGGREGATE || desc->kind == LLG_VALUE_FIXED_ARRAY ||
+                    desc->kind == LLG_VALUE_FIXED_CELLS)) {
         ref->value = *element; // shares items; the element owns them
     } else {
         llg_value_copy(&ref->value, desc, element);
@@ -604,6 +605,7 @@ static void llg_native_refs_publish_inside(const llg_value_t* value) {
                 break;
             case LLG_VALUE_AGGREGATE:
             case LLG_VALUE_FIXED_ARRAY:
+            case LLG_VALUE_FIXED_CELLS:
                 pending = ref->watched ? LLG_NATIVE_REF_MARKER : LLG_NATIVE_REF_QUIET;
                 break;
             default:
@@ -858,7 +860,7 @@ void* llg_native_ref_item(void* reference, int64_t position) {
         return ref;
     }
     ref->value.desc = llg_value_item_desc(desc, (size_t)position);
-    if (ref->member) ref->member = &ref->member->value.items[position];
+    if (ref->member) ref->member = llg_value_item_at(ref->member, (size_t)position);
     return ref;
 }
 

@@ -886,7 +886,7 @@ static LLG_OUTLYING llg_value_t* dyn_locate_step(const dyn_place_t* place, const
     if (step->at == DYN_AT_INDEX) {
         if (step->element >= dyn_container_size(place)) return NULL;
         *exists = 1;
-        if (shape->inline_value) return &((llg_value_t*)place->storage)->value.items[step->element];
+        if (shape->inline_value) return llg_value_item_at((llg_value_t*)place->storage, (size_t)step->element);
         if (!shape->values) return NULL;
         sv4_t index = sv4_from_u64(step->element, 64, 0);
         llg_value_t* element = (shape->array_type == vpiDynamicArray || shape->array_type == vpiStaticArray)
@@ -942,7 +942,9 @@ static LLG_OUTLYING int32_t dyn_nested_level(llg_value_t* value, const llg_vpi_s
     if (!value || !value->desc || shape->shape != LLG_VPI_SHAPE_CONTAINER) return 0;
     if (shape->inline_value) {
         /* An array member of a structure value: the value is the array. */
-        if (value->desc->kind != LLG_VALUE_FIXED_ARRAY || !value->value.items) return 0;
+        if ((value->desc->kind != LLG_VALUE_FIXED_ARRAY && value->desc->kind != LLG_VALUE_FIXED_CELLS) ||
+            !value->value.items)
+            return 0;
         uint64_t cells = 1u;
         for (uint32_t d = 0; d < shape->dim_count; ++d) {
             int64_t left = shape->dims[2u * d], right = shape->dims[2u * d + 1u];

@@ -139,6 +139,21 @@ pub(in crate::sim) fn native_item_count(element: &IrContainerElement) -> Option<
     }
 }
 
+/// Whether a fixed-array level of a value stores its elements on use
+/// (`LLG_VALUE_FIXED_CELLS`, `rt/container/value_cells.c`): more than
+/// [`super::LLG_DENSE_FIXED_ARRAY_CELLS`] elements. Smaller arrays keep one
+/// dense items array (`LLG_VALUE_FIXED_ARRAY`).
+pub(in crate::sim) fn fixed_cells(level: &IrContainerElement) -> bool {
+    matches!(level, IrContainerElement::FixedArray { .. })
+        && native_item_count(level).is_none_or(fixed_cells_count)
+}
+
+/// Whether a fixed array of `count` elements nested in a value stores them
+/// on use ([`fixed_cells`]).
+pub(in crate::sim) fn fixed_cells_count(count: u64) -> bool {
+    count > super::LLG_DENSE_FIXED_ARRAY_CELLS
+}
+
 /// Resolve an item path to its leaf type, if every step is in range.
 pub(in crate::sim) fn native_leaf_type<'a>(
     root: &'a IrContainerElement,

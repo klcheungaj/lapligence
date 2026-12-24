@@ -57,6 +57,10 @@ enum {
     /* An associative array nested in a value: `item_count` is 1 for a string
      * key, 2 for a class key, and `packed_*` give an integral key. */
     LLG_VALUE_ASSOC = 10,
+    /* A fixed array of `item_count` elements of `element` whose elements are
+     * stored on use in `value.cells` (container/value_cells.c); the emitter
+     * chooses it over LLG_VALUE_FIXED_ARRAY above its dense limit. */
+    LLG_VALUE_FIXED_CELLS = 11,
 };
 enum {
     LLG_VALUE_CONTAINER_DYNAMIC = 0,
@@ -150,6 +154,7 @@ struct llg_value_t {
         llg_nested_seq_t* container;
         llg_nested_assoc_t* assoc;
         llg_value_t* items;
+        llg_dyn_value_array_t* cells;
     } value;
 };
 
@@ -304,6 +309,26 @@ static inline llg_value_t* llg_dyn_value_read_at(const llg_dyn_value_array_t* ar
                                                  uint64_t position) {
     if (position >= array->size) return NULL;
     return array->data ? &array->data[position] : llg_dyn_value_cell_read(array, position);
+}
+/* Element `position` (below the count) of a LLG_VALUE_FIXED_CELLS value:
+ * `cells_at` is the element a write stores into, `cells_read` may be the
+ * read-only default of a position never written. */
+static inline llg_value_t* llg_value_cells_at(llg_value_t* value, uint64_t position) {
+    return llg_dyn_value_element_at(value->value.cells, position);
+}
+static inline llg_value_t* llg_value_cells_read(const llg_value_t* value, uint64_t position) {
+    return llg_dyn_value_read_at(value->value.cells, position);
+}
+/* Item `index` of an aggregate or fixed-array value: `item_at` is the item a
+ * write stores into, `item_read` may be the default of an element never
+ * stored. */
+static inline llg_value_t* llg_value_item_at(llg_value_t* value, size_t index) {
+    return value->desc->kind == LLG_VALUE_FIXED_CELLS ? llg_value_cells_at(value, index)
+                                                      : &value->value.items[index];
+}
+static inline const llg_value_t* llg_value_item_read(const llg_value_t* value, size_t index) {
+    return value->desc->kind == LLG_VALUE_FIXED_CELLS ? llg_value_cells_read(value, index)
+                                                      : &value->value.items[index];
 }
 /* A fixed array of `count` elements, each holding its initial value; `array`
  * is empty (just initialized). */
@@ -523,6 +548,10 @@ typedef struct llg_dyn_array_t {
     llg_container_notify_fn notify;
     // Borrowed list of retained `ref` element cells; holders own the cells.
     struct llg_element_cell* references;
+    // A fixed array above LLG_VALUE_DENSE_CELLS elements (llg_dyn_fixed)
+    // keeps its elements here, stored on use, and has no `data`
+    // (container/value_cells.c).
+    llg_dyn_value_array_t* cells;
 } llg_dyn_array_t;
 
 int32_t llg_dyn_value_set_nested_container_from_packed(
@@ -946,6 +975,19 @@ void llg_dyn_set_range(llg_dyn_array_t* dst, sv4_t start, const sv4_t* values,
                        size_t count);
 void llg_dyn_new(llg_dyn_array_t* dst, sv4_t size,
                  const llg_dyn_array_t* initializer);
+/* A fixed array of `count` elements at their default (a class property or
+ * other fixed view of packed elements); `dst` is empty. Above
+ * LLG_VALUE_DENSE_CELLS elements they are stored on use. */
+void llg_dyn_fixed(llg_dyn_array_t* dst, uint64_t count);
+/* The elements as one contiguous run for a reader: the dense storage, or
+ * shallow copies borrowing the cells and the default. free() `*scratch` once
+ * read, before the array changes. */
+const sv4_t* llg_dyn_borrow_all(const llg_dyn_array_t* array, sv4_t** scratch);
+/* The elements as one dense run of owners for a writer; llg_dyn_put_all
+ * ends the write (a no-op for dense storage, which `take_all` returns
+ * itself). Notifies nothing. */
+sv4_t* llg_dyn_take_all(llg_dyn_array_t* array);
+void llg_dyn_put_all(llg_dyn_array_t* array, sv4_t* data);
 sv4_t llg_dyn_stream(const llg_dyn_array_t* array, uint32_t slice,
                      int32_t right_to_left, int32_t selector_kind, sv4_t first,
                      sv4_t second);

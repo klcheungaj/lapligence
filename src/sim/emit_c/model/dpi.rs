@@ -1048,6 +1048,10 @@ fn render_thunk(
                         Transport::Reals => format!(
                             "    llg_dpi_reals_to_c({whole}, {source}, _dpi_b{index});\n"
                         ),
+                        // A fixed array may store its elements on use.
+                        Transport::Cells(container) if container.initial_size.is_some() => format!(
+                            "    {{ sv4_t* _dpi_c{index}; llg_dpi_cells_to_c({whole}, llg_dyn_borrow_all(_dpi_q{index}, &_dpi_c{index}), _dpi_q{index}->size, _dpi_b{index}); free(_dpi_c{index}); }}\n"
+                        ),
                         Transport::Cells(_) => format!(
                             "    llg_dpi_cells_to_c({whole}, _dpi_q{index}->data, _dpi_q{index}->size, _dpi_b{index});\n"
                         ),
@@ -1312,6 +1316,9 @@ fn render_thunk(
                     Transport::Reals => {
                         format!("llg_dpi_reals_from_c({whole}, _dpi_b{index}, o{index});")
                     }
+                    Transport::Cells(container) if container.initial_size.is_some() => format!(
+                        "{{ sv4_t* _dpi_c{index} = llg_dyn_take_all(_dpi_q{index}); llg_dpi_cells_from_c({whole}, _dpi_b{index}, _dpi_c{index}, _dpi_q{index}->size); llg_dyn_put_all(_dpi_q{index}, _dpi_c{index}); }}"
+                    ),
                     Transport::Cells(_) => format!(
                         "llg_dpi_cells_from_c({whole}, _dpi_b{index}, _dpi_q{index}->data, _dpi_q{index}->size);"
                     ),

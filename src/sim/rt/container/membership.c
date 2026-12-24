@@ -82,6 +82,9 @@ int32_t llg_value_inside(const llg_value_t* value, llg_inside_selector_t selecto
             return value->value.items
                        ? llg_inside_items(&selector, value->value.items, value->desc->item_count)
                        : LLG_VALUE_UNEQUAL;
+        case LLG_VALUE_FIXED_CELLS:
+            return value->value.cells ? llg_dyn_value_inside(value->value.cells, selector)
+                                      : LLG_VALUE_UNEQUAL;
         case LLG_VALUE_CONTAINER: {
             llg_seq_view_t view = llg_nested_seq_view(value->value.container);
             return view.values ? llg_inside_items(&selector, view.values, view.size)

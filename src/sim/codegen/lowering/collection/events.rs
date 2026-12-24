@@ -43,10 +43,24 @@ impl<'a> Codegen<'a> {
         // containers of event handles (SV 6.17, 7.5-7.10): elements share
         // synchronization objects by identity. A fixed array of them
         // (`event d[2][$]`) is a fixed-size view of such containers.
+        // So is a fixed array above the dense limit: its elements are then
+        // stored on use (`rt/container/value_cells.c`), not declared one by
+        // one.
         let element = self.event_container_element(declaration)?;
-        if !matches!(metadata.kind(), ArrayKind::Static)
-            || aggregates::element_nests_container(&element)
-        {
+        let stored_on_use = metadata
+            .dimensions()
+            .iter()
+            .try_fold(1u64, |total, bounds| {
+                let (left, right) = (*bounds)?;
+                total.checked_mul(i64::from(left).abs_diff(i64::from(right)).checked_add(1)?)
+            })
+            .is_none_or(|total| total > crate::sim::ir::LLG_DENSE_FIXED_ARRAY_CELLS);
+        // The VPI catalog lists each element of a static array as its own
+        // object, so such an array keeps one declaration per element there.
+        let stored_on_use = stored_on_use && !self.vpi_catalog;
+        let is_static = matches!(metadata.kind(), ArrayKind::Static);
+        self.event_arrays_on_use |= stored_on_use && is_static;
+        if !is_static || aggregates::element_nests_container(&element) || stored_on_use {
             let info = self.container_from_meta(path, &name, declaration, metadata, element)?;
             self.container_globals.insert(declaration, info);
             return Ok(());
@@ -73,8 +87,8 @@ impl<'a> Codegen<'a> {
         if total > crate::sim::ir::LLG_MAX_EVENT_ARRAY_ELEMENTS {
             return Err(format!(
                 "named event array `{name}` in `{path}` has {total} elements, above the limit \
-                 of {} (LLG_MAX_EVENT_ARRAY_ELEMENTS): llg declares each element of a fixed \
-                 event array separately",
+                 of {} (LLG_MAX_EVENT_ARRAY_ELEMENTS) of a model that keeps the VPI catalog: \
+                 the catalog lists each element of a fixed event array",
                 crate::sim::ir::LLG_MAX_EVENT_ARRAY_ELEMENTS
             ));
         }
@@ -698,6 +712,44 @@ impl<'a> Codegen<'a> {
         self.class_event_slot(path, access, target.declaration)
     }
 
+    /// The handle slot of the element of a fixed or dynamic event array in
+    /// container storage that `target` selects (a module or automatic array
+    /// whose elements are stored on use): an element access the call binds
+    /// as it binds a class property's slot. `None` for any other target.
+    fn event_element_slot(
+        &mut self,
+        path: &str,
+        target: &EventTarget,
+    ) -> Result<Option<String>, String> {
+        let Some(container) = self.container_globals.get(&target.declaration).cloned() else {
+            return Ok(None);
+        };
+        if target.indices.is_empty()
+            || !matches!(
+                self.model.containers[container.ir].kind,
+                crate::sim::ir::IrContainerKind::Dynamic
+            )
+            || !self
+                .container_element_type(container.ir, target.indices.len())
+                .is_some_and(|element| element.is_event())
+        {
+            return Ok(None);
+        }
+        let indices =
+            self.lower_container_path_indices(path, container.ir, target.indices.clone())?;
+        Ok(Some(self.native_access_symbol(
+            IrChandleExpr::ContainerElement {
+                container: container.ir,
+                indices,
+                key: None,
+                write: true,
+            },
+            crate::sim::ir::IrNativeAccessKind::ElementItem {
+                ty: crate::sim::ir::IrClassFieldType::Chandle,
+            },
+        )))
+    }
+
     /// The call operand binding an output, inout or `ref` event formal to
     /// the caller's handle storage. A class property's handle lives in its
     /// object's slot, which a `ref` formal addresses and an output or inout
@@ -711,6 +763,9 @@ impl<'a> Codegen<'a> {
         if let Some(access) = target.access {
             let slot = self.event_access_slot(path, access, target)?;
             self.class_event_ref_bound |= self.is_ref_formal(formal);
+            return Ok(IrCallArg::EventSlot(format!("&{slot}")));
+        }
+        if let Some(slot) = self.event_element_slot(path, target)? {
             return Ok(IrCallArg::EventSlot(format!("&{slot}")));
         }
         let event = self.event_ref_of(target, path)?;

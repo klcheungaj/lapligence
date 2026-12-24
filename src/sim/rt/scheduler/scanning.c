@@ -997,11 +997,15 @@ static int32_t llg_file_read_resizable(uint32_t descriptor, sv4_t* values, size_
 int32_t llg_dyn_file_read(uint32_t descriptor, struct llg_dyn_array_t* array,
                       int32_t has_start, sv4_t start, int32_t has_count, sv4_t count) {
     if (!array) return 0;
-    return llg_file_read_resizable(descriptor, array->data, array->size,
-                                   array->element_width, array->element_signed,
-                                   array->element_two_state, has_start, start, has_count,
-                                   count, array->notify, array->contents_dependency,
-                                   array->shape_dependency);
+    sv4_t* data = llg_dyn_take_all(array);
+    int32_t result = llg_file_read_resizable(descriptor, data, array->size,
+                                             array->element_width, array->element_signed,
+                                             array->element_two_state, has_start, start,
+                                             has_count, count, array->notify,
+                                             array->contents_dependency,
+                                             array->shape_dependency);
+    llg_dyn_put_all(array, data);
+    return result;
 }
 
 int32_t llg_queue_file_read(uint32_t descriptor, struct llg_queue_t* queue,

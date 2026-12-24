@@ -140,7 +140,7 @@ static void apply_located_nba(llg_nba_t* next) {
     if (!item) return;
     for (size_t step = 0; step < locator->item_count; ++step) {
         if (locator->items[step] == LLG_NATIVE_ITEM_INVALID) return;
-        item = &item->value.items[locator->items[step]];
+        item = llg_value_item_at(item, locator->items[step]);
     }
     if (next->kind == LLG_NBA_KIND_CONTAINER) {
         const void* payload = next->native.container.payload;

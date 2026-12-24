@@ -311,6 +311,9 @@ pub(super) struct Frame<'a, 'm> {
     container_receivers: std::cell::RefCell<Vec<String>>,
     /// The next access resolved is a read (see `read_lookup`).
     access_read: bool,
+    /// The item locators being rendered serve a read: an element stored on
+    /// use is located without being created (`llg_value_cells_read`).
+    locator_read: bool,
     construction_stack: Vec<usize>,
     layout: FrameLayout,
     declarations: Vec<DeferredDeclaration>,
@@ -698,6 +701,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             pending_touches: Vec::new(),
             container_receivers: Default::default(),
             access_read: false,
+            locator_read: false,
             construction_stack: Vec::new(),
             layout: FrameLayout::with_backend(storage, ctx.value_backend),
             declarations: Vec::new(),

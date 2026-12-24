@@ -47,7 +47,10 @@ void llg_method_gather_positions(llg_queue_t* dst, const llg_queue_t* positions,
 void llg_dyn_gather(llg_queue_t* dst, const llg_dyn_array_t* src,
                     const llg_queue_t* positions, int32_t keys) {
     if (!src) llg_container_fatal("null dynamic-array method source");
-    llg_method_gather_sv4(dst, src->data, src->size, positions, keys);
+    sv4_t* scratch;
+    const sv4_t* values = llg_dyn_borrow_all(src, &scratch);
+    llg_method_gather_sv4(dst, values, src->size, positions, keys);
+    free(scratch);
 }
 
 void llg_queue_gather(llg_queue_t* dst, const llg_queue_t* src,
@@ -508,8 +511,11 @@ void llg_dyn_sort_by_keys(llg_dyn_array_t* array, const llg_queue_t* packed_keys
                           int32_t descending) {
     if (!array || (!packed_keys == !value_keys))
         llg_container_fatal("malformed dynamic-array ordering");
-    if (llg_method_sort_sv4_by_keys(array->data, NULL, array->size, packed_keys,
-                                    value_keys, descending))
+    sv4_t* data = llg_dyn_take_all(array);
+    int32_t changed = llg_method_sort_sv4_by_keys(data, NULL, array->size, packed_keys,
+                                                  value_keys, descending);
+    llg_dyn_put_all(array, data);
+    if (changed)
         llg_notify(array->notify, array->contents_dependency,
                    array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);
 }

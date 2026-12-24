@@ -1279,7 +1279,7 @@ impl Frame<'_, '_> {
                 return Err("an associative record member has no nested value form".into())
             }
         };
-        let item = self.value_item(value, items)?;
+        let item = format!("&{}", super::native_values::item_path_untyped(value, items));
         let scope = self.scalar(
             "llg_value_scope_t*",
             "llg_value_scope_begin_object(sizeof(void*), llg_native_ref_mirror_scope_release)"

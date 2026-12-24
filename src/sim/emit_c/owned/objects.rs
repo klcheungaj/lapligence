@@ -885,24 +885,40 @@ impl Frame<'_, '_> {
         indices: &[IrExpr],
         dimensions: &[(i32, i32)],
     ) -> Result<String, String> {
+        let base_type = base
+            .located_value(self.ctx.model)
+            .map_err(|error| error.to_string())?;
+        let write = !self.locator_read;
         let base = self.chandle(base)?;
-        let mut array = format!("((llg_value_t*){base})");
-        for (depth, step) in items.iter().enumerate() {
-            array = if depth == 0 {
-                format!("{array}->value.items[{step}]")
-            } else {
-                format!("{array}.value.items[{step}]")
-            };
-        }
+        let mut array = super::native_values::item_path(
+            &format!("((llg_value_t*){base})"),
+            base_type,
+            items,
+            write,
+        )?;
         if !items.is_empty() {
             array = format!("&{array}");
         }
         let array = self.scalar("llg_value_t*", array);
         let position = self.item_position(indices, dimensions)?;
-        let element = self.scalar(
-            "llg_value_t*",
-            format!("{position} < 0 ? NULL : &{array}->value.items[{position}]"),
-        );
+        let count = dimensions.iter().try_fold(1u64, |count, (left, right)| {
+            count.checked_mul(
+                i64::from(*left)
+                    .abs_diff(i64::from(*right))
+                    .checked_add(1)?,
+            )
+        });
+        let element = if count.is_none_or(crate::sim::ir::fixed_cells_count) {
+            let locator = if write {
+                "llg_value_cells_at"
+            } else {
+                "llg_value_cells_read"
+            };
+            format!("{position} < 0 ? NULL : {locator}({array}, (uint64_t){position})")
+        } else {
+            format!("{position} < 0 ? NULL : &{array}->value.items[{position}]")
+        };
+        let element = self.scalar("llg_value_t*", element);
         self.line(format!(
             "if (!{element}) {{ {element} = (llg_value_t*)llg_value_scope_object(llg_value_scope_begin_object(sizeof(llg_value_t), llg_native_value_destroy)); llg_native_value_init({element}, {array}->desc->element); }}"
         ));

@@ -1384,10 +1384,12 @@ impl IrValueSlot {
             IrContainerElement::Aggregate { .. } | IrContainerElement::FixedArray { .. } => {
                 Ok(element)
             }
-            IrContainerElement::Container { .. } => Ok(element),
+            // An event element's handle slot binds a `ref` event formal.
+            IrContainerElement::Container { .. } | IrContainerElement::Event => Ok(element),
             _ => Err(IrValidationError::new(
                 "container value",
-                "element locators apply to record, fixed-array and nested container elements",
+                "element locators apply to record, fixed-array, nested container and event \
+                 elements",
             )),
         }
     }

@@ -154,7 +154,7 @@ void llg_element_ref_release(void* ptr) {
 static void llg_dyn_outdate_references(llg_dyn_array_t* array) {
     while (array->references) {
         struct llg_element_cell* cell = array->references;
-        if (cell->index < array->size) sv4_copy(&cell->value, &array->data[cell->index]);
+        if (cell->index < array->size) sv4_copy(&cell->value, llg_dyn_cell_read(array, cell->index));
         llg_element_cell_unlink(cell);
     }
 }
@@ -206,7 +206,7 @@ sv4_t llg_element_cell_read(const void* ptr) {
     switch (cell->kind) {
     case LLG_ELEMENT_CELL_DYNAMIC: {
         const llg_dyn_array_t* array = cell->owner;
-        return sv4_clone(&array->data[cell->index]);
+        return sv4_clone(llg_dyn_cell_read(array, cell->index));
     }
     case LLG_ELEMENT_CELL_ASSOC_INTEGRAL:
         return llg_assoc_get_integral(cell->owner, cell->key);
@@ -234,11 +234,7 @@ int32_t llg_element_cell_write(void* ptr, sv4_t value) {
         sv4_t assigned = llg_element_assign(value, array->element_width,
                                             array->element_signed,
                                             array->element_two_state);
-        if (sv4_same(array->data[cell->index], assigned)) {
-            sv4_destroy(&assigned);
-            return 1;
-        }
-        sv4_move(&array->data[cell->index], &assigned);
+        if (!llg_dyn_cell_store(array, cell->index, &assigned)) return 1;
         llg_notify(array->notify, array->contents_dependency,
                    array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);
         return 1;

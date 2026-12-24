@@ -181,13 +181,8 @@ impl Frame<'_, '_> {
             self.line(format!("{target}.notify = llg_dependency_notify;"));
         }
         // A fixed-array view starts with its declared default elements.
-        if let Some(start) = super::super::containers::fixed_value_elements(container, &target) {
+        if let Some(start) = super::super::containers::fixed_view_start(container, &target) {
             self.line(start);
-        } else if let Some(size) = container.initial_size {
-            // The size is a frame temporary: a coroutine addresses no C local.
-            let size = self.value(format!("sv4_from_u64({size}ULL, 64, 0)"), 64, false);
-            self.line(format!("llg_dyn_new(&{target}, {}, NULL);", size.code));
-            self.discard(size);
         }
         Ok(target)
     }
@@ -409,7 +404,7 @@ impl Frame<'_, '_> {
                 IrValueItemRoot::Element(element) if items.is_empty() => {
                     format!("(llg_value_t*){}", self.chandle(element)?)
                 }
-                _ => self.value_item_root(root, items)?,
+                _ => self.value_item_root(root, items, true)?,
             };
             self.pending_touches.truncate(touches);
             // A live alias forwards its changes to the waiters of the

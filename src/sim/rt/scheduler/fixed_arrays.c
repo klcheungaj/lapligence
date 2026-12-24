@@ -1380,11 +1380,12 @@ void llg_fixed_array_dense_source(llg_fixed_array_t* result, const sv4_t* cells,
 static sv4_t fixed_item_image(const llg_value_t* item) {
     const llg_value_desc_t* desc = item->desc;
     if (desc->kind == LLG_VALUE_PACKED) return sv4_clone(&item->value.packed);
-    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY)
+    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY &&
+        desc->kind != LLG_VALUE_FIXED_CELLS)
         fixed_bad_state("native item has no packed image");
-    sv4_t image = fixed_item_image(&item->value.items[0]);
+    sv4_t image = fixed_item_image(llg_value_item_read(item, 0));
     for (size_t i = 1; i < desc->item_count; ++i) {
-        sv4_t part = fixed_item_image(&item->value.items[i]);
+        sv4_t part = fixed_item_image(llg_value_item_read(item, i));
         sv4_replace(&image, sv4_concat(image, part));
         sv4_destroy(&part);
     }
@@ -1402,32 +1403,35 @@ static void fixed_item_store(llg_value_t* item, sv4_t image, uint32_t* low) {
         sv4_move(&item->value.packed, &part);
         return;
     }
-    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY)
+    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY &&
+        desc->kind != LLG_VALUE_FIXED_CELLS)
         fixed_bad_state("native item has no packed image");
     for (size_t i = 0; i < desc->item_count; ++i)
-        fixed_item_store(&item->value.items[i], image, low);
+        fixed_item_store(llg_value_item_at(item, i), image, low);
 }
 
 void llg_fixed_array_items_source(llg_fixed_array_t* result, const llg_value_t* item,
                                   sv4_t fallback) {
-    if (!result || result->total || !item || item->desc->kind != LLG_VALUE_FIXED_ARRAY)
+    if (!result || result->total || !item ||
+        (item->desc->kind != LLG_VALUE_FIXED_ARRAY && item->desc->kind != LLG_VALUE_FIXED_CELLS))
         fixed_bad_state("invalid fixed stream operand");
     llg_fixed_array_init(result, item->desc->item_count, sv4_clone(&fallback), NULL);
     for (uint64_t i = 0; i < result->total; ++i) {
-        sv4_t cell = fixed_item_image(&item->value.items[i]);
+        sv4_t cell = fixed_item_image(llg_value_item_read(item, (size_t)i));
         if (!sv4_same(cell, result->initial)) sv4_move(llg_fixed_array_cell(result, i), &cell);
         sv4_destroy(&cell);
     }
 }
 
 void llg_fixed_array_items_store(llg_value_t* item, const llg_fixed_array_t* array) {
-    if (!item || !array || item->desc->kind != LLG_VALUE_FIXED_ARRAY ||
+    if (!item || !array ||
+        (item->desc->kind != LLG_VALUE_FIXED_ARRAY && item->desc->kind != LLG_VALUE_FIXED_CELLS) ||
         item->desc->item_count != array->total)
         fixed_bad_state("invalid native fixed array item");
     for (uint64_t i = 0; i < array->total; ++i) {
         const sv4_t* cell = llg_fixed_array_peek(array, i);
         uint32_t low = llg_sv4_width(*cell);
-        fixed_item_store(&item->value.items[i], *cell, &low);
+        fixed_item_store(llg_value_item_at(item, (size_t)i), *cell, &low);
     }
 }
 
