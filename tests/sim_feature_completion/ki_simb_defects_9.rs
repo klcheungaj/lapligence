@@ -57,3 +57,13 @@ fn foreach_four_levels_with_a_called_selection_rejects() {
         "`foreach` over a container selected by a call inside a container level of an element in `tb` is not supported",
     );
 }
+
+/// Class properties of record types with queue, dynamic and associative
+/// members, through handles, `this` and methods, copies and `%p`.
+#[test]
+fn class_record_properties_hold_container_members() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_9/class_record_containers.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "class_record_containers", expected, &[], &[]);
+}

@@ -49,7 +49,17 @@ impl Validator<'_> {
                         "native companion container is out of bounds",
                     );
                 };
-                if container.activation != value.activation || container.class_field.is_some() {
+                // A class record property's companions are fields of the
+                // same object (SIM-011).
+                let shared = match (value.class_field, container.class_field) {
+                    (Some((class, _)), Some((owner, _))) => class == owner,
+                    (None, None) => true,
+                    _ => false,
+                };
+                if container.activation != value.activation
+                    || !shared
+                    || container.receiver.is_some() != value.receiver.is_some()
+                {
                     return self.fail(
                         format_args!("{path}.companions[{position}]"),
                         "native companion container must share its value's lifetime",

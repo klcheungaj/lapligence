@@ -264,15 +264,6 @@ fn illegal_class_forms_are_frontend_errors() {
     );
 }
 
-#[test]
-fn unsupported_property_layouts_reject_explicitly() {
-    sim_cli::reject_case(
-        SUITE,
-        "neg_record_container_property",
-        "class property `holder_c.m` of a record type with queue, dynamic or associative members is not supported (SIM-011)",
-    );
-}
-
 /// FIN-001 C1 (d): a row of a multidimensional class property is an unpacked
 /// array operand, and a whole property takes an array variable.
 #[test]

@@ -36,6 +36,13 @@ typedef struct {
     int32_t root;
     size_t depth;
     const void* chain[LLG_PATTERN_MAX_DEPTH];
+    // The companion containers of the class record property being printed:
+    // fields [companion_next, companion_end) of `companion_object`, whose
+    // layout is `companion_fields`, taken in order at its empty slots.
+    const llg_pattern_field_t* companion_fields;
+    void* companion_object;
+    size_t companion_next;
+    size_t companion_end;
 } llg_pattern_out_t;
 
 // Type `index` of the walked table; LLG_PATTERN_NO_TYPE (or an index outside
@@ -177,6 +184,21 @@ static void llg_pattern_handle(llg_pattern_out_t* out,
 static void llg_pattern_container(llg_pattern_out_t* out,
                                   const llg_pattern_type_t* type,
                                   uint8_t storage, const void* container);
+
+// Prints the next companion container of the record being printed in place
+// of its empty slot; 0 when the record has none left.
+static int32_t llg_pattern_companion(llg_pattern_out_t* out,
+                                     const llg_pattern_type_t* type) {
+    if (out->companion_next >= out->companion_end) return 0;
+    size_t index = out->companion_next++;
+    // An empty slot inside the companion's own elements is not a companion.
+    size_t end = out->companion_end;
+    out->companion_end = out->companion_next;
+    llg_pattern_container(out, type, out->companion_fields[index].storage,
+                          g_pattern_field(out->companion_object, index));
+    out->companion_end = end;
+    return 1;
+}
 
 // A real leaf of a flattened aggregate is its IEEE image (64 bits, or 32 bits
 // for shortreal), as packed aggregate transport stores it.
@@ -428,6 +450,7 @@ static void llg_pattern_value(llg_pattern_out_t* out,
     case LLG_VALUE_CONTAINER: {
         // A sequence nested in a value keeps the storage a variable has.
         const llg_nested_seq_t* seq = value->value.container;
+        if (!seq && llg_pattern_companion(out, type)) return;
         const llg_pattern_type_t* element = llg_pattern_member_type(out, type, 0);
         size_t size = llg_nested_seq_size(seq);
         (void)llg_pattern_open(out);
@@ -452,6 +475,7 @@ static void llg_pattern_value(llg_pattern_out_t* out,
         return;
     }
     case LLG_VALUE_ASSOC:
+        if (!value->value.assoc && llg_pattern_companion(out, type)) return;
         if (!value->value.assoc)
             llg_pattern_container(out, type, LLG_PATTERN_FROM_VALUE_CONTAINER, NULL);
         else if (desc->element->kind == LLG_VALUE_PACKED)
@@ -643,7 +667,19 @@ static void llg_pattern_object(llg_pattern_out_t* out, void* handle) {
         if (!first) llg_pattern_separator(out);
         first = 0;
         llg_pattern_label(out, layout->fields[i].name);
+        const llg_pattern_field_t* fields = out->companion_fields;
+        void* object = out->companion_object;
+        size_t next = out->companion_next, end = out->companion_end;
+        size_t companions = layout->fields[i].companions;
+        out->companion_fields = layout->fields;
+        out->companion_object = handle;
+        out->companion_next = i + 1;
+        out->companion_end = i + 1 + (companions < count - i ? companions : count - i - 1);
         llg_pattern_field(out, &layout->fields[i], g_pattern_field(handle, i));
+        out->companion_fields = fields;
+        out->companion_object = object;
+        out->companion_next = next;
+        out->companion_end = end;
     }
     llg_pattern_put(out, "}", 1);
     out->depth--;

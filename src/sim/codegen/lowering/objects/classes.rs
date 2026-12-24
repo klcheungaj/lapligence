@@ -1068,10 +1068,19 @@ impl Codegen<'_> {
         value: usize,
         receiver: IrChandleExpr,
     ) -> usize {
+        // Its companions, the object's container fields, are read through
+        // the same handle.
+        let companions = self.model.native_values[value]
+            .companions
+            .clone()
+            .into_iter()
+            .map(|companion| self.class_container_alias(companion, receiver.clone()))
+            .collect();
         let alias = self.model.native_values.len();
         let mut storage = self.model.native_values[value].clone();
         storage.c_name = format!("{}_via_{alias}", storage.c_name);
         storage.receiver = Some(receiver);
+        storage.companions = companions;
         self.model.native_values.push(storage);
         if let Some(declaration) = self.native_value_layouts.get(&value).copied() {
             self.native_value_layouts.insert(alias, declaration);

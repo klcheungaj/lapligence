@@ -90,3 +90,39 @@ of the array."
 
 12.7.3 (L18209-18210): "Loop variables may be omitted to indicate no
 iteration over that dimension of the array"
+
+## Class properties of records with container members (`class_record_containers`)
+
+An instance class property of a record type with a queue, dynamic or
+associative member (`rq_t m;` in a class) rejected at its declaration with
+"class property ... of a record type with queue, dynamic or associative
+members is not supported (SIM-011)" (formerly
+`sim_011/neg_record_container_property`). Such a property is now one record
+value per object, as one with string, real or handle members is, and each
+container member is a companion container held in a field of the object
+after the value's: the object creates, copies (`new h`, a shallow copy that
+copies these members as values) and frees them with the value, an explicit
+handle reads them through the same handle, and `%p` of the object prints
+them where the walk reaches their slots. The case covers members used
+through a handle, `this` and inside methods (`foreach`, methods, element
+writes, `++`, `==` with a queue), nested records and their member arrays
+(`x.m.e[1].q[0] = 6`), whole-record copies in both directions, value, `ref`
+and result transfers, two handles of one object, a derived class, a wait on
+a member, and `%p` of the property and of the object, with nested queues
+whose empty inner queues precede another member. A member of an element of
+a subroutine record's member array (`p.e[1].q[0] = 5` on an automatic
+record) rejected with "llg cannot resolve its array base" and now resolves
+to its companion too. VPI lists such a property without members (see
+`docs/known_issues.md`).
+
+7.2 (L7649-7652): "A structure represents a collection of data types that
+can be referenced as a whole, or the individual data types that make up the
+structure can be referenced by name. ... Unpacked structures can contain any
+data type."
+
+8.5 (L9715): "The data fields of an object can be used by qualifying class
+property names with an instance name."
+
+8.11 (L9985-9987): "This is known as a shallow copy. All of the variables are
+copied across integers, strings, instance handles, etc. Objects, however, are
+not copied, only their handles"

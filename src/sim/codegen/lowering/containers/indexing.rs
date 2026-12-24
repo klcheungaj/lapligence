@@ -717,12 +717,23 @@ impl<'a> Codegen<'a> {
                 .native_companion(*value, &path)
                 .map(|ir| ContainerInfo { ir });
         }
+        if let Some(child) = self.property_member_path(select, owner) {
+            return self.record_member_container(child);
+        }
         // The owner is an element select when records nest (`m.e[1].q[0]`), and
         // each element of `m.e` has its own member container.
         if matches!(
             self.kind(owner),
             NodeKind::Expr(ExprKind::ArraySelect { .. })
         ) {
+            // An element of a native record's member array keeps its member
+            // in a companion (`h.r.e[1].q[0]`).
+            if let Ok(Some((value, mut path))) = self.native_path_of(owner) {
+                path.extend(members.iter().cloned().map(AggregatePathPart::Member));
+                if let Some(ir) = self.native_companion(value, &path) {
+                    return Some(ContainerInfo { ir });
+                }
+            }
             let (target, mut path) = self.unpacked_path_for_expr(owner)?;
             path.extend(members.iter().cloned().map(AggregatePathPart::Member));
             return self

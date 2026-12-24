@@ -759,6 +759,12 @@ impl Codegen<'_> {
                     _ if hidden => self.intern_pattern_type(IrPatternType::Chandle),
                     _ => self.pattern_type(&descriptor)?,
                 };
+                // A record's companion containers follow it as hidden
+                // members, read where the walk reaches their slots.
+                let companions = self
+                    .class_native_fields
+                    .get(&child)
+                    .map_or(0, |value| self.model.native_values[*value].companions.len());
                 own[class_index].push((
                     field.1,
                     IrPatternField {
@@ -769,8 +775,22 @@ impl Codegen<'_> {
                         },
                         ty,
                         storage,
+                        companions,
                     },
                 ));
+                for offset in 1..=companions {
+                    let slot = field.1 + offset;
+                    let ty = self.intern_pattern_type(IrPatternType::Chandle);
+                    own[class_index].push((
+                        slot,
+                        IrPatternField {
+                            name: String::new(),
+                            ty,
+                            storage: self.class_field_storage(class_index, slot, &descriptor),
+                            companions: 0,
+                        },
+                    ));
+                }
             }
         }
         // Hidden randomization mode bits (18.8, 18.9) and randc cycle
@@ -791,6 +811,7 @@ impl Codegen<'_> {
                     name: String::new(),
                     ty,
                     storage: IrPatternStorage::Handle,
+                    companions: 0,
                 };
                 classes[index] = Some(IrPatternClass {
                     fields: vec![hidden; self.model.classes[index].fields.len()],

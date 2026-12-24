@@ -698,11 +698,10 @@ assignment, call or system-task statement (a condition or loop header that
 pops it), or named as the target of a timing-controlled assignment or a
 `ref` actual (reads in conditions, loop headers,
 `foreach`, initializers and timed assignment values copy the member at each
-evaluation); instance class properties of a record type with container
-members (instance properties of records with string, real or handle members
-are one value per object, records of integral leaves are fixed-width
-properties, SIM-011, and static record properties are stored like package
-records);
+evaluation); VPI members of an instance class property of a record type with
+queue, dynamic or associative members (the property is listed without
+members, A19-D89: those members live in companion fields of the object that
+the value's slots do not reach);
 a run-time selection among more than 4,096 leaves of a module record
 (`NATIVE_MEMBER_SELECT_LIMIT`), and among more than 256 whole records of any
 record (`NATIVE_RECORD_SELECT_LIMIT`); a task waiting on a `ref` formal bound
@@ -800,7 +799,7 @@ automatic records a fork shares.
 `sim_007/bad_record_member_default.sv`,
 `sim_007/bad_record_element_*.sv`,
 `sim_007/bad_module_record_element_queue.sv`,
-`sim_011/neg_record_container_property.sv`, `sim_007/bad_multidim_row_*.sv` and `sim_007/bad_tagged_*.sv`.
+`sim_007/bad_multidim_row_*.sv` and `sim_007/bad_tagged_*.sv`.
 
 ## Resizable containers at subroutine, object and nesting boundaries
 
