@@ -3689,8 +3689,7 @@ rows above remain the authority for scope and known gaps.
 | Executable validation and cross-feature boundaries | [Semantic coverage](../src/sim/semantic.rs), [IR validation](../src/sim/ir/validate.rs), [whole-model emission](../src/sim/emit_c.rs) | [Optimizer comparison](../tests/sim_opt_differential.rs), [integrated profile](../tests/sim_syn039_acceptance.rs), [Q02 characterization](../tests/sim_undefined_behavior.rs) |
 
 Source support must survive the **whole-model ownership emitter**, not only
-frontend/lowering checks. Legacy expression/statement fragment APIs deliberately
-return an ownership-migration error; unsupported owned callbacks, captures,
-queued writes or native layouts can still reject a combination of otherwise
-implemented features. Such rejection must not be counted as complete support
-because an older rendering helper contains code for the operation.
+frontend/lowering checks. Unsupported owned callbacks, captures, queued writes
+or native layouts can still reject a combination of otherwise implemented
+features. Such rejection must not be counted as complete support because
+lowering accepts the combination.

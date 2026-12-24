@@ -89,7 +89,7 @@ impl Frame<'_, '_> {
             .as_ref()
             .map(emit_const)
             .unwrap_or_else(|| {
-                super::super::expressions::packed_default(
+                super::super::constants::packed_default(
                     info.elem_width,
                     info.signed,
                     info.two_state,

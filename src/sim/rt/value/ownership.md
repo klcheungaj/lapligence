@@ -124,8 +124,8 @@ freeing persistent model owners.
 
 P03/P04 changed the main representation without a fixed-size compatibility layer.
 P05 now has a structured numeric whole-model path, registered expression/local
-lifetimes and explicit model start/advance/close. Unmigrated features and all
-legacy fragment APIs remain fail-closed; the original C selftests now use explicit owners. The new
+lifetimes and explicit model start/advance/close. Unmigrated features remain
+fail-closed; the original C selftests now use explicit owners. The new
 Rust emitter was not compiled in this delivery environment. See
 [exact emitter coverage](../../emit_c/owned/readme.md).
 

@@ -63,7 +63,7 @@ impl StorageBlock {
                     width,
                     signed,
                     two_state,
-                } => super::super::super::expressions::packed_default(width, signed, two_state),
+                } => super::super::super::constants::packed_default(width, signed, two_state),
                 StorageKind::Real => String::new(),
             };
             if names.len() < 2 {
@@ -206,7 +206,7 @@ impl ArrayBlock {
             "if (_llg_a->contents) "
         };
         let (contents_init, bind, contents_destroy) = if rows.iter().any(|row| row.contents) {
-            let marker = super::super::super::expressions::packed_default(1, false, true);
+            let marker = super::super::super::constants::packed_default(1, false, true);
             (
                 format!(
                     "\n        {guard}{}",
@@ -959,7 +959,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             .as_ref()
             .map(emit_const)
             .unwrap_or_else(|| {
-                super::super::super::expressions::packed_default(
+                super::super::super::constants::packed_default(
                     array.elem_width,
                     array.signed,
                     array.two_state,
@@ -969,7 +969,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
             "    llg_fixed_array_init(&{}, {}ULL, {value}, {contents});\n",
             array.c_name, array.total
         ));
-        if let Some(cells) = super::super::super::expressions::fixed_array_initial_cells(
+        if let Some(cells) = super::super::super::constants::fixed_array_initial_cells(
             array,
             &format!("&{}", array.c_name),
         ) {
@@ -1227,7 +1227,7 @@ fn defaults(
             "    {}\n",
             assign(
                 &format!("&{name}"),
-                &super::super::super::expressions::packed_default(width, signed, two_state)
+                &super::super::super::constants::packed_default(width, signed, two_state)
             )
         ));
         destroy.push_str(&format!("    sv4_destroy(&{name});\n"));
@@ -1389,7 +1389,7 @@ fn initialization_step(
             } else if let Some(value) = &array.element_default {
                 emit_const(value)
             } else {
-                super::super::super::expressions::packed_default(
+                super::super::super::constants::packed_default(
                     array.elem_width,
                     array.signed,
                     array.two_state,
