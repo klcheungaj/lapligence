@@ -11,9 +11,14 @@ use super::*;
 /// Deepest native type accepted, matching the runtime `LLG_VALUE_DESC_MAX_DEPTH`.
 pub(in crate::sim) const LLG_MAX_NATIVE_TYPE_DEPTH: usize = 64;
 
-/// Largest item count of one native aggregate or fixed-array level. Item
-/// paths use `u32` indices and each item is one runtime `llg_value_t`.
+/// Largest item count of one native aggregate or dense fixed-array level.
+/// Item paths use `u32` indices and each item is one runtime `llg_value_t`.
 pub(in crate::sim) const LLG_MAX_NATIVE_TYPE_ITEMS: u64 = 1 << 24;
+
+/// Largest item count of one fixed-array level that stores its items on use
+/// ([`fixed_cells`]): item paths use `u32` indices, and only the items
+/// written have storage.
+pub(in crate::sim) const LLG_MAX_NATIVE_CELLS_ITEMS: u64 = 1 << 32;
 
 /// One descriptor-backed native value slot.
 #[derive(Clone, Debug, PartialEq)]
@@ -262,12 +267,15 @@ fn validate_native_level(
             let count = native_item_count(element).ok_or_else(|| {
                 IrValidationError::new(path, "native fixed-array item count overflows")
             })?;
-            if count > LLG_MAX_NATIVE_TYPE_ITEMS {
+            let limit = if fixed_cells_count(count) {
+                LLG_MAX_NATIVE_CELLS_ITEMS
+            } else {
+                LLG_MAX_NATIVE_TYPE_ITEMS
+            };
+            if count > limit {
                 return Err(IrValidationError::new(
                     path,
-                    format!(
-                        "native fixed array has {count} items; the limit is {LLG_MAX_NATIVE_TYPE_ITEMS}"
-                    ),
+                    format!("native fixed array has {count} items; the limit is {limit}"),
                 ));
             }
             validate_native_level(item, format_args!("{path}.element"), depth + 1)

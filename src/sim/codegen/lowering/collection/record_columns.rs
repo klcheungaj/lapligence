@@ -8,7 +8,7 @@
 //! its cell count.
 use super::fixed_values::{
     fixed_array_cell_count, fixed_constant_slice, fixed_path_descriptor, fixed_width,
-    fixed_width_bits,
+    fixed_width_bits, lazy_array_cell_count,
 };
 use super::*;
 use crate::core::db::TypeId;
@@ -77,7 +77,7 @@ fn holds_native_array(descriptor: &TypeDescriptor) -> bool {
                 TypeShape::FixedArray {
                     dimensions,
                     element,
-                } => fixed_width(element).is_none() && fixed_array_cell_count(dimensions).is_ok(),
+                } => fixed_width(element).is_none() && lazy_array_cell_count(dimensions).is_ok(),
                 _ => holds_native_array(&member.descriptor),
             })
 }
@@ -97,9 +97,11 @@ fn large_member_array(descriptor: &TypeDescriptor, chosen: &HashSet<TypeId>) -> 
         TypeShape::FixedArray {
             dimensions,
             element,
-        } => fixed_array_cell_count(dimensions).map_or(true, |cells| {
-            cells > LLG_DENSE_FIXED_ARRAY_CELLS && fixed_width(element).is_some()
-        }),
+        } => {
+            fixed_width(element).is_some()
+                && fixed_array_cell_count(dimensions)
+                    .map_or(true, |cells| cells > LLG_DENSE_FIXED_ARRAY_CELLS)
+        }
         TypeShape::Aggregate(layout) if layout.kind == AggregateKind::UnpackedStruct => {
             chosen.contains(&descriptor.id)
                 || layout

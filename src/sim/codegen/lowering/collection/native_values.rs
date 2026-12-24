@@ -209,11 +209,13 @@ fn collect_native_leaves(
                 element: item,
             },
             TypeShape::FixedArray { .. },
-        ) if !path.is_empty()
-            && !output.columns
-            && !super::record_columns::member_column(descriptor)
-            && native_item_count(element)
-                .is_some_and(|count| count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS) =>
+        ) if !output.columns
+            && native_item_count(element).is_some_and(|count| {
+                (!path.is_empty()
+                    && !super::record_columns::member_column(descriptor)
+                    && count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS)
+                    || crate::sim::ir::fixed_cells_count(count)
+            }) =>
         {
             output.fixed.push(NativeFixedLeaf {
                 path: path.clone(),
