@@ -162,6 +162,9 @@ struct StagedNested {
     nodes: Vec<NodeId>,
     selection: ElementSelection,
     mutated: bool,
+    /// The node whose lowering binds it, when an effect of the statement
+    /// precedes its use.
+    start: Option<NodeId>,
 }
 
 fn unstaged_member_error(path: &[AggregatePathPart]) -> String {
@@ -2568,25 +2571,8 @@ impl Codegen<'_> {
             if nested.is_empty() && members.is_empty() {
                 return Ok(());
             }
-            // A member bound where its use starts (decision EO-D4) is bound
-            // after the statement's other aliases, so nothing resolves
-            // through it.
-            let placed = self.placed_member_aliases();
-            let below_placed = nested
-                .iter()
-                .map(|(_, selection, _)| Some(selection.container))
-                .chain(members.iter().map(|member| {
-                    self.record_element_of(member.element)
-                        .map(|selection| selection.container)
-                }))
-                .any(|container| container.is_some_and(|container| placed.contains(&container)));
-            if below_placed {
-                return Err(format!(
-                    "a container selected inside a queue or dynamic-array member of a record element that a call or assignment operator of the statement precedes is not supported in `{path}`; assign the member to a variable first"
-                ));
-            }
-            // Members of elements of an alias bind before the statement, as
-            // the alias does.
+            // Members and nested elements of an alias bind where the alias
+            // does: before the statement, or where its use starts.
             let (inner_before, inner_after) =
                 self.build_element_staging(path, members, nested, None)?;
             before.extend(inner_before);
@@ -2601,22 +2587,6 @@ impl Codegen<'_> {
             false => (member.element, aggregate_path_suffix(&member.path)),
         };
         self.staged_element_members.contains_key(&key)
-    }
-
-    /// The aliases of members bound where their use starts.
-    fn placed_member_aliases(&self) -> Vec<usize> {
-        self.placed_member_starts
-            .iter()
-            .filter_map(|start| self.placed_interface_bindings.get(start))
-            .flatten()
-            .filter_map(|bind| match bind {
-                IrStmt::Container(statement) => match &**statement {
-                    IrContainerStmt::BindElement { container, .. } => Some(*container),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect()
     }
 
     /// Stage the members and nested elements a container initializer reads;
@@ -2964,17 +2934,22 @@ impl Codegen<'_> {
     /// form taking a placed binding.
     fn end_placed_members(&mut self) {
         self.repeated_member_bindings.clear();
+        self.placed_aliases.clear();
+        let nested = std::mem::take(&mut self.placed_nested_starts);
         for start in std::mem::take(&mut self.placed_member_starts) {
             if self.placed_interface_bindings.remove(&start).is_some()
                 && self.unplaced_member.is_none()
             {
-                self.unplaced_member = Some(self.locate_error(
-                    start,
+                let error = if nested.contains(&start) {
+                    "an array nested in a container element that a call or assignment operator \
+                     of the statement precedes is not supported in this operand; assign it to a \
+                     variable first"
+                } else {
                     "a queue or dynamic-array member of a record element of a queue or dynamic \
                      array that a call or assignment operator of the statement precedes is \
                      not supported in this operand; assign the member to a variable first"
-                        .to_owned(),
-                ));
+                };
+                self.unplaced_member = Some(self.locate_error(start, error.to_owned()));
             }
         }
     }
@@ -3028,7 +3003,10 @@ impl Codegen<'_> {
     /// the changed ones. A member that `h` (a statement, or an expression
     /// staged outside one) only reads, and that an effect of `h` precedes in
     /// evaluation order, is bound where its use starts instead, so its
-    /// element's selectors are evaluated after that effect (decision EO-D4).
+    /// element's selectors are evaluated after that effect (decision EO-D4);
+    /// so is a nested element ([`Self::nested_element_starts`]). A member or
+    /// nested element of an alias bound where its use starts is bound there
+    /// too, after the alias.
     fn build_element_staging(
         &mut self,
         path: &str,
@@ -3037,16 +3015,16 @@ impl Codegen<'_> {
         h: Option<NodeId>,
     ) -> Result<(Vec<IrStmt>, Vec<IrStmt>), String> {
         let (mut before, mut after) = (Vec::new(), Vec::new());
-        // Nested aliases resolve through the aliases above them, which
-        // therefore bind before the statement.
-        let h = h.filter(|h| nested.is_empty() && self.has_evaluation_effect(*h));
+        let h = h.filter(|h| self.has_evaluation_effect(*h));
         for member in members {
-            let start = h
-                .filter(|_| !member.mutated)
-                .and_then(|h| self.member_use_start(h, member.node));
             let selection = self
                 .record_element_of(member.element)
                 .ok_or("staged element member has no element")?;
+            let inherited = self.placed_aliases.get(&selection.container).copied();
+            let start = inherited.or_else(|| {
+                h.filter(|_| !member.mutated)
+                    .and_then(|h| self.member_use_start(h, member.node))
+            });
             let (_, record, leaves) =
                 self.element_leaves(selection.container, selection.depth())?;
             let leaf = leaves
@@ -3104,23 +3082,38 @@ impl Codegen<'_> {
                 live,
             }));
             match start {
-                Some(start) => {
-                    self.placed_interface_bindings
-                        .entry(start)
-                        .or_default()
-                        .push(bind);
-                    self.placed_member_starts.push(start);
-                }
+                Some(start) => self.place_binding(start, ir, bind),
                 None => before.push(bind),
             }
             if member.mutated {
-                after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchContents(
-                    selection.container,
-                ))));
+                self.publish_after(selection.container, &mut after);
             }
         }
-        self.stage_nested_elements(path, nested, &mut before, &mut after)?;
+        self.stage_nested_elements(path, nested, h, &mut before, &mut after)?;
         Ok((before, after))
+    }
+
+    /// Bind alias `ir` with `bind` where the use starting at `start` is
+    /// lowered.
+    fn place_binding(&mut self, start: NodeId, ir: usize, bind: IrStmt) {
+        self.placed_interface_bindings
+            .entry(start)
+            .or_default()
+            .push(bind);
+        self.placed_member_starts.push(start);
+        self.placed_aliases.insert(ir, start);
+    }
+
+    /// Publish a change made through an alias of an element of `container`
+    /// after the statement. An alias bound where its use starts may be out of
+    /// scope there; a non-live alias has no waiters of its own, and the
+    /// container it was bound from publishes the change.
+    fn publish_after(&self, container: usize, after: &mut Vec<IrStmt>) {
+        if !self.placed_aliases.contains_key(&container) {
+            after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchContents(
+                container,
+            ))));
+        }
     }
 
     /// Bind the queues, dynamic and associative arrays nested in container elements
@@ -3133,15 +3126,27 @@ impl Codegen<'_> {
         &mut self,
         path: &str,
         nested: Vec<(NodeId, ElementSelection, bool)>,
+        h: Option<NodeId>,
         before: &mut Vec<IrStmt>,
         after: &mut Vec<IrStmt>,
     ) -> Result<(), String> {
+        let starts = match h {
+            Some(h) => self.nested_element_starts(path, h, &nested)?,
+            None => HashMap::new(),
+        };
         let mut groups: Vec<StagedNested> = Vec::new();
         for (node, selection, mutated) in nested {
-            if let Some(group) = groups
-                .iter_mut()
-                .find(|group| self.same_element_selection(&group.selection, &selection))
-            {
+            // A use bound where it starts has an alias of its own.
+            let start = self
+                .placed_aliases
+                .get(&selection.container)
+                .or_else(|| starts.get(&node))
+                .copied();
+            if let Some(group) = groups.iter_mut().find(|group| {
+                start.is_none()
+                    && group.start.is_none()
+                    && self.same_element_selection(&group.selection, &selection)
+            }) {
                 group.nodes.push(node);
                 group.mutated |= mutated;
                 continue;
@@ -3150,6 +3155,7 @@ impl Codegen<'_> {
                 nodes: vec![node],
                 selection,
                 mutated,
+                start,
             });
         }
         for group in groups {
@@ -3205,19 +3211,177 @@ impl Codegen<'_> {
             let live = group.mutated && group.nodes.iter().any(|node| self.task_ref_actual(*node));
             // The array is used in place: a copy would cost its size at
             // every statement and lose a change made through another name.
-            before.push(IrStmt::Container(Box::new(IrContainerStmt::BindElement {
+            let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root: locator(self, group.mutated)?,
                 items: Vec::new(),
                 container: ir,
                 live,
-            })));
+            }));
+            match group.start {
+                Some(start) => {
+                    self.placed_nested_starts.insert(start);
+                    self.place_binding(start, ir, bind);
+                }
+                None => before.push(bind),
+            }
             if group.mutated {
-                after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchContents(
-                    selection.container,
-                ))));
+                self.publish_after(selection.container, after);
             }
         }
         Ok(())
+    }
+
+    /// Where the nested elements `nested` that `h` (a statement, or an
+    /// expression staged outside one) names are bound when an effect of `h`
+    /// precedes their use in evaluation order (decision EO-D4): at the node
+    /// their use starts at, so their selectors are evaluated after that
+    /// effect; or, for a use that is `h` itself or its assignment target,
+    /// after the nested assignments `h` runs first (EO-D1), which the
+    /// statement's lowering runs. A use whose lowering binds nothing there
+    /// rejects with its location. Uses no effect precedes are bound before
+    /// `h` (absent from the map).
+    fn nested_element_starts(
+        &self,
+        path: &str,
+        h: NodeId,
+        nested: &[(NodeId, ElementSelection, bool)],
+    ) -> Result<HashMap<NodeId, NodeId>, String> {
+        let mut uses: Vec<NodeId> = Vec::new();
+        let mut nodes_of: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for (node, selection, _) in nested {
+            if self.placed_aliases.contains_key(&selection.container) {
+                continue;
+            }
+            let start = self.nested_use_start(*node);
+            let nodes = nodes_of.entry(start).or_default();
+            if nodes.is_empty() {
+                uses.push(start);
+            }
+            nodes.push(*node);
+        }
+        let mut starts = HashMap::new();
+        if uses.is_empty() {
+            return Ok(starts);
+        }
+        let named: HashSet<NodeId> = uses.iter().copied().collect();
+        let placed = self.uses_after_effects_with(
+            h,
+            &uses,
+            &|node| named.contains(&node).then_some(node),
+            false,
+        );
+        let target = match self.kind(h) {
+            NodeKind::Stmt(StmtKind::Assign { .. }) => self.node(h).children.first().copied(),
+            _ => None,
+        };
+        for (use_start, _) in placed {
+            let start = if use_start == h || Some(use_start) == target {
+                h
+            } else if self.lowers_packed_value(use_start)
+                || self.lowers_string_select(use_start)
+                || self.binds_whole_member_read(h, use_start)
+            {
+                use_start
+            } else {
+                return Err(self.locate_error(
+                    use_start,
+                    format!(
+                        "an array nested in a container element that a call or assignment \
+                         operator of the statement precedes is not supported in this operand \
+                         in `{path}`; assign it to a variable first"
+                    ),
+                ));
+            };
+            for node in nodes_of.get(&use_start).into_iter().flatten() {
+                starts.insert(*node, start);
+            }
+        }
+        Ok(starts)
+    }
+
+    /// The outermost node of the use that reads the nested element `node`:
+    /// the selects and member selects whose base it is, the method call
+    /// whose receiver it is, a query of it, an increment or decrement of it,
+    /// and an equality that compares it whole.
+    fn nested_use_start(&self, node: NodeId) -> NodeId {
+        let mut current = node;
+        while let Some(parent) = self.node(current).parent {
+            if !self.continues_nested_use(parent, current) {
+                break;
+            }
+            current = parent;
+        }
+        current
+    }
+
+    /// Whether evaluating `parent` continues the use of its operand `child`
+    /// ([`Self::nested_use_start`]).
+    fn continues_nested_use(&self, parent: NodeId, child: NodeId) -> bool {
+        match self.kind(parent) {
+            NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => !indices.contains(&child),
+            NodeKind::Expr(
+                ExprKind::BitSelect { base, .. }
+                | ExprKind::PartSelect { base, .. }
+                | ExprKind::IndexedPartSelect { base, .. },
+            ) => *base == child,
+            NodeKind::Expr(ExprKind::HierPath { refs, .. }) => {
+                refs.first().copied().flatten() == Some(child)
+            }
+            NodeKind::MethodCall {
+                receiver: Some(receiver),
+                ..
+            } => *receiver == child,
+            NodeKind::SysCall { name }
+                if crate::sim::codegen::lowering::collection::data_query(name) =>
+            {
+                self.node(parent).children.first() == Some(&child)
+            }
+            NodeKind::Expr(ExprKind::Operation {
+                op:
+                    Operation::PostIncrement
+                    | Operation::PreIncrement
+                    | Operation::PostDecrement
+                    | Operation::PreDecrement,
+                operands,
+                ..
+            }) => operands.first() == Some(&child),
+            // A whole array compared by an equality is read where the
+            // equality starts, unless an operand before it has an effect.
+            NodeKind::Expr(ExprKind::Cast { operand, .. }) => {
+                *operand == child
+                    && self
+                        .node(parent)
+                        .parent
+                        .is_some_and(|equality| self.compares_whole(equality, parent))
+            }
+            NodeKind::Expr(ExprKind::Operation { .. }) => self.compares_whole(parent, child),
+            _ => false,
+        }
+    }
+
+    /// Whether equality `node` compares its operand `operand` (through
+    /// conversions) as a whole array, and no operand before it has an
+    /// effect.
+    fn compares_whole(&self, node: NodeId, operand: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::Operation {
+            op:
+                Operation::Equal | Operation::NotEqual | Operation::CaseEqual | Operation::CaseNotEqual,
+            operands,
+            ..
+        }) = self.kind(node)
+        else {
+            return false;
+        };
+        operands.contains(&operand)
+            && matches!(
+                self.query_descriptor(self.p30_unwrap_cast(operand))
+                    .map(|descriptor| &descriptor.shape),
+                Some(TypeShape::Container { .. })
+            )
+            && operands
+                .iter()
+                .take_while(|before| **before != operand)
+                .all(|before| !self.contains_evaluation_effect(*before))
     }
 
     /// Whether `actual` is the actual of a `ref` formal of a task call (the

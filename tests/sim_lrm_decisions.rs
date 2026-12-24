@@ -848,6 +848,17 @@ fn eo_d4_record_element_streams() {
     );
 }
 
+/// EO-D4 / IEEE 1800-2009 10.4.1, 11.4.2, 13.5: an array nested in a
+/// container element, at any depth, is selected where its use starts, after
+/// a call or an assignment operator to its left.
+#[test]
+fn eo_d4_nested_element_selectors() {
+    run_decision(
+        "EO-D4_nested_element_selectors",
+        include_str!("fixtures/sim/lrm_decisions/EO-D4_nested_element_selectors.out"),
+    );
+}
+
 /// VM-D2 / IEEE 1800-2009 10.4.2: an event-controlled nonblocking write
 /// through a virtual interface locates its target at issue.
 #[test]

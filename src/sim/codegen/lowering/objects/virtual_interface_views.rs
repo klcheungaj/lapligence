@@ -774,8 +774,12 @@ impl Codegen<'_> {
                     effect = true;
                     continue;
                 }
+                // A value the statement evaluates before its bindings
+                // (`hoist_assignment_source`) precedes nothing in it.
                 OrderStep::Visit(node)
-                    if first.contains(&node) || self.hoisted_assignments.contains_key(&node) =>
+                    if first.contains(&node)
+                        || self.hoisted_assignments.contains_key(&node)
+                        || self.hoisted_source == Some(node) =>
                 {
                     continue;
                 }
