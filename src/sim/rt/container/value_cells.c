@@ -431,14 +431,10 @@ static void llg_dyn_cells_release(llg_dyn_array_t* array) {
 }
 
 /* Element `i` (below the size) for a read, which may be the default of an
- * element never stored, and for a write. */
+ * element never stored. */
 static const sv4_t* llg_dyn_cell_read(const llg_dyn_array_t* array, size_t i) {
     return array->cells ? &llg_dyn_value_cell_read(array->cells, i)->value.packed
                         : &array->data[i];
-}
-
-static sv4_t* llg_dyn_cell_write(const llg_dyn_array_t* array, size_t i) {
-    return array->cells ? &llg_dyn_value_cell(array->cells, i)->value.packed : &array->data[i];
 }
 
 /* Store the owner `value` (consumed) at `i`; returns 1 on a change. A
