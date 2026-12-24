@@ -27,11 +27,14 @@ numbers refer to `docs/specification/SystemVerilog-1800-2009.txt`.
   256 MiB address-space limit) a `foreach` sum and a loop of element reads
   cover two uniform rows of 2^24 cells without storing a cell. The plain
   run reads a few cells.
+- `stream_sign.sv` (defect found on the way): `{<< 8 {words}}` between two
+  `int` arrays above the dense limit; the reordered default and written
+  cell read as unsigned values before the fix.
 
-`cell_kinds.out` and `range_scale.out` are the output of a trusted
-commercial simulator on the same source; so are the `+ranges` and `+walk`
-lines the suite checks, which an independent evaluation of the patterns
-(Python, outside the simulator) gives too.
+`cell_kinds.out`, `range_scale.out` and `stream_sign.out` are the output
+of a trusted commercial simulator on the same source; so are the `+ranges`
+and `+walk` lines the suite checks, which an independent evaluation of the
+patterns (Python, outside the simulator) gives too.
 
 - 10.9.1 L13666: "initial unpackedints = '{default:2}; // sets elements
   to 2"; L13685: "The default:value applies to elements or subarrays that
@@ -49,9 +52,12 @@ lines the suite checks, which an independent evaluation of the patterns
   assignment scheduling without blocking the procedural flow."
 - 11.4.14 L15469-15470: "If the target is a data object of bit-stream
   type, the stream created by the source streaming_concatenation shall be
-  implicitly cast to the type of the target."; L15542-15543:
+  implicitly cast to the type of the target."; 11.4.14.2 L15542-15543:
   "Right-to-left streaming using << shall reverse the order of blocks in
   the stream, preserving the order of bits within each block."
+- For `stream_sign.sv`: 11.4.14.2 L15542-15543 (above) reorders the
+  blocks, and 11.4.14 L15469-15470 casts the stream to the target type,
+  here a signed `int`.
 - 6.8 L5307: "Table 6-7 contains the default values for variables if no
   initializer is specified." Table 6-7 (L5309-5327) gives 'X for 4-state
   integral, '0 for 2-state integral and "base type default initial value"

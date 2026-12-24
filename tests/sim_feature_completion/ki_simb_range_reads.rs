@@ -31,6 +31,20 @@ fn range_cells_of_every_kind_read_their_range_values() {
     );
 }
 
+/// A right-to-left stream with a slice between signed descriptor arrays
+/// keeps the target's signed cell type in its reordered default and cells
+/// (defect found on the way: they read as unsigned).
+#[test]
+fn sliced_streams_keep_the_signed_cell_type() {
+    sim_cli::run_case(
+        SUITE,
+        "stream_sign",
+        include_str!("../fixtures/sim/feature_completion/ki_simb_range_reads/stream_sign.out"),
+        &finish("stream_sign", "13:9", 0),
+        &[],
+    );
+}
+
 /// Builds `range_scale` (checking its plain run) and returns its directory
 /// and model path.
 fn range_scale_model() -> (sim_harness::TempDir, std::path::PathBuf) {

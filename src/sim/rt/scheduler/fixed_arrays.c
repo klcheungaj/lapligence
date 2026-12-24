@@ -898,6 +898,14 @@ static int32_t fixed_array_copy_in_place(llg_fixed_array_t* dst, const llg_fixed
     return 1;
 }
 
+/* `*value` with its `slice`-bit blocks in reverse order (SV 11.4.14.2), keeping
+ * its cell type: the stream is unsigned. */
+static void fixed_reverse_slices(sv4_t* value, uint32_t slice) {
+    sv4_t streamed = sv4_stream(*value, slice, 1);
+    sv4_replace(value, sv4_cast(streamed, llg_sv4_width(*value), (int8_t)llg_sv4_signed(*value)));
+    sv4_destroy(&streamed);
+}
+
 static void fixed_array_simple_stream_copy(llg_fixed_array_t* dst, const llg_fixed_array_t* src,
                           int32_t two_state, int32_t nba, uint32_t slice) {
     if (region_is_read_only_now(g.current_region) && !region_private_store("fixed array write"))
@@ -914,7 +922,7 @@ static void fixed_array_simple_stream_copy(llg_fixed_array_t* dst, const llg_fix
     llg_value_scope_t* scope = llg_value_scope_begin_object(sizeof(llg_fixed_array_t), llg_fixed_array_destroy);
     llg_fixed_array_t* snapshot = llg_value_scope_object(scope);
     sv4_t initial = sv4_cast(src->initial, llg_sv4_width(dst->initial), llg_sv4_signed(dst->initial));
-    if (slice && slice < width) sv4_replace(&initial, sv4_stream(initial, slice, 1));
+    if (slice && slice < width) fixed_reverse_slices(&initial, slice);
     if (two_state) {
         sv4_t converted = sv4_to_two_state(initial);
         sv4_move(&initial, &converted);
@@ -922,7 +930,7 @@ static void fixed_array_simple_stream_copy(llg_fixed_array_t* dst, const llg_fix
     llg_fixed_array_init(snapshot, src->total, initial, NULL);
     FIXED_EACH(cell, src) {
         sv4_t value = sv4_cast(*cell.value, llg_sv4_width(dst->initial), llg_sv4_signed(dst->initial));
-        if (slice && slice < width) sv4_replace(&value, sv4_stream(value, slice, 1));
+        if (slice && slice < width) fixed_reverse_slices(&value, slice);
         if (two_state) {
             sv4_t converted = sv4_to_two_state(value);
             sv4_move(&value, &converted);
