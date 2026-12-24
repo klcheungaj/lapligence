@@ -1369,6 +1369,94 @@ impl Codegen<'_> {
         Ok(Some((value, statements)))
     }
 
+    /// The container and depth of the whole element of container storage
+    /// that `source` names (`v[k]`, `q.pop_back()`).
+    fn whole_element_of(&self, source: NodeId) -> Option<(usize, usize)> {
+        let source = self.p30_unwrap_cast(source);
+        self.record_element_of(source)
+            .map(|selection| (selection.container, selection.depth()))
+            .or_else(|| {
+                self.record_queue_pop(source)
+                    .map(|(container, _)| (container, 1))
+            })
+    }
+
+    /// The type of the whole fixed-array element of container storage that
+    /// `source` names, when fixed view `view` holds its cells.
+    fn element_held_by_view(&self, view: usize, source: NodeId) -> Option<IrContainerElement> {
+        if !self.is_fixed_view(view) {
+            return None;
+        }
+        self.whole_element_of(source)
+            .and_then(|(container, depth)| self.container_element_type(container, depth))
+            .filter(|element| self.view_holds(view, element))
+    }
+
+    /// The whole fixed-array variable `row` (a fixed view, or an array of
+    /// packed or real cells) copied in `setup` into a lexical value of the
+    /// type of the whole element `element` names, with the layout of that
+    /// element's copies, so the two compare leaf by leaf (`v[k] == t`, SV
+    /// 7.4.3); `None` when `row` is no such variable or `element` no
+    /// fixed-array element.
+    pub(super) fn row_as_element_value(
+        &mut self,
+        path: &str,
+        element: NodeId,
+        row: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<usize>, String> {
+        enum Row {
+            View(usize),
+            Array(usize),
+        }
+        let Some((container, depth)) = self.whole_element_of(element) else {
+            return Ok(None);
+        };
+        let Some(ty) = self.container_element_type(container, depth) else {
+            return Ok(None);
+        };
+        let IrContainerElement::FixedArray {
+            dimensions,
+            element: cell,
+        } = &ty
+        else {
+            return Ok(None);
+        };
+        let source = match self.whole_fixed_view(row) {
+            Some(view) if self.view_holds(view, &ty) => Row::View(view),
+            Some(_) => return Ok(None),
+            None if matches!(
+                **cell,
+                IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
+            ) =>
+            {
+                let total = dimensions
+                    .iter()
+                    .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)) + 1)
+                    .product();
+                match self.row_variable(path, row, total, cell)? {
+                    Some(array) => Row::Array(array),
+                    None => return Ok(None),
+                }
+            }
+            None => return Ok(None),
+        };
+        let value = self.element_temporary(container, depth, element)?;
+        let root = IrValueItemRoot::Value(value);
+        let items = Vec::new();
+        setup.push(IrStmt::NativeValueDeclare(value));
+        setup.push(IrStmt::Container(Box::new(match source {
+            Row::View(container) => IrContainerStmt::ContainerToValueItem {
+                container,
+                root,
+                items,
+            },
+            Row::Array(array) => IrContainerStmt::FixedToValueItem { array, root, items },
+        })));
+        setup.extend(self.element_items_to_companions(value)?);
+        Ok(Some(value))
+    }
+
     /// `t = v[k]` or `t = q.pop_back()`: a whole fixed-array element of
     /// container storage (the Table 7-1 default for a missing one) copied
     /// into the whole fixed view `view` (SV 7.6); `None` for other sources.
@@ -1378,22 +1466,10 @@ impl Codegen<'_> {
         view: usize,
         rhs: NodeId,
     ) -> Result<Option<IrStmt>, String> {
-        if !self.is_fixed_view(view) {
-            return Ok(None);
-        }
-        let source = self.p30_unwrap_cast(rhs);
-        let element = self
-            .record_element_of(source)
-            .and_then(|selection| {
-                self.container_element_type(selection.container, selection.depth())
-            })
-            .or_else(|| {
-                self.record_queue_pop(source)
-                    .and_then(|(container, _)| self.container_element_type(container, 1))
-            });
-        let Some(element) = element.filter(|element| self.view_holds(view, element)) else {
+        let Some(element) = self.element_held_by_view(view, rhs) else {
             return Ok(None);
         };
+        let source = self.p30_unwrap_cast(rhs);
         let Some((container, _, slot)) = self.element_source(path, source)? else {
             return Ok(None);
         };

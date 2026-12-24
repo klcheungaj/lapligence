@@ -588,8 +588,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   Elements may be
   fixed unpacked arrays (a cell read and written in place at constant or
   run-time indices, also below record members; whole elements to and from
-  fixed-array variables of any cells and patterns; index rules
-  in S07-D19), records (whole and member access, push/insert/pop), nested containers
+  fixed-array variables of any cells and patterns, and compared with them
+  ([ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md));
+  index rules in S07-D19), records (whole and member access, push/insert/pop), nested containers
   (written from dynamic arrays, patterns or concatenations, records at any
   depth, and `new[]` at any depth; nested `size()`; below an element of a
   multidimensional fixed array of containers too)

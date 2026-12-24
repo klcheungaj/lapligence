@@ -809,9 +809,6 @@ subroutine, object or nesting boundary works. See
   a container record element is only supported in assignment, call and
   system-task statements".
 - A slice of a nested queue (`qq[0][1:2]`) rejects as an assignment source.
-- `==` between a whole fixed-array element of string, handle, record or
-  container cells and a fixed-array variable (`sv[0] == sr`) rejects ("native
-  record comparison ... needs record variables on both sides").
 - A select inside a container of a fixed member array of a record variable
   (`r.m[0][k]` on a member `int m[2][$]` or `int m[2][int]`) rejects with "llg
   cannot resolve its array base"; methods and whole reads of `r.m[0]` work.
@@ -821,14 +818,14 @@ subroutine, object or nesting boundary works. See
 A statement binds one alias per container it reaches through an element or a
 fixed cell; the select below such an alias resolves one more level, so a
 container selected inside the alias's own elements, or a cell of an element
-of a nested associative array, has no alias of its own. A slice, an equality and a record
+of a nested associative array, has no alias of its own. A slice and a record
 variable's member cell have no form that takes a nested or companion
 container as an operand.
 
 ### Intended direction
 
 Bind every container level a select crosses, outermost first, as the single
-level does; take nested and companion containers as slice and equality operands.
+level does; take nested and companion containers as slice operands.
 
 ### Reproduce
 
