@@ -7,8 +7,7 @@ ordered setup, evaluation and cleanup. It has no frontend dependency.
 registered temporary/local scopes. Its model layer emits persistent storage,
 initialization, procedures and the start/advance/close embedding API. A suspended
 model remains live until resumed or closed; the process-global runtime supports
-one model at a time. Legacy string-only fragment APIs remain fail-closed when
-ownership cannot be represented.
+one model at a time.
 
 Large integral variable arrays emit one lazy storage descriptor. Selected reads
 borrow an existing cell or its default; writes and selected registrations obtain

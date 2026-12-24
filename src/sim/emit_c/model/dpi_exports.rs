@@ -438,10 +438,10 @@ fn render_export_thunk(
                     body.push_str(&format!(
                         "    llg_fixed_array_t* {column} = (llg_fixed_array_t*)llg_value_scope_object(llg_value_scope_begin_object(sizeof(llg_fixed_array_t), llg_fixed_array_destroy));\n    llg_fixed_array_init({column}, {}ULL, {}, NULL);\n",
                         array.total,
-                        super::super::expressions::fixed_array_initial(array)
+                        super::super::constants::fixed_array_initial(array)
                     ));
                     if let Some(cells) =
-                        super::super::expressions::fixed_array_initial_cells(array, column)
+                        super::super::constants::fixed_array_initial_cells(array, column)
                     {
                         body.push_str(&format!("    {cells}\n"));
                     }

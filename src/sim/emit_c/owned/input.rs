@@ -2,7 +2,6 @@
 use super::native::{NativeKind, NativeValue};
 use super::stores::{Selection, Target};
 use super::*;
-use crate::sim::emit_c::expressions::text_input_function;
 
 impl Frame<'_, '_> {
     fn input_text(&mut self, text: &IrPlusArgText) -> Result<NativeValue, String> {
@@ -690,5 +689,15 @@ impl Frame<'_, '_> {
         };
         self.native_discard(format);
         Ok(self.value(format!("sv4_from_u64({status}, 32, 1)"), 32, true))
+    }
+}
+
+/// The runtime function of an input call that writes text to one destination;
+/// its packed form has the suffix `_packed`.
+fn text_input_function(input: &IrFileInput) -> &'static str {
+    if matches!(input, IrFileInput::Error { .. }) {
+        "llg_file_error"
+    } else {
+        "llg_file_gets"
     }
 }

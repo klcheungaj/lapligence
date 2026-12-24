@@ -24,7 +24,8 @@ const MAX_SHAPE_DEPTH: u32 = 64;
 const MAX_FIXED_DIMS: usize = 16;
 /// Most elements of a fixed-size array automatic that VPI reaches: its
 /// `vpiSize` is a `PLI_INT32`, and the runtime numbers its elements in 32
-/// bits.
+/// bits. A limit of the VPI frame rows alone: activation storage numbers
+/// cells in 64 bits, so a model without the catalog has none.
 const MAX_VPI_AUTOMATIC_ARRAY_ELEMENTS: u64 = i32::MAX as u64;
 
 /// The declared ranges of a fixed-size array, leftmost first; `None` when

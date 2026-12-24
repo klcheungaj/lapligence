@@ -504,46 +504,6 @@ fn waveform_model_emits_controls_hierarchy_and_final_time_close() {
 }
 
 #[test]
-fn sparse_array_reads_fail_closed_in_legacy_fragments() {
-    let mut model = IrModel::new("top".into(), 1).unwrap();
-    model.arrays.push(
-        IrArray::new(
-            "large".into(),
-            "top.large".into(),
-            8,
-            false,
-            vec![(0, 4096)],
-        )
-        .unwrap(),
-    );
-    let read = IrExpr::new(
-        IrExprKind::ArrayRead {
-            arr: 0,
-            indices: vec![packed_const(0)],
-            elem_sel: crate::sim::ir::IrElemSel::Whole,
-        },
-        8,
-        false,
-        None,
-    );
-    let effects = crate::sim::execution::EffectSummaries::new(&model);
-    let context = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Legacy,
-        constants: None,
-        sampled_reads: &crate::sim::emit_c::SampledReads::default(),
-        model: &model,
-        effects: &effects,
-        func: None,
-        sampled: false,
-        activation_label: None,
-    };
-    let error = crate::sim::emit_c::expressions::render_expr_impl(&context, &read)
-        .err()
-        .expect("descriptor fragment must reject");
-    assert!(error.to_string().contains("owned whole-model"));
-}
-
-#[test]
 fn component_strength_view_descriptor_is_validated_and_emitted() {
     let signal = |c_name: &str, width: u32, two_state: bool, net_driver| IrSignal {
         fixed_default: None,

@@ -503,7 +503,7 @@ impl Frame<'_, '_> {
                 if self.updates.any() {
                     value = self.scalar("void*", value);
                 }
-                let marker = super::super::objects::chandle_marker(self.ctx.model, target);
+                let marker = chandle_marker(self.ctx.model, target);
                 self.queue_update(format!(
                     "llg_chandle_nba_after((void**)({}), {value}, {ticks}, {marker});",
                     binding.address
@@ -629,11 +629,7 @@ impl Frame<'_, '_> {
             IrStmt::Assign { lhs, rhs, nba } => {
                 // Storing into a two-state target converts the value itself.
                 let rhs = match &rhs.kind {
-                    IrExprKind::ToTwoState { a }
-                        if super::super::expressions::lhs_two_state(self.ctx, lhs) =>
-                    {
-                        a
-                    }
+                    IrExprKind::ToTwoState { a } if lhs_two_state(self.ctx.model, lhs) => a,
                     _ => rhs,
                 };
                 if !self.assign_words(lhs, rhs, *nba)? {
@@ -1633,4 +1629,38 @@ fn straight_line_statement(statement: &IrStmt) -> bool {
             | IrStmt::Object(_)
             | IrStmt::StopControl { .. }
     )
+}
+
+/// Address of the change marker of the persistent handle object named
+/// `c_name`, or `NULL` for storage without one.
+fn chandle_marker(model: &crate::sim::ir::IrModel, c_name: &str) -> String {
+    model
+        .objects
+        .iter()
+        .find(|object| {
+            object.ty == crate::sim::ir::IrObjectType::Chandle && object.c_name == c_name
+        })
+        .map_or_else(
+            || "NULL".to_owned(),
+            |object| format!("&{}_llg_dep", object.c_name),
+        )
+}
+
+fn lhs_two_state(model: &crate::sim::ir::IrModel, lhs: &IrLhs) -> bool {
+    match lhs {
+        IrLhs::Whole(index) => model.signal(*index).ty.two_state(),
+        IrLhs::PackedSelect { two_state, .. }
+        | IrLhs::WholeRef { two_state, .. }
+        | IrLhs::Ref { two_state, .. } => *two_state,
+        IrLhs::TaggedSelect {
+            target, two_state, ..
+        } => *two_state || lhs_two_state(model, target),
+        IrLhs::Bit(index, _, selected_two_state)
+        | IrLhs::Part(index, .., selected_two_state)
+        | IrLhs::IdxPart(index, .., selected_two_state) => {
+            model.signal(*index).ty.two_state() || *selected_two_state
+        }
+        IrLhs::ArrayElem { arr, .. } => model.array(*arr).two_state,
+        IrLhs::Stream { .. } => false,
+    }
 }

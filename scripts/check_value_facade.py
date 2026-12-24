@@ -64,7 +64,6 @@ METADATA = {
     'rt/scheduler/sequences.c': ('from', 'local'),
     'rt/scheduler/stochastic.c': ('target',),
     'rt/scheduler/wait_queues.c': ('single',),
-    'emit_c/expressions/input.rs': ('',),
     'emit_c/model/dpi.rs': ('',),
     # Designated initializers of VPI catalog rows and argument shapes.
     'emit_c/model/vpi.rs': ('',),
@@ -78,7 +77,6 @@ METADATA = {
     'emit_c/owned/model/lifecycle.rs': ('llg_model_startup_0[_llg_n]',),
     'emit_c/owned/native_tasks.rs': ('',),
     'emit_c/owned/references.rs': ('',),
-    'emit_c/statements/events.rs': ('',),
 }
 
 
