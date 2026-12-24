@@ -37,10 +37,12 @@ silent member slots of bit-level groups come from an `llg_net_silent` table
 after the layout loop (none in a model without them), so shape rows stay
 unchanged. One-run views start first from
 their `llg_net_views` rows (`llg_net_views_start`, after the nets start); the
-other scalar aliases then copy all visible owners before binding; array
-aliases copy and bind in original array/element order through one pointer
-table. Array initialization refreshes only its
-contiguous slice of that table. Runtime queues and VPI must close before these
+other scalar aliases then copy all visible owners before binding; the
+published net-array cells are one zero-initialized `llg_array_nets`
+descriptor array with one `llg_array_net_cells` row per cell (its storage,
+its run of `llg_array_net_parts`, width and sign), and one loop fills, copies
+and binds them in array/element order. Array initialization refreshes only
+its contiguous slice of that array. Runtime queues and VPI must close before these
 loops destroy values and clear alias lists; repeated start/close rebuilds them.
 Runs of consecutive constant startup calls (spawns, finals,
 waveform registrations) use argument tables and loops in their original order;
@@ -49,7 +51,9 @@ registrations still fail startup. A combinational member
 rendered as a plain function in place of its process
 (`owned::model::member_function`, `llg_comb_fn_t`): a description block (its
 dependency list, the packed signals it stores through `llg_comb_store`, by
-output index, and its temporaries), then one evaluation. Its body shares like
+output index, a run of consecutive cells as one entry, and its
+temporaries), then one evaluation. Runs of contributions to driver slots
+loop over a row table, as in a process (`owned/net_batches.rs`). Its body shares like
 a condition evaluator (`sharing.rs`, the instance record through `context`).
 The member table `llg_comb_members` (rows in spawn order, then any member not
 spawned; function, context, label, rank) follows every body;
@@ -155,7 +159,10 @@ whose selections are the instance's connection) may become record fields, and
 in generate-instance bodies so may the constant bounds of `sv4_part_select` and
 `sv4_part_select_to` (a genvar-dependent part-select actual folded per
 iteration) and the same bound in the select's native form (`LLG_NV_PART`,
-`LLG_NV_SLICE_A`, `LLG_NV_SLICE_B`), as `int64_t` operands. Operands of one
+`LLG_NV_SLICE_A`, `LLG_NV_SLICE_B`), as `int64_t` operands, and so may a
+decimal cell subscript of a model array operand (`array[3]`) or the cell
+argument of `llg_fixed_array_cell(&array, 3)` (an iteration's own cells, in
+its wait dependencies and outputs), as `size_t` operands. Operands of one
 kind whose values are equal in every member of a class read one record field:
 a payload a body spells more than once (a literal in both renderings of a
 narrow tree, a select bound in a test and in the value) costs each instance

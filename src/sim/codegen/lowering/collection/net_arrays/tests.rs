@@ -87,11 +87,8 @@ fn selected_cell_range_matches_declared_order_enumeration() {
     for dims in shapes {
         let every = port_array_index_vectors(dims);
         let mut prefixes: Vec<Vec<i128>> = vec![Vec::new()];
-        for depth in 0..dims.len() {
-            let (low, high) = (
-                dims[depth].0.min(dims[depth].1),
-                dims[depth].0.max(dims[depth].1),
-            );
+        for (depth, &(left, right)) in dims.iter().enumerate() {
+            let (low, high) = (left.min(right), left.max(right));
             prefixes.extend(
                 prefixes
                     .iter()
