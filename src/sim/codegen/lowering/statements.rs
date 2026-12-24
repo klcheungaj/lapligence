@@ -544,10 +544,7 @@ fn net_array_cell(model: &IrModel, array: usize, indices: &[IrExpr]) -> Option<u
         return None;
     }
     let linear = constant_array_cell(array, indices)?;
-    array
-        .net_elements
-        .iter()
-        .find_map(|(element, signal)| (*element == linear).then_some(*signal))
+    array.net_element_signal(linear)
 }
 
 /// The linear cell of `array` that constant `indices` (one per dimension)

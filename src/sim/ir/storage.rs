@@ -349,7 +349,8 @@ pub struct IrArray {
     pub(in crate::sim) descriptor: bool,
     /// Present for a net array (dense storage published from resolved nets).
     pub(in crate::sim) net: Option<IrNetArray>,
-    /// Array cells that observe a canonical resolved net signal.
+    /// Array cells that observe a canonical resolved net signal:
+    /// `(element, signal)`, ascending by element.
     pub(in crate::sim) net_elements: Vec<(u64, usize)>,
     /// Typed default for a fixed aggregate element, before declaration initialization.
     pub(in crate::sim) element_default: Option<IrConst>,
@@ -476,6 +477,14 @@ impl IrArray {
         self.element_uninitialized
             .clone()
             .unwrap_or_else(|| IrConst::integral_default(self.elem_width, self.two_state))
+    }
+
+    /// The signal that publishes cell `element` (`net_elements`).
+    pub(in crate::sim) fn net_element_signal(&self, element: u64) -> Option<usize> {
+        self.net_elements
+            .binary_search_by_key(&element, |(cell, _)| *cell)
+            .ok()
+            .map(|position| self.net_elements[position].1)
     }
 
     /// Net arrays keep dense storage: each published cell is the target of

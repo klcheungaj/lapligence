@@ -1209,6 +1209,16 @@ impl Validator<'_> {
 
         for (idx, array) in self.model.arrays.iter().enumerate() {
             let mut elements = HashSet::new();
+            if array
+                .net_elements
+                .windows(2)
+                .any(|pair| pair[0].0 >= pair[1].0)
+            {
+                return self.fail(
+                    "array.net_elements",
+                    "resolved array element bindings are not ascending",
+                );
+            }
             for (element, signal) in &array.net_elements {
                 let signal = self.model.signals.get(*signal).ok_or_else(|| {
                     IrValidationError::new(

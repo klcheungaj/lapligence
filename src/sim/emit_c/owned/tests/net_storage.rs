@@ -115,7 +115,7 @@ fn heterogeneous_nets_use_descriptor_rows() {
 
 fn array_model(width: u32) -> IrModel {
     let mut model = net_model(0, 0);
-    for (array_index, elements) in [vec![2, 0], vec![], vec![1]].into_iter().enumerate() {
+    for (array_index, elements) in [vec![0, 2], vec![], vec![1]].into_iter().enumerate() {
         let mut array = IrArray::new(
             format!("G_array_{array_index}"),
             String::new(),
@@ -163,7 +163,7 @@ fn array_model(width: u32) -> IrModel {
 fn bit_net_arrays_use_rows_and_refresh_only_their_own_aliases() {
     let small = render(array_model(7));
     let large = render(array_model(65));
-    assert!(large.contains("&llg_array_net_0_2, &llg_array_net_0_0, &llg_array_net_2_1,"));
+    assert!(large.contains("&llg_array_net_0_0, &llg_array_net_0_2, &llg_array_net_2_1,"));
     assert!(large.contains("for (size_t _llg_n = 0; _llg_n < 2; ++_llg_n)"));
     assert!(large.contains("for (size_t _llg_n = 2; _llg_n < 3; ++_llg_n)"));
     assert_eq!(
@@ -210,12 +210,12 @@ int main(void) {
         llg_net_write(&g_bit_0, 1, one);
         sv4_destroy(&one);
         if (llg_sv4_word(g_bit_0.resolved, 0, LLG_SV4_BITS) != 1 || !g_bit_0.driver_index[1].active ||
-            llg_sv4_word(G_array_0[2], 0, LLG_SV4_BITS) != 1 || llg_sv4_word(llg_array_net_0_2.visible, 0, LLG_SV4_BITS) != 1) return 5;
+            llg_sv4_word(G_array_0[0], 0, LLG_SV4_BITS) != 1 || llg_sv4_word(llg_array_net_0_0.visible, 0, LLG_SV4_BITS) != 1) return 5;
         if (llg_model_close()) return 6;
         if (llg_sv4_width(*g_bit_0.drivers[0]) || llg_sv4_width(*g_bit_0.drivers[1]) ||
             llg_sv4_width(g_bit_0.resolved) || llg_sv4_width(g_pull.resolved) ||
             g_bit_0.aliases || g_bit_0.n_aliases || g_bit_0.alias_capacity ||
-            llg_sv4_width(llg_array_net_0_2.visible)) return 7;
+            llg_sv4_width(llg_array_net_0_0.visible)) return 7;
     }
     return 0;
 }
