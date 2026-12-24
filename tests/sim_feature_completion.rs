@@ -462,6 +462,8 @@ mod ki_simb_hybrid;
 mod ki_simb_netarrays;
 #[path = "sim_feature_completion/ki_simb_owners.rs"]
 mod ki_simb_owners;
+#[path = "sim_feature_completion/ki_simb_range_reads.rs"]
+mod ki_simb_range_reads;
 #[path = "sim_feature_completion/ki_simb_rows.rs"]
 mod ki_simb_rows;
 #[path = "sim_feature_completion/ki_simb_sampled.rs"]
