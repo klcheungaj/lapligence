@@ -3281,7 +3281,13 @@ processes or clock edges, at the cost of a few bytes per object.
     `-falign-functions=64`. `d_prio_mux` registers nothing and its model C
     is the base's; it is +7.1% plain and -5.9% aligned (10/10), since the
     runtime is one translation unit and its other registration functions
-    move and inline the rest differently. Testbench pairs: 1.002x (4/6) and
+    move and inline the rest differently. With the code placement of the
+    runtime on both sides (ten rounds per row, plain, rows in parallel at
+    load 6 to 25): `d_prio_mux` -0.6% (5/10), `v_assertions` +1.3% (3/10),
+    the other rows -4.4% to +2.4%; four marked functions change code with
+    no edited definition in reach, two through the assertion record's
+    layout and two (`drain_region_queue`, `llg_ba_selected`) through the
+    scheduler unit's inlining budget. Testbench pairs: 1.002x (4/6) and
     0.999x (1/4), with the same output.
 
 ### Fixed arrays above 2^27 cells: hashed cells
