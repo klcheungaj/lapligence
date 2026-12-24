@@ -438,6 +438,8 @@ mod ki_simb_containers_3;
 mod ki_simb_containers_boundary;
 #[path = "sim_feature_completion/ki_simb_defects.rs"]
 mod ki_simb_defects;
+#[path = "sim_feature_completion/ki_simb_defects_10.rs"]
+mod ki_simb_defects_10;
 #[path = "sim_feature_completion/ki_simb_defects_2.rs"]
 mod ki_simb_defects_2;
 #[path = "sim_feature_completion/ki_simb_defects_3.rs"]

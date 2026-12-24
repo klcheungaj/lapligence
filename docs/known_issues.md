@@ -2125,33 +2125,34 @@ decision case for the pull and supply combinations. Estimate: 1 day.
 
 ## Set membership items outside packed storage
 
-**Status:** narrowed (sim-defects-8). Arrays of strings, reals and handles,
-nested containers, elements of them and container-valued calls execute
-(`sim_019/string_inside`, `sim_019/inside_arrays`, decision R14-D2).
+**Status:** narrowed (sim-defects-8, simb-defects-10). Arrays of strings,
+reals and handles, nested containers, elements of them, container-valued calls
+and conditional expressions with an element of a container of containers as an
+operand (`x inside {c ? qq[0] : q}`) execute (`sim_019/string_inside`,
+`sim_019/inside_arrays`, `ki_simb_defects_10/conditional_nested_arms`, decision
+R14-D2).
 
 ### Symptom
 
-These legal `inside` set items reject with explicit diagnostics: a conditional
-expression with an element of a container of containers as an operand
-(`x inside {c ? qq[0] : q}`), and a member that calls a function in a set of
-class handles (`h inside {g, mk()}`). A slice of such an element
-(`x inside {qq[0][0:1]}`) executes (`ki_simb_defects_8/nested_queue_slices`).
+This legal `inside` set item rejects with an explicit diagnostic: a member that
+calls a function in a set of class handles (`h inside {g, mk()}`). A slice of
+an element of a container of containers (`x inside {qq[0][0:1]}`) executes
+(`ki_simb_defects_8/nested_queue_slices`).
 
 ### Cause
 
 The item is copied into a temporary container first
 (`lower_inside_array`, `src/sim/codegen/lowering/expressions/membership.rs`), and
-no container assignment has these forms as a source outside a statement that
+no container assignment has this form as a source outside a statement that
 stages the element.
 
 ### Intended direction
 
-The addressed-container operand for the two forms.
+The addressed-container operand for the form.
 
 ### Reproduce
 
-`tests/fixtures/sim/feature_completion/ki_audit/neg_inside_conditional_nested.sv`
-and `neg_inside_handle_call_member.sv`.
+`tests/fixtures/sim/feature_completion/ki_audit/neg_inside_handle_call_member.sv`.
 
 ## Waits on storage without a change notification
 

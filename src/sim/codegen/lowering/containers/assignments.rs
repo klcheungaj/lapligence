@@ -31,13 +31,34 @@ impl ExpandedConditional for ContainerConditional {
         dst: Option<&usize>,
         arm: NodeId,
     ) -> Result<IrStmt, String> {
-        let statement =
-            cg.lower_container_into(path, self.type_node, *dst.unwrap_or(&self.dst), arm)?;
         // A member of a record element read after an effect of the
         // condition is bound here, after the condition (decision EO-D4).
         // An ambiguous predicate lowers each alternative again beside the
-        // lowering a known one assigns, so the bindings are kept.
-        if let Some(bindings) = cg.take_placed_interface_bindings(arm) {
+        // lowering a known one assigns, so the bindings are kept. They are
+        // taken first: the alternative's own staging below places fresh
+        // bindings for each lowering at the alternative when the array it
+        // reads is below one of them.
+        let placed = cg.take_placed_interface_bindings(arm);
+        let staged = cg.stage_conditional_arm(path, arm)?;
+        let statement =
+            cg.lower_container_into(path, self.type_node, *dst.unwrap_or(&self.dst), arm);
+        let own = cg.take_placed_interface_bindings(arm);
+        let statement = match staged {
+            Some(mut bindings) => {
+                cg.end_element_member_staging();
+                bindings.extend(own.into_iter().flatten());
+                bindings.push(statement?);
+                IrStmt::Block(bindings)
+            }
+            None => match own {
+                Some(mut bindings) => {
+                    bindings.push(statement?);
+                    IrStmt::Block(bindings)
+                }
+                None => statement?,
+            },
+        };
+        if let Some(bindings) = placed {
             cg.repeated_member_bindings.insert(arm, bindings);
         }
         Ok(match cg.repeated_member_bindings.get(&arm) {

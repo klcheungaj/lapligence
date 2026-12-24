@@ -1,0 +1,40 @@
+# simb-defects-10: the remaining nested-element forms
+
+Reduced cases run by `tests/sim_feature_completion/ki_simb_defects_10.rs`.
+Every `.out` is the output of an industry-standard simulator for the fixture
+of the same name, unless its section names an equivalent form instead. Each
+fixture failed before its change. Clause lines are from
+`docs/specification/SystemVerilog-1800-2009.txt`.
+
+## Alternatives of a conditional operator of queue type (`conditional_nested_arms`)
+
+`t = c ? qq[5] : t`, an alternative naming a queue nested in a container
+element whole (`qq[5]` of `int qq[int][$]`, `dq[0]` of `int dq[$][$]`,
+`aq[k][2]` of `int aq[int][int][$]`), rejected with CODEGEN-001 ("resizable
+container assignment ... from `qq[5]` is not supported"): a statement binds
+an alias of such an element only where it reads the element whole, and an
+alternative, which a skipped predicate does not evaluate, was never one.
+Each alternative now binds the element where it is assigned, so a skipped
+one neither locates the element nor calls its selector (`qq[pick5()]`), and
+a selector reads what the predicate changed (`setk() ? aq[k][2] : t`); an
+unknown predicate evaluates both and merges them element by element. The
+case covers both alternatives, two levels, nested conditionals, a nested
+element target, a missing associative entry (not created), a function
+actual and result, a string-keyed element, a record element's queue member,
+a loop and an item of a set (`5 inside {c ? dq[0] : t}`, which the former
+`ki_audit/neg_inside_conditional_nested` rejected).
+
+11.4.13 (L15366-15367): "If an expression in the list is an unpacked array,
+its elements are traversed by descending into the array until reaching a
+singular value."
+
+11.4.11 (L15147-15148): "If cond_predicate is true, the operator returns the
+value of the first expression without evaluating the second expression; if
+false, it returns the value of the second expression without evaluating the
+first expression."
+
+11.4.11 (L15214-15216): "Otherwise, both the first expression and second
+expression shall be evaluated, and their results shall be combined element
+by element. If the elements match, the element is returned. If they do not
+match, then the default-uninitialized value for that element’s type shall be
+returned."

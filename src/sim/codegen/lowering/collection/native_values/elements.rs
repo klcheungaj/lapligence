@@ -2608,6 +2608,67 @@ impl Codegen<'_> {
         Ok(before)
     }
 
+    /// Stage the nested element that alternative `arm` of a conditional
+    /// operator of container type names whole (`c ? qq[5] : t`), bound where
+    /// the alternative is assigned: a skipped alternative is not evaluated
+    /// (SV 11.4.11), so it neither locates the element nor calls a selector.
+    /// `None` when `arm` names none or its statement bound it already. The
+    /// caller lowers `arm` and then ends the staging with
+    /// `end_element_member_staging`.
+    pub(in crate::sim::codegen) fn stage_conditional_arm(
+        &mut self,
+        path: &str,
+        arm: NodeId,
+    ) -> Result<Option<Vec<IrStmt>>, String> {
+        if !self.element_staging_possible {
+            return Ok(None);
+        }
+        let (mut members, mut nested) = (Vec::new(), Vec::new());
+        if !self.stage_whole_read(arm, &mut members, &mut nested) {
+            return Ok(None);
+        }
+        nested.retain(|(node, _, _)| self.staged_nested_element(*node).is_none());
+        if nested.is_empty() {
+            return Ok(None);
+        }
+        let (mut before, mut after) =
+            self.stage_in_place(path, members, nested, StageRoot::Initializer(arm))?;
+        debug_assert!(after.is_empty(), "an alternative read writes back nothing");
+        before.append(&mut after);
+        Ok(Some(before))
+    }
+
+    /// Bind `members` and `nested`, which `root` names, at one place of
+    /// its lowering, nothing placed elsewhere. Inside a statement's staging
+    /// the members are the statement's, which collects the selectors of
+    /// `root` too, and only the nested elements bound here end with this
+    /// staging.
+    fn stage_in_place(
+        &mut self,
+        path: &str,
+        mut members: Vec<StagedMember>,
+        nested: Vec<(NodeId, ElementSelection, bool)>,
+        root: StageRoot,
+    ) -> Result<StagingStatements, String> {
+        let inner =
+            !self.staged_element_members.is_empty() || !self.staged_nested_elements.is_empty();
+        if inner {
+            members.clear();
+        }
+        let outer: HashSet<NodeId> = self.staged_nested_elements.keys().copied().collect();
+        let staged = self.build_staging(path, members, nested, None, root)?;
+        if inner {
+            let added = self
+                .staged_nested_elements
+                .keys()
+                .copied()
+                .filter(|node| !outer.contains(node))
+                .collect();
+            self.inner_stagings.push(added);
+        }
+        Ok(staged)
+    }
+
     /// Whether the declaration initializer `initializer` reads an element of
     /// a nested container (`nas["x"][1]`) or a container member of an element,
     /// which must be staged around it (see [`Self::stage_initializer`]),

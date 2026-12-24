@@ -554,13 +554,6 @@ fn closing_audit_container_forms_are_located_limits() {
     );
     sim_cli::reject_case_with_id(
         SUITE,
-        "neg_inside_conditional_nested",
-        "CODEGEN-001",
-        Some("10:35"),
-        "resizable container assignment in `tb` from `qq[0]` is not supported",
-    );
-    sim_cli::reject_case_with_id(
-        SUITE,
         "neg_chandle_key_find_index",
         "CODEGEN-003",
         Some("8:9"),

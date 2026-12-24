@@ -612,7 +612,10 @@ Macros, includes and their edition-specific behavior are counted in §11.
   queue or dynamic-array member of a record element (`rq[i].m`), takes
   every method, is read or written whole (`row = qq[i]`, `sq["k"] = src`,
   `qq.push_back(qq[0])`, `$display("%p", qq[i])`) and is sliced as a source
-  (`t = qq[i][a:b]`) in assignment, call and system-task statements. It is not copied: the statement binds a lexical
+  (`t = qq[i][a:b]`) in assignment, call and system-task statements; an
+  alternative of a conditional operator of its type (`t = c ? qq[i] : t`)
+  binds it only when the predicate selects it
+  ([ki_simb_defects_10](../tests/fixtures/sim/feature_completion/ki_simb_defects_10/readme.md)). It is not copied: the statement binds a lexical
   alias to the element's own storage, pinned for the statement, so two names
   of one element in a statement change the same array
   (`sq[a].push_back(sq[b].pop_front())`), a selector may call a function
