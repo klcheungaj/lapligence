@@ -558,6 +558,9 @@ struct LoweredModel {
     /// Plain nets that this lowering showed must keep their group: lowered
     /// again with them resolved (`collection/nets/plain_nets.rs`).
     plain_net_retries: Vec<NodeId>,
+    /// Some fixed event array above the dense limit stores its elements on
+    /// use, which the VPI catalog, listing each element, does not allow.
+    event_arrays_on_use: bool,
 }
 
 /// The semantic model of a design that passed the simulation checks.
@@ -669,7 +672,8 @@ fn lower_model_with_ports(
     // simulated net, as a put or force through either name shows), unless
     // the application needs port delays (`--vpi-port-delays`). User system
     // calls are known only once the bodies are lowered: a design that has
-    // them is lowered again as a VPI model.
+    // them is lowered again as a VPI model. So is one whose large fixed
+    // event arrays store their elements on use: the catalog lists each.
     let vpi_sharing = if options.vpi_port_delays {
         PortSharing::Separate
     } else {
@@ -680,15 +684,16 @@ fn lower_model_with_ports(
     } else {
         PortSharing::All
     };
-    let lowered = lower_model_retrying(db, options, first, columns)?;
+    let lowered = lower_model_retrying(db, options, first, options.vpi, columns)?;
     if first == PortSharing::All
         && !lowered.model.vpi_compile_calls.is_empty()
         && (lowered.shared_variable_ports
             || lowered.plain_nets
+            || lowered.event_arrays_on_use
             || vpi_sharing == PortSharing::Separate)
     {
         drop(lowered);
-        return lower_model_retrying(db, options, vpi_sharing, columns);
+        return lower_model_retrying(db, options, vpi_sharing, true, columns);
     }
     Ok(lowered)
 }
@@ -704,6 +709,7 @@ fn lower_model_retrying(
     db: &Db,
     options: &CodegenOptions,
     sharing: PortSharing,
+    vpi_catalog: bool,
     record_columns: &HashSet<TypeId>,
 ) -> Result<LoweredModel, String> {
     let mut excluded = HashSet::new();
@@ -714,6 +720,7 @@ fn lower_model_retrying(
             db,
             options,
             sharing,
+            vpi_catalog,
             &PortPlan {
                 excluded: &excluded,
                 strength: &strength,
@@ -741,6 +748,7 @@ fn lower_model_retrying(
         db,
         options,
         bound,
+        vpi_catalog,
         &PortPlan {
             excluded: &HashSet::new(),
             strength: &strength,
@@ -782,6 +790,7 @@ fn lower_model_with(
     db: &Db,
     options: &CodegenOptions,
     sharing: PortSharing,
+    vpi_catalog: bool,
     ports: &PortPlan<'_>,
     record_columns: &HashSet<TypeId>,
 ) -> Result<LoweredModel, String> {
@@ -794,6 +803,7 @@ fn lower_model_with(
     let lowering_stage = crate::profile::Stage::new("lowering");
     let mut cg = Codegen::new(&semantic);
     cg.dump_tasks = dump_tasks;
+    cg.vpi_catalog = vpi_catalog;
     // A dumped static function shows its result like any other variable.
     cg.vpi_return_signals =
         options.vpi || waveform.is_some() || (dump_tasks && db_dumps_waveforms(db));
@@ -1020,6 +1030,7 @@ fn lower_model_with(
     let coverage_api_used = cg.coverage_api_used;
     let monitor_reads = std::mem::take(&mut cg.monitor_reads);
     let shared_variable_ports = cg.shared_variable_ports;
+    let event_arrays_on_use = cg.event_arrays_on_use;
     // A plain group drops its driver slots, which the VPI catalog keeps.
     let plain_nets = cg.plain_nets.any() || model.net_groups.iter().any(|group| group.plain);
     drop(cg);
@@ -1037,6 +1048,7 @@ fn lower_model_with(
         strength_link_ports,
         plain_nets,
         plain_net_retries,
+        event_arrays_on_use,
     })
 }
 
@@ -1689,6 +1701,12 @@ struct Codegen<'a> {
     /// Names of the user (VPI) system functions the design was compiled
     /// with (`CodegenOptions::user_system_functions`).
     user_system_functions: HashSet<String>,
+    /// The model keeps the VPI catalog, which lists every element of a
+    /// fixed event array: each is declared, none stored on use.
+    vpi_catalog: bool,
+    /// Some fixed event array stores its elements on use
+    /// (`LoweredModel::event_arrays_on_use`).
+    event_arrays_on_use: bool,
     /// Set while collecting an always_comb/always_latch sensitivity list:
     /// SV 9.2.2.2.1 "References to class objects and method calls of class
     /// objects do not add anything", so the read walk skips class property
@@ -2718,6 +2736,8 @@ impl<'a> Codegen<'a> {
             round_time_literals: db.edition() == LanguageEdition::SystemVerilog2009,
             vpi_return_signals: false,
             user_system_functions: HashSet::new(),
+            vpi_catalog: false,
+            event_arrays_on_use: false,
             comb_excludes_class_references: std::cell::Cell::new(false),
             native_value_markers: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             subroutine_declarations: std::cell::RefCell::default(),

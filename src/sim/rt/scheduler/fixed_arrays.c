@@ -645,6 +645,50 @@ const sv4_t* llg_fixed_array_peek(const llg_fixed_array_t* array, uint64_t index
     return cell ? cell : &array->initial;
 }
 
+/* The scratch value of llg_fixed_array_peek_read. */
+static sv4_t fixed_peek_scratch = SV4_EMPTY;
+
+const sv4_t* llg_fixed_array_peek_read(const llg_fixed_array_t* array, uint64_t index) {
+    if (!array || index >= array->total) fixed_bad_state("invalid fixed array index");
+    if (array->owner) {
+        if (array->origin == UINT64_MAX) return &array->initial;
+        return llg_fixed_array_peek_read(array->owner, array->origin + index);
+    }
+    sv4_t* cell = fixed_find(array, index);
+    if (cell) return cell;
+    if (!array->ranges) return &array->initial;
+    sv4_replace(&fixed_peek_scratch, fixed_read(array, index));
+    return &fixed_peek_scratch;
+}
+
+sv4_t llg_fixed_array_get(const llg_fixed_array_t* array, uint64_t index) {
+    if (!array || index >= array->total) fixed_bad_state("invalid fixed array index");
+    return fixed_read(array, index);
+}
+
+int32_t llg_fixed_array_cells_differ(const llg_fixed_array_t* array, uint64_t i, uint64_t j) {
+    if (!array || i >= array->total || j >= array->total)
+        fixed_bad_state("invalid fixed array index");
+    const llg_fixed_array_t* owner = array->owner ? array->owner : array;
+    if (array->owner) {
+        if (array->origin == UINT64_MAX) return 0;
+        i += array->origin;
+        j += array->origin;
+    }
+    const sv4_t* first = fixed_find(owner, i);
+    const sv4_t* second = fixed_find(owner, j);
+    if (!owner->ranges) {
+        if (!first) first = &owner->initial;
+        if (!second) second = &owner->initial;
+        return first != second && !sv4_same(*first, *second);
+    }
+    sv4_t a = fixed_read(owner, i), b = fixed_read(owner, j);
+    int32_t differ = !sv4_same(a, b);
+    sv4_destroy(&a);
+    sv4_destroy(&b);
+    return differ;
+}
+
 static sv4_t* fixed_page_position(llg_fixed_array_t* array, uint64_t index) {
     uint64_t pages = ((array->total - 1) >> LLG_FIXED_PAGE_SHIFT) + 1;
     int32_t one_level = array->total <= LLG_FIXED_DIRECTORY_CELLS;
@@ -924,7 +968,7 @@ sv4_t llg_fixed_array_stream_source(const llg_fixed_array_t* array,
         int64_t offset = llg_fixed_stream_storage_offset(
             declaration_left, declaration_right, llg_fixed_stream_index_at(left, right, i));
         sv4_part_select_set(&packed, (int64_t)cursor - 1, (int64_t)(cursor - element_width),
-                            offset < 0 ? fallback : *llg_fixed_array_peek(array, (uint64_t)offset));
+                            offset < 0 ? fallback : *llg_fixed_array_peek_read(array, (uint64_t)offset));
         cursor -= element_width;
     }
     return packed;
@@ -949,7 +993,7 @@ int32_t llg_fixed_array_bitstream_source(llg_fixed_array_t* result, const llg_bi
 void llg_bitstream_append_fixed_array(llg_bitstream_t* stream,
                                       const llg_fixed_array_t* array) {
     for (uint64_t index = 0; index < array->total; ++index)
-        llg_bitstream_append_value(stream, *llg_fixed_array_peek(array, index));
+        llg_bitstream_append_value(stream, *llg_fixed_array_peek_read(array, index));
 }
 
 void llg_real_column_assign(double* target, const double* source, uint64_t count) {
@@ -1380,11 +1424,12 @@ void llg_fixed_array_dense_source(llg_fixed_array_t* result, const sv4_t* cells,
 static sv4_t fixed_item_image(const llg_value_t* item) {
     const llg_value_desc_t* desc = item->desc;
     if (desc->kind == LLG_VALUE_PACKED) return sv4_clone(&item->value.packed);
-    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY)
+    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY &&
+        desc->kind != LLG_VALUE_FIXED_CELLS)
         fixed_bad_state("native item has no packed image");
-    sv4_t image = fixed_item_image(&item->value.items[0]);
+    sv4_t image = fixed_item_image(llg_value_item_read(item, 0));
     for (size_t i = 1; i < desc->item_count; ++i) {
-        sv4_t part = fixed_item_image(&item->value.items[i]);
+        sv4_t part = fixed_item_image(llg_value_item_read(item, i));
         sv4_replace(&image, sv4_concat(image, part));
         sv4_destroy(&part);
     }
@@ -1402,32 +1447,35 @@ static void fixed_item_store(llg_value_t* item, sv4_t image, uint32_t* low) {
         sv4_move(&item->value.packed, &part);
         return;
     }
-    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY)
+    if (desc->kind != LLG_VALUE_AGGREGATE && desc->kind != LLG_VALUE_FIXED_ARRAY &&
+        desc->kind != LLG_VALUE_FIXED_CELLS)
         fixed_bad_state("native item has no packed image");
     for (size_t i = 0; i < desc->item_count; ++i)
-        fixed_item_store(&item->value.items[i], image, low);
+        fixed_item_store(llg_value_item_at(item, i), image, low);
 }
 
 void llg_fixed_array_items_source(llg_fixed_array_t* result, const llg_value_t* item,
                                   sv4_t fallback) {
-    if (!result || result->total || !item || item->desc->kind != LLG_VALUE_FIXED_ARRAY)
+    if (!result || result->total || !item ||
+        (item->desc->kind != LLG_VALUE_FIXED_ARRAY && item->desc->kind != LLG_VALUE_FIXED_CELLS))
         fixed_bad_state("invalid fixed stream operand");
     llg_fixed_array_init(result, item->desc->item_count, sv4_clone(&fallback), NULL);
     for (uint64_t i = 0; i < result->total; ++i) {
-        sv4_t cell = fixed_item_image(&item->value.items[i]);
+        sv4_t cell = fixed_item_image(llg_value_item_read(item, (size_t)i));
         if (!sv4_same(cell, result->initial)) sv4_move(llg_fixed_array_cell(result, i), &cell);
         sv4_destroy(&cell);
     }
 }
 
 void llg_fixed_array_items_store(llg_value_t* item, const llg_fixed_array_t* array) {
-    if (!item || !array || item->desc->kind != LLG_VALUE_FIXED_ARRAY ||
+    if (!item || !array ||
+        (item->desc->kind != LLG_VALUE_FIXED_ARRAY && item->desc->kind != LLG_VALUE_FIXED_CELLS) ||
         item->desc->item_count != array->total)
         fixed_bad_state("invalid native fixed array item");
     for (uint64_t i = 0; i < array->total; ++i) {
-        const sv4_t* cell = llg_fixed_array_peek(array, i);
+        const sv4_t* cell = llg_fixed_array_peek_read(array, i);
         uint32_t low = llg_sv4_width(*cell);
-        fixed_item_store(&item->value.items[i], *cell, &low);
+        fixed_item_store(llg_value_item_at(item, (size_t)i), *cell, &low);
     }
 }
 
@@ -1510,7 +1558,7 @@ typedef struct {
 } fixed_cell_run_t;
 
 static const sv4_t* fixed_run_peek(const fixed_cell_run_t* run, uint64_t i) {
-    return run->dense ? &run->dense[i] : llg_fixed_array_peek(run->array, run->first + i);
+    return run->dense ? &run->dense[i] : llg_fixed_array_peek_read(run->array, run->first + i);
 }
 
 static sv4_t* fixed_run_cell(const fixed_cell_run_t* run, uint64_t i) {
@@ -1545,7 +1593,7 @@ static uint32_t fixed_run_width(const fixed_cell_run_t* run, uint64_t count, uin
  * `*offset`: inserting cell by cell into a wide value renormalizes the whole
  * value per cell, which is quadratic in the run length. The first cell is the
  * most significant. A peeked cell is read completely before the next peek,
- * which may materialize a range cell. */
+ * which reuses the scratch value of a range cell. */
 static void fixed_run_gather(const fixed_cell_run_t* run, uint64_t count, uint32_t width,
                              uint64_t* planes, size_t words, uint64_t* offset) {
     for (uint64_t i = 0; i < count; ++i) {

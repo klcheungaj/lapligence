@@ -335,8 +335,11 @@ object created by `new_container`), and a class property container is
 `llg_class_field(<receiver>, ...)` for a receiver-qualified alias
 (`IrContainer::receiver`, a plain handle read rendered without statements).
 Fixed-array properties start their storage when the object is created
-(`llg_dyn_value_fixed`): packed elements are allocated whole, value elements
-stored on use above `LLG_VALUE_DENSE_CELLS`.
+(`llg_dyn_fixed` for packed elements, `llg_dyn_value_fixed` for value
+elements); both store their elements on use above `LLG_VALUE_DENSE_CELLS`.
+Item paths into a value step through `native_values::item_path`: a fixed
+level above `LLG_DENSE_FIXED_ARRAY_CELLS` (`ir::fixed_cells`) is reached by
+`llg_value_cells_at` for a write and `llg_value_cells_read` for a read.
 Activation containers have no change dependencies, so waits and monitors on them
 reject; a monitor leaves out a helper's container formals, whose actuals it reads. An `IrDependency::NativeAccess` renders its receiver
 with `quiet_receivers` (no null report: `llg_class_field_quiet`,

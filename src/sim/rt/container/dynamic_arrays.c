@@ -7,7 +7,7 @@ static void llg_dyn_new_count(llg_dyn_array_t* dst, size_t size,
                         : size;
     if (!initializer) copied = 0;
     for (size_t i = 0; i < copied; ++i)
-        data[i] = llg_element_assign(initializer->data[i], dst->element_width,
+        data[i] = llg_element_assign(*llg_dyn_cell_read(initializer, i), dst->element_width,
                                      dst->element_signed,
                                      dst->element_two_state);
     sv4_t initial = llg_element_default(dst->element_width,
@@ -19,7 +19,7 @@ static void llg_dyn_new_count(llg_dyn_array_t* dst, size_t size,
     int32_t contents_changed = shape_changed;
     if (!contents_changed) {
         for (size_t i = 0; i < size; ++i) {
-            if (!sv4_same(dst->data[i], data[i])) {
+            if (!sv4_same(*llg_dyn_cell_read(dst, i), data[i])) {
                 contents_changed = 1;
                 break;
             }
@@ -29,8 +29,9 @@ static void llg_dyn_new_count(llg_dyn_array_t* dst, size_t size,
     sv4_t* contents_dependency = dst->contents_dependency;
     sv4_t* shape_dependency = dst->shape_dependency;
     llg_dyn_outdate_references(dst);
-    sv4_destroy_array(dst->data, dst->size);
+    if (dst->data) sv4_destroy_array(dst->data, dst->size);
     free(dst->data);
+    llg_dyn_cells_release(dst);
     dst->data = data;
     dst->size = size;
     llg_notify(notify, contents_dependency, shape_dependency,
@@ -42,6 +43,18 @@ void llg_dyn_new(llg_dyn_array_t* dst, sv4_t requested_size,
                  const llg_dyn_array_t* initializer) {
     size_t size = llg_checked_count(llg_dynamic_size(requested_size), sizeof(sv4_t));
     llg_dyn_new_count(dst, size, initializer);
+}
+
+void llg_dyn_fixed(llg_dyn_array_t* dst, uint64_t count) {
+    size_t size = llg_checked_count(count, sizeof(sv4_t));
+    if (count <= LLG_VALUE_DENSE_CELLS) {
+        llg_dyn_new_count(dst, size, NULL);
+        return;
+    }
+    if (dst->size || dst->references) llg_container_fatal("fixed array storage started twice");
+    llg_dyn_cells_start(dst, size);
+    llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
+               LLG_CONTAINER_CHANGED_CONTENTS | LLG_CONTAINER_CHANGED_SHAPE);
 }
 
 sv4_t llg_dyn_stream(const llg_dyn_array_t* array, uint32_t slice,
@@ -199,11 +212,20 @@ void llg_dyn_copy(llg_dyn_array_t* dst, const llg_dyn_array_t* src) {
         dst->element_signed == src->element_signed &&
         dst->element_two_state == src->element_two_state) {
         int32_t changed = 0;
-        for (size_t i = 0; i < dst->size; ++i) {
-            if (sv4_same(dst->data[i], src->data[i])) continue;
-            sv4_destroy(&dst->data[i]);
-            dst->data[i] = sv4_clone(&src->data[i]);
-            changed = 1;
+        if (dst->cells && src->cells) {
+            changed = llg_dyn_value_copy_cells(dst->cells, src->cells);
+        } else if (dst->cells || src->cells) {
+            for (size_t i = 0; i < dst->size; ++i) {
+                sv4_t value = sv4_clone(llg_dyn_cell_read(src, i));
+                changed |= llg_dyn_cell_store(dst, i, &value);
+            }
+        } else {
+            for (size_t i = 0; i < dst->size; ++i) {
+                if (sv4_same(dst->data[i], src->data[i])) continue;
+                sv4_destroy(&dst->data[i]);
+                dst->data[i] = sv4_clone(&src->data[i]);
+                changed = 1;
+            }
         }
         llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
                    changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0);
@@ -240,9 +262,15 @@ static sv4_t* llg_packed_merge_values(const sv4_t* a, size_t a_size,
 void llg_dyn_merge(llg_dyn_array_t* dst, const llg_dyn_array_t* a,
                    const llg_dyn_array_t* b) {
     size_t count = a->size > b->size ? a->size : b->size;
+    sv4_t* a_scratch;
+    sv4_t* b_scratch;
+    const sv4_t* a_data = llg_dyn_borrow_all(a, &a_scratch);
+    const sv4_t* b_data = llg_dyn_borrow_all(b, &b_scratch);
     sv4_t* values = llg_packed_merge_values(
-        a->data, a->size, b->data, b->size, count, dst->element_width,
+        a_data, a->size, b_data, b->size, count, dst->element_width,
         dst->element_signed, dst->element_two_state);
+    free(a_scratch);
+    free(b_scratch);
     llg_dyn_assign_values(dst, values, count);
     sv4_destroy_array(values, count);
     free(values);
@@ -250,6 +278,18 @@ void llg_dyn_merge(llg_dyn_array_t* dst, const llg_dyn_array_t* a,
 
 void llg_dyn_assign_values(llg_dyn_array_t* dst, const sv4_t* values,
                            size_t count) {
+    /* A fixed array stored on use keeps its storage for the same size. */
+    if (dst->cells && count == dst->size) {
+        int32_t changed = 0;
+        for (size_t i = 0; i < count; ++i) {
+            sv4_t value = llg_element_assign(values[i], dst->element_width, dst->element_signed,
+                                             dst->element_two_state);
+            changed |= llg_dyn_cell_store(dst, i, &value);
+        }
+        llg_notify(dst->notify, dst->contents_dependency, dst->shape_dependency,
+                   changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0);
+        return;
+    }
     sv4_t* data = llg_alloc_items(count, sizeof(*data));
     for (size_t i = 0; i < count; ++i)
         data[i] = llg_element_assign(values[i], dst->element_width,
@@ -259,7 +299,7 @@ void llg_dyn_assign_values(llg_dyn_array_t* dst, const sv4_t* values,
     int32_t contents_changed = shape_changed;
     if (!contents_changed) {
         for (size_t i = 0; i < count; ++i) {
-            if (!sv4_same(dst->data[i], data[i])) {
+            if (!sv4_same(*llg_dyn_cell_read(dst, i), data[i])) {
                 contents_changed = 1;
                 break;
             }
@@ -269,8 +309,9 @@ void llg_dyn_assign_values(llg_dyn_array_t* dst, const sv4_t* values,
     sv4_t* contents_dependency = dst->contents_dependency;
     sv4_t* shape_dependency = dst->shape_dependency;
     llg_dyn_outdate_references(dst);
-    sv4_destroy_array(dst->data, dst->size);
+    if (dst->data) sv4_destroy_array(dst->data, dst->size);
     free(dst->data);
+    llg_dyn_cells_release(dst);
     dst->data = data;
     dst->size = count;
     llg_notify(notify, contents_dependency, shape_dependency,
@@ -285,7 +326,7 @@ sv4_t llg_dyn_get(const llg_dyn_array_t* array, sv4_t index) {
     if (!llg_index(index, array->size, 0, &native))
         return llg_element_default(array->element_width, array->element_signed,
                                    array->element_two_state);
-    return sv4_clone(&array->data[native]);
+    return sv4_clone(llg_dyn_cell_read(array, native));
 }
 
 /* Out of line (LLG_OUTLYING) so the container functions other models run
@@ -307,7 +348,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_dyn_copy_range(
     for (size_t i = 0; i < n; ++i) {
         if (from_known && from >= 0 && (uint64_t)from <= SIZE_MAX - i &&
             (size_t)from + i < src->size)
-            cells[i] = llg_element_assign(src->data[(size_t)from + i],
+            cells[i] = llg_element_assign(*llg_dyn_cell_read(src, (size_t)from + i),
                                           dst->element_width,
                                           dst->element_signed,
                                           dst->element_two_state);
@@ -320,10 +361,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_dyn_copy_range(
     for (size_t i = 0; i < n; ++i) {
         if (to < 0 || (uint64_t)to > SIZE_MAX - i || (size_t)to + i >= dst->size)
             continue;
-        sv4_t* target = &dst->data[(size_t)to + i];
-        if (sv4_same(*target, cells[i])) continue;
-        sv4_move(target, &cells[i]);
-        changed = 1;
+        changed |= llg_dyn_cell_store(dst, (size_t)to + i, &cells[i]);
     }
     for (size_t i = 0; i < n; ++i) sv4_destroy(&cells[i]);
     free(cells);
@@ -344,13 +382,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_dyn_set_range(
         sv4_t cell = llg_element_assign(values[i], dst->element_width,
                                         dst->element_signed,
                                         dst->element_two_state);
-        sv4_t* target = &dst->data[(size_t)to + i];
-        if (sv4_same(*target, cell)) {
-            sv4_destroy(&cell);
-            continue;
-        }
-        sv4_move(target, &cell);
-        changed = 1;
+        changed |= llg_dyn_cell_store(dst, (size_t)to + i, &cell);
     }
     if (changed)
         llg_notify(dst->notify, dst->contents_dependency,
@@ -363,17 +395,19 @@ int32_t llg_dyn_set(llg_dyn_array_t* array, sv4_t index, sv4_t value) {
     sv4_t assigned = llg_element_assign(
         value, array->element_width, array->element_signed,
         array->element_two_state);
-    if (sv4_same(array->data[native], assigned)) {
-        sv4_destroy(&assigned);
-        return 1;
-    }
-    sv4_move(&array->data[native], &assigned);
+    if (!llg_dyn_cell_store(array, native, &assigned)) return 1;
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);
     return 1;
 }
 
 sv4_t llg_dyn_reduce(const llg_dyn_array_t* array, int32_t operation) {
+    if (array->cells) {
+        sv4_t result = llg_reduce_identity(array->element_width, array->element_signed, operation);
+        for (size_t i = 0; i < array->size; ++i)
+            sv4_replace(&result, llg_reduce_step(result, *llg_dyn_cell_read(array, i), operation));
+        return result;
+    }
     return llg_reduce_values(array->data, array->size, array->element_width,
                              array->element_signed, operation);
 }
@@ -383,7 +417,21 @@ sv4_t llg_dyn_reduce_with(const llg_dyn_array_t* array, int32_t operation,
                           int32_t result_two_state, llg_container_eval_fn eval,
                           void* context) {
     llg_check_element_type(result_width);
-    return llg_reduce_values_with(
-        array->data, array->size, operation, result_width, result_signed,
-        result_two_state, eval, context);
+    if (!array->cells)
+        return llg_reduce_values_with(array->data, array->size, operation, result_width,
+                                      result_signed, result_two_state, eval, context);
+    /* llg_reduce_values_with over the cells, read in place. */
+    sv4_t result = llg_reduce_identity(result_width, result_signed, operation);
+    for (size_t i = 0; i < array->size; ++i) {
+        sv4_t index = sv4_from_u64((uint64_t)i, 32, 1);
+        sv4_t value = llg_container_eval(eval, *llg_dyn_cell_read(array, i), index, context);
+        sv4_replace(&value,
+                    llg_element_assign(value, result_width, result_signed, (uint8_t)result_two_state));
+        sv4_replace(&result, llg_reduce_step(result, value, operation));
+        sv4_replace(&result,
+                    llg_element_assign(result, result_width, result_signed, (uint8_t)result_two_state));
+        sv4_destroy(&value);
+        sv4_destroy(&index);
+    }
+    return result;
 }

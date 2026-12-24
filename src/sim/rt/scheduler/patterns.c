@@ -358,7 +358,7 @@ static uint64_t llg_pattern_cell_items(llg_pattern_out_t* out,
         }
         const sv4_t* cell = cells->fallback
                                 ? cells->fallback
-                                : llg_fixed_array_peek(cells->array, cells->base + at);
+                                : llg_fixed_array_peek_read(cells->array, cells->base + at);
         llg_pattern_flat(out, element, *cell, 0);
         at++;
     }
@@ -412,17 +412,17 @@ static void llg_pattern_value(llg_pattern_out_t* out,
         llg_pattern_put(out, "}", 1);
         return;
     }
-    case LLG_VALUE_FIXED_ARRAY: {
+    case LLG_VALUE_FIXED_ARRAY:
+    case LLG_VALUE_FIXED_CELLS: {
         const llg_pattern_type_t* array =
             type && type->kind == LLG_PATTERN_FIXED_ARRAY ? type : NULL;
         size_t total = 1;
         for (size_t d = 0; array && d < array->count; ++d)
             total *= (size_t)llg_pattern_extent(array->bounds[2 * d], array->bounds[2 * d + 1]);
-        if (!array || total != desc->item_count) {
-            llg_pattern_value_items(out, NULL, 0, value->value.items, desc->item_count, NULL, 0);
-            return;
-        }
-        llg_pattern_value_items(out, array, 0, value->value.items, desc->item_count, NULL, 0);
+        const llg_value_t* items = desc->kind == LLG_VALUE_FIXED_ARRAY ? value->value.items : NULL;
+        const llg_dyn_value_array_t* lazy = items ? NULL : value->value.cells;
+        llg_pattern_value_items(out, array && total == desc->item_count ? array : NULL, 0, items,
+                                desc->item_count, lazy, 0);
         return;
     }
     case LLG_VALUE_CONTAINER: {
@@ -511,7 +511,10 @@ static void llg_pattern_container(llg_pattern_out_t* out,
         for (size_t d = 0; d < type->count; ++d)
             total *= (size_t)llg_pattern_extent(type->bounds[2 * d], type->bounds[2 * d + 1]);
         if (total == array->size) {
-            llg_pattern_packed_items(out, type, 0, array->data, array->size);
+            sv4_t* scratch;
+            llg_pattern_packed_items(out, type, 0, llg_dyn_borrow_all(array, &scratch),
+                                     array->size);
+            free(scratch);
             return;
         }
     }
@@ -534,8 +537,9 @@ static void llg_pattern_container(llg_pattern_out_t* out,
                 llg_pattern_flat(out, element, entry->value, 0);
             }
         } else {
+            sv4_t* scratch = NULL;
             const sv4_t* data = queue ? ((const llg_queue_t*)container)->data
-                                      : ((const llg_dyn_array_t*)container)->data;
+                                      : llg_dyn_borrow_all(container, &scratch);
             size_t size = queue ? ((const llg_queue_t*)container)->size
                                 : ((const llg_dyn_array_t*)container)->size;
             printed = size;
@@ -543,6 +547,7 @@ static void llg_pattern_container(llg_pattern_out_t* out,
                 if (i) llg_pattern_separator(out);
                 llg_pattern_flat(out, element, data[i], 0);
             }
+            free(scratch);
         }
     } else if (assoc) {
         const llg_assoc_value_t* array = container;

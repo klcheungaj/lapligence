@@ -1,15 +1,25 @@
 //! Container calls consume only explicitly prepared operand snapshots.
 use super::*;
-/// The item a path names below `_llg_element`.
-fn element_item(path: &[u32]) -> String {
-    let mut item = "_llg_element->value".to_owned();
-    for (depth, step) in path.iter().enumerate() {
-        if depth > 0 {
-            item.push_str(".value");
-        }
-        item.push_str(&format!(".items[{step}]"));
+/// The item a path names below `_llg_element`, a value of type `ty`, for a
+/// write.
+fn element_item(ty: &IrContainerElement, path: &[u32]) -> Result<String, String> {
+    super::super::native_values::item_path("_llg_element", ty, path, true)
+}
+
+/// Element `index` of the fixed-array item `item` (an `llg_value_t*`) of
+/// `total` elements: dense items, or a cell stored on use that only a
+/// `write` creates.
+fn fixed_item_element(item: &str, total: u64, index: &str, write: bool) -> String {
+    if crate::sim::ir::fixed_cells_count(total) {
+        let locator = if write {
+            "llg_value_cells_at"
+        } else {
+            "llg_value_cells_read"
+        };
+        format!("(*{locator}({item}, {index}))")
+    } else {
+        format!("({item})->value.items[{index}]")
     }
-    item
 }
 
 /// Whether a nested queue element is built from an associative array.
@@ -195,7 +205,15 @@ pub(super) fn render(
             // source's element array; recursive storage copies a view.
             let to_dynamic = matches!(ctx.model.containers[*dst].kind, IrContainerKind::Dynamic);
             let source = name(frame, *src)?;
-            if ctx.model.containers[*dst].element.is_packed() {
+            if ctx.model.containers[*dst].element.is_packed()
+                && ctx.model.containers[*src].initial_size.is_some()
+            {
+                // A fixed array may store its elements on use.
+                format!(
+                    "    {{ sv4_t* _llg_scratch; const sv4_t* _llg_data = llg_dyn_borrow_all(&{source}, &_llg_scratch); llg_queue_assign_values(&{}, _llg_data, {source}.size); free(_llg_scratch); }}\n",
+                    name(frame, *dst)?
+                )
+            } else if ctx.model.containers[*dst].element.is_packed() {
                 format!(
                     "    {}(&{}, {source}.data, {source}.size);\n",
                     if to_dynamic {
@@ -250,6 +268,15 @@ pub(super) fn render(
                 "llg_real_method_assign_values"
             };
             let source = name(frame, *src)?;
+            if ctx.model.containers[*src].initial_size.is_some() {
+                // A fixed array may store its elements on use.
+                return Ok(format!(
+                    "    {{ llg_value_t* _llg_scratch; const llg_value_t* _llg_data = llg_dyn_value_borrow_all(&{source}, &_llg_scratch); {function}(&{}, _llg_data, {source}.size, {}, {}, NULL); free(_llg_scratch); }}\n",
+                    name(frame, *dst)?,
+                    method_code(*method),
+                    callback.as_deref().unwrap_or("NULL")
+                ));
+            }
             format!(
                 "    {function}(&{}, {source}.data, {source}.size, {}, {}, NULL);\n",
                 name(frame, *dst)?,
@@ -1154,8 +1181,9 @@ pub(super) fn render(
                 }
             };
             let mut stores = String::new();
+            let element_type = &ctx.model.containers[*container].element;
             for item in items {
-                let leaf = element_item(&item.path);
+                let leaf = element_item(element_type, &item.path)?;
                 let store = match &item.value {
                     IrElementItemValue::Packed(value) => {
                         let value = operand(frame, owners, value)?.code;
@@ -1325,9 +1353,10 @@ pub(super) fn render(
             {
                 frame.note_ref_store(*value)?;
             }
-            let item = frame.value_item_root(root, items)?;
+            let reads = matches!(operation, IrContainerStmt::ValueItemToContainer { .. });
+            let item = frame.value_item_root(root, items, !reads)?;
             let target = name(frame, *container)?;
-            if matches!(operation, IrContainerStmt::ValueItemToContainer { .. }) {
+            if reads {
                 format!("    llg_value_item_to_{kind}(&{target}, {item});\n")
             } else {
                 format!("    llg_value_item_from_{kind}({item}, &{target});\n")
@@ -1337,12 +1366,13 @@ pub(super) fn render(
             if let IrValueItemRoot::Value(value) = root {
                 frame.note_ref_store(*value)?;
             }
-            let item = frame.value_item_root(root, items)?;
+            let item = frame.value_item_root(root, items, true)?;
             let total = frame.ctx.model.array(*array).total;
             if frame.ctx.model.array(*array).real {
                 let source = frame.real_column_cell(*array, "_llg_n")?;
+                let element = fixed_item_element(&item, total, "_llg_n", true);
                 format!(
-                    "    for (uint64_t _llg_n = 0; _llg_n < {total}ULL; ++_llg_n) ({item})->value.items[_llg_n].value.real = *{source};\n"
+                    "    for (uint64_t _llg_n = 0; _llg_n < {total}ULL; ++_llg_n) {element}.value.real = *{source};\n"
                 )
             } else if !frame.ctx.model.array(*array).sparse() {
                 // Dense cells hold the items' own type (SV 7.6 equivalence).
@@ -1366,8 +1396,12 @@ pub(super) fn render(
             let value = match (source, root) {
                 (Some(source), _) => format!("*{}", frame.real_column_cell(*source, "_llg_n")?),
                 (None, Some(root)) => {
-                    let item = frame.value_item_root(root, items)?;
-                    format!("({item})->value.items[_llg_n].value.real")
+                    let item = frame.value_item_root(root, items, false)?;
+                    let total = frame.ctx.model.array(*array).total;
+                    format!(
+                        "{}.value.real",
+                        fixed_item_element(&item, total, "_llg_n", false)
+                    )
                 }
                 (None, None) => return Err("real column has no source".to_owned()),
             };

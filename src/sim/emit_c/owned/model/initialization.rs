@@ -1066,11 +1066,8 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
         );
         initialize.push_str(&super::super::super::containers::declaration_and_init(container)?.1);
         destroy.push_str(&super::super::super::containers::destroy(container));
-        if let Some(start) = super::super::super::containers::fixed_value_elements(container, name)
-        {
+        if let Some(start) = super::super::super::containers::fixed_view_start(container, name) {
             initialize.push_str(&format!("    {start}\n"));
-        } else if let Some(size) = container.initial_size {
-            initialize.push_str(&format!("    {{ sv4_t size = sv4_from_u64({size}ULL, 64, 0); llg_dyn_new(&{name}, size, NULL); sv4_destroy(&size); }}\n"));
         }
     }
     for object in &model.objects {

@@ -480,6 +480,10 @@ void llg_dyn_value_copy_range(llg_dyn_value_array_t* dst, sv4_t dst_start,
  * members and fixed-array items merge item by item and a nested container
  * element by element, so only leaves (packed, real, string and handle
  * values) are compared. A leaf that is not known equal takes its default. */
+static void llg_dyn_value_merge_cells(llg_dyn_value_array_t* dst,
+                                      const llg_dyn_value_array_t* a,
+                                      const llg_dyn_value_array_t* b, size_t size);
+
 static void llg_value_merge(llg_value_t* target, const llg_value_desc_t* desc,
                             const llg_value_t* a, const llg_value_t* b) {
     switch (desc->kind) {
@@ -492,6 +496,12 @@ static void llg_value_merge(llg_value_t* target, const llg_value_desc_t* desc,
                 llg_value_merge(&target->value.items[i],
                                 llg_value_item_desc(desc, i),
                                 &a->value.items[i], &b->value.items[i]);
+            return;
+        case LLG_VALUE_FIXED_CELLS:
+            llg_value_copy(target, desc, NULL);
+            if (target->value.cells && a->value.cells && b->value.cells)
+                llg_dyn_value_merge_cells(target->value.cells, a->value.cells, b->value.cells,
+                                          target->value.cells->size);
             return;
         case LLG_VALUE_CONTAINER:
             llg_value_copy(target, desc, NULL);
@@ -897,14 +907,14 @@ static void llg_dyn_value_replace_from_packed(
     for (size_t i = 0; i < source->size; ++i) {
         llg_value_default(&data[i], dst->element);
         if (dst->element->kind == LLG_VALUE_PACKED) {
-            sv4_t value = sv4_cast(source->data[i], dst->element->packed_width,
+            sv4_t value = sv4_cast(*llg_dyn_cell_read(source, i), dst->element->packed_width,
                                    dst->element->packed_signed);
             if (dst->element->packed_two_state)
                 sv4_replace(&value, sv4_to_two_state(value));
             sv4_move(&data[i].value.packed, &value);
         } else {
             data[i].value.real = llg_value_real_convert(
-                dst->element, sv4_to_real(source->data[i]));
+                dst->element, sv4_to_real(*llg_dyn_cell_read(source, i)));
         }
     }
     llg_dyn_value_commit(dst, data, source->size);
@@ -941,8 +951,10 @@ int32_t llg_dyn_value_set_nested_container_from_packed(
     int32_t change = 0;
     llg_value_t* target =
         llg_dyn_value_nested_target(array, indices, count, &change);
-    if (target && llg_nested_seq_store(target, llg_seq_view_of_dyn(source)))
+    sv4_t* scratch = NULL;
+    if (target && llg_nested_seq_store(target, llg_seq_view_of_dyn(source, &scratch)))
         change |= LLG_CONTAINER_CHANGED_CONTENTS;
+    free(scratch);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency, change);
     return target != NULL;

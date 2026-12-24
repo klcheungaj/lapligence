@@ -148,6 +148,13 @@ void llg_fixed_array_view_init(llg_fixed_array_t*, llg_fixed_array_t*, uint64_t,
 void llg_fixed_array_stream_segments(llg_fixed_array_t*, const llg_fixed_array_t* const*, size_t, int32_t, int32_t, uint32_t);
 void llg_fixed_array_merge(llg_fixed_array_t*, const llg_fixed_array_t*, const llg_fixed_array_t*, const sv4_t*, const sv4_t*, int32_t);
 const sv4_t* llg_fixed_array_peek(const llg_fixed_array_t*, uint64_t);
+/* Reads that store no cell a pending range covers: `peek_read` is valid only
+ * until its next call or the array's next change (one shared scratch value
+ * holds a range cell); `get` returns an owner. */
+const sv4_t* llg_fixed_array_peek_read(const llg_fixed_array_t*, uint64_t);
+sv4_t llg_fixed_array_get(const llg_fixed_array_t*, uint64_t);
+/* Whether cells `i` and `j` hold different values; stores no cell. */
+int32_t llg_fixed_array_cells_differ(const llg_fixed_array_t*, uint64_t i, uint64_t j);
 sv4_t* llg_fixed_array_cell(llg_fixed_array_t*, uint64_t);
 void llg_fixed_array_destroy(void*);
 void llg_fixed_array_copy(llg_fixed_array_t*, const llg_fixed_array_t*, int32_t, int32_t);

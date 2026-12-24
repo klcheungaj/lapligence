@@ -292,6 +292,15 @@ impl Validator<'_> {
                     indices: indices.clone(),
                     key: key.as_deref().cloned(),
                 };
+                // An event element is the handle leaf itself.
+                if item_path.is_empty() && matches!(ty, IrClassFieldType::Chandle) {
+                    let element = slot
+                        .located_element(storage, self.string_return.get(), &self.model)
+                        .map_err(|error| IrValidationError::new(path, error.to_string()))?;
+                    if matches!(element, IrContainerElement::Event) {
+                        return Ok(());
+                    }
+                }
                 slot.element(storage, true, self.string_return.get(), &self.model)
                     .map_err(|error| IrValidationError::new(path, error.to_string()))?
             }

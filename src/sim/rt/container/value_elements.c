@@ -551,7 +551,29 @@ static const sv4_t* llg_value_item_packed(const llg_value_t* item,
     return values;
 }
 
+/* Packed payloads, borrowed, of a fixed member array stored on use; the
+ * caller frees the returned array. */
+static sv4_t* llg_value_cells_packed(const llg_value_t* item) {
+    const llg_dyn_value_array_t* cells = item->value.cells;
+    if (cells->element->kind != LLG_VALUE_PACKED)
+        llg_container_fatal("packed container member has a non-packed element");
+    sv4_t* values = llg_alloc_items(cells->size, sizeof(*values));
+    for (size_t i = 0; i < cells->size; ++i)
+        values[i] = llg_dyn_value_cell_read(cells, i)->value.packed;
+    return values;
+}
+
+static int32_t llg_value_item_cells(const llg_value_t* item) {
+    return item && item->desc && item->desc->kind == LLG_VALUE_FIXED_CELLS;
+}
+
 void llg_value_item_to_dyn(llg_dyn_array_t* dst, const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        sv4_t* values = llg_value_cells_packed(item);
+        llg_dyn_assign_values(dst, values, item->value.cells->size);
+        free(values);
+        return;
+    }
     size_t count = 0;
     sv4_t* gathered = NULL;
     const sv4_t* values = llg_value_item_packed(item, &count, &gathered);
@@ -560,6 +582,12 @@ void llg_value_item_to_dyn(llg_dyn_array_t* dst, const llg_value_t* item) {
 }
 
 void llg_value_item_to_queue(llg_queue_t* dst, const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        sv4_t* values = llg_value_cells_packed(item);
+        llg_queue_assign_values(dst, values, item->value.cells->size);
+        free(values);
+        return;
+    }
     size_t count = 0;
     sv4_t* gathered = NULL;
     const sv4_t* values = llg_value_item_packed(item, &count, &gathered);
@@ -569,6 +597,10 @@ void llg_value_item_to_queue(llg_queue_t* dst, const llg_value_t* item) {
 
 void llg_value_item_to_dyn_value(llg_dyn_value_array_t* dst,
                                  const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        llg_dyn_value_copy(dst, item->value.cells);
+        return;
+    }
     llg_seq_view_t view = llg_value_item_view(item);
     if (!view.size) {
         llg_dyn_value_delete(dst);
@@ -585,6 +617,16 @@ void llg_value_item_to_dyn_value(llg_dyn_value_array_t* dst,
 
 void llg_value_item_to_queue_value(llg_queue_value_array_t* dst,
                                    const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        llg_value_t* scratch;
+        llg_queue_value_array_t source = {0};
+        source.data = (llg_value_t*)llg_dyn_value_borrow_all(item->value.cells, &scratch);
+        source.size = item->value.cells->size;
+        source.element = item->value.cells->element;
+        llg_queue_value_copy(dst, &source);
+        free(scratch);
+        return;
+    }
     llg_seq_view_t view = llg_value_item_view(item);
     if (!view.size) {
         llg_queue_value_delete(dst);
@@ -600,13 +642,22 @@ void llg_value_item_to_queue_value(llg_queue_value_array_t* dst,
 }
 
 void llg_value_item_from_dyn(llg_value_t* item, const llg_dyn_array_t* src) {
+    if (llg_value_item_cells(item) && item->value.cells->size == src->size) {
+        for (size_t i = 0; i < src->size; ++i) {
+            llg_value_t cell = {item->desc->element, {.packed = *llg_dyn_cell_read(src, i)}};
+            (void)llg_value_cells_copy(item->value.cells, i, &cell);
+        }
+        return;
+    }
     if (llg_value_item_is_fixed(item, src->size)) {
         for (size_t i = 0; i < src->size; ++i)
-            sv4_copy(&item->value.items[i].value.packed, &src->data[i]);
+            sv4_copy(&item->value.items[i].value.packed, llg_dyn_cell_read(src, i));
         return;
     }
     llg_value_item_check(item);
-    (void)llg_nested_seq_store(item, llg_seq_view_of_dyn(src));
+    sv4_t* scratch;
+    (void)llg_nested_seq_store(item, llg_seq_view_of_dyn(src, &scratch));
+    free(scratch);
 }
 
 void llg_value_item_from_queue(llg_value_t* item, const llg_queue_t* src) {
@@ -616,6 +667,10 @@ void llg_value_item_from_queue(llg_value_t* item, const llg_queue_t* src) {
 
 void llg_value_item_from_dyn_value(llg_value_t* item,
                                    const llg_dyn_value_array_t* src) {
+    if (llg_value_item_cells(item) && item->value.cells->size == src->size) {
+        llg_dyn_value_copy(item->value.cells, src);
+        return;
+    }
     if (llg_value_item_is_fixed(item, src->size)) {
         for (size_t i = 0; i < src->size; ++i)
             llg_value_copy(&item->value.items[i], item->desc->element,

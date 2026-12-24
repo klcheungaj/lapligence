@@ -903,7 +903,7 @@ static int32_t rts_part_image(const rts_part_t* part, sv4_t* image) {
             vpi_error("LLG_VPI_MODEL", "the storage of this automatic variable disagrees with its type");
             return 0;
         }
-        *image = sv4_clone(llg_fixed_array_peek(cells, part->element));
+        *image = llg_fixed_array_get(cells, part->element);
         if (llg_sv4_width(*image) != leaf->width) {
             sv4_destroy(image);
             vpi_error("LLG_VPI_MODEL", "the storage of this automatic variable disagrees with its type");

@@ -210,7 +210,19 @@ on every access, so each read sees its own event. Copies, comparisons,
 membership, merges, `%p`, streams and GC tracing walk pages and treat the
 positions no page covers as one default; methods, `$readmem`/`$writemem` and
 DPI transport take a dense copy (`llg_dyn_value_take_all`/`put_all`), which
-the array method limit bounds.
+the array method limit bounds. The same store holds the items of a fixed
+array nested in a value (`LLG_VALUE_FIXED_CELLS`, a record member or a
+container element above the emitter's dense limit: `llg_value_item_at` and
+`llg_value_item_read` reach an item of either fixed kind) and the cells of a
+packed fixed-array view (`llg_dyn_fixed`, `llg_dyn_array_t.cells` above
+`LLG_VALUE_DENSE_CELLS`: `llg_dyn_cell_read`/`llg_dyn_cell_store` per cell,
+`llg_dyn_borrow_all`/`take_all`/`put_all` for a dense run).
+
+Reads of an integral descriptor array that must not store a cell a pending
+range covers (`scheduler/fixed_arrays.c`): `llg_fixed_array_peek_read` (valid
+until its next call, one shared scratch value), `llg_fixed_array_get` (an
+owner) and `llg_fixed_array_cells_differ`. `llg_fixed_array_peek` stores such
+a cell, so its address stays valid while generated code borrows it.
 
 Recursive equality (SIM-007) `llg_value_equality` returns unequal, equal or
 unknown: a known packed mismatch dominates, strings compare bytes, handles

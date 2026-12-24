@@ -26,9 +26,10 @@ static llg_seq_view_t llg_nested_seq_view(const llg_nested_seq_t* seq) {
     return view;
 }
 
-static llg_seq_view_t llg_seq_view_of_dyn(const llg_dyn_array_t* source) {
+/* free() `*scratch` once the view is read. */
+static llg_seq_view_t llg_seq_view_of_dyn(const llg_dyn_array_t* source, sv4_t** scratch) {
     llg_seq_view_t view = {0};
-    view.packed = source->data;
+    view.packed = llg_dyn_borrow_all(source, scratch);
     view.size = source->size;
     return view;
 }
@@ -246,7 +247,9 @@ llg_nested_seq_t* llg_nested_seq_merge(const llg_value_desc_t* desc,
             llg_dyn_init(&merged, element->packed_width, element->packed_signed,
                          element->packed_two_state);
             llg_dyn_merge(&merged, &first, &second);
-            llg_nested_seq_assign(seq, llg_seq_view_of_dyn(&merged));
+            sv4_t* scratch;
+            llg_nested_seq_assign(seq, llg_seq_view_of_dyn(&merged, &scratch));
+            free(scratch);
             llg_dyn_destroy(&merged);
             break;
         }

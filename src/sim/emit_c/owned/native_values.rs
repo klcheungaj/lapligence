@@ -86,7 +86,62 @@ pub(super) fn leaf_member(ty: IrClassFieldType) -> &'static str {
     }
 }
 
+/// C lvalue of the item `path` selects below the `llg_value_t*` expression
+/// `root`, a value of type `ty` (`root` itself for an empty path). Record
+/// members and dense fixed arrays index their items; a fixed array whose
+/// elements are stored on use (`LLG_VALUE_FIXED_CELLS`) locates the cell,
+/// which only a `write` creates.
+pub(super) fn item_path(
+    root: &str,
+    ty: &IrContainerElement,
+    path: &[u32],
+    write: bool,
+) -> Result<String, String> {
+    let mut item = root.to_owned();
+    let mut level = ty;
+    for (depth, step) in path.iter().enumerate() {
+        item = if crate::sim::ir::fixed_cells(level) {
+            let locator = if write {
+                "llg_value_cells_at"
+            } else {
+                "llg_value_cells_read"
+            };
+            let base = if depth == 0 { item } else { format!("&{item}") };
+            format!("(*{locator}({base}, {step}u))")
+        } else if depth == 0 {
+            format!("{item}->value.items[{step}]")
+        } else {
+            format!("{item}.value.items[{step}]")
+        };
+        level = crate::sim::ir::native_leaf_type(level, std::slice::from_ref(step))
+            .ok_or("native item path leaves its value type")?;
+    }
+    Ok(item)
+}
+
+/// [`item_path`] below a value whose type the site does not track: each
+/// step asks the runtime (`llg_value_item_at`, which creates an element
+/// stored on use).
+pub(super) fn item_path_untyped(root: &str, path: &[u32]) -> String {
+    let mut item = root.to_owned();
+    for (depth, step) in path.iter().enumerate() {
+        let base = if depth == 0 { item } else { format!("&{item}") };
+        item = format!("(*llg_value_item_at({base}, {step}u))");
+    }
+    item
+}
+
 impl Frame<'_, '_> {
+    /// Type of native value `index`.
+    pub(super) fn native_value_type(&self, index: usize) -> Result<&IrContainerElement, String> {
+        let model = self.ctx.model;
+        model
+            .native_values
+            .get(index)
+            .and_then(|value| model.native_types.get(value.ty))
+            .ok_or_else(|| "native value reference is out of bounds".to_owned())
+    }
+
     /// Create one default-constructed activation value owned by the current
     /// lexical scope and return its `llg_value_t*` expression.
     pub(super) fn new_native_value(&mut self, ty: usize) -> String {
@@ -266,14 +321,7 @@ impl Frame<'_, '_> {
             let element = native_leaf_type(root, &leaf.items)
                 .ok_or("native leaf path does not select a leaf")?
                 .clone();
-            let mut item = format!("({storage})");
-            for (depth, step) in leaf.items.iter().enumerate() {
-                item = if depth == 0 {
-                    format!("{item}->value.items[{step}]")
-                } else {
-                    format!("{item}.value.items[{step}]")
-                };
-            }
+            let item = item_path(&format!("({storage})"), root, &leaf.items, true)?;
             match (&leaf.value, element) {
                 (
                     IrNativeLeafExpr::Packed(value) | IrNativeLeafExpr::Real(value),
@@ -315,28 +363,44 @@ impl Frame<'_, '_> {
     }
 
     /// `llg_value_t*` of the item selected by a nonempty `path` below a
-    /// native value.
-    pub(super) fn native_value_item(&self, index: usize, path: &[u32]) -> Result<String, String> {
-        self.value_item(&format!("({})", self.native_value_read(index)?), path)
+    /// native value; only a `write` creates an element stored on use.
+    pub(super) fn native_value_item(
+        &self,
+        index: usize,
+        path: &[u32],
+        write: bool,
+    ) -> Result<String, String> {
+        let ty = self.native_value_type(index)?;
+        self.value_item(
+            &format!("({})", self.native_value_read(index)?),
+            ty,
+            path,
+            write,
+        )
     }
 
-    /// `llg_value_t*` of the item `path` selects below `root`.
+    /// `llg_value_t*` of the item `path` selects below `root`; only a
+    /// `write` creates an element stored on use.
     pub(super) fn value_item_root(
         &mut self,
         root: &IrValueItemRoot,
         path: &[u32],
+        write: bool,
     ) -> Result<String, String> {
         match root {
             // The whole value is the container (a mailbox message).
             IrValueItemRoot::Value(value) if path.is_empty() => self.native_value_read(*value),
-            IrValueItemRoot::Value(value) => self.native_value_item(*value, path),
+            IrValueItemRoot::Value(value) => self.native_value_item(*value, path, write),
             // An empty path names a whole nested container element.
             IrValueItemRoot::Element(element) if path.is_empty() => {
                 Ok(format!("((llg_value_t*){})", self.chandle(element)?))
             }
             IrValueItemRoot::Element(element) => {
+                let ty = element
+                    .located_value(self.ctx.model)
+                    .map_err(|error| error.to_string())?;
                 let element = self.chandle(element)?;
-                self.value_item(&format!("((llg_value_t*){element})"), path)
+                self.value_item(&format!("((llg_value_t*){element})"), ty, path, write)
             }
             IrValueItemRoot::AssocDefault(container) => {
                 let slot = format!(
@@ -346,47 +410,53 @@ impl Frame<'_, '_> {
                 if path.is_empty() {
                     Ok(slot)
                 } else {
-                    self.value_item(&format!("({slot})"), path)
+                    let ty = &self
+                        .ctx
+                        .model
+                        .containers
+                        .get(*container)
+                        .ok_or("container index is out of bounds")?
+                        .element;
+                    self.value_item(&format!("({slot})"), ty, path, write)
                 }
             }
         }
     }
 
     /// `llg_value_t*` of the item selected by a nonempty `path` below the
-    /// `llg_value_t*` expression `root`.
-    pub(super) fn value_item(&self, root: &str, path: &[u32]) -> Result<String, String> {
-        let mut item = root.to_owned();
-        for (depth, step) in path.iter().enumerate() {
-            item = if depth == 0 {
-                format!("{item}->value.items[{step}]")
-            } else {
-                format!("{item}.value.items[{step}]")
-            };
-        }
+    /// `llg_value_t*` expression `root` of type `ty`.
+    pub(super) fn value_item(
+        &self,
+        root: &str,
+        ty: &IrContainerElement,
+        path: &[u32],
+        write: bool,
+    ) -> Result<String, String> {
         if path.is_empty() {
             return Err("native value item requires an item path".to_owned());
         }
-        Ok(format!("&{item}"))
+        Ok(format!("&{}", item_path(root, ty, path, write)?))
     }
 
-    /// Address of one leaf payload selected by `path` below a native value.
+    /// Address of one leaf payload selected by `path` below a native value;
+    /// only a `write` creates an element stored on use.
     pub(super) fn native_value_leaf(
         &self,
         index: usize,
         path: &[u32],
         ty: IrClassFieldType,
+        write: bool,
     ) -> Result<String, String> {
-        let mut item = format!("({})", self.native_value_read(index)?);
-        for (depth, step) in path.iter().enumerate() {
-            item = if depth == 0 {
-                format!("{item}->value.items[{step}]")
-            } else {
-                format!("{item}.value.items[{step}]")
-            };
-        }
         if path.is_empty() {
             return Err("native value leaf requires an item path".to_owned());
         }
+        let root = self.native_value_type(index)?;
+        let item = item_path(
+            &format!("({})", self.native_value_read(index)?),
+            root,
+            path,
+            write,
+        )?;
         Ok(format!("&{item}.value.{}", leaf_member(ty)))
     }
 }

@@ -1,0 +1,16 @@
+queue 2 a b z [] 2
+queue pop 1 a a filled 2
+assoc 2 x y [] 2
+class z 4 0 -2 5a 0f xx
+class sum 2 eq 0
+class copy 1 -2 5a
+class find '{15} 
+class reverse 5a 0f xor xx or Xf
+woke 7 at 1
+woke 15 at 2
+ref woke at 3
+alias woke at 4
+events hits 2 same 1 diff 0 trig 1
+null 1
+auto two last [] 3 2
+auto event 1 0
