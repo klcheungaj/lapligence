@@ -39,4 +39,17 @@ collapsed type of IEEE 1800-2009 Table 23-1.
   - 10.6.2, lines 13397-13398: "When released, the net shall immediately be
     assigned the value determined by the drivers of the net." (`n[3]` reads
     `09` again).
+- `inout_cells_4500.sv`: a whole 4,500-cell net-array inout whose cells each
+  have two drivers, a loop-generate assignment in the child (`5i mod 256`
+  while `en` is 1, else `z`) and the parent's whole-array assignment (`z`
+  except cell 7, `8'h3c`, until released to `z`). The sum skips cell 7
+  (573139); cell 7 resolves `8'h3c` against `8'h23` to `001xxxxx`. Clauses:
+  - 23.3.3.7, lines 41596-41597: "It is permissible to merge the
+    dominating and dominated nets into a single net, whose type shall be that
+    of the dominating net." (one wire per cell pair).
+  - 6.6.1, line 4771 (quoted above) for the conflicting bits.
+  - 21.2.1.5, lines 36268-36269: "The strength of a scalar net is reported
+    in a three-character format. The first two characters indicate the
+    strength."; Table 21-5 (lines 36312 and 36300: `Hi`, high impedance; `St`, strong
+    drive): an undriven bit reads `HiZ`, a strongly driven 1 `St1`.
 - `procedural_cell.sv`: nearest illegal form, a procedural write to a net cell.
