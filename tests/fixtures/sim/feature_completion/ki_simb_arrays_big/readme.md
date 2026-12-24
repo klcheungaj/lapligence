@@ -45,12 +45,14 @@ form when the `with` map does not read the index, comparisons pair runs, and
 - `huge_dump_scope.sv`: `$dumpvars(0, tb)` dumps every variable but the array
   above 2^24 cells (`LLG_MAX_WAVE_ARRAY_CELLS`), which a warning names.
 - `neg_*.sv`: each named limit stops generation with its error: a real array
-  above 2^24 cells (`LLG_MAX_EAGER_ARRAY_CELLS`, storage allocated whole), an
-  event array above 2^24 elements in a model that keeps the VPI catalog
-  (`LLG_MAX_EVENT_ARRAY_ELEMENTS`, `--vpi`), `sort`
-  and a locator method on an array above 2^24 elements
+  above 2^24 cells (`LLG_MAX_EAGER_ARRAY_CELLS`, storage allocated whole),
+  `sort` and a locator method on an array above 2^24 elements
   (`LLG_MAX_ARRAY_METHOD_CELLS`) and a `$dumpvars` argument naming an array
   above the waveform bound.
+- `vpi_event_array_limit.sv`: an event array above 2^24 elements stops
+  generation only in a model that keeps the VPI catalog
+  (`LLG_MAX_EVENT_ARRAY_ELEMENTS`, `--vpi`); without the catalog its
+  elements are stored on use, so it is not a `neg_*` fixture.
 
 Clauses:
 

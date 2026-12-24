@@ -138,8 +138,8 @@ fn named_limits_reject_with_their_errors() {
     );
     sim_cli::reject_case_with_args(
         SUITE,
-        "neg_event_array",
-        "neg_event_array.sv:7:11: [CODEGEN-005] named event array `e` in `tb` has 16777217 \
+        "vpi_event_array_limit",
+        "vpi_event_array_limit.sv:7:11: [CODEGEN-005] named event array `e` in `tb` has 16777217 \
          elements, above the limit of 16777216 (LLG_MAX_EVENT_ARRAY_ELEMENTS) of a model that \
          keeps the VPI catalog: the catalog lists each element of a fixed event array",
         &["--vpi"],
