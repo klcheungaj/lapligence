@@ -720,7 +720,7 @@ llg_string_t llg_pattern_format(const llg_pattern_type_t* types,
     out.type_count = type_count;
     out.abbreviated = (flags & LLG_PATTERN_ABBREVIATED) != 0;
     out.root = (flags & LLG_PATTERN_NESTED) == 0;
-    llg_pattern_field_t root = {NULL, type, storage};
+    llg_pattern_field_t root = {NULL, type, storage, 0};
     llg_pattern_field(&out, &root, source);
     if (out.truncated)
         llg_msg(LLG_MSG_RUNTIME_WARNING, NULL, "%%p output truncated at %" PRIu32 " characters", (uint32_t)LLG_PATTERN_OUTPUT_LIMIT);
