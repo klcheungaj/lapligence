@@ -45,3 +45,13 @@ fn record_container_members_merge_by_element() {
     );
     sim_cli::run_case_backend_parity(SUITE, "record_container_merge", expected, &[], &[]);
 }
+
+/// Selects four levels deep through a fixed level of an element holding
+/// containers of containers, and through a fixed level below a nested
+/// associative level.
+#[test]
+fn four_level_selects_bind_every_level() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_8/four_level_selects.out");
+    sim_cli::run_case_backend_parity(SUITE, "four_level_selects", expected, &[], &[]);
+}

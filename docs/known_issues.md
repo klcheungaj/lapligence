@@ -793,37 +793,38 @@ automatic records a fork shares.
 
 ## Resizable containers at subroutine, object and nesting boundaries
 
-**Status:** open for the forms below; every other container form at a
-subroutine, object or nesting boundary works. See
-[sim_features](sim_features.md).
+**Status:** narrowed (simb-defects-8): selects four levels deep through a
+fixed level of an element, and fixed levels below a nested associative
+level, work (`ki_simb_defects_8/four_level_selects`); the forms below remain.
+See [sim_features](sim_features.md).
 
 ### Symptom
 
-- A select four levels deep where a fixed level of an element holds a
-  container whose elements are containers (`v[k][i][j][x]` on
-  `int v[int][2][$][int]` or `int v[$][2][int][int]`) rejects with "llg
-  cannot resolve its array base".
-- A fixed level of an element of a nested associative array that holds a
-  container (`v[k][j][i][x]` on `int v[int][int][2][$]` or
-  `int v[$][int][2][int]`) rejects with "queue or dynamic-array member ... of
-  a container record element is only supported in assignment, call and
-  system-task statements".
+- `foreach` over a container selected inside a queue or associative array
+  that a fixed level of an element holds (`foreach (v[5][1][0][k])` on
+  `int v[int][2][$][int]`) rejects with "`foreach` over an element of `v` ...
+  is not supported for this element".
+- Such a select in a statement whose call or assignment operator precedes it
+  (`x = g() + v[k][1][0][7]`) rejects with "a container selected inside a
+  queue or dynamic-array member of a record element that a call or
+  assignment operator of the statement precedes is not supported".
 
 ### Cause
 
-A statement binds one alias per container it reaches through an element or a
-fixed cell; the select below such an alias resolves one more level, so a
-container selected inside the alias's own elements, or a cell of an element
-of a nested associative array, has no alias of its own.
+A statement binds each container a select crosses to an alias, outermost
+first, before it runs; `foreach` resolves its array without that staging. A
+member that an effect of the statement precedes binds where its use starts
+(decision EO-D4), after the aliases bound before the statement, so nothing
+can bind through it.
 
 ### Intended direction
 
-Bind every container level a select crosses, outermost first, as the single
-level does.
+Stage the `foreach` array as a statement does; bind the aliases below a
+member where the member binds.
 
 ### Reproduce
 
-Any statement naming `v[3][0][0][3]` on `int v[int][2][$][int]`.
+`foreach (v[5][1][0][k]) n += v[5][1][0][k];` on `int v[int][2][$][int]`.
 
 ## Nested assignments in operands that may be skipped
 

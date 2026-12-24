@@ -632,6 +632,12 @@ Macros, includes and their edition-specific behavior are counted in §11.
   (`afq[k][i]` of `int afq[int][2][$]`, `rq[0].q[i]`); an index outside the
   fixed range reads an empty array and drops a change (7.4.6)
   ([ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
+  A select binds every container level it crosses, so it reaches containers
+  inside such a fixed level and fixed levels below a nested associative level
+  (`v[k][i][j][x]` on `int v[int][2][$][int]`, `v[k][j][i][x]` on
+  `int v[int][int][2][$]`), and a cell of a record variable's member array of
+  containers (`r.m[0][k]`)
+  ([ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md)).
   An associative array in such a fixed array (`v[int][2][int]`), and an
   associative member of a record element (`rq[0].m`, also in a member array),
   moves with whole-element copies, pushes, pops, patterns, call results and

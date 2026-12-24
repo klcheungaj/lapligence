@@ -95,3 +95,22 @@ expression shall be evaluated, and their results shall be combined element by
 element. If the elements match, the element is returned. If they do not
 match, then the default-uninitialized value for that element's type shall be
 returned."
+
+## Selects four levels deep (`four_level_selects`)
+
+`v1[k][i][j][x]` on `int v1[int][2][$][int]` (and `int v2[$][2][int][int]`)
+rejected with "llg cannot resolve its array base", and `v3[k][j][i][x]` on
+`int v3[int][int][2][$]` (and `int v4[$][int][2][int]`) with "queue or
+dynamic-array member ... of a container record element is only supported in
+assignment, call and system-task statements": a statement bound the
+containers below its first aliases only when the first level was a nested
+element, and never bound the members of elements of an alias. It now binds
+each level the select crosses, outermost first, before the statement, for
+writes, compound writes, reads, methods and whole writes, with run-time,
+constant and string indices.
+
+7.4.5 (L8122-8124): "A multidimensional array is an array of arrays.
+Multidimensional arrays can be declared by including multiple dimensions in
+a single declaration. The dimensions preceding the identifier set the packed
+dimensions. The dimensions following the identifier set the unpacked
+dimensions."

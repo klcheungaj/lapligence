@@ -2546,7 +2546,7 @@ impl Codegen<'_> {
         root: StageRoot,
     ) -> Result<(), String> {
         loop {
-            if self.staged_nested_elements.is_empty() {
+            if self.staged_nested_elements.is_empty() && self.staged_element_members.is_empty() {
                 return Ok(());
             }
             let (mut members, mut nested) = (Vec::new(), Vec::new());
@@ -2564,11 +2564,59 @@ impl Codegen<'_> {
                 }
             }
             nested.retain(|(node, _, _)| self.staged_nested_element(*node).is_none());
-            if nested.is_empty() {
+            members.retain(|member| !self.member_staged(member));
+            if nested.is_empty() && members.is_empty() {
                 return Ok(());
             }
-            self.stage_nested_elements(path, nested, before, after)?;
+            // A member bound where its use starts (decision EO-D4) is bound
+            // after the statement's other aliases, so nothing resolves
+            // through it.
+            let placed = self.placed_member_aliases();
+            let below_placed = nested
+                .iter()
+                .map(|(_, selection, _)| Some(selection.container))
+                .chain(members.iter().map(|member| {
+                    self.record_element_of(member.element)
+                        .map(|selection| selection.container)
+                }))
+                .any(|container| container.is_some_and(|container| placed.contains(&container)));
+            if below_placed {
+                return Err(format!(
+                    "a container selected inside a queue or dynamic-array member of a record element that a call or assignment operator of the statement precedes is not supported in `{path}`; assign the member to a variable first"
+                ));
+            }
+            // Members of elements of an alias bind before the statement, as
+            // the alias does.
+            let (inner_before, inner_after) =
+                self.build_element_staging(path, members, nested, None)?;
+            before.extend(inner_before);
+            after.extend(inner_after);
         }
+    }
+
+    /// Whether `member` is bound already.
+    fn member_staged(&self, member: &StagedMember) -> bool {
+        let key = match member.run_time {
+            true => (member.node, RUN_TIME_MEMBER.to_owned()),
+            false => (member.element, aggregate_path_suffix(&member.path)),
+        };
+        self.staged_element_members.contains_key(&key)
+    }
+
+    /// The aliases of members bound where their use starts.
+    fn placed_member_aliases(&self) -> Vec<usize> {
+        self.placed_member_starts
+            .iter()
+            .filter_map(|start| self.placed_interface_bindings.get(start))
+            .flatten()
+            .filter_map(|bind| match bind {
+                IrStmt::Container(statement) => match &**statement {
+                    IrContainerStmt::BindElement { container, .. } => Some(*container),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
     }
 
     /// Stage the members and nested elements a container initializer reads;
