@@ -23,8 +23,10 @@ The expected values rest on IEEE 1800-2009 11.4.11
 
 (L15211, L15214-15216), with the decisions
 [R05-D1 and R05-D2](../../../../../docs/lrm_decisions.md): members and
-elements combine leaf by leaf; a container result has the larger size, and an
-element or key only one operand has counts as its default in the other.
+elements combine leaf by leaf; a container result, and a container member of
+a record, has the larger size, and an element or key only one operand has
+counts as its default in the other (`chain_records`: the queue members
+`0 1` and `1 1` merge to `0 1`).
 
 | Fixture | Contents | Expected output |
 | --- | --- | --- |

@@ -76,3 +76,22 @@ structure can be referenced by name."
 7.4.2 (L8053-8054): "Unpacked arrays can be made of any data type. Arrays
 whose elements are themselves arrays are declared as multidimensional arrays
 (see 7.4.5)."
+
+## Ambiguous conditionals of records with container members (`record_container_merge`)
+
+`t = c ? r : s` with an ambiguous `c`, on records holding queue, dynamic or
+associative members, emptied each such member whose arms differed, while a
+whole container operand merges element by element (decision R05-D2). Each
+member now merges the same way: positions to the larger size, keys to their
+union, an element only one arm has merging with the element default, also
+for queue-element and call arms, a target that is an arm, nested containers,
+a fixed member array of containers and a record member (decision R05-D1,
+changed). Integral elements of the case differ in every bit where they
+differ, as R05-D2 leaves differing elements to their default; integral keys
+are printed by hand, as `%p` spells them differently (decision S24-D2).
+
+11.4.11 (L15214-15216): "Otherwise, both the first expression and second
+expression shall be evaluated, and their results shall be combined element by
+element. If the elements match, the element is returned. If they do not
+match, then the default-uninitialized value for that element's type shall be
+returned."

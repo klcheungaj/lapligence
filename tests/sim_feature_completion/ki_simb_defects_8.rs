@@ -35,3 +35,13 @@ fn record_member_cells_take_selects() {
     );
     sim_cli::run_case_backend_parity(SUITE, "record_member_cells", expected, &[], &[]);
 }
+
+/// An ambiguous `?:` of records merges their queue, dynamic and associative
+/// members element by element (decision R05-D1).
+#[test]
+fn record_container_members_merge_by_element() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_8/record_container_merge.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "record_container_merge", expected, &[], &[]);
+}

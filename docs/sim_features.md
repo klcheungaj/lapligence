@@ -1407,7 +1407,8 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   String, chandle and native-record results follow the same immediate-boundary
   rule: equal strings/pointers survive, otherwise `""`/null; native record
   members merge as wholes, an integral member survives only when known equal,
-  and each reached arm (calls included) is evaluated once (SIM-004). Fixed
+  a queue, dynamic or associative member merges element by element (decision
+  R05-D1), and each reached arm (calls included) is evaluated once (SIM-004). Fixed
   arrays of strings, handles and native records merge known-equal immediate
   elements and default the rest (SIM-007). Queue, dynamic-array and
   associative-array operands (packed, string, record and nested-container
