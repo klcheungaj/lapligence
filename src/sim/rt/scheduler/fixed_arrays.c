@@ -21,6 +21,20 @@ struct llg_fixed_block {
     uint32_t registered;    /* In the address table. */
 };
 
+/* Pending ranges are disjoint and kept in a treap ordered by start, so a
+ * read finds the range holding its cell in O(log n) and a row write replaces
+ * the ranges of its interval in O(log n) plus the ranges it removes. A
+ * uniform range holds its value in the array's cell type, so a read borrows
+ * it in place; an image range computes each cell from `image`. */
+struct llg_fixed_range {
+    uint64_t start, count, source;
+    int32_t two_state; /* Image ranges: X and Z read as 0. */
+    sv4_t value;
+    llg_fixed_image_t* image;
+    llg_fixed_range_t *left, *right;
+    uint64_t priority;
+};
+
 static _Noreturn void fixed_bad_state(const char* reason) {
     llg_msg(LLG_MSG_INTERNAL, NULL, "%s", reason);
     abort();
@@ -441,7 +455,9 @@ static void fixed_inertial_forget(const sv4_t* target) {
 
 static sv4_t fixed_read(const llg_fixed_array_t*, uint64_t);
 static void fixed_ranges_destroy(llg_fixed_range_t*);
-static llg_fixed_range_t* fixed_ranges_copy(const llg_fixed_array_t*, uint64_t, uint64_t, uint64_t, int32_t);
+static const llg_fixed_range_t* fixed_range_at(const llg_fixed_range_t*, uint64_t);
+static llg_fixed_range_t* fixed_ranges_window(const llg_fixed_range_t*, uint64_t, uint64_t, uint64_t, int32_t,
+                                              const sv4_t*, const sv4_t*, const sv4_t*);
 static void fixed_array_snapshot(llg_fixed_array_t*, const llg_fixed_array_t*, int32_t);
 static void fixed_array_apply(llg_fixed_array_t*, const llg_fixed_array_t*);
 
@@ -634,6 +650,14 @@ const sv4_t* llg_fixed_array_sampled_peek(const llg_fixed_array_t* array, uint64
     return llg_fixed_array_peek(array, index);
 }
 
+/* The value of the unstored cell `index` of an owner, borrowed in place: its
+ * uniform range's value or the default; NULL for a cell of an image range. */
+static const sv4_t* fixed_unstored(const llg_fixed_array_t* array, uint64_t index) {
+    const llg_fixed_range_t* range = array->ranges ? fixed_range_at(array->ranges, index) : NULL;
+    if (!range) return &array->initial;
+    return range->image ? NULL : &range->value;
+}
+
 const sv4_t* llg_fixed_array_peek(const llg_fixed_array_t* array, uint64_t index) {
     if (!array || index >= array->total) fixed_bad_state("invalid fixed array index");
     if (array->owner) {
@@ -641,8 +665,11 @@ const sv4_t* llg_fixed_array_peek(const llg_fixed_array_t* array, uint64_t index
         return llg_fixed_array_peek(array->owner, array->origin + index);
     }
     sv4_t* cell = fixed_find(array, index);
-    if (!cell && array->ranges) return llg_fixed_array_cell((llg_fixed_array_t*)array, index);
-    return cell ? cell : &array->initial;
+    if (cell) return cell;
+    if (!array->ranges) return &array->initial;
+    const sv4_t* value = fixed_unstored(array, index);
+    /* An image cell has no value to borrow until it is computed and stored. */
+    return value ? value : llg_fixed_array_cell((llg_fixed_array_t*)array, index);
 }
 
 /* The scratch value of llg_fixed_array_peek_read. */
@@ -656,7 +683,8 @@ const sv4_t* llg_fixed_array_peek_read(const llg_fixed_array_t* array, uint64_t 
     }
     sv4_t* cell = fixed_find(array, index);
     if (cell) return cell;
-    if (!array->ranges) return &array->initial;
+    const sv4_t* value = fixed_unstored(array, index);
+    if (value) return value;
     sv4_replace(&fixed_peek_scratch, fixed_read(array, index));
     return &fixed_peek_scratch;
 }
@@ -677,11 +705,9 @@ int32_t llg_fixed_array_cells_differ(const llg_fixed_array_t* array, uint64_t i,
     }
     const sv4_t* first = fixed_find(owner, i);
     const sv4_t* second = fixed_find(owner, j);
-    if (!owner->ranges) {
-        if (!first) first = &owner->initial;
-        if (!second) second = &owner->initial;
-        return first != second && !sv4_same(*first, *second);
-    }
+    if (!first) first = fixed_unstored(owner, i);
+    if (!second) second = fixed_unstored(owner, j);
+    if (first && second) return first != second && !sv4_same(*first, *second);
     sv4_t a = fixed_read(owner, i), b = fixed_read(owner, j);
     int32_t differ = !sv4_same(a, b);
     sv4_destroy(&a);
@@ -1074,14 +1100,6 @@ void llg_fixed_array_fill(llg_fixed_array_t* dst, sv4_t value, int32_t two_state
     llg_value_scope_end(scope);
 }
 
-struct llg_fixed_range {
-    uint64_t start, count, source;
-    int32_t two_state;
-    sv4_t value;
-    llg_fixed_image_t* image;
-    llg_fixed_range_t* next;
-};
-
 struct llg_fixed_image {
     size_t refs, count;
     llg_fixed_array_t* sources;
@@ -1102,20 +1120,229 @@ static void fixed_image_release(llg_fixed_image_t* image) {
     free(image);
 }
 
-static void fixed_ranges_destroy(llg_fixed_range_t* range) {
-    while (range) {
-        llg_fixed_range_t* next = range->next;
-        sv4_destroy(&range->value);
-        fixed_image_release(range->image);
-        free(range);
-        range = next;
-    }
-}
-
 static sv4_t fixed_convert(sv4_t value, uint32_t width, int32_t sign, int32_t two_state) {
     sv4_t result = sv4_cast(value, width, (int8_t)sign);
     if (two_state) sv4_replace(&result, sv4_to_two_state(result));
     return result;
+}
+
+/* Treap priorities: a hash of a creation count is deterministic and keeps the
+ * expected depth logarithmic whatever order rows are written in. */
+static uint64_t fixed_range_serial;
+
+static llg_fixed_range_t* fixed_range_new(uint64_t start, uint64_t count) {
+    llg_fixed_range_t* range = llg_checked_calloc(1, sizeof(*range), "fixed value range");
+    range->start = start;
+    range->count = count;
+    range->priority = (uint64_t)fixed_hash(++fixed_range_serial);
+    return range;
+}
+
+static void fixed_range_free(llg_fixed_range_t* range) {
+    sv4_destroy(&range->value);
+    fixed_image_release(range->image);
+    free(range);
+}
+
+static void fixed_ranges_destroy(llg_fixed_range_t* range) {
+    /* Rotating left children up frees the tree without recursion. */
+    while (range) {
+        llg_fixed_range_t* left = range->left;
+        if (left) {
+            range->left = left->right;
+            left->right = range;
+            range = left;
+            continue;
+        }
+        llg_fixed_range_t* next = range->right;
+        fixed_range_free(range);
+        range = next;
+    }
+}
+
+/* `*below` takes the ranges starting before `key`, `*rest` the others. */
+static void fixed_ranges_split(llg_fixed_range_t* tree, uint64_t key, llg_fixed_range_t** below,
+                               llg_fixed_range_t** rest) {
+    while (tree) {
+        if (tree->start < key) {
+            *below = tree;
+            below = &tree->right;
+            tree = tree->right;
+        } else {
+            *rest = tree;
+            rest = &tree->left;
+            tree = tree->left;
+        }
+    }
+    *below = NULL;
+    *rest = NULL;
+}
+
+/* Every start in `left` is below every start in `right`. */
+static llg_fixed_range_t* fixed_ranges_merge(llg_fixed_range_t* left, llg_fixed_range_t* right) {
+    llg_fixed_range_t* root = NULL;
+    llg_fixed_range_t** slot = &root;
+    while (left && right) {
+        if (left->priority >= right->priority) {
+            *slot = left;
+            slot = &left->right;
+            left = left->right;
+        } else {
+            *slot = right;
+            slot = &right->left;
+            right = right->left;
+        }
+    }
+    *slot = left ? left : right;
+    return root;
+}
+
+/* The range holding cell `index`, or NULL. */
+static const llg_fixed_range_t* fixed_range_at(const llg_fixed_range_t* tree, uint64_t index) {
+    const llg_fixed_range_t* best = NULL;
+    while (tree) {
+        if (tree->start <= index) {
+            best = tree;
+            tree = tree->right;
+        } else {
+            tree = tree->left;
+        }
+    }
+    return best && index - best->start < best->count ? best : NULL;
+}
+
+/* The first range starting after `index`, or NULL. */
+static const llg_fixed_range_t* fixed_range_after(const llg_fixed_range_t* tree, uint64_t index) {
+    const llg_fixed_range_t* best = NULL;
+    while (tree) {
+        if (tree->start > index) {
+            best = tree;
+            tree = tree->left;
+        } else {
+            tree = tree->right;
+        }
+    }
+    return best;
+}
+
+static llg_fixed_range_t* fixed_ranges_last(llg_fixed_range_t* tree) {
+    while (tree && tree->right) tree = tree->right;
+    return tree;
+}
+
+static int32_t fixed_ranges_meet(const llg_fixed_range_t* left, const llg_fixed_range_t* right) {
+    return !left->image && !right->image && left->start + left->count == right->start &&
+           sv4_same(left->value, right->value);
+}
+
+/* `left` then `right` (as for merge); two uniform ranges of one value that
+ * meet at the seam become one. */
+static llg_fixed_range_t* fixed_ranges_join(llg_fixed_range_t* left, llg_fixed_range_t* right) {
+    llg_fixed_range_t* last = fixed_ranges_last(left);
+    if (last && right) {
+        llg_fixed_range_t** slot = &right;
+        while ((*slot)->left) slot = &(*slot)->left;
+        llg_fixed_range_t* first = *slot;
+        if (fixed_ranges_meet(last, first)) {
+            last->count += first->count;
+            *slot = first->right;
+            fixed_range_free(first);
+        }
+    }
+    return fixed_ranges_merge(left, right);
+}
+
+/* A copy of `range` over `[start, start + count)` whose first cell is the
+ * range's cell `source`. A uniform value takes the cell type of `type` (NULL:
+ * unchanged), and X and Z read as 0 when `two_state`. */
+static llg_fixed_range_t* fixed_range_clone(const llg_fixed_range_t* range, uint64_t start, uint64_t count,
+                                            uint64_t source, int32_t two_state, const sv4_t* type) {
+    llg_fixed_range_t* result = fixed_range_new(start, count);
+    if (range->image) {
+        if (range->image->refs == SIZE_MAX) llg_fatal_allocation("fixed image references", SIZE_MAX, 1);
+        ++range->image->refs;
+        result->image = range->image;
+        result->source = source;
+        result->two_state = two_state || range->two_state;
+    } else {
+        result->value = type ? fixed_convert(range->value, llg_sv4_width(*type), llg_sv4_signed(*type), two_state)
+                             : sv4_clone(&range->value);
+    }
+    return result;
+}
+
+/* Ranges in ascending order; a uniform range of the destination's default
+ * (`redundant`) is left out, and one that meets the last of the same value
+ * extends it. */
+struct fixed_ranges_builder {
+    llg_fixed_range_t *root, *last;
+};
+
+static void fixed_ranges_push(struct fixed_ranges_builder* built, llg_fixed_range_t* range,
+                              const sv4_t* redundant) {
+    if (!range->image && redundant && sv4_same(range->value, *redundant)) {
+        fixed_range_free(range);
+        return;
+    }
+    if (built->last && fixed_ranges_meet(built->last, range)) {
+        built->last->count += range->count;
+        fixed_range_free(range);
+        return;
+    }
+    built->root = fixed_ranges_merge(built->root, range);
+    built->last = range;
+}
+
+/* The ranges of `tree` within `[first, first + count)`, moved to start at
+ * `target`, as for fixed_range_clone; with `fill`, the cells no range holds
+ * take a uniform range of it. */
+static llg_fixed_range_t* fixed_ranges_window(const llg_fixed_range_t* tree, uint64_t first, uint64_t count,
+                                              uint64_t target, int32_t two_state, const sv4_t* type,
+                                              const sv4_t* fill, const sv4_t* redundant) {
+    struct fixed_ranges_builder built = {0};
+    uint64_t at = first, end = first + count;
+    const llg_fixed_range_t* range = fixed_range_at(tree, first);
+    if (!range) range = fixed_range_after(tree, first);
+    while (at < end) {
+        if (range && range->start <= at) {
+            uint64_t stop = range->start + range->count < end ? range->start + range->count : end;
+            fixed_ranges_push(&built,
+                              fixed_range_clone(range, target + (at - first), stop - at,
+                                                range->source + (at - range->start), two_state, type),
+                              redundant);
+            at = stop;
+            range = fixed_range_after(tree, range->start);
+            continue;
+        }
+        uint64_t stop = range && range->start < end ? range->start : end;
+        if (fill) {
+            llg_fixed_range_t* uniform = fixed_range_new(target + (at - first), stop - at);
+            uniform->value = fixed_convert(*fill, llg_sv4_width(*type), llg_sv4_signed(*type), two_state);
+            fixed_ranges_push(&built, uniform, redundant);
+        }
+        at = stop;
+    }
+    return built.root;
+}
+
+/* `tree` with `[first, first + count)` holding just `ranges` (which lie in
+ * it): the ranges reaching into the interval are cut at its bounds. */
+static llg_fixed_range_t* fixed_ranges_assign(llg_fixed_range_t* tree, uint64_t first, uint64_t count,
+                                              llg_fixed_range_t* ranges) {
+    uint64_t end = first + count;
+    llg_fixed_range_t *below, *inside, *above, *tail = NULL;
+    fixed_ranges_split(tree, first, &below, &inside);
+    fixed_ranges_split(inside, end, &inside, &above);
+    llg_fixed_range_t* cut = fixed_ranges_last(below);
+    llg_fixed_range_t* last = fixed_ranges_last(inside);
+    llg_fixed_range_t* past = cut && cut->start + cut->count > end ? cut
+        : last && last->start + last->count > end ? last : NULL;
+    if (past)
+        tail = fixed_range_clone(past, end, past->start + past->count - end, past->source + (end - past->start), 0,
+                                 NULL);
+    if (cut && cut->start + cut->count > first) cut->count = first - cut->start;
+    fixed_ranges_destroy(inside);
+    return fixed_ranges_join(fixed_ranges_join(below, ranges), fixed_ranges_join(tail, above));
 }
 
 static sv4_t fixed_image_read(const llg_fixed_image_t* image, uint64_t index) {
@@ -1181,57 +1408,13 @@ static sv4_t fixed_read(const llg_fixed_array_t* array, uint64_t index) {
     }
     sv4_t* cell = fixed_find(array, index);
     if (cell) return sv4_clone(cell);
-    for (const llg_fixed_range_t* range = array->ranges; range; range = range->next) {
-        if (index < range->start || index - range->start >= range->count) continue;
-        sv4_t value = range->image ? fixed_image_read(range->image, range->source + index - range->start)
-            : sv4_clone(&range->value);
-        sv4_t converted = fixed_convert(value, llg_sv4_width(array->initial), llg_sv4_signed(array->initial), range->two_state);
-        sv4_destroy(&value);
-        return converted;
-    }
-    return sv4_clone(&array->initial);
-}
-
-static llg_fixed_range_t* fixed_range_clone(const llg_fixed_range_t* range, uint64_t start, uint64_t count, uint64_t source, int32_t two_state) {
-    llg_fixed_range_t* result = llg_checked_calloc(1, sizeof(*result), "fixed value range");
-    result->start = start; result->count = count; result->source = source;
-    result->two_state = two_state || range->two_state;
-    result->value = sv4_clone(&range->value);
-    result->image = range->image;
-    if (result->image) {
-        if (result->image->refs == SIZE_MAX) llg_fatal_allocation("fixed image references", SIZE_MAX, 1);
-        ++result->image->refs;
-    }
-    return result;
-}
-
-/* Earlier ranges take precedence, so lists keep their order. A range wholly
- * shadowed by an earlier one is dropped; repeated row copies therefore keep
- * the list bounded by the number of distinct intervals instead of growing. */
-static void fixed_range_append(llg_fixed_range_t** head, llg_fixed_range_t*** tail, llg_fixed_range_t* range) {
-    for (const llg_fixed_range_t* earlier = *head; earlier; earlier = earlier->next) {
-        if (earlier->start <= range->start
-            && range->start + range->count <= earlier->start + earlier->count) {
-            range->next = NULL;
-            fixed_ranges_destroy(range);
-            return;
-        }
-    }
-    range->next = NULL;
-    **tail = range;
-    *tail = &range->next;
-}
-
-static llg_fixed_range_t* fixed_ranges_copy(const llg_fixed_array_t* array, uint64_t first, uint64_t count, uint64_t target, int32_t two_state) {
-    llg_fixed_range_t* result = NULL;
-    llg_fixed_range_t** tail = &result;
-    for (const llg_fixed_range_t* range = array->ranges; range; range = range->next) {
-        uint64_t begin = range->start > first ? range->start : first;
-        uint64_t end = range->start + range->count < first + count ? range->start + range->count : first + count;
-        if (begin >= end) continue;
-        fixed_range_append(&result, &tail, fixed_range_clone(range, target + begin - first, end - begin, range->source + begin - range->start, two_state));
-    }
-    return result;
+    const llg_fixed_range_t* range = array->ranges ? fixed_range_at(array->ranges, index) : NULL;
+    if (!range) return sv4_clone(&array->initial);
+    if (!range->image) return sv4_clone(&range->value);
+    sv4_t value = fixed_image_read(range->image, range->source + index - range->start);
+    sv4_t converted = fixed_convert(value, llg_sv4_width(array->initial), llg_sv4_signed(array->initial), range->two_state);
+    sv4_destroy(&value);
+    return converted;
 }
 
 void llg_fixed_array_view_init(llg_fixed_array_t* view, llg_fixed_array_t* owner, uint64_t origin, uint64_t total, int32_t two_state) {
@@ -1250,7 +1433,8 @@ static void fixed_array_snapshot(llg_fixed_array_t* result, const llg_fixed_arra
         llg_sv4_width(source->initial), llg_sv4_signed(source->initial), two_state);
     llg_fixed_array_init(result, source->total, initial, NULL);
     if (origin == UINT64_MAX) return;
-    result->ranges = fixed_ranges_copy(owner, origin, source->total, 0, two_state);
+    result->ranges = fixed_ranges_window(owner->ranges, origin, source->total, 0, two_state, &result->initial, NULL,
+                                         &result->initial);
     FIXED_EACH(cell, owner) {
         if (cell.index < origin || cell.index - origin >= source->total) continue;
         sv4_t value = fixed_convert(*cell.value, llg_sv4_width(initial), llg_sv4_signed(initial), two_state);
@@ -1266,25 +1450,14 @@ static void fixed_array_apply(llg_fixed_array_t* destination, const llg_fixed_ar
     llg_value_scope_t* scope = llg_value_scope_begin_object(sizeof(struct fixed_transaction), fixed_transaction_destroy);
     struct fixed_transaction* prepared = llg_value_scope_object(scope);
     FIXED_EACH(cell, snapshot) (void)llg_fixed_array_cell(dst, origin + cell.index);
-    prepared->ranges = fixed_ranges_copy(snapshot, 0, snapshot->total, origin, 0);
-    if (origin || destination->total != dst->total) {
-        llg_fixed_range_t** tail = &prepared->ranges;
-        while (*tail) tail = &(*tail)->next;
-        /* Source ranges take precedence over this interval's uniform default. */
-        llg_fixed_range_t uniform = {0}; uniform.value = snapshot->initial;
-        fixed_range_append(&prepared->ranges, &tail, fixed_range_clone(&uniform, origin, snapshot->total, 0, 0));
-        /* Retained ranges lie outside the interval; their relative order is kept. */
-        for (llg_fixed_range_t* old = dst->ranges; old; old = old->next) {
-            uint64_t end = old->start + old->count, limit = origin + snapshot->total;
-            uint64_t before = end < origin ? end : origin;
-            if (before > old->start)
-                fixed_range_append(&prepared->ranges, &tail, fixed_range_clone(old, old->start, before - old->start, old->source, 0));
-            uint64_t after = old->start > limit ? old->start : limit;
-            if (after < end)
-                fixed_range_append(&prepared->ranges, &tail, fixed_range_clone(old, after, end - after, old->source + after - old->start, 0));
-        }
-        prepared->initial = sv4_clone(&dst->initial);
-    } else prepared->initial = sv4_clone(&snapshot->initial);
+    /* A write of the whole array replaces its default and ranges. A write of
+     * an interval keeps the default; there the snapshot's ranges, and its
+     * default elsewhere, replace the ranges, which the commit cuts at the
+     * interval's bounds. */
+    int32_t whole = !origin && destination->total == dst->total;
+    prepared->initial = sv4_clone(whole ? &snapshot->initial : &dst->initial);
+    prepared->ranges = fixed_ranges_window(snapshot->ranges, 0, snapshot->total, origin, 0, &prepared->initial,
+                                           whole ? NULL : &snapshot->initial, &prepared->initial);
     prepared->cells = llg_checked_calloc(dst->count, sizeof(*prepared->cells), "fixed publication values");
     FIXED_EACH(cell, dst) {
         if (cell.index < origin || cell.index - origin >= snapshot->total) continue;
@@ -1295,12 +1468,20 @@ static void fixed_array_apply(llg_fixed_array_t* destination, const llg_fixed_ar
         fixed_publication_keep_forced(entry);
         entry->replacement = sv4_clone(&entry->value);
     }
-    int32_t default_changed = !sv4_same(dst->initial, prepared->initial) || dst->ranges || prepared->ranges;
+    int32_t default_changed = !whole || !sv4_same(dst->initial, prepared->initial) || dst->ranges || snapshot->ranges;
     if (dst->sampled && default_changed) fixed_sampled_whole(dst);
-    /* Every owner and publication record is prepared before any value becomes visible. */
+    /* Every owner and publication record is prepared before any value becomes
+     * visible; only the cut of the ranges at an interval's bounds allocates
+     * after this, and an allocation failure is fatal. */
     sv4_move(&dst->initial, &prepared->initial);
-    llg_fixed_range_t* old_ranges = dst->ranges;
-    dst->ranges = prepared->ranges; prepared->ranges = old_ranges;
+    if (whole) {
+        llg_fixed_range_t* old_ranges = dst->ranges;
+        dst->ranges = prepared->ranges;
+        prepared->ranges = old_ranges;
+    } else {
+        dst->ranges = fixed_ranges_assign(dst->ranges, origin, snapshot->total, prepared->ranges);
+        prepared->ranges = NULL;
+    }
     for (size_t i = 0; i < prepared->count; ++i)
         sv4_move(prepared->cells[i].target, &prepared->cells[i].replacement);
     /* Observer callbacks run only after the complete image has been committed.
@@ -1367,8 +1548,8 @@ void llg_fixed_array_stream_segments(llg_fixed_array_t* dst, const llg_fixed_arr
             fixed_bad_state("fixed stream exceeds destination");
         }
         llg_fixed_array_init(snapshot, dst->total, sv4_zero(image->cell_width, llg_sv4_signed(dst->initial)), NULL);
-        llg_fixed_range_t* range = llg_checked_calloc(1, sizeof(*range), "fixed stream range");
-        range->count = dst->total; range->image = image; snapshot->ranges = range;
+        llg_fixed_range_t* range = fixed_range_new(0, dst->total);
+        range->image = image; snapshot->ranges = range;
     }
     fixed_snapshot_publish(dst, snapshot, nba);
     llg_value_scope_end(scope);
@@ -1389,8 +1570,8 @@ int32_t llg_fixed_array_stream_value(llg_fixed_array_t* result, const llg_fixed_
     if (!count) return 0;
     llg_fixed_image_t* image = fixed_stream_image(sources, count, slice, cell_width, 0);
     llg_fixed_array_init(result, image->bit_count / cell_width, sv4_zero(cell_width, 0), NULL);
-    llg_fixed_range_t* range = llg_checked_calloc(1, sizeof(*range), "fixed stream range");
-    range->count = result->total; range->image = image; result->ranges = range;
+    llg_fixed_range_t* range = fixed_range_new(0, result->total);
+    range->image = image; result->ranges = range;
     return 1;
 }
 
@@ -1504,12 +1685,9 @@ int32_t llg_fixed_array_with_source(llg_fixed_array_t* result, const llg_fixed_a
     uint64_t origin = array->owner ? array->origin : 0;
     if (origin == UINT64_MAX) return 1;
     start += origin;
-    /* Owner ranges precede the owner's uniform default for the window. */
-    result->ranges = fixed_ranges_copy(owner, start, in_bounds, skip, 0);
-    llg_fixed_range_t** tail = &result->ranges;
-    while (*tail) tail = &(*tail)->next;
-    llg_fixed_range_t uniform = {0}; uniform.value = owner->initial;
-    fixed_range_append(&result->ranges, &tail, fixed_range_clone(&uniform, skip, in_bounds, 0, 0));
+    /* The owner's ranges, and its default elsewhere in the window. */
+    result->ranges = fixed_ranges_window(owner->ranges, start, in_bounds, skip, 0, &result->initial, &owner->initial,
+                                         &result->initial);
     FIXED_EACH(cell, owner) {
         if (cell.index < start || cell.index - start >= in_bounds) continue;
         sv4_copy(llg_fixed_array_cell(result, cell.index - start + skip), cell.value);
@@ -1542,8 +1720,8 @@ void llg_fixed_array_merge(llg_fixed_array_t* dst, const llg_fixed_array_t* left
     image->sources = llg_checked_calloc(2, sizeof(*image->sources), "fixed conditional sources");
     fixed_array_snapshot(&image->sources[0], left, 0); fixed_array_snapshot(&image->sources[1], right, 0);
     llg_fixed_array_init(snapshot, dst->total, two_state ? sv4_zero(image->cell_width, 0) : sv4_x(image->cell_width, 0), NULL);
-    llg_fixed_range_t* range = llg_checked_calloc(1, sizeof(*range), "fixed conditional range");
-    range->count = dst->total; range->image = image; snapshot->ranges = range;
+    llg_fixed_range_t* range = fixed_range_new(0, dst->total);
+    range->image = image; snapshot->ranges = range;
     fixed_array_apply(dst, snapshot);
     llg_value_scope_end(scope);
 }
@@ -1857,31 +2035,28 @@ static uint64_t fixed_paged_next_written(const llg_fixed_array_t* array, uint64_
     return end;
 }
 
-/* The first run of the unwritten cells `[from, to)`: the default, or the
- * value of the earliest range holding `from` (earlier ranges take
- * precedence), up to the next range boundary; an image range gives one cell. */
+/* The first run of the unwritten cells `[from, to)`: the default up to the
+ * next range, or the range holding `from` up to its end; an image range gives
+ * one cell. */
 static uint64_t fixed_runs_gap(llg_fixed_runs_t* runs, uint64_t from, uint64_t to, const sv4_t** value) {
     const llg_fixed_array_t* array = runs->array;
-    const llg_fixed_range_t* hit = NULL;
-    uint64_t stop = to;
-    for (const llg_fixed_range_t* range = array->ranges; range && !hit; range = range->next) {
-        if (from >= range->start && from - range->start < range->count) {
-            hit = range;
-            if (range->start + range->count < stop) stop = range->start + range->count;
-        } else if (range->start > from && range->start < stop) {
-            stop = range->start;
-        }
-    }
+    const llg_fixed_range_t* hit = array->ranges ? fixed_range_at(array->ranges, from) : NULL;
     if (!hit) {
+        const llg_fixed_range_t* next = array->ranges ? fixed_range_after(array->ranges, from) : NULL;
         *value = &array->initial;
-        return stop - from;
+        return (next && next->start < to ? next->start : to) - from;
     }
-    sv4_t raw = hit->image ? fixed_image_read(hit->image, hit->source + from - hit->start) : sv4_clone(&hit->value);
+    if (!hit->image) {
+        uint64_t stop = hit->start + hit->count;
+        *value = &hit->value;
+        return (stop < to ? stop : to) - from;
+    }
+    sv4_t raw = fixed_image_read(hit->image, hit->source + from - hit->start);
     sv4_replace(&runs->held, fixed_convert(raw, llg_sv4_width(array->initial), llg_sv4_signed(array->initial),
                                            hit->two_state));
     sv4_destroy(&raw);
     *value = &runs->held;
-    return hit->image ? 1 : stop - from;
+    return 1;
 }
 
 int32_t llg_fixed_runs_next(llg_fixed_runs_t* runs, const sv4_t** value, uint64_t* count) {
