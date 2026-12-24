@@ -895,21 +895,25 @@ impl Codegen<'_> {
             }) if self.inside_reads_value_again(operands) => std::iter::once(OrderStep::Effect)
                 .chain(visit(operands))
                 .collect(),
-            // A system task writes the outputs the frontend wraps in
-            // assignments (the destination of `$swrite`) once it has read its
-            // other arguments.
+            // A system task locates the outputs the frontend wraps in
+            // assignments (the destination of `$cast` or `$swrite`) in
+            // argument order, as the reference simulator reads their
+            // selectors, and writes them once it has read its other
+            // arguments: the wrapper is no effect at its place.
             NodeKind::SysCall { .. } => {
-                let (outputs, inputs): (Vec<NodeId>, Vec<NodeId>) =
-                    children.iter().partition(|child| {
-                        matches!(
-                            self.kind(**child),
-                            NodeKind::Expr(ExprKind::Operation {
-                                op: Operation::Assignment,
-                                ..
-                            })
-                        )
-                    });
-                visit(&inputs).chain(visit(&outputs)).collect()
+                let mut writes = false;
+                let mut steps: Vec<OrderStep> = children
+                    .iter()
+                    .map(|child| {
+                        let target = self.unwrap_output_actual(*child);
+                        writes |= target != *child;
+                        OrderStep::Visit(target)
+                    })
+                    .collect();
+                if writes {
+                    steps.push(OrderStep::Effect);
+                }
+                steps
             }
             _ => visit(children).collect(),
         }

@@ -126,3 +126,24 @@ property names with an instance name."
 8.11 (L9985-9987): "This is known as a shallow copy. All of the variables are
 copied across integers, strings, instance handles, etc. Objects, however, are
 not copied, only their handles"
+
+## `$cast` into a nested element (`cast_nested_destination`)
+
+After `container_value_patterns`, the evaluation-order walk visited a system
+task's outputs (the destination the frontend wraps in an assignment) after
+its other arguments, so `$cast(nest["a"][k], mk(7, 2))` on
+`der nest[string][int]` took the destination for a use after the call of
+`mk` and rejected it ("an array nested in a container element that a call
+or assignment operator of the statement precedes ..."), although it had
+worked (`ki_uvm_cast/element_targets`). The industry-standard simulator
+locates the destination before the source's call: `mk` changes `k` from 1
+to 2 and the cast writes `nest["a"][1]`. The walk now visits each output in
+argument order, without the wrapper's effect, and marks the write after the
+task's other arguments, so the destination is staged before the statement
+as before; `$swrite` still reads a nested element before writing its
+destination. The case covers `$display`, `void'`, an `if` condition and a
+nested queue destination.
+
+6.24.2 (L7424, L7426): "The dest_var is the variable to which the assignment
+is made." and "The source_exp is the expression that is to be assigned to
+the destination variable."

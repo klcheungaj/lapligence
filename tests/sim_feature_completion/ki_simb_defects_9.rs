@@ -67,3 +67,14 @@ fn class_record_properties_hold_container_members() {
     );
     sim_cli::run_case_backend_parity(SUITE, "class_record_containers", expected, &[], &[]);
 }
+
+/// `$cast` into an element of an array nested in a container element is
+/// located before a call of its source; `$swrite` reads a nested element
+/// before it writes its destination.
+#[test]
+fn cast_destinations_in_nested_elements_precede_the_source() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_9/cast_nested_destination.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "cast_nested_destination", expected, &[], &[]);
+}
