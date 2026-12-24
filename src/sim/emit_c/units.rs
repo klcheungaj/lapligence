@@ -62,6 +62,7 @@ const VALUE_TYPES: &[&str] = &[
 /// Attribute macros of `rt/llg_compiler.h`, never a declared name.
 pub(crate) const ATTRIBUTE_MACROS: &[&str] = &[
     "LLG_COLD",
+    "LLG_HOT",
     "LLG_INTERNAL",
     "LLG_MAYBE_UNUSED",
     "LLG_MODEL_EXPORT",
@@ -69,6 +70,7 @@ pub(crate) const ATTRIBUTE_MACROS: &[&str] = &[
     "LLG_NOINLINE",
     "LLG_ORDERED",
     "LLG_OUTLYING",
+    "LLG_WARM",
 ];
 
 const ATTRIBUTE_KEYWORDS: &[&str] = &["__attribute__", "__declspec", "_Alignas", "__asm__"];

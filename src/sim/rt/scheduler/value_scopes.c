@@ -290,7 +290,7 @@ static void value_scope_cache_release(void) {
 
 /* Scope references protect descriptor addresses, not just their limb payloads.
  * A queued NBA may outlive both lexical scope exit and its issuing process. */
-static void value_scope_release(llg_value_scope_t* scope) {
+static LLG_WARM void value_scope_release(llg_value_scope_t* scope) {
     if (!scope) return;
     if (scope->references == 0) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "value scope reference underflow");
@@ -321,7 +321,7 @@ static void value_scope_release(llg_value_scope_t* scope) {
     }
 }
 
-static llg_value_scope_t* value_scope_retain_target(const void* target) {
+static LLG_WARM llg_value_scope_t* value_scope_retain_target(const void* target) {
     if (!target) return NULL;
     llg_value_scope_t* scope = value_scope_index_find(target);
     if (scope) {
@@ -334,7 +334,7 @@ static llg_value_scope_t* value_scope_retain_target(const void* target) {
     return scope; /* Global storage has no entry; model teardown owns it. */
 }
 
-static llg_value_scope_t* value_scope_register(llg_value_scope_t* scope) {
+static LLG_WARM llg_value_scope_t* value_scope_register(llg_value_scope_t* scope) {
     value_scope_index_add(scope);
     scope->references = 1;
     scope->active = 1;
@@ -366,7 +366,7 @@ static llg_value_scope_t* value_scope_cells(size_t count) {
     return scope;
 }
 
-llg_value_scope_t* llg_value_scope_begin(size_t count) {
+LLG_WARM llg_value_scope_t* llg_value_scope_begin(size_t count) {
     return value_scope_register(value_scope_cells(count));
 }
 
@@ -376,7 +376,7 @@ llg_value_scope_t* llg_value_scope_begin(size_t count) {
  * Like private scopes they skip the address index and, at release, the
  * clocking/change forget; unlike them they keep separate cells, so released
  * ones are cached with the other heap scopes. Unwind still destroys them. */
-llg_value_scope_t* llg_value_scope_begin_temporaries(size_t count) {
+LLG_WARM llg_value_scope_t* llg_value_scope_begin_temporaries(size_t count) {
     llg_value_scope_t* scope = value_scope_cells(count);
     scope->destroy_object = value_scope_private_tag;
     return value_scope_register(scope);
@@ -386,7 +386,7 @@ llg_value_scope_t* llg_value_scope_begin_temporaries(size_t count) {
  * values) that never become write, NBA or clocking targets: nothing looks
  * them up by address, so they skip the address index and clocking history.
  * Node and cells share one allocation; unwind still destroys them. */
-static llg_value_scope_t* value_scope_begin_private(size_t count) {
+static LLG_WARM llg_value_scope_t* value_scope_begin_private(size_t count) {
     if (!LLG_GATE_FAST_PATH) return llg_value_scope_begin(count);
     llg_value_scope_t* scope = value_scope_allocate(count, sizeof(sv4_t), "value owner scope");
     scope->values = count ? (sv4_t*)value_scope_payload(scope) : NULL;
@@ -408,7 +408,7 @@ llg_value_scope_t* llg_value_scope_register_object(llg_value_scope_t* node,
     return value_scope_register(node);
 }
 
-llg_value_scope_t* llg_value_scope_begin_object(size_t size, void (*destroy)(void*)) {
+LLG_WARM llg_value_scope_t* llg_value_scope_begin_object(size_t size, void (*destroy)(void*)) {
     llg_value_scope_t* scope = value_scope_allocate(size, 1, "scoped native object");
     scope->object = size ? value_scope_payload(scope) : NULL;
     scope->destroy_object = destroy;
@@ -442,7 +442,7 @@ sv4_t* llg_value_scope_values(llg_value_scope_t* scope) {
     return scope ? scope->values : NULL;
 }
 
-void llg_value_scope_end(llg_value_scope_t* scope) {
+LLG_WARM void llg_value_scope_end(llg_value_scope_t* scope) {
     if (!scope) return;
     if (scope->intrusive && scope->references != 1) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "frame value cell escaped its scope");
@@ -466,7 +466,7 @@ llg_value_scope_t* llg_value_scope_mark(void) {
     return owner ? owner->value_scopes : root_value_scopes;
 }
 
-void llg_value_scopes_end_since(llg_value_scope_t* mark) {
+LLG_WARM void llg_value_scopes_end_since(llg_value_scope_t* mark) {
     llg_proc_t* owner = llg_current();
     llg_value_scope_t** head = owner ? &owner->value_scopes : &root_value_scopes;
     /* Validate first so a stale/foreign mark cannot partially unwind a caller. */
@@ -488,11 +488,11 @@ static void value_scopes_unwind(llg_proc_t* proc) {
 
 /* Pin another process's descriptor while publishing to reentrant callbacks.
  * The pin itself is registered on the writer, so nonlocal exit also releases it. */
-static void value_target_pin_destroy(void* payload) {
+static LLG_WARM void value_target_pin_destroy(void* payload) {
     value_scope_release(*(llg_value_scope_t**)payload);
 }
 
-static llg_value_scope_t* value_target_pin(const void* target) {
+static LLG_WARM llg_value_scope_t* value_target_pin(const void* target) {
     llg_value_scope_t* target_scope = value_scope_retain_target(target);
     if (!target_scope) return NULL;
     llg_value_scope_t* owner = llg_value_scope_begin_object(

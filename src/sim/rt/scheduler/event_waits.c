@@ -19,7 +19,7 @@ static int32_t event_order_match(llg_wait_t* w, llg_event_object_t* ev) {
     return -1;
 }
 
-static void event_trigger_object_unchecked(llg_event_object_t* ev) {
+static LLG_WARM void event_trigger_object_unchecked(llg_event_object_t* ev) {
     if (!ev) return;
 
     // The state is tied to both the current simulation time and this runtime
@@ -99,7 +99,7 @@ static void event_trigger_object_unchecked(llg_event_object_t* ev) {
 #endif
 }
 
-static void event_trigger_object(llg_event_object_t* ev) {
+static LLG_WARM void event_trigger_object(llg_event_object_t* ev) {
     if (!region_can_mutate("event scheduling")) return;
     event_trigger_object_unchecked(ev);
 }
@@ -116,7 +116,7 @@ int32_t llg_clocking_event_observed(llg_event_t* event) {
     return llg_schedule_region_callback(LLG_REGION_OBSERVED, clocking_event_callback, event);
 }
 
-void llg_event_trigger(llg_event_t* ev) {
+LLG_WARM void llg_event_trigger(llg_event_t* ev) {
     event_trigger_object(ev ? ev->object : NULL);
 }
 
@@ -198,13 +198,13 @@ llg_event_t* llg_event_array_select(llg_event_t* const* elements,
     return linear < total ? elements[linear] : NULL;
 }
 
-llg_co_arm_t llg_arm_event(llg_proc_t* self, llg_event_t* ev) {
+LLG_WARM llg_co_arm_t llg_arm_event(llg_proc_t* self, llg_event_t* ev) {
     const llg_event_t* list[1] = {ev};
     return llg_arm_events(self, list, 1);
 }
 
-llg_co_arm_t llg_arm_events(llg_proc_t* self,
-                            const llg_event_t* const* evs, int32_t n) {
+LLG_WARM llg_co_arm_t llg_arm_events(llg_proc_t* self,
+                                     const llg_event_t* const* evs, int32_t n) {
     llg_runtime_service_enter(self, "event wait");
     if (n <= 0 || !self || !region_can_mutate("wait scheduling"))
         return LLG_CO_ARM_READY;
@@ -371,8 +371,8 @@ llg_co_arm_t llg_arm_clocking_cycle(llg_proc_t* self,
     return llg_arm_mixed(self, srcs, n);
 }
 
-llg_co_arm_t llg_arm_expressions(llg_proc_t* self,
-                                 const llg_expr_event_spec_t* specs, int32_t n) {
+LLG_WARM llg_co_arm_t llg_arm_expressions(llg_proc_t* self,
+                                          const llg_expr_event_spec_t* specs, int32_t n) {
     if (n < 0) abort();
     llg_runtime_service_enter(self, "expression wait");
     if (!self || !region_can_mutate("wait scheduling")) {

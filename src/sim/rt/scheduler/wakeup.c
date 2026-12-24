@@ -23,7 +23,7 @@ static int32_t expression_qualifies(const llg_expr_event_spec_t* spec) {
 // Wake a suspended process: clear its wait node and schedule it. `serial` is
 // that of the change record whose check wakes it, UINT64_MAX for any other
 // wake: only a clock domain's carrier reads it (domain_wake).
-static void wake_proc_at(llg_proc_t* p, uint64_t serial) {
+static LLG_HOT void wake_proc_at(llg_proc_t* p, uint64_t serial) {
     // A clock domain's wait stays registered.
     if (LLG_CO_UNLIKELY(p->domain_state)) {
         domain_wake(p, serial);
@@ -89,7 +89,7 @@ static void wake_assertion_waiter(uint64_t identity) {
     }
 }
 
-static void register_wait(void) {
+static LLG_HOT void register_wait(void) {
     llg_proc_t* p = llg_current();
     if (!p) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "wait requested outside a simulation process");

@@ -201,8 +201,12 @@ fn generated_sources_keep_value_runtime_as_a_separate_translation_unit() {
         );
     }
     let cmake = std::fs::read_to_string(dir.path().join("CMakeLists.txt")).unwrap();
+    // The value units follow llg_value.c, ahead of the scheduler unit
+    // (code placement, src/sim/rt/readme.md).
     assert!(
-        cmake.contains("add_library(llg_runtime STATIC llg_value.c llg_rng.c llg_constraint.c llg_co.c llg_rt.c llg_random.c llg_vpi.c")
+        cmake.contains("add_library(llg_runtime STATIC llg_value.c value_gmp/")
+            && cmake
+                .contains(" llg_rng.c llg_constraint.c llg_co.c llg_rt.c llg_random.c llg_vpi.c")
             && cmake.contains("add_executable(sim model.c)")
     );
     assert!(cmake.contains("project(llg_sim_model C)"));
@@ -391,6 +395,167 @@ fn end_to_end_cmake() {
 
     let stdout = result.expect("cmake-built simulation should run");
     assert_eq!(stdout, EXPECTED_STDOUT);
+}
+
+/// The sections and function symbols of a little-endian ELF64 image: name,
+/// address and size. Compiler clones keep their suffix (`.isra.0`, `.cold`).
+#[cfg(target_os = "linux")]
+#[allow(clippy::type_complexity)]
+fn elf_layout(image: &[u8]) -> (Vec<(String, u64, u64)>, Vec<(String, u64, u64)>) {
+    let word = |at: usize, bytes: usize| {
+        image[at..at + bytes]
+            .iter()
+            .rev()
+            .fold(0u64, |value, &byte| value << 8 | u64::from(byte))
+    };
+    let text = |at: usize| {
+        let name = &image[at..];
+        let end = name
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(name.len());
+        String::from_utf8_lossy(&name[..end]).into_owned()
+    };
+    assert_eq!(
+        &image[..6],
+        b"\x7fELF\x02\x01",
+        "a little-endian ELF64 image"
+    );
+    let (table, entry, count) = (word(0x28, 8), word(0x3a, 2), word(0x3c, 2));
+    let header = |index: u64| (table + index * entry) as usize;
+    let section_names = word(header(word(0x3e, 2)) + 0x18, 8) as usize;
+    let mut sections = Vec::new();
+    let mut functions = Vec::new();
+    for index in 0..count {
+        let section = header(index);
+        sections.push((
+            text(section_names + word(section, 4) as usize),
+            word(section + 0x10, 8),
+            word(section + 0x20, 8),
+        ));
+        // SHT_SYMTAB
+        if word(section + 4, 4) != 2 {
+            continue;
+        }
+        let names = word(header(word(section + 0x28, 4)) + 0x18, 8) as usize;
+        let (start, size, step) = (
+            word(section + 0x18, 8),
+            word(section + 0x20, 8),
+            word(section + 0x38, 8),
+        );
+        for symbol in (start..start + size)
+            .step_by(step as usize)
+            .map(|at| at as usize)
+        {
+            // STT_FUNC
+            if image[symbol + 4] & 0xf == 2 && word(symbol + 8, 8) != 0 {
+                functions.push((
+                    text(names + word(symbol, 4) as usize),
+                    word(symbol + 8, 8),
+                    word(symbol + 16, 8),
+                ));
+            }
+        }
+    }
+    (sections, functions)
+}
+
+/// Code placement (`src/sim/rt/readme.md#code-placement`): a model built with
+/// GCC or Clang and GNU ld follows its `llg_placement.ld`. The functions the
+/// scheduler unit marks come first, from a page boundary, in the script's
+/// order, each on a 64-byte line, and nothing else lies among them; the
+/// runtime units follow from the next page, the model's code from the page
+/// after them, and the runtime's cold parts lie behind the model.
+#[cfg(target_os = "linux")]
+#[test]
+fn built_model_places_the_runtime_by_its_placement_script() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    let dir = fresh_dir("placement");
+    let exe = sim_harness::with_cwd(dir.path(), || {
+        let gen = compile_counter(dir.path())?;
+        sim::build::build_model_cmake(dir.path(), &[("model.c", gen.model_c.as_str())])
+            .map_err(|e| format!("cmake build: {e}"))
+    })
+    .expect("cmake-built model");
+    let path = dir.path().join("llg_placement.ld");
+    let script = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}; model at {}", path.display(), exe.display()));
+    let order: Vec<&str> = script
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("*(.text."))
+        .filter_map(|rest| rest.split_once(' ').map(|(name, _)| name))
+        .collect();
+    assert!(order.contains(&"llg_rt_run") && order.contains(&"domain_turn"));
+    let rank = |name: &str| {
+        let base = name.split('.').next().unwrap_or(name);
+        order.iter().position(|placed| *placed == base)
+    };
+    let image = std::fs::read(&exe).expect("read the model executable");
+    let (sections, functions) = elf_layout(&image);
+    let section = |name: &str| {
+        sections
+            .iter()
+            .find(|(section, _, _)| section == name)
+            .map(|(_, address, size)| (*address, address + size))
+            .unwrap_or_else(|| panic!("{name} in {sections:?}"))
+    };
+    let (hot, runtime, model, cold) = (
+        section(".text.llg_hot"),
+        section(".text.llg_rt"),
+        section(".text"),
+        section(".text.llg_cold"),
+    );
+    assert_eq!(hot.0 % 4096, 0, "the marked functions start a page");
+    assert_eq!(runtime.0, hot.1, "the runtime units follow them");
+    assert_eq!(runtime.0 % 4096, 0, "from a page boundary");
+    assert_eq!(model.0, runtime.1, "the model's code follows the runtime");
+    assert_eq!(model.0 % 4096, 0, "from a page boundary");
+    assert!(
+        cold.0 >= model.1,
+        "the runtime's cold parts lie behind the model"
+    );
+    let within = |address: u64, (start, end): (u64, u64)| start <= address && address < end;
+    let mut placed: Vec<&(String, u64, u64)> = functions
+        .iter()
+        .filter(|(_, address, _)| within(*address, hot))
+        .collect();
+    placed.sort_by_key(|(_, address, _)| *address);
+    assert!(placed.len() > 1, "{placed:?}");
+    for (name, address, _) in &placed {
+        assert!(rank(name).is_some(), "{name} at {address:#x} is not marked");
+        assert_eq!(address % 64, 0, "{name} starts a cache line");
+    }
+    for pair in placed.windows(2) {
+        assert!(
+            rank(&pair[0].0) <= rank(&pair[1].0),
+            "script order: {pair:?}"
+        );
+    }
+    for (name, address, _) in &functions {
+        if rank(name).is_some() {
+            if name.ends_with(".cold") {
+                assert!(
+                    within(*address, cold),
+                    "{name} at {address:#x} lies behind the model"
+                );
+            } else {
+                assert!(
+                    within(*address, hot),
+                    "{name} at {address:#x} is outside the block"
+                );
+            }
+        }
+    }
+    assert!(
+        functions
+            .iter()
+            .any(|(name, address, _)| name == "main" && within(*address, model)),
+        "the model's main lies in .text"
+    );
 }
 
 /// Ceiling for the from-scratch build in the test below: several times its `--parallel` duration,
