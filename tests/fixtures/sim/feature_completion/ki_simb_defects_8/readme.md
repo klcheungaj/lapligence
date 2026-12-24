@@ -57,3 +57,22 @@ correspondence as described above."
 11.4.13 (L15365-15367): "If an expression in the list is an unpacked array,
 its elements are traversed by descending into the array until reaching a
 singular value."
+
+## Selects inside record member cells (`record_member_cells`)
+
+`r.m[0][k]` on a member `int m[2][int]` of a record variable, and
+`r.q[1][0]` on `int q[2][$]`, rejected with "llg cannot resolve its array
+base", while methods and whole reads of `r.m[0]` worked: a cell of such a
+member is a container of its own, but a flattened select below it found no
+container. Such a cell is now the container the select's outer index
+selects, as a bound nested element is, for reads, writes, compound writes and
+`$`, also in a nested record member, a two-dimensional member array and a
+subroutine's local record.
+
+7.2 (L7649-7650): "A structure represents a collection of data types that can
+be referenced as a whole, or the individual data types that make up the
+structure can be referenced by name."
+
+7.4.2 (L8053-8054): "Unpacked arrays can be made of any data type. Arrays
+whose elements are themselves arrays are declared as multidimensional arrays
+(see 7.4.5)."

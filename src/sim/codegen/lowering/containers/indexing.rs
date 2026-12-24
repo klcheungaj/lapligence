@@ -1103,7 +1103,7 @@ impl<'a> Codegen<'a> {
         &self,
         node: NodeId,
     ) -> Option<(usize, Vec<NodeId>)> {
-        if self.staged_nested_elements.is_empty() && self.staged_element_members.is_empty() {
+        if self.model.containers.is_empty() {
             return None;
         }
         let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
@@ -1120,8 +1120,10 @@ impl<'a> Codegen<'a> {
 
     /// The nearest bound element in the chain of outer selects a flattened
     /// select keeps as children, and how many indices it covers: a bound
-    /// nested element, or a bound container member of a fixed-array element
-    /// (`afq[k][1]` of `afq[int][2][$]`).
+    /// nested element, a bound container member of a fixed-array element
+    /// (`afq[k][1]` of `afq[int][2][$]`), or a cell of a record variable's
+    /// fixed member array of containers, which is a container of its own
+    /// (`r.m[0]` of `r.m[0][k]`).
     pub(super) fn staged_select_below(&self, node: NodeId) -> Option<(usize, usize)> {
         let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
             return None;
@@ -1139,7 +1141,12 @@ impl<'a> Codegen<'a> {
                         self.kind(*child),
                         NodeKind::Expr(ExprKind::ArraySelect { .. })
                     )
-                    .then(|| self.staged_element_member(*child))
+                    .then(|| {
+                        self.staged_element_member(*child).or_else(|| {
+                            self.record_member_container(*child)
+                                .map(|container| container.ir)
+                        })
+                    })
                     .flatten()
                 });
                 let Some(staged) = staged else {

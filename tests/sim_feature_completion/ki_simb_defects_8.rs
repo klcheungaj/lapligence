@@ -25,3 +25,13 @@ fn nested_queue_slices_assign() {
     );
     sim_cli::run_case_backend_parity(SUITE, "nested_queue_slices", expected, &[], &[]);
 }
+
+/// Selects inside the containers of a record variable's fixed member arrays
+/// (`r.m[0][k]`, `r.q[1][0]`): reads, writes and `$`.
+#[test]
+fn record_member_cells_take_selects() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_8/record_member_cells.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "record_member_cells", expected, &[], &[]);
+}
