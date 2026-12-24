@@ -256,13 +256,12 @@ fn component_dpi_open_array_over_a_queue_uses_the_queue_cells() {
         assert!(thunk.contains(expected), "missing `{expected}`: {thunk}");
     }
     assert!(
-        thunk.contains(
-            "llg_dpi_items_to_c(&_dpi_t1, _dpi_q1->element, _dpi_q1->data, _dpi_q1->size, _dpi_b1);"
-        ) && thunk.contains(".kind = LLG_DPI_STRING, .size = sizeof(llg_dpi_open_thunk_c1)"),
+        thunk.contains("llg_dpi_values_to_c(&_dpi_t1, _dpi_q1, _dpi_b1);")
+            && thunk.contains(".kind = LLG_DPI_STRING, .size = sizeof(llg_dpi_open_thunk_c1)"),
         "{thunk}"
     );
     // The input is not read back.
-    assert!(!thunk.contains("llg_dpi_items_from_c"), "{thunk}");
+    assert!(!thunk.contains("llg_dpi_values_from_c"), "{thunk}");
 
     // A layout that does not describe the formal's storage is an error, not
     // a table the runtime would have to refuse.

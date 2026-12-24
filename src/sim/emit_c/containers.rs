@@ -376,6 +376,18 @@ pub(in crate::sim::emit_c) fn activation_storage(
     Ok((ty, init, format!("llg_owned_drop_{ty}")))
 }
 
+/// The start of a fixed-array view of value elements (SIM-011): its declared
+/// default elements, which the runtime stores on use above its dense limit
+/// (`llg_dyn_value_fixed`). `None` for a view without a fixed size or with
+/// packed elements, which are allocated whole by `llg_dyn_new`.
+pub(in crate::sim::emit_c) fn fixed_value_elements(
+    container: &crate::sim::ir::IrContainer,
+    target: &str,
+) -> Option<String> {
+    let size = container.initial_size?;
+    (!container.element.is_packed()).then(|| format!("llg_dyn_value_fixed(&{target}, {size}ULL);"))
+}
+
 /// Destroy adapters for the activation container storage types of `model`.
 pub(in crate::sim::emit_c) fn activation_drop_helpers(model: &crate::sim::ir::IrModel) -> String {
     activation_drop_types(model)

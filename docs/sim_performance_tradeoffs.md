@@ -3250,6 +3250,38 @@ processes or clock edges, at the cost of a few bytes per object.
   two reductions of 2^30-cell arrays with a few written cells took 11-13 s
   cell by cell and now take milliseconds, at 13.8 MB peak RSS either way.
 
+### Fixed arrays of values: pages of 16 on use
+
+- **Trade-off:** a fixed array of strings, handles, records or containers
+  above `LLG_VALUE_DENSE_CELLS` (4,096) elements keeps its 40-byte elements
+  in pages of 16 (`LLG_VALUE_PAGE_SHIFT`) created by the first write, in a
+  hash table of page numbers (`container/value_cells.c`); below, one dense
+  allocation as before. An array costs the pages written, not its declared
+  size, and whole copies and comparisons walk pages; every element access of
+  a large array pays a hash lookup instead of one load.
+- **Decision:** pages of 16 rather than 64, and a hash rather than page
+  tables: scattered writes are the case storage on use exists for, and a page
+  table sized by the array would cost memory per declared element again.
+- **Evidence:** median CPU seconds of 3-9 alternating rounds on one core
+  (load about 10 from other work), peak RSS. `dense_1m`: every element of
+  2^20 strings written 4 times and read 8 times; `sparse_32`: 2^18 scattered
+  writes and 2^20 scattered reads of 2^32 strings; `copy_1m`: 64 whole copies
+  and comparisons of 2^20 strings with 1,024 written; `small_4k`: 4,096
+  strings (dense in both).
+
+  | case | allocated whole | pages of 16 | pages of 64 |
+  | --- | --- | --- | --- |
+  | `dense_1m` | 1.22 s, 74 MB | 1.54 s, 76 MB | 1.38 s, 76 MB |
+  | `sparse_32` | fails (`SIM-031`, 160 GiB) | 0.96 s, 180 MB | 1.68 s, 660 MB |
+  | `copy_1m` | 0.62 s, 82 MB | 0.019 s, 14 MB | 0.056 s, 14 MB |
+  | `small_4k` | 0.192 s | 0.194 s | - |
+
+  A model with 2^25 strings and 2^25 queues, three written, starts in
+  0.002 s at 13.8 MB instead of 3.3 s at 2.6 GB. A fully written array
+  above the dense limit runs about 25 % slower per access than one allocated
+  whole; a one-entry cache of the last page found gained 6 % there and lost
+  7 % on `sparse_32` and `copy_1m`, so it was not kept.
+
 ### Narrow trees without calls or branches
 
 - **Trade-off:** Clang at -O0 gives every value live across a call or a

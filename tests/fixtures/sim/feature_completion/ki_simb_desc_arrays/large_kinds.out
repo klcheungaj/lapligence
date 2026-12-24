@@ -1,0 +1,28 @@
+s seventeen|middle|last|| 5000 3
+s[17]=seventeen
+s[2048]=middle
+s[4999]=last
+eq=1 ne=0
+eq=0 ne=1
+eq=1
+in=1 0
+rev last|middle|seventeen|
+sort ||last|seventeen|
+find='{"seventeen", "middle", "last"} 
+find_index='{4999} 
+unique 4
+dflt d|d| 5000
+rows row|seventeen||
+ref ref
+h 17 4000 1
+nba 17 1 4000 17 1
+q 2 2 9 1
+q eq=0
+d 3 7f 0
+aa 5 1 0
+r rec 7 0 eq=1
+r eq=0
+o member|| 30 0
+woke 3
+events 0 1
+local auto|| 70 0

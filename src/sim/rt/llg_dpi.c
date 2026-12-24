@@ -539,6 +539,19 @@ void llg_dpi_items_from_c(const llg_dpi_type_t* type, const void* in,
     llg_dpi_strings_store(&strings);
 }
 
+void llg_dpi_values_to_c(const llg_dpi_type_t* type, const llg_dyn_value_array_t* array, void* out) {
+    llg_value_t* scratch;
+    const llg_value_t* items = llg_dyn_value_borrow_all(array, &scratch);
+    llg_dpi_items_to_c(type, array->element, items, array->size, out);
+    free(scratch);
+}
+
+void llg_dpi_values_from_c(const llg_dpi_type_t* type, const void* in, llg_dyn_value_array_t* array) {
+    llg_value_t* items = llg_dyn_value_take_all(array);
+    llg_dpi_items_from_c(type, in, array->element, items, array->size);
+    llg_dyn_value_put_all(array, items);
+}
+
 void llg_dpi_cells_to_c(const llg_dpi_type_t* type, const sv4_t* cells, size_t count, void* out) {
     if (type->kind != LLG_DPI_ARRAY || count != type->count) llg_dpi_bad_shape();
     for (size_t k = 0; k < count; ++k)

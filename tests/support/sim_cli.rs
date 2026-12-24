@@ -818,6 +818,27 @@ pub(crate) fn run_case_with_args(
     }
 }
 
+/// [`run_case_with_args`] with extra child-process `envs`, such as runtime
+/// build flags in `LLG_CFLAGS`.
+pub(crate) fn run_case_with_env(
+    suite: &str,
+    fixture: &str,
+    expected: &str,
+    expected_stderr: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) {
+    assert!(
+        llg::sim::build::cmake_available(),
+        "CLI tests require CMake"
+    );
+    for &optimized in sim_harness::optimizer_modes() {
+        let output = invoke_with_env(suite, fixture, optimized, args, envs, &[]);
+        let label = format!("{suite}/{fixture}, optimized={optimized}, env {envs:?}");
+        assert_case_output(output, &label, expected, expected_stderr, &[]);
+    }
+}
+
 pub(crate) fn run_case_with_files(
     suite: &str,
     fixture: &str,

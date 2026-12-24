@@ -27,7 +27,7 @@ static void llg_native_refs_mark(struct llg_native_ref* list, llg_value_t* data)
 static void llg_native_refs_unmark(struct llg_native_ref* list, llg_value_t* data,
                                    size_t size, const llg_value_desc_t* element);
 static void llg_native_refs_rekey(struct llg_native_ref** list,
-                                  llg_value_t* old_data, llg_value_t* new_data,
+                                  const llg_dyn_value_array_t* old, llg_value_t* new_data,
                                   size_t new_size);
 static void llg_native_refs_assoc_removed(struct llg_native_ref** list,
                                           const llg_assoc_value_entry_t* entry);
@@ -52,8 +52,9 @@ static llg_seq_view_t llg_nested_seq_view(const llg_nested_seq_t* seq);
 static void llg_nested_seq_assign(llg_nested_seq_t* seq, llg_seq_view_t source);
 static llg_seq_view_t llg_seq_view_of_dyn(const llg_dyn_array_t* source);
 static llg_seq_view_t llg_seq_view_of_queue(const llg_queue_t* source);
+/* `*scratch` holds the borrowed copies of lazy cells; free() it after use. */
 static llg_seq_view_t llg_seq_view_of_dyn_value(
-    const llg_dyn_value_array_t* source);
+    const llg_dyn_value_array_t* source, llg_value_t** scratch);
 static llg_seq_view_t llg_seq_view_of_queue_value(
     const llg_queue_value_array_t* source);
 static llg_nested_seq_t* llg_nested_seq_from_view(const llg_value_desc_t* desc,

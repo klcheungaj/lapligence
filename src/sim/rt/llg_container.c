@@ -3,6 +3,7 @@
  * Do not add these fragments as independent CMake translation units. */
 #include "llg_container_prelude.c"
 #include "container/value_descriptors.c"
+#include "container/value_cells.c"
 #include "container/dynamic_values.c"
 #include "container/nested_sequences.c"
 #include "container/queue_values.c"
