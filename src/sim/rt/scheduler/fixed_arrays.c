@@ -1861,6 +1861,26 @@ static void fixed_run_store(const fixed_cell_run_t* run, uint64_t count, const s
     if (planes != one) free(planes);
 }
 
+LLG_INTERNAL void llg_comb_store_cells(sv4_t* cells, uint64_t count, const sv4_t* image,
+                                       int64_t left, uint32_t width, int32_t is_signed,
+                                       int32_t two_state, uint32_t output) {
+    if (!cells || !image || !width || left < (int64_t)width - 1 ||
+        (uint64_t)left >= llg_sv4_width(*image) || count > ((uint64_t)left + 1u) / width ||
+        count > (uint64_t)(UINT32_MAX - output))
+        fixed_bad_state("invalid combinational cell run store");
+    size_t words = (size_t)((width + 63u) / 64u);
+    uint64_t one[3];
+    uint64_t* planes = words == 1 ? one :
+        llg_checked_calloc(3u * words, sizeof(uint64_t), "combinational cell run store");
+    for (uint64_t i = 0; i < count; ++i, left -= (int64_t)width) {
+        sv4_t value = fixed_cell_of_image(*image, (uint64_t)left - width + 1u, width, words,
+                                          planes, is_signed, two_state);
+        llg_comb_store(&cells[i], &value, output + (uint32_t)i);
+        sv4_destroy(&value);
+    }
+    if (planes != one) free(planes);
+}
+
 static void fixed_run_fill(const fixed_cell_run_t* run, uint64_t count, const sv4_t* value,
                            int32_t nba) {
     fixed_run_check(run, count);

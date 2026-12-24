@@ -398,7 +398,7 @@ pub(super) struct Frame<'a, 'm> {
     /// The function of a combinational member (`model::member_function`):
     /// the address of each signal it stores through `llg_comb_store` or
     /// `llg_comb_store_v`, by output index.
-    pub(super) comb_outputs: Option<Vec<String>>,
+    pub(super) comb_outputs: Option<stores::CombOutputs>,
     /// The body is a clock domain member's (`ExecutionModel::domains`): its
     /// one event control joins the domain (`llg_domain_join_*`), and each turn
     /// ends at the end of its loop by suspending at that control's resume

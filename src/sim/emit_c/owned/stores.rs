@@ -1590,13 +1590,13 @@ impl<'a, 'm> Frame<'a, 'm> {
 
     /// Whether a blocking store into `target`, no combinational output,
     /// only stores (`llg_ba_local`) instead of publishing.
-    fn local_store(&self, target: &str) -> bool {
+    pub(super) fn local_store(&self, target: &str) -> bool {
         self.unobserved_cells.contains(target) && !self.ctx.model.vpi_catalog
     }
 
     /// Whether `target` is an output of a combinational member's function:
     /// the address of a model signal with packed storage of its own.
-    fn comb_output_target(&self, target: &str) -> bool {
+    pub(super) fn comb_output_target(&self, target: &str) -> bool {
         self.comb_outputs.is_some()
             && target
                 .strip_prefix('&')
@@ -1616,15 +1616,7 @@ impl<'a, 'm> Frame<'a, 'm> {
         let Some(outputs) = self.comb_outputs.as_mut() else {
             return "LLG_COMB_PUBLISH".to_owned();
         };
-        let target = format!("&{net}.resolved");
-        let index = outputs
-            .iter()
-            .position(|address| *address == target)
-            .unwrap_or_else(|| {
-                outputs.push(target);
-                outputs.len() - 1
-            });
-        format!("{index}u")
+        format!("{}u", outputs.output(&format!("&{net}.resolved")))
     }
 
     /// The output index of `target` in a combinational member's function
@@ -1633,16 +1625,29 @@ impl<'a, 'm> Frame<'a, 'm> {
         if !self.comb_output_target(target) {
             return None;
         }
-        let outputs = self.comb_outputs.as_mut()?;
-        Some(
-            outputs
-                .iter()
-                .position(|address| address == target)
-                .unwrap_or_else(|| {
-                    outputs.push(target.to_owned());
-                    outputs.len() - 1
-                }),
-        )
+        Some(self.comb_outputs.as_mut()?.output(target))
+    }
+
+    /// The first output index of `count` cells from `first` of dense model
+    /// array `array`, stored as one run in a combinational member's
+    /// function; `None` when a cell is no output target or already an output.
+    pub(super) fn comb_output_run(
+        &mut self,
+        array: usize,
+        first: u64,
+        count: u64,
+    ) -> Option<usize> {
+        let name = &self.ctx.model.array(array).c_name;
+        let addresses = (first..first.checked_add(count)?)
+            .map(|cell| format!("&{name}[{cell}]"))
+            .collect::<Vec<_>>();
+        if !addresses
+            .iter()
+            .all(|address| self.comb_output_target(address))
+        {
+            return None;
+        }
+        self.comb_outputs.as_mut()?.run(addresses)
     }
 
     /// A whole packed element read as a borrow (`operand`): the cell's
@@ -1814,5 +1819,72 @@ impl<'a, 'm> Frame<'a, 'm> {
         self.bindings.pop();
         self.release_target(target);
         Ok(self.convert(result, expr.width, expr.signed, false, false))
+    }
+}
+
+/// The outputs of a combinational member's function, by output index, and
+/// the runs of consecutive outputs that one cell-run store registered
+/// together: consecutive cells of one array.
+#[derive(Default)]
+pub(in crate::sim::emit_c) struct CombOutputs {
+    addresses: Vec<String>,
+    index: HashMap<String, usize>,
+    /// `(first output, count)`, ascending.
+    runs: Vec<(usize, usize)>,
+}
+
+impl CombOutputs {
+    /// The output index of `address`, registering it on first use.
+    pub(super) fn output(&mut self, address: &str) -> usize {
+        if let Some(index) = self.index.get(address) {
+            return *index;
+        }
+        self.addresses.push(address.to_owned());
+        self.index
+            .insert(address.to_owned(), self.addresses.len() - 1);
+        self.addresses.len() - 1
+    }
+
+    /// Register `addresses`, consecutive cells, as consecutive outputs and
+    /// return the first index; `None` (registering nothing) when one of
+    /// them is already an output.
+    fn run(&mut self, addresses: Vec<String>) -> Option<usize> {
+        if addresses
+            .iter()
+            .any(|address| self.index.contains_key(address))
+        {
+            return None;
+        }
+        let first = self.addresses.len();
+        self.runs.push((first, addresses.len()));
+        for address in addresses {
+            self.output(&address);
+        }
+        Some(first)
+    }
+
+    /// The `outputs` argument of `llg_comb_describe` and, when a run was
+    /// registered, the `counts` of `llg_comb_describe_runs`: one entry per
+    /// run, its first cell, and one per other output.
+    pub(super) fn describe_entries(&self) -> (Vec<&str>, Option<Vec<usize>>) {
+        if self.runs.is_empty() {
+            return (self.addresses.iter().map(String::as_str).collect(), None);
+        }
+        let (mut entries, mut counts) = (Vec::new(), Vec::new());
+        let mut runs = self.runs.iter().peekable();
+        let mut output = 0;
+        while output < self.addresses.len() {
+            let count = match runs.peek() {
+                Some(&&(first, count)) if first == output => {
+                    runs.next();
+                    count
+                }
+                _ => 1,
+            };
+            entries.push(self.addresses[output].as_str());
+            counts.push(count);
+            output += count;
+        }
+        (entries, Some(counts))
     }
 }

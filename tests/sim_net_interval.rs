@@ -96,6 +96,18 @@ fn per_cell_drivers_of_4500_cells_share_one_body_and_resolve() {
 }
 
 #[test]
+fn whole_array_drivers_store_cell_runs_and_keep_cell_events() {
+    assert_bounded_codegen("whole_drivers");
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "whole_drivers",
+        "762712 -280740 98 e0 -1965\nff -1 14 1\n55 06 0c\n09\n",
+        &[],
+        &[],
+    );
+}
+
+#[test]
 fn undriven_cell_rejects_procedural_assignment() {
     sim_cli::reject_case(
         SUITE,

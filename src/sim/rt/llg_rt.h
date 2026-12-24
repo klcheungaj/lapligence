@@ -2859,6 +2859,13 @@ LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
                                        const llg_wait_dependency_t* deps, int32_t n,
                                        sv4_t* const* outputs, uint32_t n_outputs,
                                        uint32_t temps, uint32_t flags);
+// llg_comb_describe with output runs: entry k names `counts[k]` consecutive
+// cells from `outputs[k]`, outputs numbered in entry and cell order, so a
+// member storing a whole array run names it without a pointer per cell.
+LLG_INTERNAL int32_t llg_comb_describe_runs(llg_comb_describe_t* describe,
+                                            const llg_wait_dependency_t* deps, int32_t n,
+                                            sv4_t* const* outputs, const uint32_t* counts,
+                                            uint32_t n_entries, uint32_t temps, uint32_t flags);
 // Register the model's members (`members` stays valid for the run) before
 // the first startup spawn: each describes itself once.
 LLG_INTERNAL void llg_comb_register(const llg_comb_member_t* members, uint32_t count,
@@ -2889,6 +2896,11 @@ LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t out
 // The same for a narrow value: its words `a`, `b`, of the target's static
 // shape, which the target keeps (value/class.h).
 LLG_INTERNAL void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t output);
+// llg_comb_store of `count` consecutive cells from outputs `output` on, cell
+// i taking the borrowed `image` bits llg_dense_cells_store gives it.
+LLG_INTERNAL void llg_comb_store_cells(sv4_t* cells, uint64_t count, const sv4_t* image,
+                                       int64_t left, uint32_t width, int32_t is_signed,
+                                       int32_t two_state, uint32_t output);
 // The writer of a plain-group store that is no member: it publishes.
 #define LLG_COMB_PUBLISH UINT32_MAX
 // A driver's store into a plain net group (codegen IrNetGroup::plain: every
