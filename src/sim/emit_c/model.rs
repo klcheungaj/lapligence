@@ -1,23 +1,19 @@
 //! Whole-model assembly, storage declarations, processes, and initialization.
 
-use super::constants::{
-    c_string_literal, emit_const, emit_const_for_real, emit_const_for_vector, round_shortreal,
-};
+use super::constants::c_string_literal;
 use super::context::RCtx;
-use super::expressions::{coerce_two_state, packed_default};
+use super::expressions::packed_default;
 use super::names::{
     bound_identifiers, identifiers_anywhere, rewrite_identifiers, rewrite_names,
     BoundedIdentifiers, NameFilter,
 };
-use super::statements::{render_stmt_impl as render_stmt, wait_any_text_in_region};
 use super::EmitError;
 use crate::sim::execution::{
     CallMechanism, CoroutineId, ExecutionAnalysis, ExecutionModel, ExecutionProcess,
-    ExecutionTerminator, ScheduleRegion, SuspensionOperation, TriggerPlan,
+    SuspensionOperation,
 };
 use crate::sim::ir::{
-    IrConcurrentAssertionKind, IrFunc, IrModel, IrProcessKind, IrSequence, IrStmt, IrType,
-    IrVpiObjectKind, VirtualDispatch,
+    IrFunc, IrModel, IrProcessKind, IrStmt, IrType, IrVpiObjectKind, VirtualDispatch,
 };
 use crate::sim::located::{locate_at, locate_at_origin};
 use std::borrow::Cow;
@@ -34,8 +30,6 @@ mod classes;
 use classes::{
     render_class_decls, render_virtual_dispatch_bodies, render_virtual_dispatch_prototypes,
 };
-mod assertions;
-use assertions::{assertion_predicate_name, assertion_sequence_name};
 pub(super) mod storage;
 pub(in crate::sim::emit_c) use storage::{
     contents_marker, contents_marker_name, nba_element_shadow_tables, nba_shadow_name,
@@ -49,15 +43,12 @@ pub(super) use functions::caller_capture_param;
 pub(super) use functions::handle_marker_param;
 pub(super) use functions::native_companion_param;
 pub(super) use functions::rand_feed_temps;
-use functions::{block_stmts_of, func_params, func_prototype, packed_result};
+use functions::{func_params, func_prototype, packed_result};
 use functions::{RAND_FEED_COVER, RAND_FEED_SITE_ARGUMENT};
 mod dpi;
 mod dpi_exports;
 use dpi::{dpi_external_prototype, dpi_helpers, internal_return_type, render_dpi_thunk};
 use dpi_exports::{render_dpi_declarations, render_dpi_export_bodies};
-mod processes;
-use processes::process_runtime_name;
-mod initialization;
 mod net_batches;
 mod recursion;
 pub(super) mod sharing;

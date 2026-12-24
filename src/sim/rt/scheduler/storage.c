@@ -222,8 +222,8 @@ static llg_nba_pool_t nba_pool;
 // A zeroed record, from the pool when it holds one. Out of line, as is
 // nba_give: the update entry points that inline new_nba_in_region and
 // nba_destroy call one function where they called the allocator, so the
-// unit's other functions keep their inlining and their place.
-static LLG_OUTLYING llg_nba_t* nba_take(void) {
+// unit's other functions keep their inlining.
+static LLG_HOT LLG_NOINLINE llg_nba_t* nba_take(void) {
     llg_nba_t* n = nba_pool.free;
     if (LLG_CO_UNLIKELY(n == NULL))
         return (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
@@ -233,7 +233,7 @@ static LLG_OUTLYING llg_nba_t* nba_take(void) {
     return n;
 }
 
-static LLG_OUTLYING void nba_give(llg_nba_t* n) {
+static LLG_HOT LLG_NOINLINE void nba_give(llg_nba_t* n) {
     n->queue_next = nba_pool.free;
     nba_pool.free = n;
     ++nba_pool.count;
@@ -251,7 +251,7 @@ static LLG_COLD LLG_OUTLYING void nba_pool_trim(void) {
 }
 
 // Time advances to another step (llg_rt_run).
-static inline void nba_pool_step(void) {
+static LLG_HOT inline void nba_pool_step(void) {
     if (LLG_CO_UNLIKELY(++nba_pool.steps >= LLG_NBA_POOL_TRIM_STEPS)) nba_pool_trim();
 }
 
@@ -261,7 +261,7 @@ static void nba_pool_release(void) {
     nba_pool_trim();
 }
 
-static void nba_destroy(llg_nba_t* nba) {
+static LLG_HOT void nba_destroy(llg_nba_t* nba) {
     if (!nba) return;
     nba_locator_destroy(nba->locator);
     sv4_destroy(&nba->value);
@@ -1021,9 +1021,9 @@ static uint64_t comb_observer_epoch = 1;
 static inline int32_t plain_store_rule(int32_t alone, int32_t fits, uint64_t* fact,
                                        sv4_t* target);
 static inline void plain_store_consumers(sv4_t* target);
-static LLG_OUTLYING int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
+static LLG_NOINLINE int32_t comb_commit_store(llg_wait_source_t* row, sv4_t* target,
                                               const sv4_t* value);
-static LLG_OUTLYING void domain_wake(llg_proc_t* carrier, uint64_t serial);
+static LLG_NOINLINE void domain_wake(llg_proc_t* carrier, uint64_t serial);
 static LLG_COLD LLG_OUTLYING void domain_misuse(const llg_proc_t* p, const char* what);
 static LLG_OUTLYING void domains_release(void);
 static LLG_COLD LLG_OUTLYING void comb_subscriptions_gather(llg_wait_subscription_t* nodes,

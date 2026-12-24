@@ -46,7 +46,7 @@ static int32_t region_private_store(const char* action) {
     return 0;
 }
 
-static int32_t region_can_mutate(const char* action) {
+static LLG_HOT int32_t region_can_mutate(const char* action) {
     if (region_is_read_only_now(g.current_region)) {
         region_violation(action, g.current_region);
         return 0;

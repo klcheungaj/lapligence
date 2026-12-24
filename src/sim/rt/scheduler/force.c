@@ -30,7 +30,7 @@ static void force_table_reserve(int32_t needed) {
 // Is `sig` currently covered by a packed force part? Procedural writes keep
 // the forced bits of such a signal (`force_write_unforced`); net driver slots
 // remain writable so their current resolved value can be exposed on release.
-static int32_t llg_is_forced(sv4_t* sig) {
+static LLG_WARM int32_t llg_is_forced(sv4_t* sig) {
     for (int32_t i = 0; i < g.force_count; i++) {
         llg_force_entry_t* entry = &g.force_table[i];
         if (!entry->active || entry->is_real) continue;

@@ -24,7 +24,7 @@ static LLG_NOINLINE int32_t callbacks_due_between(llg_region_t low, llg_region_t
     return 0;
 }
 
-static inline int32_t regions_pending(llg_region_t low, llg_region_t high) {
+static LLG_HOT inline int32_t regions_pending(llg_region_t low, llg_region_t high) {
     return (g.queued_regions & REGION_SPAN(low, high)) != 0 ||
            (low <= LLG_REGION_ACTIVE && LLG_REGION_ACTIVE <= high && g.comb.ready) ||
            (LLG_CO_UNLIKELY(g.callbacks != NULL && g.callbacks->time <= g.now) &&
@@ -50,7 +50,7 @@ static inline int32_t region_pending(llg_region_t region) {
     return regions_pending(region, region);
 }
 
-static LLG_NOINLINE int32_t drain_region_queue(llg_region_t region) {
+static LLG_HOT LLG_NOINLINE int32_t drain_region_queue(llg_region_t region) {
     g.current_region = region;
     while (!g.finish) {
         llg_region_callback_t* callback = take_region_callback(region);
@@ -154,7 +154,7 @@ static void region_skip_check(llg_region_t region) {
 // Run `region`'s queue, or, when it has nothing to run, only make it current
 // as the drain would: the drain's net and switch flush has work outside a
 // drain only while switch networks hold it for the first mutable region.
-static inline int32_t run_region_queue(llg_region_t region) {
+static LLG_HOT inline int32_t run_region_queue(llg_region_t region) {
     if (LLG_CO_LIKELY(!region_pending(region) && !switches_pending())) {
 #ifdef LLG_CO_DEBUG
         region_skip_check(region);
@@ -205,13 +205,13 @@ static inline int32_t design_pending(void) {
            inertial_ready(LLG_REGION_ACTIVE) || nba_due(LLG_REGION_NBA);
 }
 
-static inline int32_t reactive_pending(void) {
+static LLG_HOT inline int32_t reactive_pending(void) {
     return regions_pending(LLG_REGION_REACTIVE, LLG_REGION_POST_RE_NBA_PLI) ||
            g.zero_waits[LLG_REGION_RE_INACTIVE].head != NULL ||
            inertial_ready(LLG_REGION_REACTIVE) || nba_due(LLG_REGION_RE_NBA);
 }
 
-static int32_t drain_design_set(void) {
+static LLG_HOT int32_t drain_design_set(void) {
     for (;;) {
         while (!g.finish &&
                (region_pending(LLG_REGION_ACTIVE) ||
@@ -244,7 +244,7 @@ static inline int32_t design_pending_before(llg_region_t stop) {
            (stop > LLG_REGION_NBA && nba_due(LLG_REGION_NBA));
 }
 
-static int32_t run_design_set(void) {
+static LLG_HOT int32_t run_design_set(void) {
     for (;;) {
         if (!drain_design_set()) return 0;
         if (!run_region_queue(LLG_REGION_PRE_NBA_PLI)) return 0;
@@ -303,7 +303,7 @@ static inline void skip_regions(llg_region_t low, llg_region_t high) {
     g.current_region = high;
 }
 
-static int32_t run_observed_set(void) {
+static LLG_HOT int32_t run_observed_set(void) {
     if (LLG_CO_LIKELY(sets_may_run() && !g.free_sets && !g.assertions &&
                       !g.assertion_events.count && deferred_flush_idle() &&
                       !regions_pending(LLG_REGION_PRE_OBSERVED_PLI,
@@ -339,7 +339,7 @@ static inline int32_t deferred_reactive_flush_due(void) {
            (g.deferred_pending.count && !g.procedural_pending_live);
 }
 
-static int32_t drain_reactive_set(void) {
+static LLG_HOT int32_t drain_reactive_set(void) {
     for (;;) {
         while (!g.finish &&
                (region_pending(LLG_REGION_REACTIVE) ||
@@ -378,7 +378,7 @@ static inline int32_t reactive_pending_before(llg_region_t stop) {
            (stop > LLG_REGION_RE_NBA && nba_due(LLG_REGION_RE_NBA));
 }
 
-static int32_t run_reactive_set(void) {
+static LLG_HOT int32_t run_reactive_set(void) {
     if (LLG_CO_LIKELY(sets_may_run() && !reactive_pending() &&
                       !deferred_reactive_flush_due() && !g.zombie_groups)) {
         skip_regions(LLG_REGION_REACTIVE, LLG_REGION_POST_RE_NBA_PLI);
@@ -411,7 +411,7 @@ static int32_t run_reactive_set(void) {
     }
 }
 
-static int32_t run_pre_postponed_set(void) {
+static LLG_HOT int32_t run_pre_postponed_set(void) {
     if (LLG_CO_LIKELY(sets_may_run() &&
                       !regions_pending(LLG_REGION_PRE_POSTPONED_PLI, LLG_REGION_PRE_POSTPONED))) {
         skip_regions(LLG_REGION_PRE_POSTPONED_PLI, LLG_REGION_PRE_POSTPONED);
@@ -421,7 +421,7 @@ static int32_t run_pre_postponed_set(void) {
     return run_region_queue(LLG_REGION_PRE_POSTPONED);
 }
 
-static int32_t run_postponed_set(void) {
+static LLG_HOT int32_t run_postponed_set(void) {
     if (LLG_CO_LIKELY(sets_may_run() && postponed_reports_idle() &&
                       !regions_pending(LLG_REGION_POSTPONED, LLG_REGION_POSTPONED_PLI))) {
         skip_regions(LLG_REGION_POSTPONED, LLG_REGION_POSTPONED_PLI);
@@ -560,7 +560,7 @@ void llg_time_slot_hook(void (*hook)(void)) { time_slot_hook = hook; }
 
 int32_t llg_rt_running(void) { return g.running; }
 
-void llg_rt_run(void) {
+LLG_HOT void llg_rt_run(void) {
     if (g.config_error) {
         llg_rt_cleanup();
         return;

@@ -1989,7 +1989,8 @@ processes or clock edges, at the cost of a few bytes per object.
   and no domain is undone at run time; a domain of one member still saves
   its re-registration, so there is no threshold. Other processes run the
   ordinary arms, registration, spawn and wake unchanged, and the domain code
-  is `LLG_OUTLYING`, so it does not move their functions; the carrier's wake
+  is out of line (a turn's functions placed warm, the rest `LLG_OUTLYING`),
+  so it does not move their functions; the carrier's wake
   takes a branch of `wake_proc_at` on a byte every wake reads (the record
   keeps its size: spare bytes hold the carrier's state and mark a member).
   Since combinational members became functions (simb-assign) the carrier
@@ -2731,8 +2732,8 @@ processes or clock edges, at the cost of a few bytes per object.
   - Not taken: the member store and the batch's scan inlined into
     `commit_nbas`, which grew from 1,490 to 2,849 bytes (gcc -O2) and moved
     every function behind it: perf rows without a nonblocking assignment
-    took up to 1.9% longer. Both are `LLG_OUTLYING`; the loop grows by 298
-    bytes.
+    took up to 1.9% longer. Both are out of line (`LLG_NOINLINE`, placed
+    hot and warm); the loop grows by 298 bytes.
   - Not taken: deciding the mark by comparing the value once more before
     the ordinary write (`comb_store_published`): 75% of the commits of
     `v_rtl_wide` take that path, which took 2.7% longer. The write opens a
@@ -3292,6 +3293,60 @@ processes or clock edges, at the cost of a few bytes per object.
   only the runtime swapped measured the same, and putting the wide take and
   give back in line recovered none of it.
 
+### Code placement of the runtime
+
+- **Trade-off:** without a rule, the linker lays the runtime out in the
+  compiler's emission order and the archive's pull order, so any runtime
+  change moves code it does not touch; `d_prio_mux` moved by 6-11% with
+  changes that left its executed code alone. Fixing the place costs
+  padding that never runs (`.text` +8.8 KB in every perf row and testbench
+  model, 0.2-0.4%), one test link per configure, and a 1-2% loss on
+  `d_prio_mux` against the present dev layout, which happens to suit it.
+- **Decision:** [code placement](../src/sim/rt/readme.md#code-placement):
+  marks that change no code, the scheduler unit with one section per
+  function, and a linker script generated from the marks.
+- **Evidence** (perf rows, ten rounds per pair on one pinned core, median
+  change and rounds the second build won):
+  - A section attribute is not neutral: compiled with `section` marks, 240
+    of the scheduler unit's 1,676 functions changed size, because GCC
+    neither splits (`.part`) nor partitions (`.cold`) a function in a named
+    section and the unit's inlining shifts. `-ffunction-sections` changes no
+    instruction (streams compared without nops and relocations). So the
+    first version's 1-2% on the `v_` rows came at least partly from changed
+    code; its cause was not established.
+  - `d_prio_mux` follows where its functions lie within cache lines: the
+    dev code with the marked functions packed at their 16-byte alignment
+    +10.3%, packed on 64-byte lines +1.8%, one section per function in the
+    old order +5.5%, the whole runtime moved by 1,024 bytes -0.9%.
+  - Against dev, plain: `d_prio_mux` +2.1% (2/10), `c_wide_values` +3.8%
+    (3/10; spreads 8-10%, and +0.4% at ten times the rounds, so a fixed
+    cost of the run), `c_many_registers` +0.9%, `c_tasks` +0.7%;
+    `c_zero_delay` -4.1%, `v_containers` -2.2%, `d_gen16` -1.2%,
+    `v_assertions` -1.1%, `v_rtl_wide` -1.0%, the rest within 0.7%. With
+    `-falign-functions=64`: `d_prio_mux` -3.3% (8/10), `c_wide_values`
+    +2.2%, `v_assertions` +1.2%, `v_rtl_narrow` +6.6% (1/10, its spread 20%,
+    min -2.3%), the rest within 1.0%. Outputs identical on all rows.
+  - Stability: two branches held for this row, measured on dev and on the
+    placement: the NBA record pool `d_prio_mux` +8.2% (0/10) and +2.2%
+    (1/10), the select-plan pointer ABI +6.5% (0/10) and +1.7% (2/10), with
+    their gains elsewhere kept (`v_scheduler` -5.9% and -2.7%). Both change
+    functions the row runs. Of the row's 20 most-sampled functions, each
+    moved all 20 on dev and 9 with the placement, by whole lines, and the
+    model's code none. Two synthetic changes elsewhere in the scheduler unit
+    still cost +2.8% and +2.2%: both make GCC inline one more call into
+    `sig_write_at` (the unit is at GCC's `inline-unit-growth` budget, so
+    its size decides marginal inlines), while the same 64-byte shift of the
+    functions behind it without that code change costs +0.8% (4/10).
+- **Not taken:** section attributes (above); `-falign-loops=32` or `64` on
+  the scheduler unit (`d_prio_mux` +2.2% either way, `.text` +24-49 KB);
+  `--param inline-unit-growth=1000` on the scheduler unit, which makes the
+  synthetic changes change only their own function but costs
+  `c_many_masked` +3.9% and `c_zero_delay` +2.3% and 130 KB of `.text` (a
+  choice for later); the first version's block of section-attributed
+  functions with out-of-line warm entries.
+- **Left open:** the inlining budget above, the data layout (fields of `g`)
+  and the function order inside the runtime units other than the scheduler.
+
 ### Committed nonblocking records in a trimmed pool
 
 - **Trade-off:** an update without a static shadow (a variable or a cell of a
@@ -3317,9 +3372,10 @@ processes or clock edges, at the cost of a few bytes per object.
   words: the wide rows gained nothing from kept words when they were measured
   (wide values by their words, above), and kept words would tie the pool's
   memory to the widest value a record once held. Take and give are out of
-  line and, with the cold trim, outlying (`LLG_OUTLYING`): inlined into every
-  update entry point, the take changed the inlining of 108 other runtime
-  functions and the wide corpus row ran 3% slower. The cost: one counter per
+  line (`LLG_NOINLINE`, placed as hot functions) and the trim is cold and
+  outlying: inlined into every update entry point, the take changed the
+  inlining of 108 other runtime functions and the wide corpus row ran 3%
+  slower. The cost: one counter per
   time step, one comparison per pooled take, and a record no longer needed is
   freed when its window ends, cold (a burst of 100,000 records that is never
   reused: +4% of a 23 ms run).

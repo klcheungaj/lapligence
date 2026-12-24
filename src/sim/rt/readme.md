@@ -291,6 +291,60 @@ Shared-body startup uses `llg_spawn_instance_in_region` or its program variant
 and descriptor frame size, no record ownership or cleanup transfers to the
 runtime, and roots without an instance-record field keep the other spawn services.
 
+## Code placement
+
+The time of a run depends on where its per-event code lies: which cache
+lines, cache sets and pages it takes, and how branch predictors index it.
+Without a rule, any change to the runtime moves code it does not touch, and
+perf rows move by several percent with no change on their path
+([trade-offs](../../../docs/sim_performance_tradeoffs.md#code-placement-of-the-runtime)).
+The policy:
+
+- **Classes (static facts, never perf rows).** In the scheduler unit,
+  `LLG_HOT` (`llg_compiler.h`) marks the definition of a function every
+  design runs on each time step, process turn, store or wake: the region
+  loop and queues, waits and wakes, change publication, blocking and
+  nonblocking stores and commits, combinational members. `LLG_WARM` marks
+  one that runs on each event of a mechanism only some designs use (clock
+  domains, named events, forks, value scopes, activations, assertions,
+  sampling, monitors, mailboxes, force, wide writes). Everything else is
+  unmarked: start-up, elaboration, end of run, errors, growth and rare
+  constructs. A new function takes the class of its callers' events; a
+  function that only some designs reach and that a hot function would
+  otherwise inline stays `LLG_OUTLYING` or `LLG_NOINLINE` as before.
+- **Marks never change code.** Both macros expand to nothing, and a mark
+  goes only on a definition, never with `LLG_OUTLYING` or `LLG_COLD` (the
+  placement unit tests enforce it). A section attribute would not do: GCC
+  neither splits nor partitions a function with one, which changes its
+  instructions and the unit's inlining.
+- **Sections.** GCC and Clang compile `llg_rt.c` with
+  `-ffunction-sections`, which emits the same instructions with one section
+  per function.
+- **Layout.** Every model project carries `llg_placement.ld`, generated from
+  the marks (`src/sim/build/placement.rs`), and links with it where the
+  linker takes it. On ELF with GNU ld or lld, `.text` is preceded by: from a
+  page boundary the hot functions and then the warm ones, in source order,
+  each from a 64-byte line; from the next page every runtime unit in archive
+  order (`llg_value.c`, the value units, the coroutine, scheduler, VPI,
+  container and string units), each from a 64-byte line, then bundled GMP;
+  and from the next page the model. The runtime's cold parts lie behind the
+  model.
+
+So a change outside the marked functions moves none of them; a change to one
+runtime unit moves the units behind it only by whole cache lines, which
+keeps each function's position within its lines; and no runtime change moves
+the model's code. A change to a marked function moves the marked functions
+after it. What stays open: the data layout (fields of `g`), GCC's unit-wide
+inlining budget (the scheduler unit's size decides a few marginal inlines),
+and the order of functions within a runtime unit other than the scheduler.
+
+Toolchains: a linker without `INSERT` scripts (gold, mold) links with its own
+layout, after one test link at configure time, and CMake says so; Mach-O
+(Apple ld) and PE/COFF (MSVC, MinGW) have no such script and keep theirs;
+profile-guided builds keep the profile's layout. Behaviour is the same in
+every case. `sim_cmake::built_model_places_the_runtime_by_its_placement_script`
+checks a built model on Linux.
+
 ## Platform notes
 
 General platform handling: [cross-platform guide](../../../docs/cross_platform.md)

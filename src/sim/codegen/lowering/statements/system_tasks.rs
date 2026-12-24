@@ -360,7 +360,25 @@ impl EmitCtx<'_, '_> {
                         (None, args.as_slice())
                     };
                     let outer = std::mem::replace(&mut self.cg.deferred_display_args, true);
-                    let parsed = self.parse_display_call(name, display_args_source, default_radix);
+                    // The queues, dynamic and associative arrays nested in
+                    // container elements that the arguments name are bound
+                    // where the report evaluates them, each time it prints.
+                    let staged = self.cg.stage_expression_members(&self.path, h);
+                    let parsed = match staged {
+                        Ok(staged) => {
+                            let bound = staged.is_some();
+                            if let Some((before, _)) = staged {
+                                self.cg.deferred_prelude.extend(before);
+                            }
+                            let parsed =
+                                self.parse_display_call(name, display_args_source, default_radix);
+                            if bound {
+                                self.cg.end_element_member_staging();
+                            }
+                            parsed
+                        }
+                        Err(error) => Err(error),
+                    };
                     self.cg.deferred_display_args = outer;
                     let prelude = std::mem::take(&mut self.cg.deferred_prelude);
                     let (fmt, mut display_args) = parsed?;

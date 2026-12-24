@@ -96,7 +96,7 @@ fn render(instances: usize, body: Vec<IrStmt>) -> String {
 /// Text of the helper `name`, from its signature to its closing brace.
 fn helper<'s>(source: &'s str, name: &str) -> &'s str {
     let start = source
-        .find(&format!("static int {name}(sv4_t* _llg_t) {{\n"))
+        .find(&format!("static int32_t {name}(sv4_t* _llg_t) {{\n"))
         .unwrap_or_else(|| panic!("missing helper {name}"));
     let end = source[start..].find("\n}\n").unwrap() + start;
     &source[start..end]
@@ -236,7 +236,9 @@ fn bodies_instance_sharing_may_merge_stay_whole() {
     let unshared = render(3, statements);
     assert!(!unshared.contains("llg_shared_body"));
     for index in 0..3 {
-        assert!(unshared.contains(&format!("static int p_run{index}_llg_run_1(sv4_t* _llg_t)")));
+        assert!(unshared.contains(&format!(
+            "static int32_t p_run{index}_llg_run_1(sv4_t* _llg_t)"
+        )));
     }
 }
 
@@ -273,7 +275,7 @@ fn folded_constant_displays_split_into_helpers_of_bounded_size() {
     );
     let mut displays = 0;
     let mut helpers = 0;
-    while source.contains(&format!("static int p_run0_llg_run_{helpers}(")) {
+    while source.contains(&format!("static int32_t p_run0_llg_run_{helpers}(")) {
         let text = helper(&source, &format!("p_run0_llg_run_{helpers}"));
         assert!(
             text.lines().count() <= 2 * LLG_OUTLINE_RUN_WEIGHT,

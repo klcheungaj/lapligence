@@ -70,8 +70,14 @@ impl Codegen<'_> {
                 })?;
                 // A member of a record element read after an effect of the
                 // statement is bound where the argument is read (decision
-                // EO-D4).
-                let bindings = self.take_placed_interface_bindings(node);
+                // EO-D4), and a computed handle that selects the array is
+                // evaluated there.
+                let mut bindings = self.take_placed_interface_bindings(node);
+                if let Some(handles) = self.take_receiver_root(node) {
+                    let mut statements = handles;
+                    statements.extend(bindings.unwrap_or_default());
+                    bindings = Some(statements);
+                }
                 let text = pattern(IrPatternSource::Container(container.ir));
                 return Ok(match (bindings, text) {
                     (Some(bindings), IrDisplayArg::Text(text)) => {

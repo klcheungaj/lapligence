@@ -13,7 +13,7 @@ pub(super) fn render_class_decls(model: &IrModel, out: &mut String) {
     // derived structs to unrelated base structs would violate C alias rules.
     let declarations = r#"
 typedef struct {
-    unsigned kind;
+    uint32_t kind;
     union { sv4_t packed; double real; llg_string_t string; void* handle; } value;
     void (*drop)(void*);
 } llg_class_field_t;
@@ -63,7 +63,7 @@ static void llg_class_gc_trace(void* handle, llg_gc_tracer_t* tracer) {
 }
 /* Queued writes, waits and suspended callers address field storage, an
  * owned payload or the handle marker directly. */
-static int llg_class_gc_interior(const void* handle, const llg_gc_tracer_t* tracer) {
+static int32_t llg_class_gc_interior(const void* handle, const llg_gc_tracer_t* tracer) {
     const llg_class_object_t* object = (const llg_class_object_t*)handle;
     if (object->handle_dependency && llg_gc_interior_hit(tracer, object->handle_dependency)) return 1;
     for (size_t i = 0; i < object->count; ++i) {
@@ -136,7 +136,7 @@ static void llg_class_storage_destroy(void) {
     } else {
         out.push_str(&declarations.replace("LLG_CLASS_RNG_MEMBER", ""));
     }
-    out.push_str("static int llg_class_is_a(void* object, uint32_t expected) {\n    if (!object) return 0;\n    uint32_t id = llg_class_id(object);\n    for (;;) {\n        if (id == expected) return 1;\n        switch (id) {\n");
+    out.push_str("static int32_t llg_class_is_a(void* object, uint32_t expected) {\n    if (!object) return 0;\n    uint32_t id = llg_class_id(object);\n    for (;;) {\n        if (id == expected) return 1;\n        switch (id) {\n");
     for (index, class) in model.classes.iter().enumerate() {
         if let Some(base) = class.base {
             out.push_str(&format!("        case {index}: id = {base}; break;\n"));
@@ -149,7 +149,7 @@ static void llg_class_storage_destroy(void) {
 /* After a failed access the statement continues on per-kind scratch
  * storage (packed, real, string, handle) instead of a null object. */
 static llg_class_field_t llg_class_field_invalid[4] = { { .kind = 0, .value = { .packed = SV4_EMPTY } } };
-static llg_class_field_t* llg_class_field(void* handle, uint32_t expected, size_t index, unsigned kind) {
+static llg_class_field_t* llg_class_field(void* handle, uint32_t expected, size_t index, uint32_t kind) {
     llg_class_object_t* object = (llg_class_object_t*)llg_class_require(handle, "class field");
     if (!object) return &llg_class_field_invalid[kind & 3u];
     if (!llg_class_is_a(handle, expected) || index >= object->count) {
@@ -172,7 +172,7 @@ static llg_class_field_t* llg_class_field_lookup(void* handle, uint32_t expected
     if (!object || !llg_class_is_a(handle, expected) || index >= object->count) return NULL;
     return &object->fields[index];
 }
-static llg_class_field_t* llg_class_field_quiet(void* handle, uint32_t expected, size_t index, unsigned kind) {
+static llg_class_field_t* llg_class_field_quiet(void* handle, uint32_t expected, size_t index, uint32_t kind) {
     llg_class_field_t* field = llg_class_field_lookup(handle, expected, index);
     return field ? field : &llg_class_field_invalid[kind & 3u];
 }
@@ -240,7 +240,7 @@ static void llg_class_handle_store(void* handle, uint32_t expected, size_t index
             r#"/* A container property some wait observes publishes every change on its
  * object's handle marker, installed when the object is constructed; one
  * toggle per change whatever its kind. */
-static void llg_class_container_notify(sv4_t* contents, sv4_t* shape, int change) {
+static void llg_class_container_notify(sv4_t* contents, sv4_t* shape, int32_t change) {
     (void)shape;
     if (change) llg_dependency_changed(contents);
 }
@@ -650,7 +650,7 @@ pub(super) fn render_gc_register(model: &IrModel, frame_maps: &str, out: &mut St
         return;
     }
     out.push_str(frame_maps);
-    out.push_str("static int llg_model_gc_register(void) {\n    if (!llg_gc_register_roots(llg_model_gc_roots, NULL)) return 0;\n");
+    out.push_str("static int32_t llg_model_gc_register(void) {\n    if (!llg_gc_register_roots(llg_model_gc_roots, NULL)) return 0;\n");
     if model.classes.iter().any(|class| class.rank != 0) {
         out.push_str("    llg_gc_order_objects();\n");
     }

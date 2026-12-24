@@ -113,7 +113,7 @@ static void finals_release(void) {
     llg_finals_capacity = 0;
 }
 
-static void register_proc(llg_proc_t* p) {
+static LLG_WARM void register_proc(llg_proc_t* p) {
     if (!p || g.next_process_identity == UINT64_MAX) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "process identity overflow");
         abort();
@@ -135,7 +135,7 @@ static void register_proc(llg_proc_t* p) {
         thread_event(p, LLG_RT_THREAD_START);
 }
 
-static void unregister_proc(llg_proc_t* p) {
+static LLG_WARM void unregister_proc(llg_proc_t* p) {
     if (!p || p->registry_slot < 0 || p->registry_slot >= g.n_procs ||
         g.all_procs[p->registry_slot] != p) return;
     int32_t slot = p->registry_slot;

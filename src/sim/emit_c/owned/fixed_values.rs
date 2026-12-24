@@ -213,7 +213,7 @@ impl Frame<'_, '_> {
                 let two_state = u8::from(self.ctx.model.array(shape).two_state);
                 let result = self.new_fixed_array_total(shape, total)?;
                 let selector = self.expression(selector)?;
-                let state = self.scalar("int", format!("llg_sv4_state({}, 0)", selector.code));
+                let state = self.scalar("int32_t", format!("llg_sv4_state({}, 0)", selector.code));
                 self.discard(selector);
                 self.line(format!("if ({state} != 0) {{"));
                 let left_value = self.fixed_value(left, shape, total)?;

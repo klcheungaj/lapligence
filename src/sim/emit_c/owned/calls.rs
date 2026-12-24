@@ -1349,7 +1349,7 @@ impl Frame<'_, '_> {
                 )
             },
         );
-        let chosen = self.scalar("int", tests);
+        let chosen = self.scalar("int32_t", tests);
         self.discard(index);
         if let Some(stop) = stop {
             self.unselected_stop(&format!("{chosen} < 0"), stop, stop.waited);

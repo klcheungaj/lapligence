@@ -212,35 +212,6 @@ pub(crate) fn hoist_const_limbs(constructor: &str, name: &str, tables: &mut Stri
     format!("sv4_from_limbs({}, {shape})", arguments.join(", "))
 }
 
-/// Render a constant converted to an explicit `(width, signed)` vector target:
-/// real payloads go through `sv4_from_real` (at most 64 bits), everything else
-/// through the value-preserving `sv4_cast` keyed on the constant's own
-/// signedness (LRM §10.7 assignment padding).
-#[allow(dead_code)] // legacy emitter helper retained until the owned-emission migration removes it
-pub(crate) fn emit_const_for_vector(
-    c: &IrConst,
-    width: u32,
-    signed: bool,
-) -> Result<String, String> {
-    Ok(match c.real {
-        Some(value) => format!(
-            "sv4_from_real({}, {}, {})",
-            emit_real_literal(value),
-            width,
-            signed as u8
-        ),
-        None => format!("sv4_cast({}, {}, {})", emit_const(c), width, signed as u8),
-    })
-}
-
-#[allow(dead_code)] // legacy emitter helper retained until the owned-emission migration removes it
-pub(crate) fn emit_const_for_real(c: &IrConst) -> String {
-    match c.real {
-        Some(value) => emit_real_literal(value),
-        None => format!("sv4_to_real({})", emit_const(c)),
-    }
-}
-
 /// Round a rendered real expression through C `float` for shortreal targets.
 pub(crate) fn round_shortreal(code: String, shortreal: bool) -> String {
     if shortreal {
@@ -248,89 +219,6 @@ pub(crate) fn round_shortreal(code: String, shortreal: bool) -> String {
     } else {
         code
     }
-}
-
-/// All-X constant expression for a `w`-bit global signal initializer,
-/// mirroring the runtime's `sv4_x(w, 0)`: X bits fill the width's limbs,
-/// limbs beyond the width are zero.  A brace initializer (not a function
-/// call) so the generated C stays a valid static initializer.
-#[allow(dead_code)] // legacy emitter helper retained until the owned-emission migration removes it
-pub(crate) fn emit_all_x_init(width: u32, signed: bool) -> String {
-    let nlimbs = (width as usize).div_ceil(64);
-    let mut xz = Vec::with_capacity(nlimbs);
-    for i in 0..nlimbs {
-        xz.push(if i < nlimbs {
-            if i == nlimbs - 1 && !width.is_multiple_of(64) {
-                (1u64 << (width % 64)) - 1
-            } else {
-                u64::MAX
-            }
-        } else {
-            0
-        });
-    }
-    let x = xz
-        .iter()
-        .map(|v| format!("{v}ULL"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "{{ {{ 0 }}, {{ {x} }}, {{ 0 }}, {width}, {} }}",
-        signed as u8
-    )
-}
-
-/// All-Z constant expression for a `w`-bit global initializer, mirroring
-/// [`emit_all_x_init`] (the `SV4_Z` macro clamps to 64 bits, so wide nets use
-/// this brace initializer to stay a valid static initializer).
-#[allow(dead_code)] // legacy emitter helper retained until the owned-emission migration removes it
-pub(crate) fn emit_all_z_init(width: u32) -> String {
-    let nlimbs = (width as usize).div_ceil(64);
-    let mut zz = Vec::with_capacity(nlimbs);
-    for i in 0..nlimbs {
-        zz.push(if i < nlimbs {
-            if i == nlimbs - 1 && !width.is_multiple_of(64) {
-                (1u64 << (width % 64)) - 1
-            } else {
-                u64::MAX
-            }
-        } else {
-            0
-        });
-    }
-    let z = zz
-        .iter()
-        .map(|v| format!("{v}ULL"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{{ {{ 0 }}, {{ 0 }}, {{ {z} }}, {width}, 0 }}")
-}
-
-/// All-zero/all-one known value for a file-scope resolved-net initializer.
-#[allow(dead_code)] // legacy emitter helper retained until the owned-emission migration removes it
-pub(crate) fn emit_all_known_init(width: u32, signed: bool, ones: bool) -> String {
-    let nlimbs = (width as usize).div_ceil(64);
-    let mut bits = Vec::with_capacity(nlimbs);
-    for i in 0..nlimbs {
-        bits.push(if ones && i < nlimbs {
-            if i == nlimbs - 1 && !width.is_multiple_of(64) {
-                (1u64 << (width % 64)) - 1
-            } else {
-                u64::MAX
-            }
-        } else {
-            0
-        });
-    }
-    let bits = bits
-        .iter()
-        .map(|value| format!("{value}ULL"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "{{ {{ {bits} }}, {{ 0 }}, {{ 0 }}, {width}, {} }}",
-        signed as u8
-    )
 }
 
 /// Packed owners shared by call-scoped constant borrows in one generated model.

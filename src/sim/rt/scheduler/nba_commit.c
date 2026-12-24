@@ -31,7 +31,7 @@ static LLG_OUTLYING void nba_apply_process(const llg_nba_t* next) {
     llg_handle_changed(next->native.process.dependency, (void* const*)target, previous);
 }
 
-static void apply_packed_nba(llg_nba_t* next) {
+static LLG_HOT void apply_packed_nba(llg_nba_t* next) {
     sv4_t* target = next->target;
     int32_t forced = 0;
     if (next->net_target) {
@@ -58,7 +58,7 @@ static void apply_packed_nba(llg_nba_t* next) {
     sv4_destroy(&value);
 }
 
-static void apply_nba_target(llg_nba_t* next) {
+static LLG_HOT void apply_nba_target(llg_nba_t* next) {
     switch (next->kind) {
     case LLG_NBA_KIND_PACKED: apply_packed_nba(next); break;
     case LLG_NBA_KIND_FIXED: fixed_array_apply(next->fixed_target, next->fixed_value); break;
@@ -166,7 +166,7 @@ static void apply_located_nba(llg_nba_t* next) {
     nba_located_committed(locator);
 }
 
-static void apply_nba(llg_nba_t* next) {
+static LLG_HOT void apply_nba(llg_nba_t* next) {
     if (next->locator) apply_located_nba(next);
     else apply_nba_target(next);
 }
@@ -184,7 +184,7 @@ static inline int32_t nba_change_marks_members(const llg_change_t* change) {
 // Whether a record from g.changes[*seen] on, which `*seen` passes, marks
 // members at the check (nba_change_marks_members). Called after the commits
 // that open records, out of line like comb_commit_store.
-static LLG_OUTLYING int32_t nba_comb_marks_pending(size_t* seen) {
+static LLG_WARM LLG_NOINLINE int32_t nba_comb_marks_pending(size_t* seen) {
     for (; *seen < g.change_count; ++*seen)
         if (nba_change_marks_members(g.changes[*seen])) return 1;
     return 0;
@@ -206,7 +206,7 @@ static LLG_OUTLYING int32_t nba_comb_marks_pending(size_t* seen) {
 // itself only until the batch opens a record whose check marks members
 // (`pending`), and the members are marked in the order of the first writes
 // either way.
-static void commit_nbas(llg_region_t region) {
+static LLG_HOT void commit_nbas(llg_region_t region) {
     promote_delayed_nbas();
     llg_nba_queue_t* queue = &g.nba_queues[region];
     int32_t shadows = region == LLG_REGION_NBA;

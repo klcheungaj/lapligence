@@ -10,7 +10,7 @@ static inline void region_queue_note(llg_region_t region) {
     else g.queued_regions &= ~bit;
 }
 
-static void enqueue_region(llg_proc_t* p, llg_region_t region) {
+static LLG_HOT void enqueue_region(llg_proc_t* p, llg_region_t region) {
     if (!region_valid(region)) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "invalid execution region %" PRId32 " for process", (int32_t)region);
         llg_last_failure = 1;
@@ -100,7 +100,7 @@ static void wait_sources_reserve(void) {
     wait_sources_refilter();
 }
 
-static llg_wait_source_t* wait_source_find(const void* key) {
+static LLG_HOT llg_wait_source_t* wait_source_find(const void* key) {
     if (!key || !g.n_wait_sources || !address_filter_maybe(&g.wait_source_filter, key))
         return NULL;
     size_t mask = g.wait_sources_capacity - 1;
@@ -191,7 +191,7 @@ static int32_t late_cell(const void* key) {
 // (g.wait_source_free, linked through `next`): a storage written in each
 // turn, or waited on again after each wake, would otherwise allocate and
 // free its row every time. The pool holds at most the peak number of rows.
-static llg_wait_source_t* wait_source_insert(const void* key) {
+static LLG_HOT llg_wait_source_t* wait_source_insert(const void* key) {
     llg_wait_source_t* source = g.wait_source_free;
     wait_sources_reserve();
     if (source) {
@@ -217,8 +217,8 @@ static llg_wait_source_t* wait_source_get(const void* key) {
     return source ? source : wait_source_insert(key);
 }
 
-static void wait_subscription_insert(llg_wait_subscription_t* node,
-                                      llg_wait_subscription_t** slot) {
+static LLG_HOT void wait_subscription_insert(llg_wait_subscription_t* node,
+                                              llg_wait_subscription_t** slot) {
     node->next = *slot;
     node->prev_link = slot;
     if (node->next) node->next->prev_link = &node->next;
@@ -254,7 +254,7 @@ static LLG_OUTLYING void wait_source_unkeep(llg_wait_source_t* source) {
 // Frees a row its last subscriber left. A pooled row has no key: a row kept
 // elsewhere is its key's row while it still names the key
 // (llg_nba_shadow_t.row).
-static LLG_NOINLINE void wait_source_release(llg_wait_source_t* source) {
+static LLG_HOT LLG_NOINLINE void wait_source_release(llg_wait_source_t* source) {
     wait_sources_remove(source->key);
     g.n_wait_sources--;
     source->key = NULL;
@@ -265,7 +265,7 @@ static LLG_NOINLINE void wait_source_release(llg_wait_source_t* source) {
         wait_sources_refilter();
 }
 
-static void wait_subscription_unlink(llg_wait_subscription_t* node) {
+static LLG_HOT void wait_subscription_unlink(llg_wait_subscription_t* node) {
     *node->prev_link = node->next;
     if (node->next) node->next->prev_link = node->prev_link;
     node->prev_link = NULL;
@@ -397,7 +397,7 @@ typedef struct {
     size_t capacity;
 } llg_wait_keys_t;
 
-static void wait_key_add(llg_wait_keys_t* keys, const void* key) {
+static LLG_WARM void wait_key_add(llg_wait_keys_t* keys, const void* key) {
     if (!key) return;
     if (keys->count == keys->capacity) {
         if (keys->capacity > SIZE_MAX / 2) {
@@ -470,7 +470,7 @@ static void wait_retained_relink(llg_wait_t* wait, llg_wait_retained_t* retained
 
 // Release a process's retained dependency wait. Its memberships are dormant:
 // callers drop it only while the process is not waiting on it.
-static void wait_retained_drop(llg_proc_t* proc) {
+static LLG_HOT void wait_retained_drop(llg_proc_t* proc) {
     llg_wait_retained_t* retained = proc ? proc->retained_wait : NULL;
     if (!retained) return;
     proc->retained_wait = NULL;
@@ -497,7 +497,7 @@ static void wait_change_note(llg_wait_change_log_t* log, const void* key,
         log->changes[log->n++] = (llg_wait_change_t){key, bit};
 }
 
-static void wait_subscriptions_register(llg_wait_t* wait) {
+static LLG_HOT void wait_subscriptions_register(llg_wait_t* wait) {
     llg_wait_retained_t* retained = wait_retained_of(wait);
     if (retained && retained->subscriptions) {
         wait_retained_relink(wait, retained);
@@ -591,7 +591,7 @@ static void wait_inline_promote(llg_wait_t* wait, const sv4_t* value) {
     payload->last[0] = sv4_clone(value);
 }
 
-static void remove_waiters_entry(llg_wait_t* w) {
+static LLG_HOT void remove_waiters_entry(llg_wait_t* w) {
     if (w->prev_link) {
         *w->prev_link = w->next;
         if (w->next) w->next->prev_link = w->prev_link;
@@ -621,7 +621,7 @@ static void remove_waiters_entry(llg_wait_t* w) {
     w->n_subscriptions = 0;
 }
 
-static void remove_timed_entry(llg_wait_t* w) {
+static LLG_HOT void remove_timed_entry(llg_wait_t* w) {
     llg_wait_t** pp = &g.timed_head;
     while (*pp) {
         if (*pp == w) {
@@ -690,7 +690,7 @@ static void remove_zero_wait_entry(llg_wait_t* w) {
     }
 }
 
-static llg_proc_t* dequeue_region(llg_region_t region) {
+static LLG_HOT llg_proc_t* dequeue_region(llg_region_t region) {
     llg_proc_queue_t* queue = &g.process_queues[region];
     llg_proc_t* p = queue->head;
     if (!p) return NULL;
@@ -704,7 +704,7 @@ static llg_proc_t* dequeue_region(llg_region_t region) {
     return p;
 }
 
-static void remove_region_entry(llg_proc_t* p) {
+static LLG_HOT void remove_region_entry(llg_proc_t* p) {
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
         llg_proc_queue_t* queue = &g.process_queues[i];
         llg_proc_t** pp = &queue->head;
@@ -747,7 +747,7 @@ static int32_t semaphore_key_count(sv4_t value, uint64_t* result) {
 // reclaimed, so a killed waiter can never consume a later put. Removing a
 // waiter never lets another one proceed: every request still queued after a
 // service needs more keys than are available.
-static void semaphore_waiter_unlink(llg_wait_t* wait) {
+static LLG_WARM void semaphore_waiter_unlink(llg_wait_t* wait) {
     if (!wait || wait->kind != W_SEMAPHORE || !wait->payload.rare ||
         !wait->payload.rare->semaphore.waiter)
         return;
@@ -814,7 +814,7 @@ static void semaphore_wake_available(llg_semaphore_t* semaphore) {
 // on; defined below with the other named-event helpers.
 static void event_unlink(llg_wait_t* w);
 
-static void insert_timed(llg_wait_t* w) {
+static LLG_HOT void insert_timed(llg_wait_t* w) {
     llg_wait_t** pp = &g.timed_head;
     while (*pp && (*pp)->payload.timer.time <= w->payload.timer.time)
         pp = &(*pp)->payload.timer.next;
@@ -835,7 +835,7 @@ static void free_expression_wait(llg_wait_t* w) {
     payload->expressions = NULL;
 }
 
-static void wait_payload_release(llg_wait_t* wait) {
+static LLG_HOT void wait_payload_release(llg_wait_t* wait) {
     if (!wait) return;
     llg_process_handle_t* process_target = NULL;
     switch (wait->kind) {

@@ -53,6 +53,8 @@ kinds! {
     CallBodies,
     /// Nodes of fork branches passed for what they name outside.
     BranchNodes,
+    /// Design nodes the VPI object catalog walk visits.
+    VpiCatalogNodes,
 }
 
 /// Note `amount` of `work` done by this thread.

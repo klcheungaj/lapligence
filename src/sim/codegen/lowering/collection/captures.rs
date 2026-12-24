@@ -572,6 +572,7 @@ impl<'a> Codegen<'a> {
                     // a branch by reference.
                     || self.is_ref_formal(*target)
                         && self.native_ref_formal_slots(*target).is_some()
+                    || self.ref_container_formal(*target).is_some()
                     || self.is_ref_formal(*target)
                         && self.func.as_ref().is_some_and(|function| {
                             function.arg_ir.contains_key(target)
@@ -588,6 +589,19 @@ impl<'a> Codegen<'a> {
         targets.sort_by_key(|node| node.index());
         targets.dedup();
         targets
+    }
+
+    /// The formal index of container `ref` formal `target` of the subroutine
+    /// being lowered: a `join` branch binds the caller's container through
+    /// the formal's address parameter.
+    pub(in super::super) fn ref_container_formal(&self, target: NodeId) -> Option<usize> {
+        if !self.is_ref_formal(target) || !self.container_globals.contains_key(&target) {
+            return None;
+        }
+        let definition = self.func.as_ref()?.def_node?;
+        self.func_formals(definition)
+            .iter()
+            .position(|(formal, _)| *formal == target)
     }
 
     /// What fork branch `branch` names outside itself. A fork inside it counts

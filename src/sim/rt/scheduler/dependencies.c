@@ -198,7 +198,7 @@ LLG_CO_INLINE int32_t ev_matches_inline(sv4_t old, sv4_t new, int32_t kind) {
                                   : (a == 1 && b != 1) || (a == 2 && b == 0);
 }
 
-static int32_t ev_matches(sv4_t old, sv4_t new, int32_t kind) {
+static LLG_HOT int32_t ev_matches(sv4_t old, sv4_t new, int32_t kind) {
     return ev_matches_inline(old, new, kind);
 }
 
@@ -293,7 +293,7 @@ static size_t clocking_edge_slot(sv4_t* signal) {
 
 // Most writes stop at the count or filter test of find_clocking_edge, which
 // is inlined into every write; only a key the filter passes probes.
-static LLG_NOINLINE llg_clocking_edge_t* clocking_edge_probe(sv4_t* signal) {
+static LLG_WARM LLG_NOINLINE llg_clocking_edge_t* clocking_edge_probe(sv4_t* signal) {
     return g.clocking_index[clocking_edge_slot(signal)];
 }
 
@@ -361,7 +361,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_value_leaf_forget(void* leaf) {
 
 // Every entry is registered and outlives the time step; only the index is
 // compacted here, after forgotten scoped descriptors left tombstones.
-static void clocking_advance_time(void) {
+static LLG_WARM void clocking_advance_time(void) {
     if (!g.clocking_count) {
         free(g.clocking_index);
         g.clocking_index = NULL;
@@ -649,8 +649,8 @@ static int32_t expression_gate(const llg_wait_t* wait, int32_t index) {
     return expression_qualifies(&payload->expressions[index]);
 }
 
-static int32_t expression_update(llg_wait_t* wait, int32_t index, sv4_t* sig,
-                             double* real) {
+static LLG_WARM int32_t expression_update(llg_wait_t* wait, int32_t index, sv4_t* sig,
+                                      double* real) {
     llg_wait_expression_payload_t* payload = &wait->payload.expression;
     llg_expr_event_spec_t* spec = &payload->expressions[index];
     if (spec->event || !expression_dependency_changed(spec, sig, real)) return 0;
@@ -686,8 +686,8 @@ static int32_t expression_update(llg_wait_t* wait, int32_t index, sv4_t* sig,
 // A gate-at-write wait latches its qualifier at each write after which the
 // expression has its event against the value last seen (AA-D6); the check
 // then uses the latch of the last such write.
-static void expression_gate_latch(llg_wait_t* wait, int32_t index, sv4_t* sig,
-                                  double* real) {
+static LLG_WARM void expression_gate_latch(llg_wait_t* wait, int32_t index, sv4_t* sig,
+                                           double* real) {
     llg_wait_expression_payload_t* payload = &wait->payload.expression;
     llg_expr_event_spec_t* spec = &payload->expressions[index];
     if (!payload->gate_open || !spec->condition || spec->event ||
@@ -976,7 +976,7 @@ static LLG_NOINLINE llg_change_t* change_reuse(void) {
 }
 
 // A record for a value of `width` bits (0: no packed value).
-static llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
+static LLG_HOT llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
     llg_change_t* change;
     if (LLG_CO_LIKELY(width <= 64u)) {
         change = g.change_free;
@@ -1011,7 +1011,7 @@ static llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
     return change;
 }
 
-static void change_attach(llg_change_t* change, llg_wait_source_t* source) {
+static LLG_HOT void change_attach(llg_change_t* change, llg_wait_source_t* source) {
     ++g.change_rows;
     change->key = source->key;
     change->cursor.source = source;
@@ -1035,7 +1035,7 @@ static llg_change_t* change_open(llg_wait_source_t* source, llg_change_kind_t ki
 
 // Unlinking the cursor may free the row. `before` keeps its limbs for the next
 // record of the same width: most writes need no allocation.
-static void change_close(llg_change_t* change) {
+static LLG_HOT void change_close(llg_change_t* change) {
     if (change->kind == LLG_CHANGE_ROWLESS) {
         if (change->edge) change->edge->change = NULL;
         else --g.change_unrowed;
@@ -1065,7 +1065,7 @@ static llg_change_t* change_marker_owner(const llg_change_t* marker) {
 // The rowless record of `target` that no clocking history entry holds: found
 // through the marker records it opened (its bound markers or its array's
 // contents marker). NULL when none is open.
-static llg_change_t* change_find_unrowed(const void* target) {
+static LLG_HOT llg_change_t* change_find_unrowed(const void* target) {
     if (LLG_CO_LIKELY(!g.change_unrowed)) return NULL;
     for (llg_dependency_binding_t* binding = dependency_key_head(target);
          binding; binding = binding->key_next) {
@@ -1093,7 +1093,7 @@ static void change_save_before(llg_change_t* change, const sv4_t* before) {
 
 // Whether packed markers are bound to the record's storage: looked up once
 // per record unless a binding was added since.
-static int32_t change_bound(llg_change_t* change, const void* key) {
+static LLG_HOT int32_t change_bound(llg_change_t* change, const void* key) {
     if (change->bind_epoch != dependency_bind_epoch) {
         change->bind_epoch = dependency_bind_epoch;
         change->bound = (uint8_t)dependency_bound(key, LLG_DEPENDENCY_BINDING_PACKED);
@@ -1105,8 +1105,8 @@ static int32_t change_bound(llg_change_t* change, const void* key) {
 // opened by an earlier write of this turn moves to the row, keeping its
 // before value, so that the storage keeps one record.
 // `source` is the storage's row, or NULL when it has none.
-static llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
-                                             sv4_t* target, const sv4_t* before) {
+static LLG_HOT llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
+                                                     sv4_t* target, const sv4_t* before) {
     if (!source) source = wait_source_insert(target);
     // Only a turn with a rowless record open can hold one for this storage.
     llg_change_t* moved = NULL;
@@ -1137,8 +1137,8 @@ static llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
 // gets a history record, kept on its history entry: no row is created and
 // freed per write.
 // `source` is the storage's row, or NULL when it has none.
-static llg_wait_source_t* change_begin_at(sv4_t* target, const sv4_t* before, int32_t eager,
-                                          llg_wait_source_t* source) {
+static LLG_HOT llg_wait_source_t* change_begin_at(sv4_t* target, const sv4_t* before, int32_t eager,
+                                                  llg_wait_source_t* source) {
     if (source && source->change) return source;
     if (wait_source_observed(source) || g.deferred_triggers ||
         (eager && (dependency_bindings_waited(target, LLG_DEPENDENCY_BINDING_PACKED) ||
@@ -1321,7 +1321,7 @@ static void changes_release(void) {
 // Nothing here unlinks a membership: a woken ordered wait keeps its retained
 // memberships in place (they point at its log), and latching only evaluates
 // effect-free callbacks. So the walk needs no cursor.
-static void wait_write_walk(llg_wait_source_t* source, sv4_t* sig, double* real) {
+static LLG_HOT void wait_write_walk(llg_wait_source_t* source, sv4_t* sig, double* real) {
     for (llg_wait_subscription_t *node = source->head, *next; node; node = next) {
         next = node->next;
         llg_wait_t* w = node->wait;
@@ -1376,8 +1376,8 @@ static LLG_OUTLYING int32_t publish_waiter_rare(llg_wait_t* w, sv4_t* target) {
 
 // An edge or change list over several signals: whether one of its entries
 // for `target` matched. Updates each entry's snapshot.
-static LLG_NOINLINE int32_t publish_events_wake(llg_wait_expression_payload_t* payload,
-                                            sv4_t* target) {
+static LLG_HOT LLG_NOINLINE int32_t publish_events_wake(llg_wait_expression_payload_t* payload,
+                                                    sv4_t* target) {
     int32_t wake = 0;
     for (int32_t i = 0; i < payload->n; i++) {
         if (payload->specs[i].sig == target) {
@@ -1390,8 +1390,8 @@ static LLG_NOINLINE int32_t publish_events_wake(llg_wait_expression_payload_t* p
 
 // A dependency list (`@*` and inferred sensitivity): a whole dependency
 // changes on every publication, a selected one when its bits changed.
-static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
-                                          sv4_t* target) {
+static LLG_HOT LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
+                                                  sv4_t* target) {
     int32_t wake = 0;
     for (int32_t i = 0; i < payload->n; i++) {
         const llg_wait_dependency_t* dependency = &payload->dependencies[i];
@@ -1429,9 +1429,9 @@ static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* pay
 // `cursor` is, or UINT64_MAX for a publication outside a record. `old` is
 // the value before the change; only the combinational members' subscription
 // reads more than its LSB, and only when it has the width of `target`.
-static LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
-                                                sv4_t* target, const sv4_t* old,
-                                                uint64_t serial) {
+static LLG_HOT LLG_NOINLINE void publish_waiters_packed(llg_wait_subscription_t* cursor,
+                                                        sv4_t* target, const sv4_t* old,
+                                                        uint64_t serial) {
     llg_wait_t* w;
     while ((w = wait_source_next(cursor)) != NULL) {
         int32_t wake = 0;
@@ -1624,8 +1624,8 @@ static void change_route_note(llg_route_t* route, const sv4_t* target,
     ++route->fired;
 }
 
-static LLG_NOINLINE int32_t change_route_markers(sv4_t* target, const sv4_t* before,
-                                             sv4_t* contents, llg_wait_source_t* row) {
+static LLG_WARM LLG_NOINLINE int32_t change_route_markers(sv4_t* target, const sv4_t* before,
+                                                      sv4_t* contents, llg_wait_source_t* row) {
     llg_route_t route = {{NULL, NULL}, {NULL, NULL}, NULL, 0, 0};
     int32_t bound = 0;
     for (llg_dependency_binding_t* binding = dependency_key_head(target);
@@ -1703,9 +1703,9 @@ LLG_CO_INLINE int32_t publish_routes_markers(const void* target, const sv4_t* co
 // record can still open here for waited markers (change_route_markers).
 // `cursor`, for a marker's check (marker_settle), is its record's: the
 // publication then runs at once from that cursor.
-static void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
-                        llg_wait_source_t* source, int32_t deferred,
-                        const sv4_t* before, llg_wait_subscription_t* cursor) {
+static LLG_HOT void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
+                                llg_wait_source_t* source, int32_t deferred,
+                                const sv4_t* before, llg_wait_subscription_t* cursor) {
     // Each per-write consumer below is predicted absent, so that a write
     // runs its tests on a few lines and the consumers sit behind them.
     if (LLG_CO_UNLIKELY(g.sampled != NULL)) sampled_record_write(target);
@@ -1840,8 +1840,8 @@ static void words_release(void) {
 // of the new and the old value, which callbacks cannot change, in pooled
 // words. A callback that abandons the writer leaves only the buffer out of
 // the pool. Out of line, so the narrow write keeps its own code.
-static LLG_NOINLINE void sig_write_wide(sv4_t* target, sv4_t value, int32_t deferred,
-                                        llg_wait_source_t* row) {
+static LLG_WARM LLG_NOINLINE void sig_write_wide(sv4_t* target, sv4_t value, int32_t deferred,
+                                                 llg_wait_source_t* row) {
     llg_value_scope_t* target_pin = value_target_pin(target);
     llg_words_buffer_t* buffer = words_take(llg_wv_snapshot_words(&value) + llg_wv_snapshot_words(target));
     sv4_t old;
@@ -1858,7 +1858,7 @@ static LLG_NOINLINE void sig_write_wide(sv4_t* target, sv4_t value, int32_t defe
 }
 #endif
 
-static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_source_t* row) {
+static LLG_HOT void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_source_t* row) {
     LLG_NV_KEEPS_SHAPE(target, &value);
     if (region_is_read_only_now(g.current_region) && !clocking_sample_publication) {
         if (region_private_store("signal write")) {
@@ -1915,7 +1915,7 @@ static void sig_write_at(sv4_t* target, sv4_t value, int32_t deferred, llg_wait_
 // sig_write_at of the whole updated value: the bits are stored in place and
 // the publication reads pooled snapshots of the old and the new value, so no
 // temporary holds the updated value.
-static void sig_write_selected(sv4_t* target, uint32_t lsb, sv4_t slice, int32_t deferred) {
+static LLG_WARM void sig_write_selected(sv4_t* target, uint32_t lsb, sv4_t slice, int32_t deferred) {
     if (llg_sv4_range_same(*target, lsb, slice)) return;
     llg_value_scope_t* target_pin = value_target_pin(target);
     size_t old_words = llg_wv_snapshot_words(target);
@@ -1955,7 +1955,7 @@ static sv4_t marker_values[2];
 // `rowless` tells that the caller has just found no row for the marker:
 // nothing the publication runs before its walk arms a wait, so it skips the
 // lookup.
-static int32_t marker_flip(sv4_t* marker, int32_t rowless) {
+static LLG_WARM int32_t marker_flip(sv4_t* marker, int32_t rowless) {
     if (llg_sv4_width(*marker) != 1 || region_is_read_only_now(g.current_region))
         return 0;
     uint32_t old = llg_sv4_state(*marker, 0);
@@ -1985,10 +1985,10 @@ static void sig_range_copy(sv4_t* target, uint32_t offset,
 // Publish a changed slice without cloning the full packed signal. Waiters
 // still subscribe to the canonical full-net address: full-value and selected
 // dependency checks below read the already-updated target.
-static int32_t sig_write_ranges(sv4_t* target,
-                            uint32_t first_offset, sv4_t first,
-                            uint32_t second_offset, sv4_t second,
-                            int32_t has_second) {
+static LLG_HOT int32_t sig_write_ranges(sv4_t* target,
+                                    uint32_t first_offset, sv4_t first,
+                                    uint32_t second_offset, sv4_t second,
+                                    int32_t has_second) {
     int32_t private_store = 0;
     if (region_is_read_only_now(g.current_region)) {
         if (!region_private_store("signal write")) return 0;
@@ -2039,7 +2039,7 @@ static int32_t sig_write_ranges(sv4_t* target,
     return 1;
 }
 
-static int32_t sig_write_range(sv4_t* target, uint32_t offset, sv4_t value) {
+static LLG_HOT int32_t sig_write_range(sv4_t* target, uint32_t offset, sv4_t value) {
     return sig_write_ranges(target, offset, value, 0, (sv4_t)SV4_EMPTY, 0);
 }
 
@@ -2174,7 +2174,7 @@ static void rowless_settle(llg_change_t* change, sv4_t* target) {
 
 // The check of every record but a packed storage's with a row: history and
 // rowless records, real storage and markers.
-static LLG_NOINLINE void change_settle_other(llg_change_t* change) {
+static LLG_WARM LLG_NOINLINE void change_settle_other(llg_change_t* change) {
     llg_wait_subscription_t* cursor = &change->cursor;
     if (change->kind == LLG_CHANGE_ROWLESS) {
         sv4_t* target = (sv4_t*)change->key;
@@ -2193,7 +2193,7 @@ static LLG_NOINLINE void change_settle_other(llg_change_t* change) {
     }
 }
 
-static void change_settle(llg_change_t* change) {
+static LLG_HOT void change_settle(llg_change_t* change) {
     if (LLG_CO_UNLIKELY(change->kind != LLG_CHANGE_PACKED)) {
         change_settle_other(change);
         return;
@@ -2295,7 +2295,7 @@ static LLG_NOINLINE void change_settle_late_second(llg_change_t* change) {
 // The records of late cells (llg_cells_settle_late) settle in two parts, one
 // in each pass (change_settle_late_first): their waiters wake in opening order
 // among the marker records, where the waiters of per-cell markers once woke.
-static void change_flush(void) {
+static LLG_HOT void change_flush(void) {
     int32_t deferred = change_defer_active;
     int32_t settling = change_settling;
     change_defer_active = 0;
