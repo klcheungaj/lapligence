@@ -24,6 +24,19 @@ pub struct IrPatternEnumMember {
     pub(in crate::sim) z: Vec<u64>,
 }
 
+/// Where one array pattern is followed by a space after a closing brace
+/// ([`IrPatternType::spacing`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IrPatternSpacing {
+    /// After the array wherever it is printed.
+    pub(in crate::sim) close: bool,
+    /// After the array where it is an element or a member, not the printed
+    /// value itself.
+    pub(in crate::sim) nested: bool,
+    /// After each row of an inner dimension of a fixed array.
+    pub(in crate::sim) rows: bool,
+}
+
 /// Display type of one value. `width` is the packed or flattened width of a
 /// value that may be stored as packed bits (zero when it never is).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,24 +102,45 @@ impl IrPatternType {
         }
     }
 
-    /// Whether the full (`%p`) pattern of a non-empty value of this array
-    /// type is followed by one space after its closing brace, as the
+    /// Where the full (`%p`) pattern of a non-empty value of this array type
+    /// is followed by one space after a closing brace, as the
     /// industry-standard formatter prints it (the clause leaves white space
-    /// to the implementation). An associative array always has it; a queue
-    /// or dynamic array has it unless its elements are unpacked arrays; a
-    /// fixed array (all its unpacked dimensions together) has it when its
-    /// element is [`Self::plain_fixed_element`]. Other types never do.
-    pub(in crate::sim) fn spaced_close(&self, types: &[IrPatternType]) -> bool {
+    /// to the implementation, decision S24-D2). An associative array always
+    /// has it; a queue or dynamic array has it unless its elements are
+    /// unpacked arrays; a fixed array (all its unpacked dimensions together)
+    /// has it when its element is [`Self::plain_fixed_element`], and only
+    /// where it is not the printed value itself when its element is a
+    /// container or another record; the rows of its inner dimensions have
+    /// it when its element is a container. Other types never do.
+    pub(in crate::sim) fn spacing(&self, types: &[IrPatternType]) -> IrPatternSpacing {
         let at = |index: usize| types.get(index);
+        let close = IrPatternSpacing {
+            close: true,
+            ..IrPatternSpacing::default()
+        };
         match self {
-            Self::Associative { .. } => true,
-            Self::Queue { element } | Self::Dynamic { element } => {
-                at(*element).is_some_and(|element| !element.is_unpacked_array())
+            Self::Associative { .. } => close,
+            Self::Queue { element } | Self::Dynamic { element }
+                if at(*element).is_some_and(|element| !element.is_unpacked_array()) =>
+            {
+                close
             }
-            Self::FixedArray { element, .. } => {
-                at(*element).is_some_and(|element| element.plain_fixed_element(types))
-            }
-            _ => false,
+            Self::FixedArray { element, .. } => match at(*element) {
+                Some(element) if element.plain_fixed_element(types) => close,
+                Some(Self::Queue { .. } | Self::Dynamic { .. } | Self::Associative { .. }) => {
+                    IrPatternSpacing {
+                        nested: true,
+                        rows: true,
+                        ..IrPatternSpacing::default()
+                    }
+                }
+                Some(Self::Struct { .. } | Self::Union { .. }) => IrPatternSpacing {
+                    nested: true,
+                    ..IrPatternSpacing::default()
+                },
+                _ => IrPatternSpacing::default(),
+            },
+            _ => IrPatternSpacing::default(),
         }
     }
 
@@ -228,6 +262,9 @@ pub struct IrPattern {
     pub(in crate::sim) ty: usize,
     /// `%0p`: positional members and `,` separators.
     pub(in crate::sim) abbreviated: bool,
+    /// A member of a record whose pattern a template writes around it: the
+    /// value is printed as an element or member, not as the printed value.
+    pub(in crate::sim) nested: bool,
 }
 
 impl IrPattern {

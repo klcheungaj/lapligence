@@ -244,9 +244,36 @@ fn type_entry(
         "    {{{kind}, {}, {}, {}, {}u, {count}u, {members}, {enums}, {bounds_table}, {element}}}",
         u8::from(signed),
         u8::from(shortreal),
-        u8::from(ty.spaced_close(types)),
+        spacing_flags(ty.spacing(types)),
         ty.width()
     )
+}
+
+/// The `spaced` bits of a display type (`LLG_PATTERN_SPACED*`).
+fn spacing_flags(spacing: IrPatternSpacing) -> String {
+    let flags: Vec<&str> = [
+        (spacing.close, "LLG_PATTERN_SPACED"),
+        (spacing.nested, "LLG_PATTERN_SPACED_NESTED"),
+        (spacing.rows, "LLG_PATTERN_SPACED_ROWS"),
+    ]
+    .into_iter()
+    .filter_map(|(set, flag)| set.then_some(flag))
+    .collect();
+    if flags.is_empty() {
+        return "0".to_owned();
+    }
+    flags.join(" | ")
+}
+
+/// The `llg_pattern_format` flags of one pattern (`LLG_PATTERN_ABBREVIATED`,
+/// `LLG_PATTERN_NESTED`).
+fn format_flags(pattern: &IrPattern) -> &'static str {
+    match (pattern.abbreviated, pattern.nested) {
+        (false, false) => "0u",
+        (true, false) => "LLG_PATTERN_ABBREVIATED",
+        (false, true) => "LLG_PATTERN_NESTED",
+        (true, true) => "LLG_PATTERN_ABBREVIATED | LLG_PATTERN_NESTED",
+    }
 }
 
 impl Frame<'_, '_> {
@@ -257,7 +284,7 @@ impl Frame<'_, '_> {
             format!(
                 "llg_pattern_format({TYPES}, {count}u, {}u, {storage}, {source}, {})",
                 pattern.ty,
-                u8::from(pattern.abbreviated)
+                format_flags(pattern)
             )
         };
         Ok(match &pattern.source {

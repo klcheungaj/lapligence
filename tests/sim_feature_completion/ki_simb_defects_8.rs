@@ -75,3 +75,12 @@ fn nested_containers_copy_between_declarations() {
     );
     sim_cli::run_case_backend_parity(SUITE, "nested_container_copies", expected, &[], &[]);
 }
+
+/// `%p` spaces nested fixed arrays of containers and records as the
+/// trusted commercial simulator does (decision S24-D2).
+#[test]
+fn nested_fixed_arrays_print_spaced() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_8/pattern_spacing.out");
+    sim_cli::run_case_backend_parity(SUITE, "pattern_spacing", expected, &[], &[]);
+}

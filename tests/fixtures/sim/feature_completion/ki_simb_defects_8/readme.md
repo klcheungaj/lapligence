@@ -154,3 +154,21 @@ array dimension. These elements may themselves be of some unpacked array
 type. Consequently, for two arrays to be assignment compatible it is
 necessary (but not sufficient) that they have the same number of unpacked
 dimensions."
+
+## `%p` spacing of nested fixed arrays (`pattern_spacing`)
+
+A fixed array whose elements are queues, dynamic or associative arrays, or
+records holding a string, a handle or a container, printed no space after
+its closing brace anywhere; the trusted commercial simulator prints one
+where such an array is an element of a container, an element of a record
+array or a member of a record or class, and after each inner row of a
+fixed array of containers, but not after the printed value itself (decision
+S24-D2, changed). The walker now tells the printed value from what it
+holds, and a record whose pattern llg writes as a template marks its member
+holes as members. Fixed arrays of integral values, strings, enums and
+handles keep their spacing. Integral keys are avoided (`%p` spells them
+differently, decision S24-D2).
+
+21.2.1.7 (L36402-36404): "The use of white space is implementation
+dependent; however the output shall be a legal interpretation of the
+assignment pattern syntax (see 10.8)."
