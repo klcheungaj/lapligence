@@ -41,3 +41,28 @@ associative array of a compatible type and with the same index type."
 
 13.5.2 (L19105): "Arguments passed by reference shall be matched with
 equivalent data types (see 6.22.2)."
+
+## `%p` of queue slices and other container values (`container_value_patterns`)
+
+`$display("%p", t[1:2])`, a slice of a queue at top level or of a queue
+nested in an element, and a function result of a queue or associative type
+rejected with CODEGEN-001 ("only a whole queue, dynamic or associative array
+variable can be printed"), and so did an array nested in an element printed
+by `$sformatf`, `$sformat` or `$swrite` (only display tasks bound it). Such a
+value is now built into a temporary of its type: before the statement when
+it has no side effects, as the industry-standard simulator reads a slice
+before a call to its left (`$display("%0d %p", g(), t[k:k+1])` prints
+`t[0:1]`), and in place otherwise (a call result, an operand of a
+condition); a nested element printed into a string binds its alias as a
+display task does. A system task's output argument (the destination of
+`$swrite`, `$sformat`) is written after it reads its other arguments, so no
+use of them follows its effect. The industry-standard simulator rejects a
+slice as an argument of `$strobe`; llg builds it when the report prints.
+
+21.2.1.7 (L36387, L36390, L36398): "The %p format specifier may be used to
+print aggregate expressions such as unpacked structures, arrays, and unions."
+and "For unpacked array data types, it shall print the value as an assignment
+pattern which may include the use of index labels."
+
+7.10.1 (L9034-9035): "Q[ a : b ] yields a queue with b - a + 1 elements." and
+"If a > b, then Q[a:b] yields the empty queue {}."

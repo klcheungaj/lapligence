@@ -26,3 +26,14 @@ fn ref_actual_of_another_nested_queue_bound_rejects() {
         "ref actual of container formal `a` in `tb` must be a container variable of the same type",
     );
 }
+
+/// `%p` of queue slices, top level and nested, and of call results, in
+/// display and string-formatting tasks; a nested element printed into a
+/// string.
+#[test]
+fn container_values_print_as_patterns() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_9/container_value_patterns.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "container_value_patterns", expected, &[], &[]);
+}

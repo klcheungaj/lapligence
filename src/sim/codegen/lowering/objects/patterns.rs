@@ -63,12 +63,27 @@ impl Codegen<'_> {
                 return Ok(pattern(IrPatternSource::Handle(handle)));
             }
             TypeShape::Container { .. } => {
-                let container = self.container_of(node).ok_or_else(|| {
-                    unsupported(
-                        "only a whole queue, dynamic or associative array variable can be printed"
-                            .to_owned(),
-                    )
-                })?;
+                let Some(container) = self.container_of(node) else {
+                    return self
+                        .container_value_pattern(path, node)
+                        .map_err(&unsupported)?
+                        .map(|(prelude, temporary)| {
+                            let text = pattern(IrPatternSource::Container(temporary));
+                            match (prelude.is_empty(), text) {
+                                (false, IrDisplayArg::Text(text)) => {
+                                    IrDisplayArg::Text(Self::string_after_statements(prelude, text))
+                                }
+                                (_, text) => text,
+                            }
+                        })
+                        .ok_or_else(|| {
+                            unsupported(
+                                "only a whole queue, dynamic or associative array, a queue slice \
+                                 or a call result can be printed"
+                                    .to_owned(),
+                            )
+                        });
+                };
                 // A member of a record element read after an effect of the
                 // statement is bound where the argument is read (decision
                 // EO-D4), and a computed handle that selects the array is
@@ -151,6 +166,57 @@ impl Codegen<'_> {
         Err(unsupported(
             "its storage cannot be read as one value here".to_owned(),
         ))
+    }
+
+    /// The temporary holding a queue, dynamic or associative array value
+    /// that names no container (a queue slice, a call result), and what
+    /// builds it where the argument is read: nothing when a statement or a
+    /// report evaluator builds it first, which a value without side effects
+    /// allows. `None` for any other value.
+    fn container_value_pattern(
+        &mut self,
+        path: &str,
+        node: NodeId,
+    ) -> Result<Option<(Vec<IrStmt>, usize)>, String> {
+        let source = self.p30_unwrap_cast(node);
+        let temporary = match self.kind(source) {
+            NodeKind::Expr(ExprKind::PartSelect { base, .. }) => {
+                match self.container_of(self.p30_unwrap_cast(*base)) {
+                    Some(base) => self.container_temporary_like(base.ir),
+                    None => return Ok(None),
+                }
+            }
+            NodeKind::FuncCall { .. } | NodeKind::MethodCall { .. } => {
+                match self.call_result_temporary(source)? {
+                    Some(temporary) => temporary,
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        };
+        let build = vec![
+            IrStmt::Container(Box::new(IrContainerStmt::Declare(temporary))),
+            self.lower_container_into(path, node, temporary, node)?,
+        ];
+        let early = self.side_effect_free(node);
+        if self.deferred_display_args {
+            if !early {
+                return Err(
+                    "a `$strobe` or `$monitor` argument is read when the report prints; assign \
+                     it to a variable first"
+                        .to_owned(),
+                );
+            }
+            self.deferred_prelude.extend(build);
+            return Ok(Some((Vec::new(), temporary)));
+        }
+        if early {
+            if let Some(prelude) = self.container_call_prelude.as_mut() {
+                prelude.extend(build);
+                return Ok(Some((Vec::new(), temporary)));
+            }
+        }
+        Ok(Some((build, temporary)))
     }
 
     /// A whole descriptor array, or a row of one, too wide for its packed

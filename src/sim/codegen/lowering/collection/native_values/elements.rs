@@ -2452,12 +2452,13 @@ impl Codegen<'_> {
                     }
                 }
             }
-            // A nested element printed whole (`%p`) is read through its
-            // alias; a report formatted after its statement (`$strobe`,
-            // `$monitor`) binds it where it prints.
+            // A nested element printed whole (`%p`), also into a string, is
+            // read through its alias; a report formatted after its statement
+            // (`$strobe`, `$monitor`) binds it where it prints.
             NodeKind::SysCall { name }
                 if crate::sim::codegen::lowering::statements::immediate_display_task(name)
-                    || crate::sim::codegen::lowering::statements::deferred_display_task(name) =>
+                    || crate::sim::codegen::lowering::statements::deferred_display_task(name)
+                    || crate::sim::codegen::lowering::statements::string_format_task(name) =>
             {
                 for child in children {
                     if !self.stage_whole_read(child, out, nested) {

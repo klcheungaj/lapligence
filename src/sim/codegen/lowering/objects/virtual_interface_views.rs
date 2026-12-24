@@ -895,6 +895,22 @@ impl Codegen<'_> {
             }) if self.inside_reads_value_again(operands) => std::iter::once(OrderStep::Effect)
                 .chain(visit(operands))
                 .collect(),
+            // A system task writes the outputs the frontend wraps in
+            // assignments (the destination of `$swrite`) once it has read its
+            // other arguments.
+            NodeKind::SysCall { .. } => {
+                let (outputs, inputs): (Vec<NodeId>, Vec<NodeId>) =
+                    children.iter().partition(|child| {
+                        matches!(
+                            self.kind(**child),
+                            NodeKind::Expr(ExprKind::Operation {
+                                op: Operation::Assignment,
+                                ..
+                            })
+                        )
+                    });
+                visit(&inputs).chain(visit(&outputs)).collect()
+            }
             _ => visit(children).collect(),
         }
     }

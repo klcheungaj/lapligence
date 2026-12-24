@@ -2308,6 +2308,9 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   ([sim_024](../tests/fixtures/sim/feature_completion/sim_024/readme.md)).
   A whole descriptor array, or a row of one, wider than a packed value prints
   from its cells in place ([ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)).
+  A queue slice, also of a queue nested in an element, and a call result of a
+  queue, dynamic or associative type print from a temporary of their type,
+  also into a string ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)).
   A non-empty array pattern may be followed by one space after its closing
   brace, as industry-standard output places it ([S24-D2](lrm_decisions.md#display-formatting-sim-024)).
   A class pattern leaves embedded covergroup instances out ([ki_uvm_run](../tests/fixtures/sim/feature_completion/ki_uvm_run/readme.md)).

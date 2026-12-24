@@ -84,6 +84,15 @@ pub(in crate::sim::codegen) fn deferred_display_task(name: &str) -> bool {
     )
 }
 
+/// Whether `name` formats its arguments into a string (`$sformatf`,
+/// `$sformat`, `$swrite`...).
+pub(in crate::sim::codegen) fn string_format_task(name: &str) -> bool {
+    matches!(
+        name,
+        "$sformatf" | "$sformat" | "$swrite" | "$swriteb" | "$swriteo" | "$swriteh"
+    )
+}
+
 /// Whether `name` is a task that prints while its statement runs and lets the
 /// run continue: an immediate display task, `$info`, `$warning` or `$error`.
 pub(in crate::sim::codegen) fn immediate_output_task(name: &str) -> bool {
