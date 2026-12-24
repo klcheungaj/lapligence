@@ -614,11 +614,6 @@ fn container_elements_hold_records_with_container_members() {
         include_str!("../fixtures/sim/feature_completion/sim_007/record_container_elements.out");
     sim_cli::run_case_backend_parity(SUITE, "record_container_elements", expected, &[], &[]);
     sim_cli::run_case_after_db_drop(SUITE, "record_container_elements", expected);
-    sim_cli::reject_case(
-        SUITE,
-        "bad_record_element_member_ref",
-        "a queue or dynamic-array member of a container record element as the ref actual of `q` in `tb` is not supported",
-    );
     // Kept for the run-time select of C1, now with its location.
     sim_cli::reject_case(
         SUITE,

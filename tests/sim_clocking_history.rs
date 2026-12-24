@@ -16,7 +16,7 @@ const REGISTER: &str = "llg_rt_clocking_history_signal(";
 /// The addresses startup registers, in order; each registration follows
 /// runtime init, which resets the history table.
 fn registrations(model: &str) -> Vec<String> {
-    let start = model.find("int llg_model_start(").expect("model start");
+    let start = model.find("int32_t llg_model_start(").expect("model start");
     let start_body = &model[start..];
     let init = start_body
         .find("llg_rt_init_with_args_and_precision(")

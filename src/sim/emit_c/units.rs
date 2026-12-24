@@ -23,11 +23,12 @@
 //!   stays direct) and is declared in each naming unit. Constant data that
 //!   takes no address ([`VALUE_TYPES`]) and `static inline` helpers naming
 //!   only such data are copied into the header so every unit can fold them;
-//!   other `inline` functions stay with their users, since an exported copy
+//!   such data that one unit alone names is defined in that unit instead.
+//!   Other `inline` functions stay with their users, since an exported copy
 //!   would not be an external definition.
-//! - Every object a unit defines is `LLG_ORDERED`, so link-time optimization
-//!   keeps the model's data in source order (the build links split models
-//!   with LTO by default).
+//! - Every object a unit defines, but constant data, is `LLG_ORDERED`, so
+//!   link-time optimization keeps the model's data in source order (the
+//!   build links split models with LTO by default).
 //! - Every unit repeats the leading markers ([`model_header`]) and the build
 //!   reads DPI-C markers from all model sources ([`is_model_source`]).
 
@@ -412,6 +413,8 @@ struct Plan<'t> {
     interner: HashMap<&'t str, Sym>,
     places: Vec<Place>,
     exported: Vec<bool>,
+    /// Constant data the header may copy ([`Plan::value_constants`]).
+    constants: Vec<bool>,
     function_of: HashMap<Sym, usize>,
     /// Items declaring each object, its definition last.
     objects_of: HashMap<Sym, Vec<usize>>,
@@ -445,6 +448,7 @@ impl<'t> Plan<'t> {
             interner,
             places: Vec::new(),
             exported: Vec::new(),
+            constants: Vec::new(),
             function_of: HashMap::new(),
             objects_of: HashMap::new(),
             units: 1,
@@ -790,6 +794,25 @@ impl<'t> Plan<'t> {
                 }
             }
         }
+        // Copied constant data that only one unit names is defined in that
+        // unit, so the other units do not parse it. Users follow their data
+        // in the text, so the last item is placed first.
+        for index in (0..self.items.len()).rev() {
+            if !matches!(self.items[index].kind, ItemKind::Object { .. }) || !value[index] {
+                continue;
+            }
+            let names = self.items[index].names();
+            let mut users = names
+                .iter()
+                .filter_map(|sym| namers.get(sym))
+                .flatten()
+                .map(|user| places[*user]);
+            if let Some(Place::Unit(unit)) = users.next() {
+                if users.all(|place| place == Place::Unit(unit)) {
+                    places[index] = Place::Unit(unit);
+                }
+            }
+        }
         // A large object can fill a share alone and leave later units empty.
         let mut used = vec![false; units];
         for place in &places {
@@ -833,6 +856,7 @@ impl<'t> Plan<'t> {
         }
         self.places = places;
         self.exported = exported;
+        self.constants = value;
         self.units = units;
         true
     }
@@ -998,7 +1022,8 @@ impl<'t> Plan<'t> {
                 Place::Unit(unit) => {
                     let out = &mut units[unit];
                     let mut at = item.text.start;
-                    if matches!(item.kind, ItemKind::Object { .. }) {
+                    // Constant data keeps its text: its order does not matter.
+                    if matches!(item.kind, ItemKind::Object { .. }) && !self.constants[index] {
                         let first = self.tokens[item.tokens.start].start as usize;
                         out.push_str(&text[at..first]);
                         out.push_str("LLG_ORDERED ");

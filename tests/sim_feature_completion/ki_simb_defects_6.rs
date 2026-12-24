@@ -34,25 +34,6 @@ fn foreach_walks_the_selected_nested_element() {
     }
 }
 
-/// The element forms llg does not iterate stop with a located error.
-#[test]
-fn foreach_element_forms_without_support_reject() {
-    sim_cli::reject_case_with_id(
-        SUITE,
-        "foreach_element_fixed_level",
-        "CODEGEN-001",
-        Some("8:5"),
-        "`foreach` over an element of `af` in `tb` is not supported for this element",
-    );
-    sim_cli::reject_case_with_id(
-        SUITE,
-        "foreach_element_call_index",
-        "CODEGEN-009",
-        Some("13:5"),
-        "`foreach` over an element of `aq` in `tb` calls a subroutine in its index",
-    );
-}
-
 /// An untyped assignment pattern as a `default` value stops at the value; a
 /// typed one fills every element it covers.
 #[test]

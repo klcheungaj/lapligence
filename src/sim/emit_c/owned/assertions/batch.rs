@@ -225,7 +225,7 @@ fn chunk(
     };
     let mut frame = Frame::new(&ctx);
     frame.assertion_calls = true;
-    frame.line("int depth = 0; (void)depth;");
+    frame.line("int32_t depth = 0; (void)depth;");
     frame.line("uint64_t llg_vacuous = 0;");
     let mut disables = std::collections::BTreeMap::new();
     for (index, _) in members {
@@ -236,7 +236,7 @@ fn chunk(
     }
     for (signal, slot) in &disables {
         frame.line(format!(
-            "const int llg_disabled_{slot} = sv4_to_bool({});",
+            "const int32_t llg_disabled_{slot} = sv4_to_bool({});",
             super::registration::signal_name(model, *signal)
         ));
     }

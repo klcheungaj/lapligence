@@ -301,7 +301,7 @@ pub(super) fn render_file_input(
                 render_plusarg_text(ctx, format, "_llg_file_input_format")?;
             let (target_setup, target_array) = render_file_input_targets(ctx, targets)?;
             format!(
-                "({{ {setup}{target_setup} int _llg_file_input_result = llg_file_scanf(llg_file_descriptor({}), {format}, {target_array}, {}); {cleanup} sv4_from_i64((int64_t)_llg_file_input_result, 32); }})",
+                "({{ {setup}{target_setup} int32_t _llg_file_input_result = llg_file_scanf(llg_file_descriptor({}), {format}, {target_array}, {}); {cleanup} sv4_from_i64((int64_t)_llg_file_input_result, 32); }})",
                 descriptor.code,
                 targets.len()
             )
@@ -327,7 +327,7 @@ pub(super) fn render_file_input(
                 render_plusarg_text(ctx, format, "_llg_string_input_format")?;
             let (target_setup, target_array) = render_file_input_targets(ctx, targets)?;
             format!(
-                "({{ llg_string_t _llg_string_input_source = {source_code}; {setup}{target_setup} int _llg_file_input_result = llg_string_scanf(_llg_string_input_source.data, _llg_string_input_source.len, {format}, {target_array}, {}); {cleanup} llg_string_destroy(&_llg_string_input_source); sv4_from_i64((int64_t)_llg_file_input_result, 32); }})",
+                "({{ llg_string_t _llg_string_input_source = {source_code}; {setup}{target_setup} int32_t _llg_file_input_result = llg_string_scanf(_llg_string_input_source.data, _llg_string_input_source.len, {format}, {target_array}, {}); {cleanup} llg_string_destroy(&_llg_string_input_source); sv4_from_i64((int64_t)_llg_file_input_result, 32); }})",
                 targets.len()
             )
         }
@@ -360,7 +360,7 @@ pub(super) fn render_file_input(
                     let (setup, descriptor_code) =
                         render_file_lhs_ref(ctx, lhs, *width, *signed, *two_state)?;
                     format!(
-                        "({{ {setup} int _llg_file_input_result = llg_file_read_packed(llg_file_descriptor({}), {descriptor_code}); (void)({start}); (void)({count}); sv4_from_i64((int64_t)_llg_file_input_result, 32); }})",
+                        "({{ {setup} int32_t _llg_file_input_result = llg_file_read_packed(llg_file_descriptor({}), {descriptor_code}); (void)({start}); (void)({count}); sv4_from_i64((int64_t)_llg_file_input_result, 32); }})",
                         descriptor.code
                     )
                 }
@@ -417,7 +417,7 @@ pub(super) fn render_test_plusargs(
         format!("sv4_from_u64((uint64_t)llg_test_plusargs({pattern}), 32, 1)")
     } else {
         format!(
-            "({{ {setup} int _llg_plusarg_result = llg_test_plusargs({pattern}); {cleanup} sv4_from_u64((uint64_t)_llg_plusarg_result, 32, 1); }})"
+            "({{ {setup} int32_t _llg_plusarg_result = llg_test_plusargs({pattern}); {cleanup} sv4_from_u64((uint64_t)_llg_plusarg_result, 32, 1); }})"
         )
     };
     Ok(RenderedExpr {
@@ -436,7 +436,7 @@ pub(super) fn render_value_plusargs(
     result_signed: bool,
 ) -> Result<RenderedExpr, String> {
     let (format, setup, cleanup) = render_plusarg_bytes(ctx, format, "_llg_plusarg_format")?;
-    let mut code = String::from("({ int _llg_plusarg_ok = 0; ");
+    let mut code = String::from("({ int32_t _llg_plusarg_ok = 0; ");
     code.push_str(&setup);
     match target {
         crate::sim::ir::IrPlusArgTarget::Packed {

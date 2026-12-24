@@ -293,7 +293,7 @@ impl Frame<'_, '_> {
         };
         let cell = self.declare("sv4_t*", "force_leaf", "NULL".to_owned());
         let right = self.declare("int64_t", "force_right", "0".to_owned());
-        let state = self.declare("int", "force_state", "0".to_owned());
+        let state = self.declare("int32_t", "force_state", "0".to_owned());
         for (start, leaf_width, address, leaf_right, leaf_two_state) in segments {
             self.line(format!(
                 "if ({plan}.count == {width}u && {plan}.storage_lsb >= {start}u && {plan}.storage_lsb - {start}u <= {}u) {{",

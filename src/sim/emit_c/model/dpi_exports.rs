@@ -43,7 +43,7 @@ fn thunk_name(f: &IrFunc) -> String {
 /// `int` of the disable protocol (35.8, 35.9).
 fn foreign_return_type(f: &IrFunc, export: &IrDpiExport) -> Result<&'static str, String> {
     if f.is_task {
-        return Ok("int");
+        return Ok("int32_t");
     }
     export.ret().map_or(Ok("void"), small_c_type)
 }
@@ -311,7 +311,7 @@ fn render_export_thunk(
     let mut body = String::new();
     let result_slot = f.formals.len();
     body.push_str(&format!(
-        "static {ret} {name}({}) {{\n    llg_dpi_call_t _dpi_call;\n    int depth = llg_dpi_export_enter(&_dpi_call);\n    llg_value_scope_t* _dpi_mark = llg_value_scope_mark();\n{}",
+        "static {ret} {name}({}) {{\n    llg_dpi_call_t _dpi_call;\n    int32_t depth = llg_dpi_export_enter(&_dpi_call);\n    llg_value_scope_t* _dpi_mark = llg_value_scope_mark();\n{}",
         param_list(&params),
         super::dpi::thunk_values(f, coroutine_frame.is_some())
     ));

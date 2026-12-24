@@ -37,7 +37,7 @@ fn driver_cells_use_one_array_and_constant_lifecycle_bodies() {
         "static sv4_t llg_net_cell_pool[10000];",
         "static sv4_t* llg_net_driver_pool[10000];",
         "static llg_net_driver_index_t llg_net_index_pool[10000];",
-        "static int llg_net_overlap_pool[10000];",
+        "static int32_t llg_net_overlap_pool[10000];",
     ] {
         assert!(large.contains(pool), "{pool}");
     }
@@ -49,7 +49,7 @@ fn driver_cells_use_one_array_and_constant_lifecycle_bodies() {
     for name in ["llg_model_storage_defaults", "llg_model_storage_destroy"] {
         let body = lifecycle(&large, name);
         assert_eq!(body, lifecycle(&small, name));
-        assert!(body.contains("for (int slot = 0; slot < net->n_drivers; ++slot)"));
+        assert!(body.contains("for (int32_t slot = 0; slot < net->n_drivers; ++slot)"));
         assert!(!body.contains("__cells["));
     }
     assert!(large.contains("sv4_destroy(net->drivers[slot]);"));

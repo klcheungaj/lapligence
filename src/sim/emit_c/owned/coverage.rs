@@ -456,7 +456,7 @@ pub(in crate::sim::emit_c) fn tables(model: &IrModel, out: &mut String) {
                 let sample = &model.funcs[function].c_name;
                 let trampoline = format!("{prefix}_strobe");
                 out.push_str(&format!(
-                    "static void {sample}(void * _this, int depth);\nstatic void {trampoline}(void* object) {{ {sample}(object, 0); }}\n"
+                    "static void {sample}(void * _this, int32_t depth);\nstatic void {trampoline}(void* object) {{ {sample}(object, 0); }}\n"
                 ));
                 trampoline
             }

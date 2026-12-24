@@ -20,7 +20,7 @@ pub(in crate::sim::emit_c) fn render(
     // registration failure: the run goes on as after the same error in a
     // process. Registration failures that only mark the run also end it.
     let mut out = format!(
-        "{batch_tables}static int llg_model_assertions_init(void) {{\n    const int llg_reported = llg_rt_failed();\n",
+        "{batch_tables}static int32_t llg_model_assertions_init(void) {{\n    const int32_t llg_reported = llg_rt_failed();\n",
     );
     // The Preponed snapshot holds exactly the signals rendered code reads
     // through it (`SampledReads`); every time step copies each of them.
@@ -279,7 +279,7 @@ pub(in crate::sim::emit_c) fn render(
                     .join(", ");
                 (
                     format!("(sv4_t* const[]){{ {signals} }}"),
-                    format!("(const int[]){{ {edges} }}"),
+                    format!("(const int32_t[]){{ {edges} }}"),
                 )
             };
             out.push_str(&format!(

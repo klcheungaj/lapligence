@@ -158,6 +158,13 @@ fn lint_fixture_shard(shard: usize) {
                     errors.join("\n")
                 );
             }
+            if let Err(errors) = generated_c_lint::lint_fixed_width_integers(&model.model_c) {
+                panic!(
+                    "{} ({mode}) emitted a platform-width integer type:\n{}",
+                    path.display(),
+                    errors.join("\n")
+                );
+            }
             for compiler in &compilers {
                 syntax_check(compiler, &model.model_c, &path, mode);
             }
@@ -337,9 +344,62 @@ fn electrical_net_partition_fixtures() {
             .unwrap();
             generated_c_lint::lint_generated_coroutine_c(&model.model_c).unwrap();
             generated_c_lint::lint_standard_identifiers(&model.model_c).unwrap();
+            generated_c_lint::lint_fixed_width_integers(&model.model_c).unwrap();
             for compiler in &compilers {
                 syntax_check(compiler, &model.model_c, &path, mode);
             }
         }
     }
+}
+
+/// The object catalog of a VPI model (UDP tables, class objects) is emitted
+/// only with `--vpi`, which the fixture sweep does not generate.
+#[test]
+fn vpi_catalog_models_use_fixed_width_integers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sim");
+    for (fixture, marker) in [
+        ("review_bundle/r12_udp_ansi.sv", "llg_vpi_udp_directions_"),
+        ("semaphore/null.sv", "llg_class_vpi_object("),
+    ] {
+        let path = root.join(fixture);
+        let compiled = compile::compile_checked(&CompileOpts {
+            files: vec![path.to_string_lossy().into_owned()],
+            top: Some("tb".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+        let database = Db::from_slang(&compiled.snapshot).unwrap();
+        let model = sim::codegen::generate_from_db_with_codegen_options(
+            &database,
+            &sim::codegen::CodegenOptions {
+                vpi: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(model.model_c.contains(marker), "{fixture}: no {marker}");
+        if let Err(errors) = generated_c_lint::lint_fixed_width_integers(&model.model_c) {
+            panic!("{fixture} (--vpi):\n{}", errors.join("\n"));
+        }
+    }
+}
+
+#[test]
+fn fixed_width_integer_lint_rejects_platform_width_types() {
+    for rejected in [
+        "static int x;",
+        "static void f(int32_t a, unsigned b) {}",
+        "uint8_t* p = (unsigned char*)q;",
+        "long long v = 0;",
+    ] {
+        assert!(
+            generated_c_lint::lint_fixed_width_integers(rejected).is_err(),
+            "{rejected}"
+        );
+    }
+    generated_c_lint::lint_fixed_width_integers(
+        "int main(int argc, char** argv) {\n    int32_t status = llg_model_start(argc, argv);\n    \
+         llg_msg(\"an int\"); /* int */\n    return status;\n}\n",
+    )
+    .unwrap();
 }

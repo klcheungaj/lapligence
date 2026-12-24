@@ -531,7 +531,8 @@ impl Frame<'_, '_> {
             }
             ProcessStatus(handle) => {
                 let handle = self.process_value(handle)?;
-                let status = self.scalar("int", format!("llg_process_status({})", handle.code()));
+                let status =
+                    self.scalar("int32_t", format!("llg_process_status({})", handle.code()));
                 self.native_discard(handle);
                 // A null handle reports KILLED after its fatal error (SV 8.4,
                 // S99-D11): the rest of the statement must not run.
