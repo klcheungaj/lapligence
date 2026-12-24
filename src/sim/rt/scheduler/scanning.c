@@ -824,7 +824,7 @@ static int32_t fixed_file_read_array(uint32_t descriptor, sv4_t* values, llg_fix
     int32_t result = 0;
     for (uint64_t element = 0; element < requested; element++) {
         uint64_t position = reverse_storage ? offset - element : offset + element;
-        sv4_t value = sv4_clone(fixed ? llg_fixed_array_peek(fixed, position) : &values[position]);
+        sv4_t value = fixed ? llg_fixed_array_get(fixed, position) : sv4_clone(&values[position]);
         int32_t read = 0;
         for (size_t index = 0; index < bytes_per_element; index++) {
             uint8_t byte = 0;

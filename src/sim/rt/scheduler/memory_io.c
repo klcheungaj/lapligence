@@ -659,7 +659,7 @@ static void llg_memory_format_cell(const llg_memory_storage_t* storage,
         return;
     }
     sv4_format(conversion,
-               *(storage->fixed ? llg_fixed_array_peek(storage->fixed, index)
+               *(storage->fixed ? llg_fixed_array_peek_read(storage->fixed, index)
                                 : &storage->memory[index]),
                digits, capacity);
 }

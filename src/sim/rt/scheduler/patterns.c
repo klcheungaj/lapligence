@@ -341,7 +341,7 @@ static uint64_t llg_pattern_cell_items(llg_pattern_out_t* out,
         }
         const sv4_t* cell = cells->fallback
                                 ? cells->fallback
-                                : llg_fixed_array_peek(cells->array, cells->base + at);
+                                : llg_fixed_array_peek_read(cells->array, cells->base + at);
         llg_pattern_flat(out, element, *cell, 0);
         at++;
     }
