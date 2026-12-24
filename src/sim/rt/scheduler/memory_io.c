@@ -1169,12 +1169,10 @@ static int32_t llg_rows_descriptor_valid(const llg_value_desc_t* element, uint64
 // of `row_cells` packed words (`llg_value_t` rows), addressed in place in
 // declaration order through the view `dims`, `strides`, `origin` and
 // `view_total` inside it; an unknown or missing element is an error. The
-// container is never resized (IEEE 1800-2009 21.4.1). A load that placed any
-// word sends one contents notification.
-static void llg_rows_memory_view(int32_t write, llg_string_t path, llg_value_t* data, size_t size,
-                                 const llg_value_desc_t* element,
-                                 llg_container_notify_fn notify, sv4_t* contents,
-                                 sv4_t* shape, sv4_t row, uint64_t row_cells,
+// container is never resized (IEEE 1800-2009 21.4.1). Returns 1 when a load
+// placed any word; the caller sends one contents notification then.
+static int32_t llg_rows_memory_view(int32_t write, llg_string_t path, llg_value_t* data, size_t size,
+                                 const llg_value_desc_t* element, sv4_t row, uint64_t row_cells,
                                  uint32_t elem_width, int8_t elem_signed, int8_t two_state,
                                  const int32_t* dims, int32_t n_dims, const uint64_t* strides,
                                  uint64_t origin, uint64_t view_total, sv4_t start,
@@ -1184,43 +1182,83 @@ static void llg_rows_memory_view(int32_t write, llg_string_t path, llg_value_t* 
         char* filename = llg_memory_path_copy(path);
         llg_memory_error(filename, "memory descriptor does not match its container");
         free(filename);
-        return;
+        return 0;
     }
     int64_t index = 0;
     if (!sv4_to_index_i64(row, &index) || index < 0 || (uint64_t)index >= (uint64_t)size) {
         char* filename = llg_memory_path_copy(path);
         llg_memory_error(filename, "selected index or slice is outside the memory");
         free(filename);
-        return;
+        return 0;
     }
     llg_memory_storage_t storage = {0};
     storage.row_cells = row_cells;
     storage.rows = &data[index];
     if (write) {
         fixed_memory_write_view(path, &storage, row_cells, elem_width, elem_signed, two_state, dims, n_dims, strides, origin, view_total, start, finish, has_start, has_finish, addressing_policy, radix);
-    } else if (fixed_memory_read_view(path, &storage, row_cells, elem_width, elem_signed, two_state, dims, n_dims, strides, origin, view_total, start, finish, has_start, has_finish, addressing_policy, radix) != 0 &&
-               notify) {
-        notify(contents, shape, LLG_CONTAINER_CHANGED_CONTENTS);
+        return 0;
     }
+    return fixed_memory_read_view(path, &storage, row_cells, elem_width, elem_signed, two_state, dims, n_dims, strides, origin, view_total, start, finish, has_start, has_finish, addressing_policy, radix) != 0;
 }
 
-#define LLG_ROWS_MEMORY_ENTRY(name, type, write)                                        \
+// Lazy cells of a large fixed array are moved into one dense run around a
+// load (borrowed for a dump); the notification follows their return.
+static llg_value_t* llg_rows_memory_begin(int32_t write, struct llg_dyn_value_array_t* memory,
+                                          llg_value_t** scratch) {
+    *scratch = NULL;
+    if (!memory->cells) return memory->data;
+    return write ? (llg_value_t*)llg_dyn_value_borrow_all(memory, scratch)
+                 : llg_dyn_value_take_all(memory);
+}
+
+static void llg_rows_memory_end(int32_t write, struct llg_dyn_value_array_t* memory,
+                                llg_value_t* data, llg_value_t* scratch) {
+    if (!memory->cells) return;
+    if (write) free(scratch);
+    else llg_dyn_value_put_all(memory, data);
+}
+
+static llg_value_t* llg_queue_rows_memory_begin(int32_t write, struct llg_queue_value_array_t* memory,
+                                                llg_value_t** scratch) {
+    (void)write;
+    *scratch = NULL;
+    return memory->data;
+}
+
+static void llg_queue_rows_memory_end(int32_t write, struct llg_queue_value_array_t* memory,
+                                      llg_value_t* data, llg_value_t* scratch) {
+    (void)write;
+    (void)memory;
+    (void)data;
+    (void)scratch;
+}
+
+#define LLG_ROWS_MEMORY_ENTRY(name, type, write, begin, end)                            \
     void name(llg_string_t path, type* memory, sv4_t row, uint64_t row_cells,            \
               uint32_t elem_width, int8_t elem_signed, int8_t two_state,                 \
               const int32_t* dims, int32_t n_dims, const uint64_t* strides, uint64_t origin, \
               uint64_t view_total, sv4_t start, sv4_t finish, int32_t has_start,             \
-              int32_t has_finish, int32_t addressing_policy, int32_t radix) {                                          \
-        llg_rows_memory_view(write, path, memory->data, memory->size, memory->element,   \
-                             memory->notify, memory->contents_dependency,                \
-                             memory->shape_dependency, row, row_cells, elem_width,       \
+              int32_t has_finish, int32_t addressing_policy, int32_t radix) {                \
+        llg_value_t* scratch;                                                            \
+        llg_value_t* data = begin(write, memory, &scratch);                              \
+        int32_t changed = llg_rows_memory_view(write, path, data, memory->size, memory->element, \
+                             row, row_cells, elem_width,                                 \
                              elem_signed, two_state, dims, n_dims, strides, origin,      \
                              view_total, start, finish, has_start, has_finish,           \
-                             addressing_policy, radix);         \
+                             addressing_policy, radix);                                  \
+        end(write, memory, data, scratch);                                               \
+        if (changed && memory->notify)                                                   \
+            memory->notify(memory->contents_dependency, memory->shape_dependency,        \
+                           LLG_CONTAINER_CHANGED_CONTENTS);                              \
     }
-LLG_ROWS_MEMORY_ENTRY(llg_dyn_rows_memory_read_view, struct llg_dyn_value_array_t, 0)
-LLG_ROWS_MEMORY_ENTRY(llg_dyn_rows_memory_write_view, struct llg_dyn_value_array_t, 1)
-LLG_ROWS_MEMORY_ENTRY(llg_queue_rows_memory_read_view, struct llg_queue_value_array_t, 0)
-LLG_ROWS_MEMORY_ENTRY(llg_queue_rows_memory_write_view, struct llg_queue_value_array_t, 1)
+LLG_ROWS_MEMORY_ENTRY(llg_dyn_rows_memory_read_view, struct llg_dyn_value_array_t, 0,
+                      llg_rows_memory_begin, llg_rows_memory_end)
+LLG_ROWS_MEMORY_ENTRY(llg_dyn_rows_memory_write_view, struct llg_dyn_value_array_t, 1,
+                      llg_rows_memory_begin, llg_rows_memory_end)
+LLG_ROWS_MEMORY_ENTRY(llg_queue_rows_memory_read_view, struct llg_queue_value_array_t, 0,
+                      llg_queue_rows_memory_begin, llg_queue_rows_memory_end)
+LLG_ROWS_MEMORY_ENTRY(llg_queue_rows_memory_write_view, struct llg_queue_value_array_t, 1,
+                      llg_queue_rows_memory_begin, llg_queue_rows_memory_end)
 #undef LLG_ROWS_MEMORY_ENTRY
 
 // ── Associative-array memories (IEEE 1800-2009 21.4.1, 21.5.3) ─────────────

@@ -1051,6 +1051,15 @@ fn render_thunk(
                         Transport::Cells(_) => format!(
                             "    llg_dpi_cells_to_c({whole}, _dpi_q{index}->data, _dpi_q{index}->size, _dpi_b{index});\n"
                         ),
+                        // A fixed array may keep lazy cells: the runtime reads
+                        // them through the array.
+                        Transport::Items(container)
+                            if matches!(container.kind, IrContainerKind::Dynamic) =>
+                        {
+                            format!(
+                                "    llg_dpi_values_to_c({whole}, _dpi_q{index}, _dpi_b{index});\n"
+                            )
+                        }
                         Transport::Items(_) => format!(
                             "    llg_dpi_items_to_c({whole}, _dpi_q{index}->element, _dpi_q{index}->data, _dpi_q{index}->size, _dpi_b{index});\n"
                         ),
@@ -1306,6 +1315,11 @@ fn render_thunk(
                     Transport::Cells(_) => format!(
                         "llg_dpi_cells_from_c({whole}, _dpi_b{index}, _dpi_q{index}->data, _dpi_q{index}->size);"
                     ),
+                    Transport::Items(container)
+                        if matches!(container.kind, IrContainerKind::Dynamic) =>
+                    {
+                        format!("llg_dpi_values_from_c({whole}, _dpi_b{index}, _dpi_q{index});")
+                    }
                     _ => format!(
                         "llg_dpi_items_from_c({whole}, _dpi_b{index}, _dpi_q{index}->element, _dpi_q{index}->data, _dpi_q{index}->size);"
                     ),

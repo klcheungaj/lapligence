@@ -961,10 +961,14 @@ impl Frame<'_, '_> {
                 (element, 1, "llg_assoc_value_touch")
             }
             (IrContainerKind::Dynamic, Some(position)) => {
-                let element = self.scalar(
-                    "llg_value_t*",
-                    format!("llg_dyn_value_element_at(&{name}, {position}ULL)"),
-                );
+                // A read may name a lazy array's read-only default.
+                let locator = if write {
+                    "llg_dyn_value_element_at"
+                } else {
+                    "llg_dyn_value_read_at"
+                };
+                let element =
+                    self.scalar("llg_value_t*", format!("{locator}(&{name}, {position}ULL)"));
                 (element, 1, "llg_dyn_value_touch")
             }
             (kind, _) => {

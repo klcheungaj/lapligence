@@ -341,6 +341,7 @@ pub fn container_sources() -> (&'static str, &'static str) {
         concat!(
             include_str!("llg_container_prelude.c"),
             include_str!("container/value_descriptors.c"),
+            include_str!("container/value_cells.c"),
             include_str!("container/dynamic_values.c"),
             include_str!("container/nested_sequences.c"),
             include_str!("container/queue_values.c"),

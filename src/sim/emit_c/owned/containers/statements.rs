@@ -1148,7 +1148,7 @@ pub(super) fn render(
                 None => {
                     let list = super::indices(frame, owners, indices)?;
                     format!(
-                        "llg_dyn_value_element(&{target}, {list}, {})",
+                        "llg_dyn_value_element_cell(&{target}, {list}, {})",
                         indices.len()
                     )
                 }

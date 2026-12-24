@@ -322,14 +322,13 @@ static sv4_t* llg_class_record_dependency(void* handle, uint32_t expected, size_
                         ));
                         // A fixed-array property (SIM-011) starts with its
                         // declared default elements.
-                        if let Some(size) = container.initial_size {
-                            let function = if container.element.is_packed() {
-                                "llg_dyn_new"
-                            } else {
-                                "llg_dyn_value_new"
-                            };
+                        if let Some(start) =
+                            super::super::containers::fixed_value_elements(container, &target)
+                        {
+                            out.push_str(&format!("    {start}\n"));
+                        } else if let Some(size) = container.initial_size {
                             out.push_str(&format!(
-                                "    {{ sv4_t size = sv4_from_u64({size}ULL, 64, 0); {function}(&{target}, size, NULL); sv4_destroy(&size); }}\n"
+                                "    {{ sv4_t size = sv4_from_u64({size}ULL, 64, 0); llg_dyn_new(&{target}, size, NULL); sv4_destroy(&size); }}\n"
                             ));
                         }
                         if observed.contains(&(index, field_index)) {

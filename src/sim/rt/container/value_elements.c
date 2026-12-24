@@ -13,6 +13,15 @@ llg_value_t* llg_dyn_value_element(llg_dyn_value_array_t* array,
     return array ? llg_dyn_value_nested_at(array, indices, count) : NULL;
 }
 
+llg_value_t* llg_dyn_value_element_cell(llg_dyn_value_array_t* array,
+                                        const sv4_t* indices, size_t count) {
+    if (!array || !indices || count == 0) return NULL;
+    llg_value_t* value = llg_dyn_value_write_at(array, indices[0]);
+    for (size_t i = 1; value && i < count; ++i)
+        value = llg_nested_seq_value_at(value, indices[i]);
+    return value;
+}
+
 llg_value_t* llg_queue_value_element(llg_queue_value_array_t* queue,
                                      const sv4_t* indices, size_t count) {
     return queue ? llg_queue_value_nested_at(queue, indices, count) : NULL;
@@ -248,7 +257,7 @@ int32_t llg_dyn_value_extend_nested(llg_dyn_value_array_t* array,
                                 const sv4_t* indices, size_t count) {
     if (!array || !indices || count < 2) return 0;
     int32_t change = 0;
-    int32_t result = llg_value_extend_path(llg_dyn_value_at(array, indices[0]),
+    int32_t result = llg_value_extend_path(llg_dyn_value_write_at(array, indices[0]),
                                        indices + 1, count - 1, &change);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency, change);
@@ -609,11 +618,14 @@ void llg_value_item_from_dyn_value(llg_value_t* item,
                                    const llg_dyn_value_array_t* src) {
     if (llg_value_item_is_fixed(item, src->size)) {
         for (size_t i = 0; i < src->size; ++i)
-            llg_value_copy(&item->value.items[i], item->desc->element, &src->data[i]);
+            llg_value_copy(&item->value.items[i], item->desc->element,
+                           llg_dyn_value_slot_read(src, i));
         return;
     }
     llg_value_item_check(item);
-    (void)llg_nested_seq_store(item, llg_seq_view_of_dyn_value(src));
+    llg_value_t* scratch;
+    (void)llg_nested_seq_store(item, llg_seq_view_of_dyn_value(src, &scratch));
+    free(scratch);
 }
 
 void llg_value_item_from_queue_value(llg_value_t* item,

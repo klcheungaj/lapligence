@@ -76,6 +76,9 @@ impl<'a> Codegen<'a> {
         let Some(container) = self.container_of(receiver) else {
             return Ok(None);
         };
+        if matches!(name.as_str(), "sort" | "rsort" | "reverse" | "shuffle") {
+            self.lazy_view_method_extent(path, container.ir)?;
+        }
         let args = self.container_method_arguments(path, node, receiver)?;
         let with_clause = self.db.method_call_has_with_clause(node);
         if matches!(
@@ -367,6 +370,23 @@ impl<'a> Codegen<'a> {
         }
         prelude.push(operation);
         Ok(Some(IrStmt::Block(prelude)))
+    }
+
+    /// A fixed-array view of value elements stores its cells on use, so an
+    /// ordering or locator method, which visits every element, takes the
+    /// limit of fixed arrays ([`crate::sim::ir::LLG_MAX_ARRAY_METHOD_CELLS`]).
+    pub(super) fn lazy_view_method_extent(
+        &self,
+        path: &str,
+        container: usize,
+    ) -> Result<(), String> {
+        let storage = &self.model.containers[container];
+        match storage.initial_size {
+            Some(elements) if !storage.element.is_packed() => {
+                super::inline_methods::array_method_extent(path, elements)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn lower_fixed_array_reverse(

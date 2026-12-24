@@ -1,0 +1,32 @@
+s='{"", "one", "", "", "four", ""} 
+s[1]=one
+s[4]=four
+size=6 nonempty=2
+eq=1 ne=0
+eq=0 ne=1 t='{"zero", "one", "", "", "four", ""} 
+eq after copy=1
+in=1 0
+rev='{"", "four", "", "", "one", ""} 
+sort='{"", "", "", "", "four", "one"} 
+rsort='{"one", "four", "", "", "", ""} 
+find='{"one", "four"} 
+unique='{"", "one", "four"} 
+find_index='{4} 
+dflt='{"d", "d", "d", "d", "d", "d"} 
+pat='{"a", "", "", "", "", "f"} 
+pos='{"p0", "p1", "p2", "p3", "p4", "p5"} 
+m=|x||x
+m=x|a|b|c
+ref s[2]=two
+ref q='{'{}, '{7, 8} , '{}}
+nba 11 1 33 33 1
+h eq=1 null0=1 v3=33
+h eq=0
+h[1].v=11
+h[3].v=33
+q='{'{5} , '{7, 8} , '{1, 2, 3} } qq='{'{5} , '{7, 8} , '{1, 2, 3} } eq=1
+q='{'{5} , '{7, 8} , '{1, 3} } eq=0
+d='{'{}, '{18, 0} , '{1, 2, 3} } sizes=0 2 3
+aa='{'{"k":9} , '{}, '{"a":2, "z":1} } n=1 0
+r='{'{n:"", v:1}, '{n:"", v:0}, '{n:"rec", v:5}, '{n:"", v:0}} eq=1
+eq=0
