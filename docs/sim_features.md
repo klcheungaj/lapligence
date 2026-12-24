@@ -1126,9 +1126,11 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   dynamic levels below a string key (`foreach (s[k, i, j])`), the fixed
   levels of a selected element that holds containers
   (`foreach (af[3][j, i])`), and an array selected through a call, a computed
-  handle or a selection that calls a function, which each bound test and key
-  step evaluates again (decision S12-D1,
-  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
+  handle or a selection that calls a function (also by a string key), which
+  each bound test and key step of every level evaluates again (decision
+  S12-D1,
+  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md),
+  [ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md)).
   A `join_none`/`join_any` branch nested in the
   loop body shares the loop's one iterator, an integral index or a string
   key, and reads the value the loop leaves; a loop inside a fork branch with

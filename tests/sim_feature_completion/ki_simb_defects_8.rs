@@ -56,6 +56,16 @@ fn four_level_selects_bind_every_level() {
     sim_cli::run_case_backend_parity(SUITE, "four_level_selects", expected, &[], &[]);
 }
 
+/// `foreach` below a called selection evaluates it again at each key step
+/// and bound test of every level (decision S12-D1).
+#[test]
+fn foreach_levels_reevaluate_called_selections() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_8/foreach_called_levels.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "foreach_called_levels", expected, &[], &[]);
+}
+
 /// Containers nested three levels deep copy and compare between variables
 /// whose inner element types are declared apart.
 #[test]

@@ -115,9 +115,28 @@ a single declaration. The dimensions preceding the identifier set the packed
 dimensions. The dimensions following the identifier set the unpacked
 dimensions."
 
+## `foreach` levels below a called selection (`foreach_called_levels`)
+
+`foreach (a3[f()][k, j])` evaluated `f()` at the key steps of the first
+level only: a deeper level walked the alias the level above bound, and an
+indexed level below a keyed one sized it through that alias (3 calls where
+the trusted commercial simulator makes 8), and a string key that calls a
+function (`foreach (sq[s()][k])`) was evaluated once for the whole loop.
+Each level now binds the
+selection again, through the levels above it, at each of its own key steps
+and bound tests (decision S12-D1): keyed, indexed and string-keyed levels,
+three keyed levels, a computed handle, and a body that grows or shrinks the
+level it walks. Each `first`, `next` and size test calls `f` once, so
+`a3[f()][k, j]` with keys 1 (two entries) and 3 (one entry) calls it
+3 + 3 + 2 = 8 times.
+
+12.7.3 (L18185-18186): the loop "is similar to a repeat-loop that uses the
+array bounds to specify the repeat count instead of an expression"; the text
+does not say how often the array expression is evaluated.
+
 ## Copies of containers nested three levels deep (`nested_container_copies`)
 
-Found while writing a `foreach` case: `b3 = a3` on two variables
+Found while writing `foreach_called_levels`: `b3 = a3` on two variables
 `int a3[int][int][int], b3[int][int][int]` aborted at run time with
 "incompatible recursive associative-array types", and `r3 = q3` on
 `int q3[$][$][$]` with "incompatible recursive queue assignment source". A
