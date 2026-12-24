@@ -73,7 +73,8 @@ METADATA = {
     'emit_c/owned/coverage.rs': ('',),
     'emit_c/owned/events.rs': ('',),
     'emit_c/owned/input.rs': ('',),
-    'emit_c/owned/model/initialization.rs': ('net',),
+    # Net metadata rows: the startup loop copies a cell row's shape into its net alias.
+    'emit_c/owned/model/initialization.rs': ('net', 'alias', 'row'),
     'emit_c/owned/model/lifecycle.rs': ('llg_model_startup_0[_llg_n]',),
     'emit_c/owned/native_tasks.rs': ('',),
     'emit_c/owned/references.rs': ('',),
