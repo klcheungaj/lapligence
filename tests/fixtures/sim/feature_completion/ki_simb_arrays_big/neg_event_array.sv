@@ -1,5 +1,7 @@
-// Each element of a fixed event array is declared separately; one above 2^24
-// elements is rejected (LLG_MAX_EVENT_ARRAY_ELEMENTS).
+// The VPI catalog lists each element of a fixed event array, which a model
+// that keeps it declares separately; one above 2^24 elements is rejected
+// there (LLG_MAX_EVENT_ARRAY_ELEMENTS). Without the catalog the elements are
+// stored on use (ki_simb_desc_arrays_2).
 `timescale 1ns / 1ns
 module tb;
     event e [0:(1 << 24)];

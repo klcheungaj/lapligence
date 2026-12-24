@@ -46,7 +46,8 @@ form when the `with` map does not read the index, comparisons pair runs, and
   above 2^24 cells (`LLG_MAX_WAVE_ARRAY_CELLS`), which a warning names.
 - `neg_*.sv`: each named limit stops generation with its error: a real array
   above 2^24 cells (`LLG_MAX_EAGER_ARRAY_CELLS`, storage allocated whole), an
-  event array above 2^24 elements (`LLG_MAX_EVENT_ARRAY_ELEMENTS`), `sort`
+  event array above 2^24 elements in a model that keeps the VPI catalog
+  (`LLG_MAX_EVENT_ARRAY_ELEMENTS`, `--vpi`), `sort`
   and a locator method on an array above 2^24 elements
   (`LLG_MAX_ARRAY_METHOD_CELLS`) and a `$dumpvars` argument naming an array
   above the waveform bound.
