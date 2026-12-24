@@ -507,9 +507,26 @@ impl Codegen<'_> {
         }
         let result = self.container_formal_type(function)?;
         if !self.model.containers[dst].same_storage_type(&self.model.containers[result]) {
-            return Err(format!(
-                "result of `{name}` in `{path}` must be assigned to a container of the same type"
-            ));
+            if !self.model.containers[dst].equivalent_type(&self.model.containers[result]) {
+                return Err(format!(
+                    "result of `{name}` in `{path}` must be assigned to a container of the same type"
+                ));
+            }
+            // An equivalent type of another storage (a nested queue's bound
+            // differs) takes the result through a temporary of the result's
+            // type, copied element by element.
+            let temporary = self.container_temporary_like(result);
+            let call = self
+                .lower_container_result_into(path, rhs, temporary)?
+                .ok_or("container result call did not lower into its temporary")?;
+            return Ok(Some(IrStmt::Block(vec![
+                IrStmt::Container(Box::new(IrContainerStmt::Declare(temporary))),
+                call,
+                IrStmt::Container(Box::new(IrContainerStmt::Copy {
+                    dst,
+                    src: temporary,
+                })),
+            ])));
         }
         let saved = std::mem::replace(&mut self.container_result_call, true);
         let expression = self.lower_func_call_expr(path, call, &name, callee);

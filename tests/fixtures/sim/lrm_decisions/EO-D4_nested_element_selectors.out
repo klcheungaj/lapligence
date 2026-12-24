@@ -1,0 +1,33 @@
+after k=1 x=11 '{50, 51}  '{10, 11} 
+before k=1 x=51 '{50, 51}  '{10, 11} 
+around k=1 x=62 '{50, 51}  '{10, 11} 
+twice k=1 x=41 '{50, 51}  '{10, 11} 
+methods k=1 x=33 '{50, 51}  '{10, 11} 
+with k=1 x=43 '{50, 51}  '{10, 11} 
+pop k=1 x=11 '{50, 51}  '{11} 
+increment k=1 x=11 '{50, 51}  '{11, 11} 
+nested k=1 x=11 '{50, 51}  '{10, 11} 
+receiver nested k=1 x=0 '{50, 51}  '{10, 11, 1} 
+receiver k=1 x=0 '{50, 51, 1}  '{10, 11} 
+target k=1 x=0 '{50, 51}  '{12, 11} 
+compound k=1 x=0 '{51, 51}  '{10, 11} 
+actual k=1 x=110 '{50, 51}  '{10, 11} 
+container actual k=1 x=121 '{50, 51}  '{10, 11} 
+ref actual k=1 x=0 '{50, 51}  '{10, 11, 1} 
+concat k=1 x=3 '{50, 51}  '{10, 11} 
+equality k=1 x=2 '{50, 51}  '{10, 11} 
+display 1 10 '{30} 
+if k=1 x=1 '{50, 51}  '{10, 11} 
+case k=1 x=1 '{50, 51}  '{10, 11} 
+while k=1 x=1 '{50, 51}  '{11, 11} 
+return k=1 x=11 '{50, 51}  '{10, 11} 
+initializer k=1 x=11 '{50, 51}  '{10, 11} 
+conditional k=1 x=10 '{50, 51}  '{10, 11} 
+lazy k=1 x=1 '{50, 51}  '{10, 11} 
+depth four k=1 x=201 '{50, 51}  '{10, 11} 
+string key k=1 x=21 '{50, 51}  '{10, 11} 
+queue level k=1 x=11 '{50, 51}  '{10, 11} 
+record k=1 x=102 '{50, 51}  '{10, 11} 
+fixed level k=1 x=18 '{50, 51}  '{10, 11} 
+string <y
+real 2.5

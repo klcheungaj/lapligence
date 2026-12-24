@@ -707,11 +707,10 @@ assignment, call or system-task statement (a condition or loop header that
 pops it), or named as the target of a timing-controlled assignment or a
 `ref` actual (reads in conditions, loop headers,
 `foreach`, initializers and timed assignment values copy the member at each
-evaluation); instance class properties of a record type with container
-members (instance properties of records with string, real or handle members
-are one value per object, records of integral leaves are fixed-width
-properties, SIM-011, and static record properties are stored like package
-records);
+evaluation); VPI members of an instance class property of a record type with
+queue, dynamic or associative members (the property is listed without
+members, A19-D89: those members live in companion fields of the object that
+the value's slots do not reach);
 a run-time selection among more than 4,096 leaves of a module record
 (`NATIVE_MEMBER_SELECT_LIMIT`), and among more than 256 whole records of any
 record (`NATIVE_RECORD_SELECT_LIMIT`); a task waiting on a `ref` formal bound
@@ -809,42 +808,47 @@ automatic records a fork shares.
 `sim_007/bad_record_member_default.sv`,
 `sim_007/bad_record_element_*.sv`,
 `sim_007/bad_module_record_element_queue.sv`,
-`sim_011/neg_record_container_property.sv`, `sim_007/bad_multidim_row_*.sv` and `sim_007/bad_tagged_*.sv`.
+`sim_007/bad_multidim_row_*.sv` and `sim_007/bad_tagged_*.sv`.
 
 ## Resizable containers at subroutine, object and nesting boundaries
 
-**Status:** narrowed (simb-defects-8): selects four levels deep through a
-fixed level of an element, and fixed levels below a nested associative
-level, work (`ki_simb_defects_8/four_level_selects`); the forms below remain.
-See [sim_features](sim_features.md).
+**Status:** narrowed (simb-defects-8, simb-defects-9): selects four levels
+deep through a fixed level of an element, and fixed levels below a nested
+associative level, work (`ki_simb_defects_8/four_level_selects`), also after
+a call of the statement (decision EO-D4); the forms below remain. See
+[sim_features](sim_features.md).
 
 ### Symptom
 
 - `foreach` over a container selected inside a queue or associative array
-  that a fixed level of an element holds (`foreach (v[5][1][0][k])` on
-  `int v[int][2][$][int]`) rejects with "`foreach` over an element of `v` ...
-  is not supported for this element".
-- Such a select in a statement whose call or assignment operator precedes it
-  (`x = g() + v[k][1][0][7]`) rejects with "a container selected inside a
-  queue or dynamic-array member of a record element that a call or
-  assignment operator of the statement precedes is not supported".
+  that a fixed level of an element holds, by a selection that calls a
+  function (`foreach (v[f()][1][0][k])` on `int v[int][2][$][int]`), rejects
+  with "`foreach` over a container selected by a call inside a container
+  level of an element ... is not supported"; without a call it works
+  (`ki_simb_defects_9/foreach_four_levels`).
+- A `ref` actual whose nested queue bound differs from the formal's
+  (`ref int a[$][$]` bound to `int b[$][$:1]`) rejects with "ref actual of
+  container formal ... must be a container variable of the same type",
+  although the types are equivalent (SV 6.22.2).
 
 ### Cause
 
-A statement binds each container a select crosses to an alias, outermost
-first, before it runs; `foreach` resolves its array without that staging. A
-member that an effect of the statement precedes binds where its use starts
-(decision EO-D4), after the aliases bound before the statement, so nothing
-can bind through it.
+A `foreach` binds each container its select crosses once for the whole
+loop, while a called selection is evaluated again at each key step
+(decision S12-D1), which needs those binds again at every level. A
+`ref` formal aliases the actual's storage, whose nested queues keep the
+actual's bound, while the callee's operations follow the formal's type.
 
 ### Intended direction
 
-Stage the `foreach` array as a statement does; bind the aliases below a
-member where the member binds.
+Rebind the levels below the fixed level at each key step, as the levels of
+a nested traversal are. Give a nested queue's bound
+to its storage alone, so a formal of another bound can alias it.
 
 ### Reproduce
 
-`foreach (v[5][1][0][k]) n += v[5][1][0][k];` on `int v[int][2][$][int]`.
+`neg_foreach_called_four_levels.sv` and `neg_ref_nested_queue_bound.sv` in
+`tests/fixtures/sim/feature_completion/ki_simb_defects_9/`.
 
 ## Nested assignments in operands that may be skipped
 
@@ -876,38 +880,6 @@ evaluated, as packed targets have.
 `tests/fixtures/sim/expression_mutations/nested_assignment_skipped_operand.sv`
 holds the supported neighbours; the call-selected unpacked target rejects in
 `tests/fixtures/sim/feature_completion/ki_audit/neg_nested_assignment_unpacked_call_target.sv`.
-
-## Selectors of nested containers bound before a call of the statement
-
-**Status:** open.
-
-### Symptom
-
-A read through a container nested in an element of a nested associative
-array (`x = g() + aq[k][2][0]` on `int aq[int][int][$]`) evaluates the
-selector `k` before the call `g()` to its left, so a call that changes `k`
-reads the old element; the industry-standard simulator evaluates it after
-the call. A two-level read (`x = g() + aq[k][0]` on `int aq[int][$]`) and a
-queue or dynamic-array member of a record element (decision EO-D4) follow
-the operand order.
-
-### Cause
-
-A statement binds the aliases of nested elements before it runs
-(`stage_nested_elements`); only members of record elements can be bound
-where their use starts.
-
-### Intended direction
-
-Bind a nested element that an effect of the statement precedes where its
-use starts, as EO-D4 binds record-element members, with the aliases below
-it.
-
-### Reproduce
-
-`function int g(); k = 1; return 1; endfunction` and `x = g() + aq[k][2][0];`
-with `k = 5`, `aq[5][2] = '{50}`, `aq[1][2] = '{10}`: llg prints 51, 11 is
-expected.
 
 ## Remaining forms of unpacked-array container elements and multidimensional class properties (SIM-011, SIM-027)
 

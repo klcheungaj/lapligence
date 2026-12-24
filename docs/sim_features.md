@@ -617,8 +617,11 @@ Macros, includes and their edition-specific behavior are counted in §11.
   of one element in a statement change the same array
   (`sq[a].push_back(sq[b].pop_front())`), a selector may call a function
   (it runs once; `$` in the index of a nested queue evaluates the selection
-  once more, decision S07-D20), a bounded nested queue keeps its bound, and a
-  write at the size of a nested queue appends
+  once more, decision S07-D20), a use that a call or an assignment operator
+  of the statement precedes binds an alias of its own where it starts, so
+  its selectors are read after that effect, at every depth (decision EO-D4),
+  a bounded nested queue keeps its bound, and a write at the size of a nested
+  queue appends
   ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
   [sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)).
   Other expressions (an `if` condition, a loop bound, a `return`, an
@@ -672,7 +675,10 @@ Macros, includes and their edition-specific behavior are counted in §11.
   ([sim_040](../tests/fixtures/sim/feature_completion/sim_040/readme.md)).
   `ref` formals of queue, dynamic and associative type alias the caller's
   container variable, including from timed tasks and fork branches
-  ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)).
+  ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)); a
+  result or `ref` formal of a container type takes a container declared
+  apart with an equivalent type (SV 6.22.2, nested levels included)
+  ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)).
   Automatic containers that fork branches use are shared with them, and
   event controls and `wait` on them wake on another process's change
   ([sim_010](../tests/fixtures/sim/feature_completion/sim_010/readme.md)).
@@ -724,7 +730,7 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
 | Fork branch capture | automatic locals and by-value formals: one shared value for the subroutine and the branches of every join kind, outputs copied out at return ([sim_010](../tests/fixtures/sim/feature_completion/sim_010/readme.md)) | shared, not copied | n/a | n/a | n/a | with the last of the activation and its branches |
 | Unpacked array element, slice | fixed arrays of any dimension: yes, elements and rows ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); row equality and rows as `ref` actuals: rejected | yes, elements, rows, constant/indexed slices, patterns, conditional merges, untimed and `#delay` NBAs | yes, element-wise | yes | SIM-008 | owner scope or model close |
 | Queue/dynamic/associative element | yes (missing: default), including queue, dynamic-array and associative members ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md), [ki_simb_containers_3](../tests/fixtures/sim/feature_completion/ki_simb_containers_3/readme.md)) | yes, whole element and push/insert/pop | yes, element-wise, including container members (whole associative arrays of records: rejected, [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | constant and run-time element index: yes; container members in assignment, call and system-task statements | SIM-008 | delete, resize, container close |
-| Class property | instance property: yes, one value per object with member defaults and a per-object initializer, through `this`, handles and handle chains ([sim_011](../tests/fixtures/sim/feature_completion/sim_011/readme.md)); static, or with container members: rejected | yes | yes | constant: yes | SIM-011 | with its object, when the collector reclaims it or at model close ([sim_018](../tests/fixtures/sim/feature_completion/sim_018/readme.md)) |
+| Class property | instance property: yes, one value per object with member defaults and a per-object initializer, through `this`, handles and handle chains ([sim_011](../tests/fixtures/sim/feature_completion/sim_011/readme.md)), also with queue, dynamic or associative members, each a companion field of the object ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)); static: rejected | yes | yes | constant: yes | SIM-011 | with its object, when the collector reclaims it or at model close ([sim_018](../tests/fixtures/sim/feature_completion/sim_018/readme.md)) |
 | DPI argument | sized unpacked structure formal of bit/logic/integral members, nested records and arrays: yes, in the C layout ([sim_040](../tests/fixtures/sim/feature_completion/sim_040/readme.md)); string, real, shortreal or chandle members: rejected ([known issue](known_issues.md#dpi-c-import-limits-sim-040)) | yes, copy-in/out through a thunk-owned buffer | n/a | n/a | n/a | end of the call |
 | Process-block local (static or automatic) | yes, including container members, member defaults and call initializers ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); automatic record that a `join_any`/`join_none` fork running again can keep live: rejected ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | yes | yes, including nested records and member arrays | constant and run-time index: yes | `ref`/`const ref` actual, whole or a constant selection: yes ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)) | model close; automatic leaves reset at the next entry |
 
@@ -1125,7 +1131,11 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   [ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)),
   dynamic levels below a string key (`foreach (s[k, i, j])`), the fixed
   levels of a selected element that holds containers
-  (`foreach (af[3][j, i])`), and an array selected through a call, a computed
+  (`foreach (af[3][j, i])`), a container selected inside a container that a
+  fixed level of an element holds (`foreach (v[5][1][0][k])`; a selection
+  that calls rejects,
+  [ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)),
+  and an array selected through a call, a computed
   handle or a selection that calls a function (also by a string key), which
   each bound test and key step of every level evaluates again (decision
   S12-D1,
@@ -2302,6 +2312,9 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   ([sim_024](../tests/fixtures/sim/feature_completion/sim_024/readme.md)).
   A whole descriptor array, or a row of one, wider than a packed value prints
   from its cells in place ([ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)).
+  A queue slice, also of a queue nested in an element, and a call result of a
+  queue, dynamic or associative type print from a temporary of their type,
+  also into a string ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)).
   A non-empty array pattern may be followed by one space after its closing
   brace, as industry-standard output places it ([S24-D2](lrm_decisions.md#display-formatting-sim-024)).
   A class pattern leaves embedded covergroup instances out ([ki_uvm_run](../tests/fixtures/sim/feature_completion/ki_uvm_run/readme.md)).

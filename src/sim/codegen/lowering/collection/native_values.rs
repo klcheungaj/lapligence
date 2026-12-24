@@ -559,7 +559,11 @@ impl Codegen<'_> {
     /// One companion container per container member of `layout`, with the
     /// value's lifetime: activation storage, or model storage for a static
     /// subroutine value.
-    fn native_companions(&mut self, layout: &NativeLayout, activation: bool) -> Vec<usize> {
+    pub(super) fn native_companions(
+        &mut self,
+        layout: &NativeLayout,
+        activation: bool,
+    ) -> Vec<usize> {
         layout
             .containers
             .iter()
@@ -917,6 +921,22 @@ impl Codegen<'_> {
             .ok_or_else(|| "native value has no layout".to_owned())
     }
 
+    /// The path child of select `select` that names a class record
+    /// property (`this.r.q` of `this.r.q[k]`, `h.r.q` of `h.r.q[k]`): the
+    /// frontend's owner of the selected member is a method's `this`, or the
+    /// child is aliased through an explicit handle (SIM-011).
+    pub(in super::super) fn property_member_path(
+        &self,
+        select: NodeId,
+        owner: NodeId,
+    ) -> Option<NodeId> {
+        let this = self.node(owner).name == "this";
+        self.node(select).children.iter().copied().find(|child| {
+            matches!(self.kind(*child), NodeKind::Expr(ExprKind::HierPath { .. }))
+                && (this || self.receiver_native_values.contains_key(child))
+        })
+    }
+
     /// Resolve an expression rooted at a bound native declaration to its
     /// value and constant member/index path. `Err` marks a selection rooted
     /// at a native value that has no constant path.
@@ -1041,7 +1061,10 @@ impl Codegen<'_> {
                                     },
                                 )
                             }
-                            None => None,
+                            None => match self.property_member_path(node, owner) {
+                                Some(child) => self.native_path_of(child)?,
+                                None => None,
+                            },
                         }
                     }
                     None => self.native_path_of(*base)?,

@@ -211,6 +211,65 @@ impl IrContainerElement {
         self.compatible_with(source) || (class_handle(self) && class_handle(source))
     }
 
+    /// Type equivalence of element types (SV 6.22.2): a nested queue,
+    /// dynamic or associative array is equivalent to one of the same kind and
+    /// index type with an equivalent element, wherever either type is
+    /// declared and whatever a queue's bound (e); a fixed array to one of
+    /// equal size in each dimension with an equivalent element (d); records,
+    /// unions and handles only to their own type (a, b); packed values by
+    /// width, signedness and state (c).
+    pub fn equivalent_to(&self, other: &Self) -> bool {
+        self.equivalent_with(other, false)
+    }
+
+    /// [`Self::equivalent_to`] with equal bounds of nested queues: the two
+    /// share one runtime storage layout.
+    pub fn same_storage_as(&self, other: &Self) -> bool {
+        self.equivalent_with(other, true)
+    }
+
+    fn equivalent_with(&self, other: &Self, bounds: bool) -> bool {
+        match (self, other) {
+            (
+                Self::FixedArray {
+                    dimensions: left_dims,
+                    element: left,
+                },
+                Self::FixedArray {
+                    dimensions: right_dims,
+                    element: right,
+                },
+            ) => {
+                let size = |(msb, lsb): &(i32, i32)| msb.abs_diff(*lsb);
+                left_dims.len() == right_dims.len()
+                    && left_dims.iter().map(size).eq(right_dims.iter().map(size))
+                    && left.equivalent_with(right, bounds)
+            }
+            (
+                Self::Container {
+                    kind: left_kind,
+                    key: left_key,
+                    maximum_elements: left_maximum,
+                    element: left,
+                    ..
+                },
+                Self::Container {
+                    kind: right_kind,
+                    key: right_key,
+                    maximum_elements: right_maximum,
+                    element: right,
+                    ..
+                },
+            ) => {
+                left_kind == right_kind
+                    && left_key == right_key
+                    && (!bounds || left_maximum == right_maximum)
+                    && left.equivalent_with(right, bounds)
+            }
+            _ => self == other,
+        }
+    }
+
     /// Assignment compatibility for container element values. Integral
     /// packed values use the normal assignment conversion at the runtime;
     /// nominal recursive values retain their frontend type identity.
@@ -345,9 +404,16 @@ impl IrContainer {
     }
 
     /// Whether `other` uses the same runtime storage type: the same container
-    /// kind (queue bounds aside), associative key and element shape.
+    /// kind (queue bounds aside), associative key and an element of the same
+    /// storage ([`IrContainerElement::same_storage_as`]).
     pub fn same_storage_type(&self, other: &Self) -> bool {
-        self.same_kind(other) && self.element == other.element
+        self.same_kind(other) && self.element.same_storage_as(&other.element)
+    }
+
+    /// Whether `other` has an equivalent type (SV 6.22.2), apart from the
+    /// bound of a queue ([`IrContainerElement::equivalent_to`]).
+    pub fn equivalent_type(&self, other: &Self) -> bool {
+        self.same_kind(other) && self.element.equivalent_to(&other.element)
     }
 
     /// Whether `==` compares the two whole containers (SV 7.6, 11.4.5).
@@ -3676,5 +3742,64 @@ mod tests {
         ] {
             assert_eq!(fixed_array_capture_index(name), None, "{name}");
         }
+    }
+
+    fn int() -> IrContainerElement {
+        IrContainerElement::Packed {
+            width: 32,
+            signed: true,
+            two_state: true,
+        }
+    }
+
+    fn queue_of(
+        type_id: u64,
+        maximum: Option<u64>,
+        element: IrContainerElement,
+    ) -> IrContainerElement {
+        IrContainerElement::Container {
+            type_id,
+            kind: NESTED_QUEUE_KIND.into(),
+            key: None,
+            maximum_elements: maximum.and_then(std::num::NonZeroU64::new),
+            element: Box::new(element),
+        }
+    }
+
+    /// SV 6.22.2: nested containers declared apart are equivalent by
+    /// structure; a nested queue bound only matters to the storage.
+    #[test]
+    fn element_equivalence_follows_6_22_2() {
+        let a = queue_of(1, None, queue_of(2, None, int()));
+        let b = queue_of(7, None, queue_of(8, None, int()));
+        assert!(a.equivalent_to(&b) && a.same_storage_as(&b));
+        let bounded = queue_of(7, Some(2), queue_of(8, None, int()));
+        assert!(a.equivalent_to(&bounded) && !a.same_storage_as(&bounded));
+        let unsigned = queue_of(
+            7,
+            None,
+            queue_of(
+                8,
+                None,
+                IrContainerElement::Packed {
+                    width: 32,
+                    signed: false,
+                    two_state: true,
+                },
+            ),
+        );
+        assert!(!a.equivalent_to(&unsigned));
+        let row = |dimensions| IrContainerElement::FixedArray {
+            dimensions,
+            element: Box::new(int()),
+        };
+        assert!(row(vec![(1, 2)]).equivalent_to(&row(vec![(0, 1)])));
+        assert!(!row(vec![(1, 2)]).equivalent_to(&row(vec![(0, 2)])));
+        let record = |type_id| IrContainerElement::Aggregate {
+            type_id,
+            members: Vec::new(),
+        };
+        assert!(!record(3).equivalent_to(&record(4)));
+        assert!(record(3).equivalent_to(&record(3)));
     }
 }

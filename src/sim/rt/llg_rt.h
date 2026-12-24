@@ -508,11 +508,15 @@ struct llg_pattern_type {
     uint32_t element;
 };
 // One property of a class layout, base class properties first. A NULL name
-// marks a hidden member (a randomization mode bit) that is not displayed.
+// marks a hidden member (a randomization mode bit, a record's companion) that
+// is not displayed. A record value (LLG_PATTERN_FROM_VALUE) keeps its queue,
+// dynamic and associative members in the `companions` fields that follow it,
+// in the order the walk reaches their empty slots.
 typedef struct {
     const char* name;
     uint32_t type;
     uint8_t storage;
+    uint32_t companions;
 } llg_pattern_field_t;
 typedef struct {
     size_t count;

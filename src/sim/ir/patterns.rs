@@ -229,6 +229,10 @@ pub struct IrPatternField {
     pub(in crate::sim) name: String,
     pub(in crate::sim) ty: usize,
     pub(in crate::sim) storage: IrPatternStorage,
+    /// A record value's companion containers (SIM-011): the hidden fields
+    /// that follow it, which hold its queue, dynamic and associative
+    /// members in the order the walk reaches their slots.
+    pub(in crate::sim) companions: usize,
 }
 
 /// Display layout of one class: every property in object field order (base

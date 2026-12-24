@@ -2048,6 +2048,12 @@ struct Codegen<'a> {
     /// statement precedes (decision EO-D4), through
     /// `placed_interface_bindings`.
     placed_member_starts: Vec<NodeId>,
+    /// The start nodes among `placed_member_starts` that bind a nested
+    /// container element, for the error of one whose lowering did not.
+    placed_nested_starts: HashSet<NodeId>,
+    /// Aliases bound where their use starts, by alias container → that start:
+    /// an alias bound through one is bound there too, after it.
+    placed_aliases: HashMap<usize, NodeId>,
     /// The placed member bindings that an alternative of a conditional
     /// operator assigned to a queue or dynamic array ran, by alternative,
     /// for its further lowerings (`ContainerConditional`); cleared with
@@ -2856,6 +2862,8 @@ impl<'a> Codegen<'a> {
             mailbox_statement_prelude: None,
             staged_element_members: HashMap::new(),
             placed_member_starts: Vec::new(),
+            placed_nested_starts: HashSet::new(),
+            placed_aliases: HashMap::new(),
             repeated_member_bindings: HashMap::new(),
             unplaced_member: None,
             staged_nested_elements: HashMap::new(),
