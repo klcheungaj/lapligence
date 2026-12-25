@@ -4513,25 +4513,3 @@ cancellation and a bound).
 
 Open a file with a module, send `textDocument/didChange` that adds a port to it, and
 `textDocument/documentSymbol`.
-
-## Fixed arrays of containers: row spacing
-
-**Status:** open; implementation-dependent white space (decision S24-D2).
-
-### Symptom
-
-A two-dimensional fixed array of queues prints `%p` without the space after
-its inner closing braces that another implementation prints (white space is
-implementation dependent, 21.2.1.7).
-
-### Cause
-
-The `%p` space follows the type of the whole array only (decision S24-D2).
-
-### Intended direction
-
-None planned while the spacing stays implementation dependent.
-
-### Reproduce
-
-`int q[2][$]; initial begin q[1].push_back(1); $display("%p", q); end`

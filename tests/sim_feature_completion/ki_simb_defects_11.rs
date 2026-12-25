@@ -99,3 +99,13 @@ fn integral_record_arrays_space_by_printed_value() {
     );
     sim_cli::run_case_backend_parity(SUITE, "pattern_record_arrays", expected, &[], &[]);
 }
+
+/// Each non-empty inner row of a fixed array of containers ends with a
+/// space; the printed array's outermost brace has none.
+#[test]
+fn container_array_rows_are_spaced() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_11/pattern_container_rows.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "pattern_container_rows", expected, &[], &[]);
+}

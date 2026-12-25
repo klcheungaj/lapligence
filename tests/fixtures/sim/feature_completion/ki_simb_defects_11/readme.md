@@ -169,3 +169,19 @@ and gives them no space.
 21.2.1.7 (L36402-36404): "The use of white space is implementation
 dependent; however the output shall be a legal interpretation of the
 assignment pattern syntax (see 10.8)."
+
+## Rows of fixed arrays of containers (`pattern_container_rows`)
+
+The known issue "Fixed arrays of containers: row spacing" said that a
+two-dimensional fixed array of queues prints no space after its inner
+closing braces. That was stale: since the change that spaces nested fixed
+arrays of containers (decision S24-D2), every non-empty inner row ends with
+a space, the printed array's outermost brace has none, and the array as a
+record member or queue element has one, as the industry-standard simulator
+prints them, for queues, dynamic and associative arrays, two and three
+dimensions, record members and queue elements. The case passes before this
+change too; it keeps the issue's reproduction covered.
+
+21.2.1.7 (L36402-36404): "The use of white space is implementation
+dependent; however the output shall be a legal interpretation of the
+assignment pattern syntax (see 10.8)."
