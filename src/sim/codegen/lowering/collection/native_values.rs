@@ -4179,6 +4179,9 @@ impl Codegen<'_> {
             _ => None,
         };
         let Some((left, right)) = paired else {
+            if let Some(result) = self.record_image_comparison(path, op, left_node, right_node)? {
+                return Ok(Some(result));
+            }
             return Err(format!(
                 "native record comparison in `{path}` needs record variables on both sides"
             ));
@@ -4243,6 +4246,67 @@ impl Codegen<'_> {
                 None,
             )
         }))
+    }
+
+    /// A record element of integral members of container storage beside a
+    /// record held as one packed image (`arr[k] == d[k]` of `p_t arr[3],
+    /// d[]`): equality of integral members is the equality of their
+    /// concatenation (SV 11.4.5), so the element compares as its image.
+    /// `None` for other operands.
+    fn record_image_comparison(
+        &mut self,
+        path: &str,
+        op: Operation,
+        left: NodeId,
+        right: NodeId,
+    ) -> Result<Option<IrExpr>, String> {
+        let (element, other) = match (
+            self.is_container_record(left),
+            self.is_container_record(right),
+        ) {
+            (true, false) => (left, right),
+            (false, true) => (right, left),
+            _ => return Ok(None),
+        };
+        let Some(width) = self.query_descriptor(other).and_then(|descriptor| {
+            matches!(descriptor.shape, TypeShape::Aggregate(_))
+                .then(|| Self::fixed_descriptor_width(descriptor))
+                .flatten()
+        }) else {
+            return Ok(None);
+        };
+        let Some(image) = self.record_element_image(path, element)? else {
+            return Ok(None);
+        };
+        if image.width != width {
+            return Ok(None);
+        }
+        let value = self.lower_expr(path, other)?;
+        if value.width != width || value.is_real() {
+            return Ok(None);
+        }
+        let op = match op {
+            Operation::Equal => IrBinOp::Eq,
+            Operation::NotEqual => IrBinOp::Neq,
+            Operation::CaseEqual => IrBinOp::CaseEq,
+            Operation::CaseNotEqual => IrBinOp::CaseNeq,
+            _ => return Ok(None),
+        };
+        let (a, b) = if element == left {
+            (image, value)
+        } else {
+            (value, image)
+        };
+        Ok(Some(IrExpr::new(
+            IrExprKind::Bin {
+                op,
+                a: Box::new(a),
+                b: Box::new(b),
+            },
+            1,
+            false,
+            None,
+        )))
     }
 
     /// One-bit equality of two scalar record leaves (SV 11.4.5): strings

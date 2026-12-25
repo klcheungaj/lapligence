@@ -408,9 +408,17 @@ impl<'a> Codegen<'a> {
                         index: Box::new(indices.into_iter().next().unwrap()),
                     }
                 } else {
-                    return Err(format!(
-                        "container element access in {path} requires a scalar value"
-                    ));
+                    // A record element of integral members reads as its
+                    // packed image; each leaf access takes the index.
+                    let index = indices.into_iter().next().unwrap();
+                    let image = if self.side_effect_free(node) {
+                        self.container_element_image(path, container, index)?
+                    } else {
+                        None
+                    };
+                    return image.map(Some).ok_or_else(|| {
+                        format!("container element access in {path} requires a scalar value")
+                    });
                 }
             } else if element.is_real() {
                 IrContainerExpr::GetNestedReal { container, indices }

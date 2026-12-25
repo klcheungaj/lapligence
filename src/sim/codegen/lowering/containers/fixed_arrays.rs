@@ -1859,30 +1859,25 @@ impl<'a> Codegen<'a> {
         let (source_width, source_signed) = (source_type.width(), source_type.signed());
         // A real container fills a real array element by element.
         let real_source = source_type.is_real();
-        if source_width == 0 && !(real_source && target.array.real) {
-            return Err(format!(
-                "real dynamic or queue array to fixed unpacked-array assignment in `{path}` is not supported"
-            ));
+        // A record element of integral members fills a cell with its packed
+        // image (`arr = d` of `p_t arr[3], d[]`).
+        let record_source = matches!(
+            source_type,
+            crate::sim::ir::IrContainerElement::Aggregate { .. }
+        ) && !target.array.real;
+        if source_width == 0 && !(real_source && target.array.real) && !record_source {
+            return Err(if real_source {
+                format!(
+                    "real dynamic or queue array to fixed unpacked-array assignment in `{path}` is not supported"
+                )
+            } else {
+                format!(
+                    "dynamic or queue array of this element type to fixed unpacked-array assignment in `{path}` is not supported"
+                )
+            });
         }
         let destination_count = u32::try_from(target.coordinates.len())
             .map_err(|_| format!("fixed unpacked-array assignment is too large in `{path}`"))?;
-        let size = IrExpr::new(
-            IrExprKind::Container(Box::new(IrContainerExpr::Size(source.ir))),
-            32,
-            true,
-            None,
-        );
-        let expected = pattern_key_expr(i128::from(destination_count), 32, true, false);
-        let condition = IrExpr::new(
-            IrExprKind::Bin {
-                op: IrBinOp::Eq,
-                a: Box::new(size),
-                b: Box::new(expected),
-            },
-            1,
-            false,
-            None,
-        );
         let destination_two_state = self.model.arrays[target.array.ir].two_state;
         let target_array = target.array;
         let target_coordinates = target.coordinates;
@@ -1894,23 +1889,32 @@ impl<'a> Codegen<'a> {
                 true,
                 false,
             );
-            let read = if real_source {
-                IrContainerExpr::GetReal {
-                    container: source.ir,
-                    index: Box::new(index),
-                }
+            let value = if record_source {
+                self.container_element_image(path, source.ir, index)?
+                    .ok_or_else(|| {
+                        format!(
+                            "dynamic or queue array to fixed unpacked-array assignment in `{path}` is supported for records of integral members only"
+                        )
+                    })?
             } else {
-                IrContainerExpr::Get {
-                    container: source.ir,
-                    index: Box::new(index),
-                }
+                let read = if real_source {
+                    IrContainerExpr::GetReal {
+                        container: source.ir,
+                        index: Box::new(index),
+                    }
+                } else {
+                    IrContainerExpr::Get {
+                        container: source.ir,
+                        index: Box::new(index),
+                    }
+                };
+                IrExpr::new(
+                    IrExprKind::Container(Box::new(read)),
+                    source_width,
+                    source_signed,
+                    None,
+                )
             };
-            let value = IrExpr::new(
-                IrExprKind::Container(Box::new(read)),
-                source_width,
-                source_signed,
-                None,
-            );
             let value = self.p30_capture_value(lhs, rhs, ordinal, value, &mut then_body);
             let value = if real_source {
                 value
@@ -1942,9 +1946,40 @@ impl<'a> Codegen<'a> {
                 nba: !blocking,
             });
         }
-        captures.push(IrStmt::If {
-            cond: condition,
-            then_: then_body,
+        captures.push(self.fixed_size_checked(path, lhs, source.ir, destination_count, then_body));
+        Ok(IrStmt::Block(captures))
+    }
+
+    /// `body` when container `source` holds `count` elements, else the
+    /// run-time failure of a fixed unpacked-array assignment whose element
+    /// counts differ (SV 7.6), before any destination write.
+    pub(super) fn fixed_size_checked(
+        &self,
+        path: &str,
+        lhs: NodeId,
+        source: usize,
+        count: u32,
+        body: Vec<IrStmt>,
+    ) -> IrStmt {
+        let size = IrExpr::new(
+            IrExprKind::Container(Box::new(IrContainerExpr::Size(source))),
+            32,
+            true,
+            None,
+        );
+        let expected = pattern_key_expr(i128::from(count), 32, true, false);
+        IrStmt::If {
+            cond: IrExpr::new(
+                IrExprKind::Bin {
+                    op: IrBinOp::Eq,
+                    a: Box::new(size),
+                    b: Box::new(expected),
+                },
+                1,
+                false,
+                None,
+            ),
+            then_: body,
             els: Some(vec![IrStmt::Severity {
                 level: crate::sim::ir::IrSeverityLevel::Fatal,
                 fmt: "\"fixed unpacked-array assignment size mismatch\"".to_owned(),
@@ -1956,8 +1991,7 @@ impl<'a> Codegen<'a> {
                 skip_finals: false,
             }]),
             check: IrUniquePriorityCheck::None,
-        });
-        Ok(IrStmt::Block(captures))
+        }
     }
 
     /// Lower a bit-stream cast from a packed-element dynamic array or queue

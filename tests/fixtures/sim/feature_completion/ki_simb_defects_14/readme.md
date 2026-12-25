@@ -50,3 +50,55 @@ order the statements were executed (see 10.4.2)."
 delay the assignment of the new value to the left-hand side, but the
 right-hand expression shall be evaluated before the delay, instead of after
 the delay."
+
+## Fixed arrays of records from dynamic arrays and queues (`record_array_from_container`, `fixed_record_size_mismatch`)
+
+`arr = d` with `p_t arr[3]` and `p_t d[]` of records of integral members was
+rejected as "real dynamic or queue array to fixed unpacked-array
+assignment ... is not supported": such an array holds each cell as one
+packed image, while the container holds each element as a record value. An
+element now reads as the packed image of its integral members, so the
+assignment copies element for element after the run-time size check, and an
+element reads whole into a fixed-array cell or a class property
+(`arr[0] = d[k]`, `two[1] = q[0]`, `h.p = q[1]`; formerly the located limit
+`neg_record_container_element_to_fixed` of `ki_audit`). A record element also compares with
+such a cell (`arr[1] == d[1]`, `===`): the equality of integral members is the
+equality of their concatenation, unknown bits included. A fixed array of
+records with a queue member (`e_t earr[2]`, held as a fixed view) was
+rejected from a dynamic array ("resizable container assignment ... is not
+supported") and, from a queue of another size, was silently resized; it now
+copies only a source of its own size and stops the run otherwise, as the
+packed path does. The fixture covers module variables, class properties and
+automatic variables, X and Z bits, a nested record member and a run-time
+index.
+
+The reverse direction (`d = arr`, `neg_dynamic_from_record_array`) is still
+not supported; it is now rejected as an element copy instead of as a
+bit-stream cast ("bit-stream cast destination requires a packed container
+element").
+
+7.6 (L8421-8425): "A fixed-size unpacked array, dynamic array or queue, or a
+slice of such an array, shall be assignment compatible with any other such
+array or slice if all the following conditions are satisfied: — The element
+types of source and target shall be equivalent. — If the target is a
+fixed-size array or a slice, the source array shall have the same number of
+elements as the target."
+
+7.6 (L8436-8437): "Assignment shall be done by assigning each element of the
+source array to the corresponding element of the target array."
+
+7.6 (L8458-8461): "When a dynamic array or queue is assigned to a fixed-size
+array, the size of the source array cannot be determined until run time. An
+attempt to copy a dynamic array or queue into a fixed-size array target
+having a different number of elements shall result in a run time error and no
+operation shall be performed."
+
+11.2.2 (L14175): "Aggregate expressions can also be compared with equality or
+inequality operators."
+
+11.4.5 (L14775-14776): "These four operators compare operands bit for bit."
+
+11.4.5 (L14794-14795): "For the logical equality and logical inequality
+operators (== and !=), if, due to unknown or high-impedance bits in the
+operands, the relation is ambiguous, then the result shall be a 1-bit
+unknown value (x)."

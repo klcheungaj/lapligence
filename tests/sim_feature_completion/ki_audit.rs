@@ -306,13 +306,6 @@ fn dense_member_record_forms_are_located_limits() {
     );
     sim_cli::reject_case_with_id(
         SUITE,
-        "neg_record_container_element_to_fixed",
-        "CODEGEN-009",
-        Some("10:13"),
-        "container element access in tb requires a scalar value",
-    );
-    sim_cli::reject_case_with_id(
-        SUITE,
         "neg_record_ref_member_wait_automatic",
         "CODEGEN-001",
         Some("13:5"),
@@ -548,9 +541,9 @@ fn closing_audit_container_forms_are_located_limits() {
     sim_cli::reject_case_with_id(
         SUITE,
         "neg_real_array_to_queue",
-        "CODEGEN-003",
+        "CODEGEN-001",
         Some("7:10"),
-        "bit-stream cast destination requires a packed container element",
+        "element copy of this unpacked array into a dynamic array or queue in `tb` is not supported",
     );
     sim_cli::reject_case_with_id(
         SUITE,

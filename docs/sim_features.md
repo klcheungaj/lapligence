@@ -446,7 +446,11 @@ Macros, includes and their edition-specific behavior are counted in §11.
   ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
   A member below a cell of a member array of such an element of a module
   array (`a[1].e[1].q`, `a[1].e[1].v`) is written nonblocking like a direct
-  member: queued at issue and found again at the commit
+  member: queued at issue and found again at the commit. A fixed array of
+  records takes a dynamic array or queue of its element type element for
+  element after the run-time size check (SV 7.6), for records of integral
+  members and records with queue members, and a record element of a
+  container compares with a cell of such an array
   ([ki_simb_defects_14](../tests/fixtures/sim/feature_completion/ki_simb_defects_14/readme.md)).
   Scalar members of a native record
   call result (`f(x).s`, `f(x).n + 1`) and nested record pattern items from

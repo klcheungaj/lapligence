@@ -2167,26 +2167,95 @@ impl Codegen<'_> {
         let Some(descriptor) = self.query_descriptor(node).cloned() else {
             return Ok(None);
         };
-        if !matches!(descriptor.shape, TypeShape::Aggregate(_)) {
+        if !matches!(descriptor.shape, TypeShape::Aggregate(_))
+            || Self::fixed_descriptor_width(&descriptor).is_none()
+        {
             return Ok(None);
         }
-        let Some(width) = Self::fixed_descriptor_width(&descriptor) else {
-            return Ok(None);
-        };
         let Some(reads) = self.element_member_leaf_reads(path, node)? else {
             return Ok(None);
         };
+        Ok(Self::record_image_of_reads(&descriptor, reads))
+    }
+
+    /// The packed image of the record of integral members that element
+    /// `index` of container `container` holds (`d[k]` of `p_t d[]`), read in
+    /// place as [`Self::element_cell_image`] reads a cell. `None` when the
+    /// element is no such record.
+    pub(in crate::sim::codegen) fn container_element_image(
+        &mut self,
+        path: &str,
+        container: usize,
+        index: IrExpr,
+    ) -> Result<Option<IrExpr>, String> {
+        let selection = ElementSelection {
+            container,
+            selector: ElementSelector::Indices(Vec::new()),
+        };
+        // The accesses take the lowered index, as a queued write's do.
+        let outer = self.element_nba_target.replace(IrValueSlot::Element {
+            indices: vec![index],
+            key: None,
+        });
+        let image = self.selection_image(path, &selection, 1);
+        self.element_nba_target = outer;
+        image
+    }
+
+    /// [`Self::container_element_image`] of the record element that `node`
+    /// selects (`d[k]`, `q[i][j]`), for an operand without side effects.
+    pub(in crate::sim::codegen) fn record_element_image(
+        &mut self,
+        path: &str,
+        node: NodeId,
+    ) -> Result<Option<IrExpr>, String> {
+        if !self.side_effect_free(node) {
+            return Ok(None);
+        }
+        let Some(selection) = self.record_element_of(node) else {
+            return Ok(None);
+        };
+        self.selection_image(path, &selection, selection.depth())
+    }
+
+    /// The packed image of the record element `selection` names at nesting
+    /// `depth` of its container.
+    fn selection_image(
+        &mut self,
+        path: &str,
+        selection: &ElementSelection,
+        depth: usize,
+    ) -> Result<Option<IrExpr>, String> {
+        let Ok((_, descriptor, leaves)) = self.element_leaves(selection.container, depth) else {
+            return Ok(None);
+        };
+        if !matches!(descriptor.shape, TypeShape::Aggregate(_))
+            || Self::fixed_descriptor_width(&descriptor).is_none()
+            || leaves.scalars.is_empty()
+            || !leaves.fixed.is_empty()
+            || !leaves.containers.is_empty()
+        {
+            return Ok(None);
+        }
+        let mut reads = Vec::with_capacity(leaves.scalars.len());
+        for leaf in &leaves.scalars {
+            let name = self.element_access(path, selection, leaf, false)?;
+            reads.push((leaf.path.clone(), element_leaf_value(name, leaf.ty)));
+        }
+        Ok(Self::record_image_of_reads(&descriptor, reads))
+    }
+
+    /// The leaves of a record of type `descriptor` joined in its packed
+    /// layout; `None` unless they are integral and tile it exactly once.
+    fn record_image_of_reads(descriptor: &TypeDescriptor, reads: LeafReads) -> Option<IrExpr> {
+        let width = Self::fixed_descriptor_width(descriptor)?;
         let mut pieces = Vec::with_capacity(reads.len());
         for (leaf, value) in reads {
             let LeafValue::Packed(value) = value else {
-                return Ok(None);
+                return None;
             };
-            let Some((member, lsb)) = Self::fixed_descriptor_path(&descriptor, &leaf) else {
-                return Ok(None);
-            };
-            let Some(member_width) = Self::fixed_descriptor_width(&member) else {
-                return Ok(None);
-            };
+            let (member, lsb) = Self::fixed_descriptor_path(descriptor, &leaf)?;
+            let member_width = Self::fixed_descriptor_width(&member)?;
             pieces.push((lsb, IrExpr::convert_to(value, member_width, false)));
         }
         // The leaves tile the packed value exactly once (no union overlay).
@@ -2194,21 +2263,21 @@ impl Codegen<'_> {
         let mut top = width;
         for (lsb, piece) in &pieces {
             if lsb.checked_add(piece.width) != Some(top) {
-                return Ok(None);
+                return None;
             }
             top = *lsb;
         }
         if top != 0 {
-            return Ok(None);
+            return None;
         }
-        Ok(Some(IrExpr::new(
+        Some(IrExpr::new(
             IrExprKind::Concat {
                 parts: pieces.into_iter().map(|(_, piece)| piece).collect(),
             },
             width,
             false,
             None,
-        )))
+        ))
     }
 
     /// [`Self::element_member_leaf_reads`] for a selection with a run-time

@@ -22,6 +22,14 @@ impl<'a> Codegen<'a> {
         if !matches!(descriptor.shape, TypeShape::Container { .. }) {
             return Ok(None);
         }
+        // An implicit conversion of an unpacked array is an element copy
+        // (SV 7.6), never a bit-stream cast.
+        if self.db.is_implicit_conversion(rhs) && !self.model.containers[dst.ir].element.is_packed()
+        {
+            return Err(format!(
+                "element copy of this unpacked array into a dynamic array or queue in `{path}` is not supported"
+            ));
+        }
         self.lower_bitstream_into_container(path, *operand, dst)
             .map(Some)
     }

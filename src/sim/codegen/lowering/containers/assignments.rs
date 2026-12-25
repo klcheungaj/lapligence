@@ -644,6 +644,35 @@ impl<'a> Codegen<'a> {
                 &self.model.containers[dst.ir],
                 &self.model.containers[source.ir],
             );
+            // A fixed-array view takes a dynamic array or queue of its
+            // element type only of its own size (SV 7.6), never resized.
+            if self.is_fixed_view(dst.ir)
+                && !self.is_fixed_view(source.ir)
+                && matches!(
+                    origin.kind,
+                    IrContainerKind::Dynamic | IrContainerKind::Queue { .. }
+                )
+                && target.element.copies_from(&origin.element)
+                && target.element.packed().map(|(width, _, _)| width)
+                    == origin.element.packed().map(|(width, _, _)| width)
+            {
+                if let Some(count) = target
+                    .initial_size
+                    .and_then(|count| u32::try_from(count).ok())
+                {
+                    let copy = IrStmt::Container(Box::new(IrContainerStmt::Copy {
+                        dst: dst.ir,
+                        src: source.ir,
+                    }));
+                    return Ok(self.fixed_size_checked(
+                        path,
+                        type_node,
+                        source.ir,
+                        count,
+                        vec![copy],
+                    ));
+                }
+            }
             if matches!(
                 (&target.kind, &origin.kind),
                 (IrContainerKind::Dynamic, IrContainerKind::Queue { .. })
