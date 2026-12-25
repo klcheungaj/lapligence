@@ -1253,15 +1253,15 @@ static void llg_net_write_slice(llg_net_t* net, int32_t idx, sv4_t selected,
 }
 
 void llg_net_write_selected(llg_net_t* net, int32_t idx, sv4_t value,
-                            sv4_select_plan_t plan, int32_t reverse) {
+                            const sv4_select_plan_t* plan, int32_t reverse) {
     if (!net || !region_can_mutate("net write")) return;
     if (idx < 0 || idx >= net->n_drivers || !net->drivers[idx] ||
-        plan.storage_width != net->width) {
+        plan->storage_width != net->width) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid selected net driver");
         abort();
     }
-    sv4_t selected = sv4_select_plan_slice(value, &plan, reverse);
-    llg_net_write_slice(net, idx, selected, plan.storage_lsb);
+    sv4_t selected = sv4_select_plan_slice(value, plan, reverse);
+    llg_net_write_slice(net, idx, selected, plan->storage_lsb);
     sv4_destroy(&selected);
 }
 
@@ -1727,19 +1727,19 @@ void llg_inertial_selected_net(llg_inertial_t** handle, llg_net_t* net,
 }
 
 void llg_inertial_part_net(llg_inertial_t** handle, llg_net_t* net, int32_t slot,
-                           sv4_t value, sv4_select_plan_t plan, int32_t reverse,
+                           sv4_t value, const sv4_select_plan_t* plan, int32_t reverse,
                            uint64_t rise, uint64_t fall, uint64_t turn_off) {
     if (slot < 0 || slot >= net->n_drivers || !net->drivers[slot] ||
-        plan.storage_width != net->width) {
+        plan->storage_width != net->width) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid inertial net driver slot");
         abort();
     }
     // Scheduling runs no callback, so the slice needs no value scope.
-    sv4_t selected = sv4_select_plan_slice(value, &plan, reverse);
+    sv4_t selected = sv4_select_plan_slice(value, plan, reverse);
     if (llg_sv4_width(selected) &&
-        (uint64_t)plan.storage_lsb + llg_sv4_width(selected) <= net->width)
+        (uint64_t)plan->storage_lsb + llg_sv4_width(selected) <= net->width)
         inertial_update(handle, net->drivers[slot], net, slot, selected, NULL, rise,
-                        fall, turn_off, 1, plan.storage_lsb);
+                        fall, turn_off, 1, plan->storage_lsb);
     sv4_destroy(&selected);
 }
 
@@ -1794,18 +1794,18 @@ static uint64_t enable_pair_ticks(const sv4_t* old_halves, const sv4_t* new_halv
 
 void llg_inertial_enable_net(llg_inertial_t** handle, llg_net_t* net, int32_t zero_slot,
                              int32_t one_slot, sv4_t zero, sv4_t one,
-                             sv4_select_plan_t plan, int32_t reverse, uint64_t rise,
+                             const sv4_select_plan_t* plan, int32_t reverse, uint64_t rise,
                              uint64_t fall, uint64_t turn_off) {
     if (zero_slot < 0 || zero_slot >= net->n_drivers || !net->drivers[zero_slot] ||
         one_slot < 0 || one_slot >= net->n_drivers || !net->drivers[one_slot] ||
-        plan.storage_width != net->width) {
+        plan->storage_width != net->width) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid inertial net driver slot");
         abort();
     }
     if (!region_can_mutate("inertial scheduling")) return;
     // Scheduling runs no callback, so the slices need no value scope.
-    sv4_t zero_bits = sv4_select_plan_slice(zero, &plan, reverse);
-    sv4_t one_bits = sv4_select_plan_slice(one, &plan, reverse);
+    sv4_t zero_bits = sv4_select_plan_slice(zero, plan, reverse);
+    sv4_t one_bits = sv4_select_plan_slice(one, plan, reverse);
     sv4_t halves = sv4_concat(one_bits, zero_bits);
     uint32_t width = llg_sv4_width(zero_bits);
     sv4_destroy(&one_bits);
@@ -1819,9 +1819,9 @@ void llg_inertial_enable_net(llg_inertial_t** handle, llg_net_t* net, int32_t ze
         driver->slot = zero_slot;
         driver->publication_bit = (uint32_t)one_slot;
         driver->part = LLG_INERTIAL_ENABLE_PAIR;
-        driver->part_lsb = plan.storage_lsb;
+        driver->part_lsb = plan->storage_lsb;
         driver->part_width = width;
-        driver->current = enable_pair_slots(net, zero_slot, one_slot, plan.storage_lsb, width);
+        driver->current = enable_pair_slots(net, zero_slot, one_slot, plan->storage_lsb, width);
         driver->next_all = g.inertial_drivers;
         g.inertial_drivers = driver;
         *handle = driver;

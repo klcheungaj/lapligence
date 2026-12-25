@@ -247,7 +247,16 @@ Reuse an owned operand's descriptor for a fresh result, choosing the later owner
 when the earlier operand is borrowed. Install every packed or string result
 through `emit_c::destinations` (why and how: its module docs); `move_string` too.
 `tests/sim_stack_bounds.rs` guards frame growth. Register a new value-returning
-runtime call there together with its `_to` declaration. Non-coroutine functions return packed results through a trailing
+runtime call there together with its `_to` declaration. A scalar a construct
+needs only while it renders (a chain's state, a run-time index and its
+validity, a select plan, a condition or case match, a real or string
+temporary, an array cell's address) is a pooled scalar (`owned/pooled.rs`),
+not a declaration of its own, and the formatter arguments of a frame share one
+array: every declared local takes a stack slot of its own at -O0, and an
+address-taken one at -O3 too. For the same reason such a scalar is computed
+by statements, not a conditional operator or `&&` (Clang at -O0 spills each
+operand live across the branch per site), and a select plan is built in place
+by a `_to` constructor and passed by pointer (`rt/value/ownership.md`). Non-coroutine functions return packed results through a trailing
 `sv4_t* _llg_result` and borrow packed inputs as `const sv4_t*`. Wide constant
 limbs used by startup code live in file-scope tables, not compound literals.
 Runtime arithmetic may reuse same-width payloads; multiply must preserve aliased
@@ -401,7 +410,8 @@ other conditional, with string and handle results always, goes through
 `Frame::conditional_chain`: the chain `p0 ? a0 : p1 ? a1 : ... : last` is one
 flat `do { } while (0)` block in which each predicate and alternative appears
 once, a true predicate leaves the block, and the alternatives of ambiguous
-predicates are kept and combined after it. Never render an alternative a
+predicates are kept and combined after it; each predicate's state and the
+kept flag are pooled scalars. Never render an alternative a
 second time outside that bound: nesting then doubles the code per level.
 Do not emit detached predicates or bypass eligibility through wrappers.
 

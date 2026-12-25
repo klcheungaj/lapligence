@@ -266,7 +266,7 @@ impl Frame<'_, '_> {
         // A native return slot must precede the call mark: argument cleanup
         // must not invalidate the returned value, including aliased copyouts.
         let native_result = if function.ret_string {
-            Some(self.native_reserve(NativeKind::String))
+            Some(self.native_temporary(NativeKind::String))
         } else if function.ret_chandle {
             Some(self.native_reserve(NativeKind::Chandle))
         } else {

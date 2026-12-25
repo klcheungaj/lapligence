@@ -49,6 +49,10 @@
 #define sv4_idx_part_select_value_to llg_gmp_sv4_idx_part_select_value_to
 #define sv4_select_plan_read_to llg_gmp_sv4_select_plan_read_to
 #define sv4_select_plan_slice_to llg_gmp_sv4_select_plan_slice_to
+#define sv4_select_plan_init_to llg_gmp_sv4_select_plan_init_to
+#define sv4_select_plan_bit_to llg_gmp_sv4_select_plan_bit_to
+#define sv4_select_plan_part_to llg_gmp_sv4_select_plan_part_to
+#define sv4_select_plan_indexed_to llg_gmp_sv4_select_plan_indexed_to
 #define sv4_add_to llg_gmp_sv4_add_to
 #define sv4_sub_to llg_gmp_sv4_sub_to
 #define sv4_mul_to llg_gmp_sv4_mul_to
@@ -139,6 +143,14 @@ void sv4_select_plan_read_to(sv4_t* dst, const sv4_t* source,
                              const sv4_select_plan_t* plan);
 void sv4_select_plan_slice_to(sv4_t* dst, const sv4_t* source,
                               const sv4_select_plan_t* plan, int32_t reverse);
+/* Plans, written into `dst` like the returning forms' results (a returned
+ * plan is a caller temporary too). */
+void sv4_select_plan_init_to(sv4_select_plan_t* dst, uint32_t storage_width);
+void sv4_select_plan_bit_to(sv4_select_plan_t* dst, uint32_t storage_width, uint64_t index);
+void sv4_select_plan_part_to(sv4_select_plan_t* dst, uint32_t storage_width, int64_t left,
+                             int64_t right);
+void sv4_select_plan_indexed_to(sv4_select_plan_t* dst, uint32_t storage_width,
+                                const sv4_t* base, uint32_t width, int32_t negative);
 
 /* Binary operations. */
 void sv4_add_to(sv4_t* dst, const sv4_t* a, const sv4_t* b);

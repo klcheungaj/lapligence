@@ -231,6 +231,11 @@ remain controlled fatal runtime errors.
 Single-stage bit, part and indexed helpers build the same descriptor for queued
 writes. `sv4_select_plan_slice` copies only its valid interval, optionally
 reversing an ascending declared part-select into increasing storage-bit order.
+Each constructor has a destination form (`sv4_select_plan_init_to` and the
+`_bit_to`, `_part_to`, `_indexed_to` forms, `destinations.h`) that writes the
+plan into a caller variable, and the scheduler and net entry points take a
+plan by `const` pointer and copy what they keep: a returned or by-value
+descriptor would cost a generated frame a stack temporary per call site.
 
 `sv4_select_plan_read` borrows the whole source and returns an independent unsigned
 packed owner with X in invalid positions. `sv4_select_plan_set` borrows both the

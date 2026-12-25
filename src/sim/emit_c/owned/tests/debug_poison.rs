@@ -94,11 +94,11 @@ fn debug_loop_break_and_common_return_poison_without_rereading_dead_fields() {
     let source = render(vec![
         IrStmt::While {
             cond: number(0, 1),
-            body: vec![delay()],
+            body: vec![local("left"), delay()],
         },
         IrStmt::While {
             cond: number(0, 1),
-            body: vec![delay()],
+            body: vec![local("right"), delay()],
         },
     ]);
     assert_eq!(
@@ -106,6 +106,14 @@ fn debug_loop_break_and_common_return_poison_without_rereading_dead_fields() {
         2,
         "{source}"
     );
+    // The condition a loop exit tests lives outside the overlay it poisons:
+    // a pooled C local, read once before the body suspends.
+    for line in source
+        .lines()
+        .filter(|line| line.contains("LLG_CO_DEBUG_POISON_LOOP_EXIT("))
+    {
+        assert!(line.contains("(!_llg_pi32_0, &F->u"), "{line}");
+    }
     let returned = source.find("return LLG_CO_DONE;").unwrap();
     let prefix = &source[..returned];
     let cleanup = prefix

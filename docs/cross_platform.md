@@ -292,7 +292,8 @@ MSVC compiler:
   and MSVC refuses the 65th (C1046 "struct nested too deeply"; GCC and Clang
   accept more). A coroutine frame nests a `union` and a `struct` per level of
   sibling blocks, so the emitter names the overlaid structs past
-  `emit_c::MAX_NESTED_DEFINITIONS` (`fin_002e` counts them in `deep_nesting`).
+  `emit_c::MAX_NESTED_DEFINITIONS` (`fin_002e` counts them in
+  `deep_frame_overlays`).
 - Unsequenced operands (`f() | g()`, C11 6.5p3) run in another order than under
   GCC/Clang; sequence calls with side effects as separate statements.
 - `cl` writes diagnostics to stdout: print both streams on failure. Ninja stops

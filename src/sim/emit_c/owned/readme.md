@@ -11,6 +11,7 @@ and payloads; escaping or unproven cells retain stable heap owners. Feature guar
 | Components | Responsibility |
 | --- | --- |
 | `owned.rs` | Result records, reusable slots, binding/assignment casts. |
+| `pooled.rs` | Pooled scalars: one variable per C type and free slot for the scalars a construct needs while it renders (chain states, indices, select plans, conditions, real and string temporaries, cell addresses), and the frame's one formatter argument array, so a frame does not grow with its body (module docs). |
 | `expressions.rs`, `control.rs`, `system.rs` | Expressions, branches and system operations. |
 | `narrow.rs` | Narrow trees: pure operators on operands of at most 64 bits, rendered once as one native C expression on the value words and once with the exact calls, behind a test of the leaves' unknown planes (module docs; macros in `rt/value/narrow.h`); a store that takes words is called from both branches. |
 | `wide.rs` | Wide trees: pure operators on values of 65 to `CLASS_WIDE_MAX_BITS` bits computed on the leaves' A words by the kernels of `rt/value/words.h` behind the narrow trees' test, as operands of narrow comparisons and reductions and as whole store values (`wide_assigned`, through `llg_class_view`). |

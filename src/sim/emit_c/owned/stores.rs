@@ -205,7 +205,7 @@ impl<'a, 'm> Frame<'a, 'm> {
 
     fn index(&mut self, expr: &IrExpr) -> Result<String, String> {
         if ValueClass::of(expr.width, true).narrow() {
-            let result = self.scalar("uint64_t", "0".to_owned());
+            let result = self.pooled_scalar(Pooled::U64, "0u".to_owned());
             self.consume_words(expr, |width, signed| {
                 WordsConsumer::new(
                     format!("{result} = llg_nv_index("),
@@ -216,7 +216,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             return Ok(result);
         }
         let value = self.operand(expr)?;
-        let result = self.scalar("uint64_t", format!("sv4_to_index({})", value.code));
+        let result = self.pooled_scalar(Pooled::U64, format!("sv4_to_index({})", value.code));
         self.discard(value);
         Ok(result)
     }
@@ -232,31 +232,34 @@ impl<'a, 'm> Frame<'a, 'm> {
         right: i32,
     ) -> Result<String, String> {
         let (low, high) = (left.min(right), left.max(right));
-        if ValueClass::of(expr.width, true).narrow() {
-            let valid = self.scalar("int32_t", "0".to_owned());
-            let bounds = format!("&{number}) && {number} >= {low}LL && {number} <= {high}LL);");
+        let valid = if ValueClass::of(expr.width, true).narrow() {
+            let valid = self.pooled_scalar(Pooled::I32, "0".to_owned());
             self.consume_words(expr, |width, signed| {
                 WordsConsumer::new(
-                    format!("{valid} = (llg_nv_index_i64("),
-                    format!(", {width}, {}, {bounds}", u8::from(signed)),
+                    format!("{valid} = llg_nv_index_i64("),
+                    format!(", {width}, {}, &{number});", u8::from(signed)),
                     (
-                        format!("{valid} = (sv4_to_index_i64(*("),
-                        format!("), {bounds}"),
+                        format!("{valid} = sv4_to_index_i64(*("),
+                        format!("), &{number});"),
                     ),
                 )
             })?;
-            return Ok(valid);
-        }
-        // Consumed by the conversion, before the next index runs.
-        let value = self.operand(expr)?;
-        let valid = self.scalar(
-            "int32_t",
-            format!(
-                "(sv4_to_index_i64({}, &{number}) && {number} >= {low}LL && {number} <= {high}LL)",
-                value.code
-            ),
-        );
-        self.discard(value);
+            valid
+        } else {
+            // Consumed by the conversion, before the next index runs.
+            let value = self.operand(expr)?;
+            let valid = self.pooled_scalar(
+                Pooled::I32,
+                format!("sv4_to_index_i64({}, &{number})", value.code),
+            );
+            self.discard(value);
+            valid
+        };
+        // The bounds without a short-circuit operator: Clang at -O0 keeps a
+        // value live across a branch in a stack slot of its own at every site.
+        self.line(format!(
+            "{valid} = ({valid} != 0) & ({number} >= {low}LL) & ({number} <= {high}LL);"
+        ));
         Ok(valid)
     }
 
@@ -328,8 +331,12 @@ impl<'a, 'm> Frame<'a, 'm> {
             if let Some(offset) = self.constant_cell_offset(array_index, indices) {
                 let address =
                     self.fixed_cell_address(array_index, &format!("{offset}ULL"), writable)?;
-                let pointer =
-                    self.scalar(if writable { "sv4_t*" } else { "const sv4_t*" }, address);
+                let cell = if writable {
+                    Pooled::Cell
+                } else {
+                    Pooled::ConstCell
+                };
+                let (_, pointer) = self.pooled_or_declared(cell, "scalar", address, false);
                 return Ok((
                     Binding {
                         address: pointer,
@@ -354,14 +361,12 @@ impl<'a, 'm> Frame<'a, 'm> {
                 } else {
                     self.cell_address(array_index, &offset)?
                 };
-                let pointer = self.scalar(
-                    if image.is_some() {
-                        "const double*"
-                    } else {
-                        "double*"
-                    },
-                    address,
-                );
+                let cell = if image.is_some() {
+                    Pooled::ConstRealCell
+                } else {
+                    Pooled::RealCell
+                };
+                let (_, pointer) = self.pooled_or_declared(cell, "scalar", address, false);
                 return Ok((
                     Binding {
                         address: pointer,
@@ -377,10 +382,10 @@ impl<'a, 'm> Frame<'a, 'm> {
         }
         let mut conditions = Vec::new();
         let mut offsets = Vec::new();
-        // Capture indices in source order. Invalid arithmetic uses offset zero;
-        // even forming an out-of-bounds C pointer is avoided below.
+        // Capture indices in source order. The cell's address is formed only
+        // when every index is valid: not even an out-of-bounds C pointer.
         for (expr, (left, right)) in indices.iter().zip(&array.dims) {
-            let number = self.declare("int64_t", "index", "0".to_owned());
+            let number = self.pooled_scalar(Pooled::I64, "0".to_owned());
             let valid = self.dimension_index(expr, &number, *left, *right)?;
             let offset = if left >= right {
                 format!("({left}LL - {number})")
@@ -388,7 +393,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 format!("({number} - {left}LL)")
             };
             offsets.push((
-                format!("({valid} ? (uint64_t){offset} : 0ULL)"),
+                format!("(uint64_t){offset}"),
                 (i64::from(*left) - i64::from(*right)).unsigned_abs() + 1,
             ));
             conditions.push(valid);
@@ -397,38 +402,39 @@ impl<'a, 'm> Frame<'a, 'm> {
         for (offset, extent) in offsets {
             linear = format!("(({linear}) * {extent}ULL + {offset})");
         }
+        // Each validity is 0 or 1 (`dimension_index`): `&` tests them all
+        // without a branch per index.
         let valid = if conditions.is_empty() {
             "1".to_owned()
         } else {
-            conditions.join(" && ")
+            conditions.join(" & ")
         };
-        let pointer = self.scalar(
-            if array.real && image.is_some() {
-                "const double*"
-            } else if array.real {
-                "double*"
-            } else if writable {
-                "sv4_t*"
-            } else {
-                "const sv4_t*"
-            },
+        let cell = if array.real && image.is_some() {
+            Pooled::ConstRealCell
+        } else if array.real {
+            Pooled::RealCell
+        } else if writable {
+            Pooled::Cell
+        } else {
+            Pooled::ConstCell
+        };
+        let address = if array.real && array.activation {
+            format!("&({})[{linear}]", self.fixed_array_address(array_index)?)
+        } else if let Some(image) = &image {
+            format!("&{image}[{linear}]")
+        } else if array.sparse() {
             format!(
-                "({valid}) ? {} : NULL",
-                if array.real && array.activation {
-                    format!("&({})[{linear}]", self.fixed_array_address(array_index)?)
-                } else if let Some(image) = &image {
-                    format!("&{image}[{linear}]")
-                } else if array.sparse() {
-                    format!(
-                        "{}({}, {linear})",
-                        self.fixed_cell_accessor(writable),
-                        self.fixed_array_address(array_index)?
-                    )
-                } else {
-                    self.cell_address(array_index, &linear)?
-                }
-            ),
-        );
+                "{}({}, {linear})",
+                self.fixed_cell_accessor(writable),
+                self.fixed_array_address(array_index)?
+            )
+        } else {
+            self.cell_address(array_index, &linear)?
+        };
+        // A statement, not a conditional operator: Clang at -O0 keeps a
+        // value live across a branch in a stack slot of its own at every site.
+        let (_, pointer) = self.pooled_or_declared(cell, "scalar", "NULL".to_owned(), false);
+        self.line(format!("if ({valid}) {pointer} = {address};"));
         Ok((
             Binding {
                 address: pointer,
@@ -453,10 +459,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     .last()
                     .ok_or_else(|| "empty packed selection chain".to_owned())?
                     .width;
-                let plan = self.scalar(
-                    "sv4_select_plan_t",
-                    format!("sv4_select_plan_init({storage_width})"),
-                );
+                let plan = self.pooled_plan("sv4_select_plan_init_to", storage_width.to_string());
                 for step in steps {
                     let base = self.selector(&step.base)?;
                     self.line(format!(
@@ -993,20 +996,19 @@ impl<'a, 'm> Frame<'a, 'm> {
             let value = self.replace(whole, code, target.width, false);
             return self.convert(value, target.width, target.signed, false, false);
         }
-        let code = if target.width == 0 {
-            format!("({}) ? *({}) : 0.0", target.valid, target.binding.address)
-        } else {
-            format!(
-                "({}) ? {} : {}",
-                target.valid,
-                self.select_code(target, &format!("*({})", target.binding.address)),
-                super::super::constants::packed_default(
-                    target.width,
-                    target.signed,
-                    target.binding.two_state
-                )
+        if target.width == 0 {
+            return self.real_cell_read(&target.valid, &target.binding.address);
+        }
+        let code = format!(
+            "({}) ? {} : {}",
+            target.valid,
+            self.select_code(target, &format!("*({})", target.binding.address)),
+            super::super::constants::packed_default(
+                target.width,
+                target.signed,
+                target.binding.two_state
             )
-        };
+        );
         self.value(code, target.width, target.signed)
     }
 
@@ -1029,30 +1031,38 @@ impl<'a, 'm> Frame<'a, 'm> {
         });
     }
 
+    /// The address of `selection`'s plan, which the selected stores take by
+    /// pointer (a plan passed by value is a stack copy of its own at every
+    /// call site of an unoptimized build), and whether it reverses.
     pub(super) fn selection_plan(
-        &self,
+        &mut self,
         selection: &Selection,
         storage_width: u32,
     ) -> (String, bool) {
-        match selection {
-            Selection::PackedChain(plan, _) => (plan.clone(), false),
+        let (constructor, arguments, reverse) = match selection {
+            Selection::PackedChain(plan, _) => return (format!("&{plan}"), false),
             Selection::Bit(index) => (
-                format!("sv4_select_plan_bit({storage_width}, {index})"),
+                "sv4_select_plan_bit_to",
+                format!("{storage_width}, {index}"),
                 false,
             ),
             Selection::Part(left, right) => (
-                format!("sv4_select_plan_part({storage_width}, {left}LL, {right}LL)"),
+                "sv4_select_plan_part_to",
+                format!("{storage_width}, {left}LL, {right}LL"),
                 left < right,
             ),
             Selection::Indexed(base, width, negative) => (
+                "sv4_select_plan_indexed_to",
                 format!(
-                    "sv4_select_plan_indexed({storage_width}, {}, {width}, {})",
-                    base.code,
+                    "{storage_width}, {}, {width}, {}",
+                    base.address(),
                     u8::from(*negative)
                 ),
                 false,
             ),
-        }
+        };
+        let plan = self.pooled_plan(constructor, arguments);
+        (format!("&{plan}"), reverse)
     }
 
     pub(super) fn store(
@@ -1682,10 +1692,13 @@ impl<'a, 'm> Frame<'a, 'm> {
             binding.address
         } else {
             let default = self.constant_value(default, width, signed, true);
-            self.scalar(
-                "const sv4_t*",
+            self.pooled_or_declared(
+                Pooled::ConstCell,
+                "scalar",
                 format!("({valid}) ? {} : {}", binding.address, default.address()),
+                false,
             )
+            .1
         };
         Ok(Some(Value {
             code: format!("(*{address})"),

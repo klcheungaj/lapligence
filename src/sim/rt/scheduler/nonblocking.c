@@ -174,19 +174,19 @@ static LLG_HOT void enqueue_nba(llg_nba_t* n) {
 }
 
 static sv4_t nba_range_slice(uint32_t target_width, sv4_t value,
-                             sv4_select_plan_t plan, int32_t reverse,
+                             const sv4_select_plan_t* plan, int32_t reverse,
                              uint32_t* offset, uint32_t* width) {
-    if (plan.storage_width != target_width) {
+    if (plan->storage_width != target_width) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "selected NBA storage width mismatch");
         abort();
     }
-    *offset = plan.storage_lsb;
-    *width = plan.count;
-    return sv4_select_plan_slice(value, &plan, reverse);
+    *offset = plan->storage_lsb;
+    *width = plan->count;
+    return sv4_select_plan_slice(value, plan, reverse);
 }
 
 static void nba_capture_range(llg_nba_t* n, uint32_t target_width,
-                              sv4_t value, sv4_select_plan_t plan,
+                              sv4_t value, const sv4_select_plan_t* plan,
                               int32_t reverse) {
     n->value = nba_range_slice(target_width, value, plan, reverse,
                                &n->range_offset, &n->range_width);
@@ -354,7 +354,7 @@ void llg_nba_net_masked_after(llg_net_t* net, int32_t slot, sv4_t value,
 }
 
 void llg_nba_net_selected_after(llg_net_t* net, int32_t slot, sv4_t value,
-                                sv4_select_plan_t plan, int32_t reverse,
+                                const sv4_select_plan_t* plan, int32_t reverse,
                                 uint64_t ticks) {
     if (!net || slot < 0 || slot >= net->n_drivers || !net->drivers[slot]) return;
     llg_nba_t* n = new_nba(ticks);
@@ -453,7 +453,7 @@ void llg_clocking_nba_net_sync_masked_after(
 }
 
 void llg_clocking_nba_sync_selected_after(
-    sv4_t* target, sv4_t value, sv4_select_plan_t plan, int32_t reverse,
+    sv4_t* target, sv4_t value, const sv4_select_plan_t* plan, int32_t reverse,
     uint64_t ticks, uint64_t cycles, const llg_wait_src_t* specs, int32_t n_specs) {
     if (!target) return;
     llg_clocking_drive_t drive = {0};
@@ -467,7 +467,7 @@ void llg_clocking_nba_sync_selected_after(
 }
 
 void llg_clocking_nba_net_sync_selected_after(
-    llg_net_t* net, int32_t slot, sv4_t value, sv4_select_plan_t plan, int32_t reverse,
+    llg_net_t* net, int32_t slot, sv4_t value, const sv4_select_plan_t* plan, int32_t reverse,
     uint64_t ticks, uint64_t cycles, const llg_wait_src_t* specs, int32_t n_specs) {
     if (!net || slot < 0 || slot >= net->n_drivers || !net->drivers[slot]) return;
     llg_clocking_drive_t drive = {0};
@@ -528,7 +528,7 @@ LLG_HOT void llg_nba_masked(sv4_t* target, sv4_t value, sv4_t mask, uint64_t tic
 }
 
 LLG_HOT void llg_nba_selected_after(sv4_t* target, sv4_t value,
-                                    sv4_select_plan_t plan, int32_t reverse,
+                                    const sv4_select_plan_t* plan, int32_t reverse,
                                     uint64_t ticks) {
     if (!target) return;
     llg_nba_t* n = new_nba(ticks);
@@ -618,7 +618,7 @@ LLG_HOT void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint6
 }
 
 LLG_HOT void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
-                                     sv4_select_plan_t plan, int32_t reverse) {
+                                     const sv4_select_plan_t* plan, int32_t reverse) {
     if (!region_can_mutate("nonblocking scheduling")) return;
     uint32_t offset;
     uint32_t width;
@@ -706,7 +706,7 @@ LLG_CO_INLINE void nba_shadow_store(llg_nba_shadow_t* shadow) {
 // A cell's shadow is one of a table the model leaves zeroed: the update names
 // its cell, which never changes for one entry.
 void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
-                                     sv4_select_plan_t plan, int32_t reverse) {
+                                     const sv4_select_plan_t* plan, int32_t reverse) {
     shadow->target = cell;
     llg_nba_shadow_selected(shadow, value, plan, reverse);
 }
@@ -719,7 +719,7 @@ void llg_nba_shadows_destroy(llg_nba_shadow_t* shadows, size_t count) {
 }
 
 void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,
-                                   sv4_select_plan_t plan, int32_t reverse,
+                                   const sv4_select_plan_t* plan, int32_t reverse,
                                    uint64_t ticks,
                                    const llg_ref_tag_check_t* checks,
                                    size_t check_count, const char* location) {
@@ -743,7 +743,7 @@ void llg_nba_tagged_selected_after(sv4_t* target, sv4_t value,
     memcpy(copied, checks, check_count * sizeof(*checks));
     *view = (llg_ref_view_t){
         .parent = NULL,
-        .plan = plan,
+        .plan = *plan,
         .tag_check_count = check_count,
         .tag_checks = copied,
         .location = location,
@@ -981,15 +981,15 @@ static llg_value_scope_t* selected_slice(const sv4_t* target, const sv4_t* value
     return scope;
 }
 
-LLG_HOT void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
-                             int32_t reverse) {
+LLG_HOT void llg_ba_selected(sv4_t* target, const sv4_t* value,
+                             const sv4_select_plan_t* plan, int32_t reverse) {
     sv4_t slice;
-    llg_value_scope_t* scope = selected_slice(target, value, &plan, reverse, &slice);
+    llg_value_scope_t* scope = selected_slice(target, value, plan, reverse, &slice);
 #if LLG_SV4_USE_GMP
-    if (plan.count && llg_sv4_width(*target) > 64 &&
+    if (plan->count && llg_sv4_width(*target) > 64 &&
         !(g.forces_active && llg_is_forced(target)) &&
         (!region_is_read_only_now(g.current_region) || clocking_sample_publication)) {
-        sig_write_selected(target, plan.storage_lsb, slice, change_defer_active);
+        sig_write_selected(target, plan->storage_lsb, slice, change_defer_active);
         if (scope) llg_value_scope_end(scope);
         return;
     }
@@ -997,7 +997,7 @@ LLG_HOT void llg_ba_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_
     llg_value_scope_t* whole = value_scope_begin_private(1);
     sv4_t* updated = llg_value_scope_values(whole);
     sv4_copy(updated, target);
-    if (plan.count) llg_sv4_range_copy(updated, plan.storage_lsb, slice);
+    if (plan->count) llg_sv4_range_copy(updated, plan->storage_lsb, slice);
     llg_ba(target, *updated);
     llg_value_scope_end(whole);
     if (scope) llg_value_scope_end(scope);
@@ -1027,17 +1027,17 @@ LLG_HOT void llg_ba_local(sv4_t* target, const sv4_t* value) {
         assertion_abort_condition_changed();
 }
 
-LLG_HOT void llg_ba_local_selected(sv4_t* target, const sv4_t* value, sv4_select_plan_t plan,
-                                   int32_t reverse) {
+LLG_HOT void llg_ba_local_selected(sv4_t* target, const sv4_t* value,
+                                   const sv4_select_plan_t* plan, int32_t reverse) {
     sv4_t slice;
-    llg_value_scope_t* scope = selected_slice(target, value, &plan, reverse, &slice);
+    llg_value_scope_t* scope = selected_slice(target, value, plan, reverse, &slice);
     // The region rules and effects of llg_ba_local of the updated value.
     if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
         !clocking_sample_publication) {
-        if (region_private_store("signal write") && plan.count)
-            llg_sv4_range_copy(target, plan.storage_lsb, slice);
-    } else if (plan.count && !llg_sv4_range_same(*target, plan.storage_lsb, slice)) {
-        llg_sv4_range_copy(target, plan.storage_lsb, slice);
+        if (region_private_store("signal write") && plan->count)
+            llg_sv4_range_copy(target, plan->storage_lsb, slice);
+    } else if (plan->count && !llg_sv4_range_same(*target, plan->storage_lsb, slice)) {
+        llg_sv4_range_copy(target, plan->storage_lsb, slice);
         if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
             assertion_abort_condition_changed();
     }

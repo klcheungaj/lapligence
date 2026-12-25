@@ -56,11 +56,19 @@ model of the chain, not from the simulator under test.
 `deep_nesting.sv` nests every construct tens to hundreds of levels deep: above
 the 60 to 70 levels that used to overflow the stack of an unoptimized `llg`,
 and below what a C compiler accepts, because nested statements become nested
-C blocks (MSVC stops at 128). Its `initial` process overlays sibling blocks
-more deeply than C11 guarantees for nested structure and union definitions
-(63 levels; MSVC refuses the 65th, C1046), so the frame of that process names
-the structs past the limit; `fin_002e` counts the nesting of the model's
-definitions in both optimizer modes. Tests of the limit itself
+C blocks (MSVC stops at 128). `fin_002e` counts the nesting of the model's
+structure and union definitions in both optimizer modes; it stays within what
+C11 guarantees (63 levels; MSVC refuses the 65th, C1046).
+
+`deep_frame_overlays.sv` is the frame that goes past that limit: in an
+automatic task, 40 pairs of sibling blocks whose variables live across a
+delay, the second block of each pair holding the next pair, overlay 80
+definitions, so the frame names the structs past the limit (`fin_002e` checks
+both modes and runs it). Each first block adds `s + i` to `s`, each second
+block keeps `s ^ i` and adds it back after the inner pairs and `s = s * 3 + 1`,
+with 32-bit wraparound, one time unit per block; `ladder` starts from 0 and
+`again` from 5. The expected lines come from the trusted commercial simulator
+and agree with a separate model of the arithmetic. Tests of the limit itself
 (`llg::stack::MAX_NESTING_DEPTH`) generate their sources in
 [`tests/deep_nesting.rs`](../../../../deep_nesting.rs) and build nothing.
 

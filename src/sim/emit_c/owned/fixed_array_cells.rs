@@ -28,7 +28,7 @@ impl Frame<'_, '_> {
         let mut conditions = Vec::new();
         let mut linear = "0ULL".to_owned();
         for (expr, (left, right)) in cells.prefix.iter().zip(&dims) {
-            let number = self.declare("int64_t", "index", "0".to_owned());
+            let number = self.pooled_scalar(Pooled::I64, "0".to_owned());
             let valid = self.dimension_index(expr, &number, *left, *right)?;
             let offset = if left >= right {
                 format!("({left}LL - {number})")
@@ -42,7 +42,7 @@ impl Frame<'_, '_> {
         let valid = if conditions.is_empty() {
             "1".to_owned()
         } else {
-            self.scalar("int32_t", conditions.join(" && "))
+            self.pooled_scalar(Pooled::I32, conditions.join(" && "))
         };
         let base = self.scalar("uint64_t", format!("({linear}) * {}ULL", shape.cells));
         Ok(CellView { valid, base, shape })
@@ -149,7 +149,7 @@ impl Frame<'_, '_> {
         let linear = format!("({} + {ordinal})", view.base);
         let check = if real {
             let address = self.fixed_cell_address(cells.array, &linear, false)?;
-            let item = self.value(format!("({}) ? *({address}) : 0.0", view.valid), 0, false);
+            let item = self.real_cell_read(&view.valid, &address);
             let code = format!("sv4_from_u64(({} == {}), 1, 0)", source.real(), item.real());
             let check = self.value(code, 1, false);
             self.discard(item);

@@ -1599,7 +1599,7 @@ static void pg_low_member(void* context, sv4_t* temps, llg_comb_describe_t* desc
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_a}}), 1,
                 ((sv4_t* const[]){&pg_net.resolved}), 1);
-    llg_net_store_selected(&pg_net, pg_a, sv4_select_plan_part(8, 3, 0), 0, 0u);
+    llg_net_store_selected(&pg_net, pg_a, (sv4_select_plan_t[]){sv4_select_plan_part(8, 3, 0)}, 0, 0u);
 }
 
 static void pg_high_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
@@ -1607,7 +1607,7 @@ static void pg_high_member(void* context, sv4_t* temps, llg_comb_describe_t* des
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_b}}), 1,
                 ((sv4_t* const[]){&pg_net.resolved}), 1);
-    llg_net_store_selected(&pg_net, pg_b, sv4_select_plan_part(8, 7, 4), 0, 0u);
+    llg_net_store_selected(&pg_net, pg_b, (sv4_select_plan_t[]){sv4_select_plan_part(8, 7, 4)}, 0, 0u);
 }
 
 static void pg_pub_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
@@ -2469,7 +2469,7 @@ static void test_single_driver_nets(void) {
                         // Selected driver: the slot restarts from Z around it.
                         sv4_t part = sv4_part_select(value, 3, 1);
                         llg_net_write_selected(&net, 0, part,
-                                               sv4_select_plan_part(width, 3, 1), 0);
+                                               (sv4_select_plan_t[]){sv4_select_plan_part(width, 3, 1)}, 0);
                         sv4_destroy(&part);
                     } else {
                         llg_net_write(&net, 0, value);
@@ -2685,10 +2685,10 @@ static void test_llg_net(void) {
 
         llg_net_write_selected(
             &net, 0, test_temp(SV4_C(0xf, 4)),
-            sv4_select_plan_part(net.width, 7, 4), 0);
+            (sv4_select_plan_t[]){sv4_select_plan_part(net.width, 7, 4)}, 0);
         llg_net_write_selected(
             &net, 1, test_temp(SV4_C(0, 1)),
-            sv4_select_plan_bit(net.width, 5), 0);
+            (sv4_select_plan_t[]){sv4_select_plan_bit(net.width, 5)}, 0);
         CHECK(sv4_same(test_temp(sv4_part_select(net.resolved, 7, 4)),
                        test_temp(SV4_C(0xd, 4))));
 
@@ -2696,8 +2696,8 @@ static void test_llg_net(void) {
         // bit remains at its own site and every released old bit returns to Z.
         llg_net_write_selected(
             &net, 0, test_temp(SV4_C(0xa, 4)),
-            sv4_select_plan_indexed(
-                net.width, test_temp(SV4_C(63, 32)), 4, 0), 0);
+            (sv4_select_plan_t[]){sv4_select_plan_indexed(
+                net.width, test_temp(SV4_C(63, 32)), 4, 0)}, 0);
         CHECK(sv4_same(test_temp(sv4_bit_select(net.resolved, 4)),
                        test_temp(SV4_Z(1))));
         CHECK(sv4_same(test_temp(sv4_bit_select(net.resolved, 5)),
@@ -2709,7 +2709,7 @@ static void test_llg_net(void) {
         // affected range to the full 257-bit value.
         llg_net_write_selected(
             &net, 2, test_temp(SV4_C(1, 1)),
-            sv4_select_plan_bit(net.width, 256), 0);
+            (sv4_select_plan_t[]){sv4_select_plan_bit(net.width, 256)}, 0);
         CHECK(sv4_same(test_temp(sv4_bit_select(net.resolved, 256)),
                        test_temp(SV4_C(1, 1))));
         CHECK(sv4_same(test_temp(sv4_bit_select(net.resolved, 200)),
@@ -2717,8 +2717,8 @@ static void test_llg_net(void) {
 
         llg_net_write_selected(
             &net, 0, test_temp(SV4_Z(4)),
-            sv4_select_plan_indexed(
-                net.width, test_temp(SV4_C(63, 32)), 4, 0), 0);
+            (sv4_select_plan_t[]){sv4_select_plan_indexed(
+                net.width, test_temp(SV4_C(63, 32)), 4, 0)}, 0);
         CHECK(sv4_same(test_temp(sv4_part_select(net.resolved, 66, 63)),
                        test_temp(SV4_Z(4))));
         // Turning off over its own range keeps the node; Z adds no drive.
@@ -2728,8 +2728,8 @@ static void test_llg_net(void) {
         // A Z write over another range releases it.
         llg_net_write_selected(
             &net, 0, test_temp(SV4_Z(4)),
-            sv4_select_plan_indexed(
-                net.width, test_temp(SV4_C(10, 32)), 4, 0), 0);
+            (sv4_select_plan_t[]){sv4_select_plan_indexed(
+                net.width, test_temp(SV4_C(10, 32)), 4, 0)}, 0);
         CHECK(sv4_same(test_temp(sv4_part_select(net.resolved, 66, 63)),
                        test_temp(SV4_Z(4))));
         CHECK(!index[0].active && index[1].active && index[2].active);
@@ -2875,9 +2875,9 @@ LLG_SELFTEST_PROCESS(sh_producer, 2) {
     llg_nba_after(&sh_sig_m, test_temp(SV4_C(2, 8)), 0);
     llg_nba_shadow_v(&sh_b, 3, 0, 8, 0);
     llg_nba_shadow_v(&sh_a, 4, 0, 8, 0);
-    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 0), 0);
-    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
-    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 9), 0);
+    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 0)}, 0);
+    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 1)}, 0);
+    llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 9)}, 0);
     // Reads before the commit see the old values.
     sh_issue_ok = u(sh_sig_a) == 0 && u(sh_sig_b) == 0 && u(sh_sig_c) == 0xf0 &&
                   sh_a.next != NULL && sh_c.next != NULL;
@@ -2988,7 +2988,7 @@ LLG_SELFTEST_PROCESS(un_producer, 4) {
     llg_nba_shadow_v(&un_sh[1], 3, 0, 8, 0);
     llg_nba_shadow_v(&un_sh[3], 0, 0, 8, 0);
     llg_nba_shadow_v(&un_sh[4], 0, 0, 8, 0);
-    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(0, 1)), sv4_select_plan_bit(8, 0), 0);
+    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(0, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 0)}, 0);
     llg_nba_shadow_v(&un_sh[5], 0xff, 0xff, 8, 0);
     llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(0x5a5a5a5a5aULL, 100)));
     // Only `b` holds an update; the others keep their positions.
@@ -2996,7 +2996,7 @@ LLG_SELFTEST_PROCESS(un_producer, 4) {
     llg_nba_shadow_v(&un_sh[0], 4, 0, 8, 0);
     llg_nba_shadow_v(&un_sh[4], 5, 0, 8, 0);
     llg_nba_shadow_v(&un_sh[3], 6, 0, 8, 0);
-    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(1, 1)), sv4_select_plan_bit(8, 1), 0);
+    llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 1)}, 0);
     llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(1, 100)));
     un_issue_ok = u(un_sig[0]) == 0 && u(un_sig[3]) == 0;
     LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
@@ -3144,7 +3144,7 @@ LLG_SELFTEST_PROCESS(es_producer, 2) {
     llg_nba_element_shadow(&es_shadows[0], &es_cells[0], test_temp_at(SV4_C(7, 8)));
     llg_nba_element_shadow_v(&es_shadows[2], &es_cells[2], 6, 0, 8, 0);
     llg_nba_element_shadow_selected(&es_shadows[1], &es_cells[1], test_temp(SV4_C(1, 1)),
-                                    sv4_select_plan_bit(8, 3), 0);
+                                    (sv4_select_plan_t[]){sv4_select_plan_bit(8, 3)}, 0);
     // Reads before the commit see the old values.
     es_issue_ok = u(es_cells[0]) == 0 && u(es_cells[1]) == 0xf0 && u(es_cells[2]) == 0 &&
                   es_shadows[2].next != NULL && es_shadows[3].target == NULL;

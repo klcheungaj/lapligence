@@ -490,17 +490,15 @@ impl Frame<'_, '_> {
                 return Ok(());
             }
         }
-        let ambiguous = levels
+        // Pooled, so that a body of many chains holds as many flags and
+        // states as are live at once, not one per chain.
+        let ambiguous_flag = levels
             .iter()
             .any(|(predicate, _)| super::ambiguous_predicate(predicate))
-            .then(|| {
-                // A block of its own: without a resume point in the chain
-                // the flag is a C local, not a field of a coroutine frame.
-                self.line("{");
-                self.scalar("uint32_t", "0u".to_owned())
-            });
+            .then(|| self.pooled(Pooled::U32, "0u".to_owned()));
+        let ambiguous = ambiguous_flag.as_ref().map(|(_, name)| name.clone());
         // 0 false, 1 true, 2 X or Z; one variable serves every level.
-        let mut state: Option<String> = None;
+        let mut state: Option<(usize, String)> = None;
         let mut kept_any = false;
         self.line("do {");
         for (predicate, then) in levels {
@@ -513,21 +511,25 @@ impl Frame<'_, '_> {
                 self.discard(selector);
                 test
             } else {
-                let code = if known {
-                    format!("{} ? 1u : 0u", selector.truth())
-                } else {
-                    format!(
-                        "sv4_to_bool({0}) ? 1u : sv4_is_unknown({0}) ? 2u : 0u",
-                        selector.code
-                    )
-                };
                 let state = match &state {
-                    Some(state) => {
-                        self.line(format!("{state} = {code};"));
-                        state.clone()
-                    }
-                    None => state.insert(self.scalar("uint32_t", code)).clone(),
+                    Some((_, state)) => state.clone(),
+                    None => state
+                        .insert(self.reserve_pooled(Pooled::U32, false))
+                        .1
+                        .clone(),
                 };
+                // Each branch assigns the state, not a conditional operator:
+                // Clang at -O0 keeps a value live across a branch in a stack
+                // slot of its own at every site.
+                self.line(if known {
+                    format!("{state} = (uint32_t)(({}) != 0);", selector.truth())
+                } else {
+                    let value = &selector.code;
+                    format!(
+                        "if (sv4_to_bool({value})) {state} = 1u; \
+                         else if (sv4_is_unknown({value})) {state} = 2u; else {state} = 0u;"
+                    )
+                });
                 self.discard(selector);
                 format!("{state} != 0u")
             };
@@ -536,7 +538,7 @@ impl Frame<'_, '_> {
             match (&ambiguous, known) {
                 (Some(ambiguous), false) => {
                     // An ambiguous level always has a state.
-                    let state = state.as_deref().unwrap_or_default();
+                    let state = state.as_ref().map_or("", |(_, state)| state.as_str());
                     self.line(format!("if ({state} == 1u) break;"));
                     if kept_any {
                         self.line(format!("if ({ambiguous} != 0u) {{"));
@@ -557,11 +559,14 @@ impl Frame<'_, '_> {
         }
         arm(self, last)?;
         self.line("} while (0);");
-        if let Some(ambiguous) = ambiguous {
+        if let Some((id, _)) = state {
+            self.release_pooled(id);
+        }
+        if let Some((id, ambiguous)) = ambiguous_flag {
             self.line(format!("if ({ambiguous} != 0u) {{"));
             finish(self);
             self.line("}");
-            self.line("}");
+            self.release_pooled(id);
         }
         Ok(())
     }

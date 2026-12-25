@@ -1046,7 +1046,7 @@ impl<'m> Frame<'_, 'm> {
         let mut tree = Tree::default();
         let native = self.narrow_render(&plan, &mut tree)?;
         let condition = tree.exact_test();
-        let result = self.scalar("int32_t", "0".to_owned());
+        let result = self.pooled_scalar(Pooled::I32, "0".to_owned());
         match (&native, &condition) {
             (Some(_), Some(condition)) => {
                 self.line(format!("if ({condition}) {{"));

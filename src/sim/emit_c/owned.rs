@@ -59,6 +59,8 @@ mod objects;
 mod operands;
 mod outline;
 pub(super) mod patterns;
+mod pooled;
+use pooled::Pooled;
 mod pure_calls;
 mod qualifiers;
 pub(super) mod randomize;
@@ -165,8 +167,8 @@ struct PendingSite<'a> {
 pub(super) struct CoroutineBody {
     pub(super) body: String,
     pub(super) layout: FrameLayout,
-    /// Uninitialized C locals mirroring frame fields (see `cached_fields`),
-    /// declared before the resume dispatch.
+    /// C locals declared before the resume dispatch: uninitialized mirrors
+    /// of frame fields (see `cached_fields`) and pooled scalars (`pooled`).
     pub(super) cached_locals: String,
 }
 
@@ -217,6 +219,8 @@ pub(super) struct Frame<'a, 'm> {
     /// (`IrContainerStmt::BindElement`), for its `TouchValue`.
     value_slots: HashMap<usize, String>,
     slots: Vec<bool>,
+    /// Scalars reused per type and free slot (`pooled.rs`).
+    pools: pooled::ScalarPools,
     /// Temporaries lent to randomize feed functions: for each feed's
     /// temporary count (`model::rand_feed_temps`), the highest first slot a
     /// call here passed. The temporary scope covers each such run.
@@ -655,6 +659,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             containers: HashMap::new(),
             value_slots: HashMap::new(),
             slots: Vec::new(),
+            pools: pooled::ScalarPools::default(),
             feed_temps: BTreeMap::new(),
             next_name: 0,
             bindings: Scopes::new(),
@@ -784,6 +789,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
             self.resume_probe = true;
             self.cancellation_points += 1;
+            self.pools.suspended();
             if self.layout.storage() == FrameStorage::CoFrame {
                 // A resume lands inside the suspension macro with every cached
                 // local indeterminate; the frame holds the only surviving copy.
@@ -1241,7 +1247,7 @@ impl<'a, 'm> Frame<'a, 'm> {
     fn value(&mut self, code: String, width: u32, signed: bool) -> Value {
         if width == 0 {
             return Value {
-                code: self.scalar("double", code),
+                code: self.pooled_scalar(Pooled::Double, code),
                 width,
                 signed,
                 fill: None,
@@ -1253,6 +1259,14 @@ impl<'a, 'm> Frame<'a, 'm> {
         }
         let value = self.reserve(width, signed);
         self.assign(&format!("&{}", value.code), &code);
+        value
+    }
+    /// The real cell at `address`, or 0.0 unless `valid`: a statement, not a
+    /// conditional operator, as Clang at -O0 keeps a value live across a
+    /// branch in a stack slot of its own at every site.
+    fn real_cell_read(&mut self, valid: &str, address: &str) -> Value {
+        let value = self.value("0.0".to_owned(), 0, false);
+        self.line(format!("if ({valid}) {} = *({address});", value.code));
         value
     }
     /// Replace the initialized packed owner at `destination` (an address
@@ -1783,10 +1797,16 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// unused variable); a body without such locals is the buffer itself.
     pub(super) fn body(&self) -> Cow<'_, str> {
         let code = self.resolve_frame_ends(self.resolve_regions(&self.code));
-        if self.native_use_checks == 0 {
+        let code = if self.native_use_checks == 0 {
             code
         } else {
             Cow::Owned(resolve_native_uses(&code))
+        };
+        let pooled = self.pools.local_declarations(&code);
+        if pooled.is_empty() {
+            code
+        } else {
+            Cow::Owned(format!("{pooled}{code}"))
         }
     }
     /// Mark the C-stack native local `name`, declared on the line just
@@ -1839,6 +1859,13 @@ impl<'a, 'm> Frame<'a, 'm> {
             {
                 self.code = resolved;
             }
+            // Pooled scalars before every pass that reads names; their
+            // frame fields are root fields, declared before the paths are
+            // final.
+            self.code = self.pools.resolve(&self.code)?;
+            for (ty, name) in self.pools.field_declarations() {
+                self.layout.declare_required(ty, &name)?;
+            }
             let flattened = self.layout.finalize_paths()?;
             if !flattened.is_empty() {
                 self.code = rewrite_call_paths(&self.code, &flattened);
@@ -1882,12 +1909,13 @@ impl<'a, 'm> Frame<'a, 'm> {
             let loads = self
                 .cached_fields
                 .prologue_loads(|name| self.layout.field_access(name));
+            let pooled_locals = self.pools.local_declarations(&rewritten);
             let mut layout = self.layout;
             layout.compute_gc_map();
             layout.release_emission_state();
             Ok(CoroutineBody {
                 body: format!("{loads}{rewritten}"),
-                cached_locals: self.cached_fields.locals(),
+                cached_locals: format!("{}{pooled_locals}", self.cached_fields.locals()),
                 layout,
             })
         }

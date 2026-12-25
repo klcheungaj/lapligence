@@ -213,6 +213,162 @@ fn long_narrow_body_runs() {
     );
 }
 
+/// Reference simulator values of the statement-kinds fixture.
+#[test]
+fn statement_kinds_run() {
+    sim_cli::run_case(
+        SUITE,
+        "statement_kinds",
+        "body=435c3570\nbody_xz=xxxxxxxx\ntask=97017adc\ntask_xz=xxxxxxxx\n",
+        "",
+        &[],
+    );
+}
+
+/// Allowed frame difference between bodies of 10 and of more sites of
+/// `statement_kinds.sv`: register allocation moves optimized frames by a few
+/// slots, while one stack slot per site grows them by at least 8 bytes a site.
+const SITE_SLACK: u64 = 64;
+
+/// The subroutine `name_10` of `source`, from `head` (its keywords) to its
+/// `tail` line, as `name_<sites>` with its sites repeated cyclically to
+/// `sites` lines.
+fn repeated_subroutine(source: &str, head: &str, name: &str, tail: &str, sites: usize) -> String {
+    let start = source
+        .find(&format!("{head}{name}_10("))
+        .expect("subroutine head");
+    let end = start + source[start..].find(tail).expect("subroutine tail") + tail.len();
+    let (prefix, rest) = source[start..end]
+        .split_once("        // sites begin\n")
+        .expect("sites begin marker");
+    let (sites_block, suffix) = rest
+        .split_once("        // sites end\n")
+        .expect("sites end marker");
+    let lines = sites_block.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 10, "{name}_10 has 10 sites");
+    let mut subroutine = prefix.replacen(&format!("{name}_10("), &format!("{name}_{sites}("), 1);
+    for index in 0..sites {
+        subroutine.push_str(lines[index % lines.len()]);
+        subroutine.push('\n');
+    }
+    subroutine.push_str(suffix);
+    subroutine
+}
+
+/// A design of `statement_kinds.sv`'s function and task at each of
+/// `lengths` sites, every one called.
+fn statement_kinds_design(lengths: &[usize]) -> String {
+    let source = std::fs::read_to_string(fixture("statement_kinds.sv")).expect("read fixture");
+    let helper = source
+        .find("    function automatic logic [31:0] helper(")
+        .expect("helper");
+    let helper_end = helper + source[helper..].find("endfunction\n").expect("helper end") + 12;
+    let mut design = format!("module tb;\n{}\n", &source[helper..helper_end]);
+    let mut calls = String::new();
+    for &sites in lengths {
+        for (head, name, tail) in [
+            ("function automatic logic [31:0] ", "body", "endfunction\n"),
+            ("task automatic ", "task", "endtask\n"),
+        ] {
+            design.push_str("    ");
+            design.push_str(&repeated_subroutine(&source, head, name, tail, sites));
+        }
+        calls.push_str(&format!(
+            "        $display(\"%h\", body_{sites}(32'd12345, 32'd7));\n\
+             \x20       task_{sites}(32'd54321, 32'd2, o);\n\
+             \x20       $display(\"%h\", o);\n"
+        ));
+    }
+    format!("{design}    logic [31:0] o;\n    initial begin\n{calls}    end\nendmodule\n")
+}
+
+/// The coroutine frame size the generator estimates for `function`, through
+/// the frame type its descriptor names (bodies of one layout share a type).
+fn coroutine_frame_estimate(model: &str, function: &str) -> u64 {
+    let descriptor = format!("{function}_desc LLG_MAYBE_UNUSED = {{ {function}, ");
+    let start = model
+        .find(&descriptor)
+        .unwrap_or_else(|| panic!("no descriptor for {function}"));
+    let frame_type = model[start..]
+        .split_once("sizeof(")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .expect("descriptor frame size")
+        .0;
+    let marker = format!("_Static_assert(sizeof({frame_type}) <= ");
+    let start = model
+        .find(&marker)
+        .unwrap_or_else(|| panic!("no frame estimate for {frame_type}"))
+        + marker.len();
+    let digits = model[start..]
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    model[start..start + digits]
+        .parse()
+        .expect("frame estimate")
+}
+
+/// The frames of `statement_kinds.sv`'s function and task at 10, 100 and
+/// 1000 sites in `mode`: the native frame of each GCC/Clang with
+/// `-fstack-usage` at -O0, at -O3 for 10 and 100 sites (a 1000-site body
+/// takes the optimizers about a minute; the persistence evidence measures
+/// it), and the coroutine frame the generator lays out.
+fn assert_site_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
+    let scratch = sim_harness::TempDir::new("stack-sites").expect("create scratch directory");
+    let compilers = ["gcc", "clang"]
+        .into_iter()
+        .filter(|compiler| stack_usage_compiler(compiler, scratch.path()))
+        .collect::<Vec<_>>();
+    for (lengths, levels) in [
+        (&[10, 100, 1000][..], &["-O0"][..]),
+        (&[10, 100][..], &["-O3"][..]),
+    ] {
+        let path = scratch.path().join("sites.sv");
+        std::fs::write(&path, statement_kinds_design(lengths)).expect("write design");
+        let model = generate(&path, options);
+        let estimate =
+            |sites: usize| coroutine_frame_estimate(&model, &format!("fn_tb_task_{sites}"));
+        for &sites in &lengths[1..] {
+            assert!(
+                estimate(sites) <= estimate(10) + SITE_SLACK,
+                "{mode}: task_{sites} coroutine frame {} B grows over task_10 {} B",
+                estimate(sites),
+                estimate(10)
+            );
+        }
+        for compiler in &compilers {
+            for level in levels {
+                let rows = frame_sizes(compiler, level, &model, scratch.path());
+                for function in ["fn_tb_body", "fn_tb_task"] {
+                    let frame = |sites: usize| frame_of(&rows, &format!("{function}_{sites}"));
+                    let short = frame(10);
+                    for &sites in &lengths[1..] {
+                        let long = frame(sites);
+                        eprintln!("{compiler} {level} ({mode}): {function} 10 sites {short} B, {sites} sites {long} B");
+                        assert!(
+                            long <= LONG_BODY_FRAME_BOUND && long <= short + SITE_SLACK,
+                            "{compiler} {level} ({mode}): {function}_{sites} frame {long} B grows over {short} B at 10 sites"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if compilers.is_empty() {
+        eprintln!("SKIP: no GCC/Clang with -fstack-usage available for native frames");
+    }
+}
+
+#[test]
+fn statement_site_frames_are_flat() {
+    assert_site_frames_flat("default", &sim::opt::OptConfig::default());
+}
+
+#[test]
+fn statement_site_frames_are_flat_without_optimization() {
+    assert_site_frames_flat("no-opt", &sim::opt::OptConfig::none());
+}
+
 /// Independent model of `mix` in `deep_recursion.sv`: 64-bit wrapping
 /// arithmetic over `n + 1` activations.
 fn mix(n: u32, a: u64) -> u64 {
