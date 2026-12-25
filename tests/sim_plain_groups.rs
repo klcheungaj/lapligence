@@ -117,6 +117,99 @@ fn parts_give_their_net_the_values_of_resolved_nets() {
     assert_eq!(plain_groups("slices", &CodegenOptions::default()), (7, 7));
 }
 
+/// Parts of 1 to 64 bits that child instances and generate blocks store at
+/// their own positions (indexed part selects both ways, bit selects) and
+/// constant parts, inside a word or across two, in nets of 8 to 300 bits,
+/// with x and z entering and leaving; read through slice views of 5 and 64
+/// bits and waiting processes. Every group is plain.
+#[test]
+fn parts_at_instance_positions_store_their_bits() {
+    sim_cli::run_case(
+        SUITE,
+        "part_drivers",
+        "1 w65=xxxxxxxxxxxxxxxxx w8=xxxxxxxx w33=xxxxxxxxx sum8=xx edge65=xxxxx\n\
+         1 w300=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx mid=xxxxxxxxxxxxxxxx\n\
+         1 w99=xxxxxxxxxxxxxxxxxxxxxxxxx w70=xxxxxxxxxxxxxxxxxx\n\
+         2 w65=1ae80664b1f2ae37e w8=10100101 w33=123556789 sum8=23 edge65=11010\n\
+         2 w300=78dde6e40f0f1237edcba987654255992d4f0f0edc9c3910c8df0f0edca61c88646f0f0edcb mid=6f87876e530e4432\n\
+         2 w99=5f6b72587b95769d3b9345605 w70=335ba115d2f4864703\n\
+         3 w65=0Xe80664b1f2ae37e w8=1010x101 w33=xxxx56789 sum8=xx edge65=0x1x0\n\
+         3 w300=xxxx00001234zzzzedcba987654255992d4f0f0edc9X3910c8df0f0edca61c88646f0f0edcb mid=6f87876e530e4432\n\
+         3 w99=5f6b725X5b95769d3b9345605 w70=zzZba115d2f4864703\n\
+         4 w65=0ae80664b1f2ae37e w8=10101101 w33=123656789 sum8=2b edge65=01010\n\
+         4 w300=0123456789abcdefedcba987654255992d4f0f0edc9c3910c8df0f0edca61c88646f0f0edcb mid=6f87876e530e4432\n\
+         4 w99=5f6b725d1395769d3b9345605 w70=2adba115d2f4864703\n\
+         5 w65=0ae80664b1f2ae37e w8=10101101 w33=123656789 sum8=2b edge65=01010\n\
+         5 w300=0123456789abcdefedcba987654255992d4f0f0edc9c3910c8df0f0edca61c88646f0f0edcb mid=6f87876e530e4432\n\
+         5 w99=5f6b725d1395769d3b9345605 w70=2adba115d2f4864703\n\
+         6 w65=1517f99b4e0d51c81 w8=00000000 w33=000100000 sum8=81 edge65=10101\n\
+         6 w300=0123456789abcdefxxxxxxxxxxxxxxxxxxxxxxxxxxxc3910c8df0f0edca0000000000000000 mid=6f87876e50000000\n\
+         6 w99=20948da2ec6a8962c46cba9fa w70=2adba115d2f48647Xx\n\
+         changes w65=4 w300=4\n",
+        &finish("part_drivers", 123, 5, 6),
+        &[],
+    );
+    assert_eq!(
+        plain_groups("part_drivers", &CodegenOptions::default()),
+        (21, 21)
+    );
+}
+
+/// Nets of 1 to 300 bits that instances and generate blocks drive in parts
+/// of 1 to 129 bits: indexed parts that tile the net with the last one
+/// leaving it at the top, constant parts whose bounds are instance
+/// parameters, `-:` parts from the top and one instance per bit, with known
+/// values, x and z entering and leaving, and all ones. A `-:` part that
+/// leaves the net at the bottom keeps the net's driver slots.
+#[test]
+fn parts_of_every_width_store_their_bits() {
+    sim_cli::run_case(
+        SUITE,
+        "part_widths",
+        include_str!("fixtures/sim/plain_groups/part_widths.out"),
+        &finish("part_widths", 567, 5, 4),
+        &[],
+    );
+    assert_eq!(
+        plain_groups("part_widths", &CodegenOptions::default()),
+        (87, 104)
+    );
+}
+
+/// Ascending, offset and negative ranges; constant indices with x or z bits,
+/// which write no bit; constant parts, narrow and wide, that leave the net
+/// at either end; two-state sources and a two-state output port; the cells
+/// of a net array driven in parts, narrow and wide. An indexed part that
+/// leaves an instance's net keeps that net's slots.
+#[test]
+fn parts_of_any_range_store_the_bits_inside_the_net() {
+    sim_cli::run_case(
+        SUITE,
+        "part_ranges",
+        "1 a=xxxxxxxxxxxxxxxxxx b=xxxxxxxxxxxxxxxxxxxxxxxxx c=xxxxxxxxx e=xxxxxxxxxx f=xxxxxxxxxx\n\
+         1 lo=xxxxxxxx wl=xxxxxxxxxxxxxxxxxxxxxxxxx wh=xxxxxxxxxxxxxxxxxx tw=0000000000000000 tp=00000000\n\
+         1 na=xx xx wa=xxxxxxxxxxxxxxxxxx xxxxxxxxxxxxxxxxxx ai=xxxx ad=xxxx xi=xxxxxxxx xp=xxxxxxxx\n\
+         2 a=3c25555aaaa1234565 b=0123456785555aaaa12345678 c=000111100 e=9e157b72ea f=ae11365778\n\
+         2 lo=11001111 wl=9e2a5555aaaa12345678a9555 wh=2a848d159e2a5555aa tw=0100000011000011 tp=01111000\n\
+         2 na=78 56 wa=2a5555aaaa12345678 278a95556aaa848d15 ai=7857 ad=dc5e xi=01111000 xp=01010110\n\
+         3 a=ZXZ5555aXaa1234X65 b=01234X6ZX5555aXaa1234X6ZX c=000x11z00 e=ZX157b72eX f=ae1136X7XX\n\
+         3 lo=1100z11x wl=ZX2Z5555aXaa1234X6ZXZ9555 wh=2a848d1XZX2Z5555aX tw=0x00000011000011 tp=00110000\n\
+         3 na=ZX X6 wa=2Z5555aXaa1234X6ZX 2ZXZ95556aXa848d1X ai=xxxx ad=dc5e xi=0z11x000 xp=01x10110\n\
+         4 a=XXXaaaa5X55edcbX9a b=1edcbX9XXaaaa5X55edcbX9XX c=111x00x11 e=XXea848d1X f=51eec9X8XX\n\
+         4 lo=0011x00x wl=XXdXaaaa5X55edcbX9XXX6aaa wh=157b72eXXXdXaaaa5X tw=0000x10000111100 tp=10000111\n\
+         4 na=XX X9 wa=1Xaaaa5X55edcbX9XX 1XXX6aaa95X57b72eX ai=xxxx ad=23a1 xi=1x00x111 xp=10x01001\n\
+         5 a=3fffffffffffffffff b=1ffffffffffffffffffffffff c=111111111 e=ffc0000000 f=fbfcfdfeff\n\
+         5 lo=11111111 wl=fffffffffffffffffffffffff wh=3fffffffffffffffff tw=0000000000000000 tp=11111111\n\
+         5 na=ff ff wa=3fffffffffffffffff 3fffffffffffffffff ai=ff00 ad=0000 xi=11111111 xp=11111111\n",
+        &finish("part_ranges", 95, 5, 5),
+        &[],
+    );
+    assert_eq!(
+        plain_groups("part_ranges", &CodegenOptions::default()),
+        (18, 20)
+    );
+}
+
 /// Two drivers of the same bits, a strength reader, a forced and released
 /// part and a weak driver keep their resolution; the net beside them is
 /// plain.
