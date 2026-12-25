@@ -1153,14 +1153,49 @@ fn written_objects_of_lhs(db: &Db, id: NodeId) -> [Option<NodeId>; 2] {
 
 /// The declared object an element select writes into: the record that owns
 /// a selected member array (`s.in[1]`; through every level of nested records,
-/// `t.o[1].in[2]`), otherwise the selected array.
+/// `t.o[1].in[2]`), the class property such a path reaches through a handle
+/// (`h.k.w[3]`), otherwise the selected array.
 fn element_select_owner(db: &Db, select: NodeId) -> Option<NodeId> {
     member_owner_of_lhs(db, select).or_else(|| driver_signal_of_lhs(db, select))
 }
 
+/// The class property a member-array select through a class handle writes
+/// into (`h.pa[1]`, `h.k.w[3]`, `h.o.pa[2]`): the last property of the
+/// select's member path. The database roots that path at the handle, which
+/// only refers to the object holding the property (IEEE 1800-2009 8.4).
+/// `None` when the path names no class property.
+fn handle_property_of_select(
+    db: &Db,
+    select: NodeId,
+    owner: NodeId,
+    members: &[String],
+) -> Option<NodeId> {
+    for child in db.walk_children(select) {
+        match db.node_kind(child) {
+            NodeKind::Expr(ExprKind::HierPath { parts, refs })
+                if refs.first() == Some(&Some(owner)) && parts.get(1..) == Some(members) =>
+            {
+                return refs.iter().rev().flatten().copied().find(|target| {
+                    is_signal(db, *target)
+                        && db.node(*target).parent.is_some_and(|parent| {
+                            matches!(db.node_kind(parent), NodeKind::ClassDef)
+                        })
+                });
+            }
+            // An inner select of a multidimensional member array keeps the path.
+            _ if db.array_select_path(child) == Some((owner, members)) => {
+                return handle_property_of_select(db, child, owner, members);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn member_owner_of_lhs(db: &Db, id: NodeId) -> Option<NodeId> {
-    if let Some((owner, _)) = db.array_select_path(id) {
-        return element_select_owner(db, owner);
+    if let Some((owner, members)) = db.array_select_path(id) {
+        return handle_property_of_select(db, id, owner, members)
+            .or_else(|| element_select_owner(db, owner));
     }
     match db.node_kind(id) {
         NodeKind::Expr(

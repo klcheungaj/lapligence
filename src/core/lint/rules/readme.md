@@ -69,7 +69,8 @@ See [shared lint](../readme.md).
   the `$random` seed; assignments in expression position (`for` initializers and
   steps, compound `+=`), `++`/`--`, `foreach` and declared `for` variables,
   concatenation/streaming targets (each member), struct/union member writes (the
-  owning object), `rand`/`randc` properties, built-in
+  owning object; through a class handle, the property the path names, such as
+  `k` for `h.k.w[3]`), `rand`/`randc` properties, built-in
   `push_back`/`push_front`/`insert`/`putc`/`itoa`-family receivers, mailbox
   `get`/`peek` messages, `obj.randomize(v, ...)` arguments and both sides of
   `ref` port connections. Constraint `foreach` loop variables are never reported.

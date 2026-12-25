@@ -355,6 +355,30 @@ mod tests {
     }
 
     #[test]
+    fn class_properties_written_through_a_handle_are_driven() {
+        // A write through a handle into a member array of a record property
+        // (`h.k.w[3]`, `h.k.big[1].a`, `h.k.m2[1][2]`), into a member of an
+        // element of a property array (`h.pa[1].a`) or of a property of a
+        // nested object (`h.oo.pa[2].b`) drives that property, not the
+        // handle; a property only read stays undriven.
+        assert_eq!(
+            undriven_names(
+                "module top;\n  typedef struct { int a; int b; } p_t;\n  \
+                 typedef struct { p_t big[4]; int w[4]; int m2[2][3]; } h_t;\n  \
+                 class o; p_t pa[4]; endclass\n  \
+                 class c;\n    p_t pa[4];\n    h_t k, k2, k3;\n    int i, u;\n    o oo;\n  endclass\n  \
+                 c h;\n  initial begin\n    h = new;\n    h.oo = new;\n    h.i = 1;\n    \
+                 h.k.w[3] = 1;\n    h.k2.big[1].a = 2;\n    h.k3.m2[1][2] = 3;\n    \
+                 h.pa[h.i].a = 4;\n    h.oo.pa[2].b = 5;\n    \
+                 $display(h.k.w[3], h.k2.big[1].a, h.k3.m2[1][2], h.pa[1].a, h.oo.pa[2].b, h.u);\n  \
+                 end\nendmodule\n",
+                "top",
+            ),
+            vec!["u".to_string()]
+        );
+    }
+
+    #[test]
     fn a_signal_of_a_class_names_the_class() {
         let diags = run_rule(
             "module top;\n\
