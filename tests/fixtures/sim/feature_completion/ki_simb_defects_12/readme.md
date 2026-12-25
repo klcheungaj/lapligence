@@ -97,3 +97,47 @@ elements as the target."
 10.10 (L13824-13826): "An item whose self-determined type is
 assignment-compatible with the element type of the target array shall
 represent a single element"
+
+## `%p` of selections below container elements (`pattern_element_members*`)
+
+`%p` of a sub-record, a member array or a cell of one selected below an
+element of a queue, dynamic or associative array (`qr[0].e`, `ar["b"].e`,
+`qr[0].e[1]`, `qrr[0].r`) rejected ("its storage cannot be read as one value
+here"): only a whole element was read leaf by leaf. A selection with
+constant indices below the element now reads the leaves under it in place,
+and one with a run-time index below the element reads each leaf through the
+selection's locator, which finds the selected cell (or the default for an
+invalid index) at each read. Following decision S24-D2 such a selection is
+again a bit-like value, so its fixed arrays of records are spaced.
+
+- `pattern_element_members`: member arrays, cells and sub-records of queue,
+  associative and dynamic array elements, at constant and run-time element
+  and cell indices, below a queue of queues and a class property, a record
+  with a string member, `$sformatf` and two arguments in one call.
+- `pattern_element_members_deferred`: `$strobe` and `$monitor` read the
+  selection when they print, and a cell index out of range reads the
+  default. The expected output follows the clauses, checked by hand line by
+  line: the industry-standard simulator rejects such arguments of `$strobe`
+  ("Illegal argument ... is passed to system task $strobe") and `$monitor`
+  ("Unsupported SystemVerilog feature").
+
+21.2.1.7 (L36387-36389): "The %p format specifier may be used to print
+aggregate expressions such as unpacked structures, arrays, and unions. For
+unpacked structure data types, it shall print the value as an assignment
+pattern with named elements."
+
+21.2.2 (L36481-36483): "The system task $strobe provides the ability to
+display simulation data at a selected time. That time is the end of the
+current simulation time, when all the simulation events have occurred for
+that simulation time, just before simulation time is advanced."
+
+21.2.3 (L36516-36518): "When a $monitor task is invoked with one or more
+arguments, the simulator sets up a mechanism whereby each time a variable or
+an expression in the argument list changes value—with the exception of the
+$time, $stime, or $realtime system functions—the entire argument list is
+displayed at the end of the time step ..."
+
+7.4.6 (L8235-8237): "If an index expression is out of the address bounds or
+if any bit in the address is X or Z, then the index shall be invalid. The
+result of reading from an array with an invalid index shall return the
+default uninitialized value for the array element type."

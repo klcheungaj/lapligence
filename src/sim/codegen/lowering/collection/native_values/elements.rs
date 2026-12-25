@@ -6,6 +6,7 @@
 //! record endpoint through a lexical native temporary of the element type, so
 //! module records, native roots, patterns and calls share the SIM-003
 //! transfers. Copies are deep except for handles (SV 7.5-7.10, 8.4).
+use super::member_select::{SelectRoot, SelectStep};
 use super::*;
 use crate::sim::ir::{
     IrElementItem, IrElementItemValue, IrInsideArray, IrValueItemRoot, IrValueSlot,
@@ -2036,6 +2037,94 @@ impl Codegen<'_> {
         };
         let name = self.element_access(path, &selection, &leaf, write)?;
         Ok(Some((name, leaf.ty)))
+    }
+
+    /// Every scalar leaf of the sub-record or member array that `node`
+    /// selects with constant indices inside a record element of container
+    /// storage (`q[i].e`, `a["k"].r.e[1]`), read in place in declaration
+    /// order with paths relative to `node`. `None` for other operands, an
+    /// operand with side effects (each read evaluates the element locator)
+    /// and a selection holding a container or a member array the element
+    /// keeps in one item.
+    pub(in crate::sim::codegen) fn element_member_leaf_reads(
+        &mut self,
+        path: &str,
+        node: NodeId,
+    ) -> Result<Option<LeafReads>, String> {
+        if !self.side_effect_free(node) {
+            return Ok(None);
+        }
+        let Some((_, selection, prefix, _)) = self.element_subrecord(node) else {
+            return self.element_member_run_leaf_reads(path, node);
+        };
+        let (_, _, leaves) = self.element_leaves(selection.container, selection.depth())?;
+        let overlaps =
+            |leaf: &[AggregatePathPart]| leaf.starts_with(&prefix) || prefix.starts_with(leaf);
+        if leaves.fixed.iter().any(|leaf| overlaps(&leaf.path))
+            || leaves.containers.iter().any(|leaf| overlaps(&leaf.path))
+        {
+            return Ok(None);
+        }
+        let mut reads = Vec::new();
+        for leaf in leaves.scalars {
+            if !leaf.path.starts_with(&prefix) {
+                continue;
+            }
+            let name = self.element_access(path, &selection, &leaf, false)?;
+            reads.push((
+                leaf.path[prefix.len()..].to_vec(),
+                element_leaf_value(name, leaf.ty),
+            ));
+        }
+        Ok((!reads.is_empty()).then_some(reads))
+    }
+
+    /// [`Self::element_member_leaf_reads`] for a selection with a run-time
+    /// index below the element (`q[i].e[k]`): every leaf is read through the
+    /// selection's locator, which finds the selected cell at each read.
+    fn element_member_run_leaf_reads(
+        &mut self,
+        path: &str,
+        node: NodeId,
+    ) -> Result<Option<LeafReads>, String> {
+        let Some((SelectRoot::Element(_), steps)) = self.selected_steps(node) else {
+            return Ok(None);
+        };
+        if !steps.iter().any(|step| matches!(step, SelectStep::Run(_))) {
+            return Ok(None);
+        }
+        let Some(descriptor) = self.query_descriptor(node).cloned() else {
+            return Ok(None);
+        };
+        let element = lower_container_element(&descriptor)?;
+        let mut leaves = NativeLeaves::default();
+        collect_native_leaves(
+            &descriptor,
+            &element,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut leaves,
+        )?;
+        if !leaves.fixed.is_empty() || !leaves.containers.is_empty() || leaves.scalars.is_empty() {
+            return Ok(None);
+        }
+        let (receiver, items) = self.element_member_run_locator(path, node, false)?;
+        let mut reads = Vec::with_capacity(leaves.scalars.len());
+        for leaf in leaves.scalars {
+            let name = format!("_llg_access_{}", self.model.native_accesses.len());
+            self.model
+                .native_accesses
+                .push(crate::sim::ir::IrNativeAccess {
+                    name: name.clone(),
+                    receiver: receiver.clone(),
+                    kind: IrNativeAccessKind::ElementItem { ty: leaf.ty },
+                    site: None,
+                    item_path: [items.as_slice(), leaf.items.as_slice()].concat(),
+                    function: self.cur_fn_ir,
+                });
+            reads.push((leaf.path, element_leaf_value(name, leaf.ty)));
+        }
+        Ok(Some(reads))
     }
 
     /// Every leaf of the whole record element named by `node`, read in

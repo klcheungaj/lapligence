@@ -65,3 +65,28 @@ fn integral_record_array_values_other_than_variables_reject_located() {
         "an unpacked array of integral records from `c ? fa : fb` as a whole value in `tb` is not supported; assign it to an array variable first",
     );
 }
+
+/// `%p` of a sub-record, member array or cell selected below a queue,
+/// dynamic or associative array element, at constant and run-time indices.
+#[test]
+fn element_member_selections_print_as_patterns() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_12/pattern_element_members.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "pattern_element_members", expected, &[], &[]);
+}
+
+/// `$strobe` and `$monitor` read such selections when they print.
+#[test]
+fn deferred_reports_read_element_member_selections_when_printing() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_12/pattern_element_members_deferred.out"
+    );
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "pattern_element_members_deferred",
+        expected,
+        &[],
+        &[],
+    );
+}

@@ -161,6 +161,11 @@ impl Codegen<'_> {
                     .record_pattern(path, &descriptor, reads, (abbreviated, bits))
                     .map_err(unsupported);
             }
+            if let Some(reads) = self.element_member_leaf_reads(path, node)? {
+                return self
+                    .record_pattern(path, &descriptor, reads, (abbreviated, bits))
+                    .map_err(unsupported);
+            }
         }
         if let Some(cells) = self.pattern_cells(path, node, ty)? {
             return Ok(pattern(IrPatternSource::Cells(cells)));
