@@ -56,6 +56,9 @@ impl Frame<'_, '_> {
                     let domain = call
                         .domain
                         .ok_or_else(|| "sampled past call has no domain".to_owned())?;
+                    self.ctx
+                        .sampled_reads
+                        .input_domain(domain, call.ticks.saturating_add(1));
                     self.value(
                         format!("llg_sampled_domain_past({domain}, {}ULL)", call.ticks),
                         expr.width,
@@ -66,18 +69,24 @@ impl Frame<'_, '_> {
                 // assertion evaluates a queued clock event at the next global
                 // clock tick: the argument's current sampled value is its
                 // future value, and the event's own values are captured.
-                IrSampledFunc::Captured => self.value(
-                    format!("llg_assertion_captured({}u)", call.ticks),
-                    expr.width,
-                    expr.signed,
-                ),
+                IrSampledFunc::Captured => {
+                    self.ctx.sampled_reads.input_opaque();
+                    self.value(
+                        format!("llg_assertion_captured({}u)", call.ticks),
+                        expr.width,
+                        expr.signed,
+                    )
+                }
                 // A value the procedural assertion instance (or `expect`)
                 // saved when it was queued (SV 16.15.6.1).
-                IrSampledFunc::Queued => self.value(
-                    format!("llg_assertion_instance_value({}u)", call.ticks),
-                    expr.width,
-                    expr.signed,
-                ),
+                IrSampledFunc::Queued => {
+                    self.ctx.sampled_reads.input_opaque();
+                    self.value(
+                        format!("llg_assertion_instance_value({}u)", call.ticks),
+                        expr.width,
+                        expr.signed,
+                    )
+                }
                 IrSampledFunc::Future => self.sampled_expression(&call.argument)?,
                 IrSampledFunc::Rising
                 | IrSampledFunc::Falling
@@ -89,6 +98,7 @@ impl Frame<'_, '_> {
                         IrSampledFunc::Steady => 2,
                         _ => 3,
                     };
+                    self.ctx.sampled_reads.input_opaque();
                     let future = self.sampled_expression(&call.argument)?;
                     let result = self.scalar(
                         "int32_t",
@@ -112,6 +122,8 @@ impl Frame<'_, '_> {
                         IrSampledFunc::Changed => 3,
                         _ => unreachable!("handled above"),
                     };
+                    // The status compares the latest sample with the one before.
+                    self.ctx.sampled_reads.input_domain(domain, 2);
                     self.value(
                         format!(
                             "sv4_from_u64(llg_sampled_domain_status({domain}, {status}), 1, 0)"

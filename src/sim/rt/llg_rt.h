@@ -2296,12 +2296,28 @@ void llg_sequence_local_write(sv4_t* target, sv4_t value);
  * members are skipped. `values` holds LLG_ASSERTION_BATCH_ANTECEDENT and
  * LLG_ASSERTION_BATCH_CONSEQUENT (the predicate is true) and, for each one
  * evaluated, LLG_ASSERTION_BATCH_ANTECEDENT_READ or
- * LLG_ASSERTION_BATCH_CONSEQUENT_READ. */
+ * LLG_ASSERTION_BATCH_CONSEQUENT_READ.
+ *
+ * A member whose state is exactly EDGE and whose evaluation is quiet (a
+ * vacuous success, a quiet pass, or no attempt while disable iff holds) may
+ * settle: its chunk function adds LLG_ASSERTION_BATCH_SETTLED, with
+ * LLG_ASSERTION_BATCH_SETTLED_VACUOUS for a vacuous success, and later
+ * edges count that outcome without evaluating it. The runtime clears both
+ * bits when the outcome may differ: an input row's input changes
+ * (llg_assertion_register_inputs), the disable iff condition changes, or
+ * any other state bit changes. Only a member whose predicates read nothing
+ * but its input rows' inputs settles on a vacuous success or a pass, and
+ * the runtime calls no chunk function whose members with EDGE have all
+ * settled. */
 typedef struct llg_assertion_batch llg_assertion_batch_t;
-typedef uint64_t (*llg_assertion_batch_fn)(const uint8_t* state);
+typedef uint64_t (*llg_assertion_batch_fn)(uint8_t* state);
 #define LLG_ASSERTION_BATCH_EDGE 1u
 #define LLG_ASSERTION_BATCH_OFF 2u
 #define LLG_ASSERTION_BATCH_ATTEMPTS 4u
+#define LLG_ASSERTION_BATCH_SETTLED 8u
+#define LLG_ASSERTION_BATCH_SETTLED_VACUOUS 16u
+#define LLG_ASSERTION_BATCH_SETTLED_BITS                                                    \
+    (LLG_ASSERTION_BATCH_SETTLED | LLG_ASSERTION_BATCH_SETTLED_VACUOUS)
 #define LLG_ASSERTION_BATCH_ANTECEDENT 1u
 #define LLG_ASSERTION_BATCH_CONSEQUENT 2u
 #define LLG_ASSERTION_BATCH_ANTECEDENT_READ 4u
@@ -3879,14 +3895,16 @@ int32_t llg_sampled_register_domains(const llg_reg_table_t* tables, uint32_t cou
 
 /* Batch b (row b of `tables`) of `members` predicate assertions led by
  * `edge` of `clock` (reference: sv4_t*), evaluated by `chunk_count` chunk
- * functions. The rows of `chunks` are the chunk functions of every batch
- * in batch order, in `chunk_tables` tables (reference:
+ * functions, each of the next `chunk_members` members in registration order
+ * (the last of the rest). The rows of `chunks` are the chunk functions of
+ * every batch in batch order, in `chunk_tables` tables (reference:
  * llg_assertion_batch_fn). Batches precede
  * every assertion; their members follow in llg_assertion_register_table,
  * which must register all of them. */
 typedef struct {
     uint32_t members;
     uint32_t chunk_count;
+    uint32_t chunk_members;
     int32_t edge;
     uint16_t clock;
 } llg_assertion_batch_row_t;
@@ -4019,6 +4037,22 @@ typedef struct {
     uint32_t fail_member;
 } llg_assertion_row_t;
 int32_t llg_assertion_register_table(const llg_reg_table_t* tables, uint32_t count);
+/* The inputs of settling batch members (LLG_ASSERTION_BATCH_SETTLED), after
+ * every assertion: a row names the member at `position` and one input it
+ * reads, exactly one of a sampled signal image (`signal`, registered by
+ * llg_sampled_register_signals), a dense array's cell image (`cells`,
+ * registered by llg_sampled_register_cell_images) or the history domain
+ * whose identity is `domain` - 1 (0: none), of the member's clock edge with
+ * no gate, whose latest `window` samples the member reads. References:
+ * `signal` sv4_t*, `cells` const sv4_t* or const double*. */
+typedef struct {
+    uint64_t domain;
+    uint32_t position;
+    uint32_t window;
+    uint16_t signal;
+    uint16_t cells;
+} llg_assertion_input_row_t;
+int32_t llg_assertion_register_inputs(const llg_reg_table_t* tables, uint32_t count);
 
 /* Free checker variables (IEEE 1800-2009 17.7.2), one set per checker
  * instance in solving order. `solve` (llg_free_solve_fn) assigns the active

@@ -302,7 +302,11 @@ impl<'a, 'm> Frame<'a, 'm> {
         writable: bool,
     ) -> Result<Option<String>, String> {
         let info = self.ctx.model.array(array);
-        if !self.sampled_reads || writable || info.sparse() || info.activation {
+        if !self.sampled_reads || writable {
+            return Ok(None);
+        }
+        if info.sparse() || info.activation {
+            self.ctx.sampled_reads.input_opaque();
             return Ok(None);
         }
         if !info.sampled_image {
@@ -311,6 +315,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 info.hdl_name
             ));
         }
+        self.ctx.sampled_reads.input_array(array);
         Ok(Some(info.sampled_image_name()))
     }
 

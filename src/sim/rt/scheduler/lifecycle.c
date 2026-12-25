@@ -89,6 +89,18 @@ static void free_sampled_values(void) {
         free(g.sampled_values);
         g.sampled_values = next;
     }
+    // A watched record is on no list unless it keeps history.
+    for (size_t index = 0; index < g.sampled_watch_count; index++) {
+        llg_sampled_value_t* item = g.sampled_watches[index].record;
+        if (item->historied) continue;
+        sv4_destroy(&item->value);
+        free(item);
+    }
+    free(g.sampled_watches);
+    g.sampled_watches = NULL;
+    g.sampled_watch_count = 0;
+    free(g.assertion_input_readers);
+    g.assertion_input_readers = NULL;
     while (g.sampled) {
         llg_sampled_value_t* next = g.sampled->next;
         while (g.sampled->history) {
@@ -364,6 +376,9 @@ static void free_assertions(void) {
     for (uint32_t index = 0; index < g.assertion_batch_count; index++) {
         free(g.assertion_batches[index].positions);
         free(g.assertion_batches[index].chunks);
+#ifdef LLG_CO_DEBUG
+        free(g.assertion_batches[index].verify);
+#endif
     }
     free(g.assertion_batches);
     g.assertion_batches = NULL;

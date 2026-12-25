@@ -53,6 +53,9 @@ impl Frame<'_, '_> {
         if writable {
             "llg_fixed_array_cell"
         } else if self.sampled_reads {
+            // The runtime keeps these cells' sampled values: no image shows
+            // their change.
+            self.ctx.sampled_reads.input_opaque();
             "llg_fixed_array_sampled_peek"
         } else {
             "llg_fixed_array_peek"

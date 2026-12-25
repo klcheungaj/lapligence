@@ -199,7 +199,7 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
         assert_eq!(*batch, u32::from(*identity == 5), "{identity}");
         assert_eq!(*batch == 0, positions.contains(position), "{identity}");
         assert!(
-            source.contains(&format!("const uint8_t s = st[{position}];")),
+            source.contains(&format!("const uint8_t b = st[{position}];")),
             "{source}"
         );
     }
@@ -208,9 +208,12 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
         vec![
             format!(
                 ".clock = &G_clk, .members = {members}u, .chunk_count = 2u, \
-                 .edge = LLG_EV_POSEDGE"
+                 .chunk_members = {ASSERTION_BATCH_CHUNK}u, .edge = LLG_EV_POSEDGE"
             ),
-            ".clock = &G_clk2, .members = 1u, .chunk_count = 1u, .edge = LLG_EV_NEGEDGE".to_owned(),
+            format!(
+                ".clock = &G_clk2, .members = 1u, .chunk_count = 1u, \
+                 .chunk_members = {ASSERTION_BATCH_CHUNK}u, .edge = LLG_EV_NEGEDGE"
+            ),
         ],
         "{source}"
     );
@@ -234,7 +237,7 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
     assert!(!source.contains("llg_assertion_0_consequent"), "{source}");
     assert!(source.contains("llg_assertion_1_consequent"), "{source}");
     assert!(source.contains("llg_assertion_3_consequent"), "{source}");
-    assert!(source.contains("static uint64_t llg_assertion_batch_0_1(const uint8_t* st)"));
+    assert!(source.contains("static uint64_t llg_assertion_batch_0_1(uint8_t* st)"));
     // A `|=>` member with a true antecedent hands it over without reading
     // its consequent; the disable condition is read once per chunk.
     assert!(
@@ -246,6 +249,116 @@ fn predicate_assertions_are_batched_by_leading_clock_edge() {
             .matches("const int32_t llg_disabled_0 = sv4_to_bool(G_dis);")
             .count(),
         3,
+        "{source}"
+    );
+}
+
+/// A quiet outcome settles a member on the sampled images its predicates
+/// read: a vacuous success on the antecedent's, a quiet `|->` pass on both
+/// predicates', no attempt under `disable iff` on nothing (its condition's
+/// watch ends it). One input row per member and input, after every
+/// assertion.
+#[test]
+fn quiet_members_settle_on_the_inputs_they_read() {
+    let members = ASSERTION_BATCH_CHUNK + 3;
+    let source = render_with_sharing_threshold(&model(members, false), 4).unwrap();
+    let (_, batched) = registrations(&source);
+    let mut expected = Vec::new();
+    for (index, (identity, _, position)) in batched.iter().enumerate() {
+        // Identity 5 is the assume of Shape::new() on the other clock.
+        let member = index - usize::from(index > 3);
+        let (antecedent, overlapped, disable) = if *identity == 5 {
+            (true, true, true)
+        } else {
+            (member % 3 != 0, member % 4 != 1, member % 2 == 0)
+        };
+        let settle = |vacuous: bool| {
+            format!(
+                "st[{position}] = (uint8_t)(LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_SETTLED{});",
+                if vacuous { " | LLG_ASSERTION_BATCH_SETTLED_VACUOUS" } else { "" }
+            )
+        };
+        assert_eq!(
+            source.contains(&settle(true)),
+            antecedent,
+            "{identity}: {source}"
+        );
+        let pass = format!("else {}", settle(false));
+        assert_eq!(source.contains(&pass), overlapped, "{identity}: {source}");
+        let disabled = format!(
+            "}} else if (s == LLG_ASSERTION_BATCH_EDGE) {{\n    {}",
+            settle(false)
+        );
+        assert_eq!(source.contains(&disabled), disable, "{identity}: {source}");
+        let row = |signal: &str| format!(".position = {position}u, .signal = &{signal}");
+        if antecedent {
+            expected.push((*identity == 5, row("G_a")));
+        }
+        if overlapped {
+            expected.push((*identity == 5, row("G_b")));
+        }
+    }
+    // The batches' chunks render in batch order, and so do their rows.
+    expected.sort_by_key(|(other, _)| *other);
+    let expected: Vec<_> = expected.into_iter().map(|(_, row)| row).collect();
+    assert_eq!(
+        registration_rows(&source, "llg_reg_assertion_input"),
+        expected
+    );
+    assert!(
+        source.find("llg_assertion_register_table(").unwrap()
+            < source.find("llg_assertion_register_inputs(").unwrap(),
+        "{source}"
+    );
+}
+
+/// A history domain is an input only on the member's own clock edge, where
+/// it ticks at each edge before the batch runs: a `$past` of another clock
+/// reads a sample its edges do not follow, so that predicate never settles.
+#[test]
+fn history_domains_of_other_clocks_keep_their_members_evaluated() {
+    let mut model = ir_model(0, false);
+    for signal in [CLOCK, OTHER_CLOCK] {
+        model.sampled_clocks.push(IrSampledClock::new(
+            IrSampledClockKind::Edge {
+                signal,
+                posedge: true,
+            },
+            None,
+        ));
+    }
+    for clock in [0, 1] {
+        model
+            .sampled_domains
+            .push(IrSampledDomain::new(clock, read(A), 1));
+    }
+    for domain in [0, 1] {
+        model.assertions.push(assertion(
+            domain as u64,
+            Shape {
+                disable: false,
+                consequent: super::sampled_reads::sampled(
+                    IrSampledFunc::Past,
+                    read(A),
+                    Some(domain),
+                ),
+                ..Shape::new()
+            },
+        ));
+    }
+    let source = render_with_sharing_threshold(&ExecutionModel::lower(model).unwrap(), 4).unwrap();
+    let pass = |position: u32| {
+        format!("else st[{position}] = (uint8_t)(LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_SETTLED);")
+    };
+    assert!(source.contains(&pass(0)), "{source}");
+    assert!(!source.contains(&pass(1)), "{source}");
+    assert_eq!(
+        registration_rows(&source, "llg_reg_assertion_input"),
+        [
+            ".position = 0u, .signal = &G_a",
+            ".position = 0u, .domain = 1ULL, .window = 2u",
+            ".position = 1u, .signal = &G_a",
+        ],
         "{source}"
     );
 }

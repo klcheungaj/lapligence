@@ -25,12 +25,79 @@ pub struct RenderedExpr {
 #[derive(Debug, Default)]
 pub struct SampledReads {
     signals: std::cell::RefCell<std::collections::BTreeSet<usize>>,
+    /// The inputs of the batch member being rendered, while one is
+    /// ([`SampledReads::begin_inputs`]).
+    inputs: std::cell::RefCell<Option<SampledInputs>>,
+}
+
+/// What one rendered sampled evaluation reads: signal images, dense array
+/// cell images and history domains with the deepest tick window a call reads
+/// (`$past(x, n)` reads `n + 1` samples' worth of change, a status function
+/// two). `opaque` marks a read of anything else (a sparse array's sampled
+/// cells, a current value), whose change no sampled image shows.
+#[derive(Clone, Debug, Default)]
+pub(in crate::sim) struct SampledInputs {
+    pub(in crate::sim) signals: std::collections::BTreeSet<usize>,
+    pub(in crate::sim) arrays: std::collections::BTreeSet<usize>,
+    pub(in crate::sim) domains: std::collections::BTreeMap<usize, u64>,
+    pub(in crate::sim) opaque: bool,
+}
+
+impl SampledInputs {
+    /// What either evaluation reads.
+    pub(in crate::sim) fn union(mut self, other: SampledInputs) -> SampledInputs {
+        self.signals.extend(other.signals);
+        self.arrays.extend(other.arrays);
+        for (domain, window) in other.domains {
+            let entry = self.domains.entry(domain).or_insert(0);
+            *entry = (*entry).max(window);
+        }
+        self.opaque |= other.opaque;
+        self
+    }
 }
 
 impl SampledReads {
     /// Record that rendered code reads signal `index` through the snapshot.
     pub(in crate::sim) fn record(&self, index: usize) {
         self.signals.borrow_mut().insert(index);
+        if let Some(inputs) = self.inputs.borrow_mut().as_mut() {
+            inputs.signals.insert(index);
+        }
+    }
+
+    /// Start collecting the inputs of one evaluation; reads rendered until
+    /// [`SampledReads::take_inputs`] are its inputs.
+    pub(in crate::sim) fn begin_inputs(&self) {
+        *self.inputs.borrow_mut() = Some(SampledInputs::default());
+    }
+
+    /// The inputs collected since [`SampledReads::begin_inputs`].
+    pub(in crate::sim) fn take_inputs(&self) -> SampledInputs {
+        self.inputs.borrow_mut().take().unwrap_or_default()
+    }
+
+    /// Record a sampled read of dense array `index`'s cell image.
+    pub(in crate::sim) fn input_array(&self, index: usize) {
+        if let Some(inputs) = self.inputs.borrow_mut().as_mut() {
+            inputs.arrays.insert(index);
+        }
+    }
+
+    /// Record a read of history domain `index` whose result depends on its
+    /// latest `window` samples.
+    pub(in crate::sim) fn input_domain(&self, index: usize, window: u64) {
+        if let Some(inputs) = self.inputs.borrow_mut().as_mut() {
+            let entry = inputs.domains.entry(index).or_insert(0);
+            *entry = (*entry).max(window);
+        }
+    }
+
+    /// Record a read in a sampled context that no sampled image follows.
+    pub(in crate::sim) fn input_opaque(&self) {
+        if let Some(inputs) = self.inputs.borrow_mut().as_mut() {
+            inputs.opaque = true;
+        }
     }
 
     /// The recorded signals in ascending index order.

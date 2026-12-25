@@ -414,6 +414,11 @@ static void end_assertion_attempts(llg_concurrent_assertion_t* assertion, int32_
 static LLG_OUTLYING void assertion_disable_signal_changed(sv4_t* signal) {
     for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
          assertion = assertion->next) {
+        // A batch member's next edge reads the condition again.
+        if (assertion->hot->disable == signal && assertion->hot->batched) {
+            uint8_t* bits = &g.assertion_state[assertion->hot - g.assertion_hot];
+            *bits = (uint8_t)(*bits & ~LLG_ASSERTION_BATCH_SETTLED_BITS);
+        }
         if (assertion->hot->disable == signal && sv4_to_bool(*signal)) {
             assertion_events_enter();
             end_assertion_attempts(assertion, 0);
@@ -679,18 +684,81 @@ static void assertion_edge_drop(llg_concurrent_assertion_t* assertion) {
     }
 }
 
+/* An input of the settling batch members at `positions` changed: their
+ * next edges evaluate them again. */
+static void assertion_inputs_changed(const uint32_t* positions, uint32_t count) {
+    uint8_t* state = g.assertion_state;
+    for (uint32_t index = 0; index < count; index++)
+        state[positions[index]] =
+            (uint8_t)(state[positions[index]] & ~LLG_ASSERTION_BATCH_SETTLED_BITS);
+}
+
+#ifdef LLG_CO_DEBUG
+/* Chunk `chunk` (members `first` to `last`) evaluates every member with an
+ * edge, settled or not: a member that had settled must settle on the same
+ * outcome again. A handover never settles, so the state byte shows any
+ * other outcome. */
+static uint64_t assertion_batch_chunk_verified(llg_assertion_batch_t* batch, uint32_t chunk,
+                                               uint32_t first, uint32_t last) {
+    uint8_t* state = g.assertion_state;
+    for (uint32_t member = first; member < last; member++) {
+        uint8_t* bits = &state[batch->positions[member]];
+        batch->verify[member - first] = *bits;
+        *bits = (uint8_t)(*bits & ~LLG_ASSERTION_BATCH_SETTLED_BITS);
+    }
+    const uint64_t vacuous = batch->chunks[chunk](state);
+    for (uint32_t member = first; member < last; member++) {
+        const uint32_t position = batch->positions[member];
+        const uint8_t before = batch->verify[member - first];
+        const uint8_t settled = LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_SETTLED;
+        if ((before & settled) == settled && state[position] != before) {
+            llg_msg(LLG_MSG_INTERNAL, NULL,
+                    "settled batched assertion %" PRIu32 " changed its outcome", position);
+            abort();
+        }
+    }
+    return vacuous;
+}
+#endif
+
 /* Observed: every pending batch's chunk functions evaluate the first
  * evaluations of its members in line. Members whose attempts go on were
  * marked for the visit that follows (llg_assertion_batch_values); quiet
  * passes leave nothing but their vacuous count, so the order of batches
- * shows nowhere. */
+ * shows nowhere. A chunk whose members with an edge have all settled, or
+ * that has none, is not called: their outcomes repeat, and only the vacuous
+ * successes among them count. */
 static void assertion_batches_run(void) {
     while (g.assertion_batches_pending) {
         llg_assertion_batch_t* batch = g.assertion_batches_pending;
         g.assertion_batches_pending = batch->pending_next;
         uint64_t vacuous = 0;
-        for (uint32_t chunk = 0; chunk < batch->chunk_count; chunk++)
-            vacuous += batch->chunks[chunk](g.assertion_state);
+        uint32_t first = 0;
+        for (uint32_t chunk = 0; chunk < batch->chunk_count; chunk++) {
+            const uint32_t last = batch->members - first > batch->chunk_members
+                                      ? first + batch->chunk_members
+                                      : batch->members;
+            uint8_t* state = g.assertion_state;
+            uint64_t settled = 0;
+            uint32_t edges = 0;
+            uint32_t member = first;
+            for (; member < last; member++) {
+                const uint8_t bits = state[batch->positions[member]];
+                if (!(bits & LLG_ASSERTION_BATCH_EDGE)) continue;
+                if (!(bits & LLG_ASSERTION_BATCH_SETTLED)) break;
+                settled += (bits & LLG_ASSERTION_BATCH_SETTLED_VACUOUS) != 0;
+                edges++;
+            }
+#ifdef LLG_CO_DEBUG
+            if (member != last || edges)
+                settled = assertion_batch_chunk_verified(batch, chunk, first, last);
+            vacuous += settled;
+#else
+            (void)edges;
+            vacuous += member == last ? settled : batch->chunks[chunk](state);
+#endif
+            first = last;
+        }
         assertion_batch_edges_clear(batch);
         if (vacuous > UINT64_MAX - llg_assertion_vacuous_total) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "assertion vacuity counter overflow");
@@ -1354,7 +1422,8 @@ static void assertion_batches_check(void) {
             const uint32_t position = batch->positions[member];
             const uint8_t bits = g.assertion_state[position];
             valid = g.assertion_hot[position].batched &&
-                    (uint8_t)(bits & ~LLG_ASSERTION_BATCH_EDGE) ==
+                    (uint8_t)(bits & ~(LLG_ASSERTION_BATCH_EDGE |
+                                       LLG_ASSERTION_BATCH_SETTLED_BITS)) ==
                         assertion_batch_bits(g.assertion_hot[position].record) &&
                     (batch->pending || !(bits & LLG_ASSERTION_BATCH_EDGE));
         }
@@ -1562,7 +1631,8 @@ static LLG_OUTLYING int32_t assertion_batch_row(llg_reg_reader_t* reader, const 
     const llg_assertion_batch_row_t* row = (const llg_assertion_batch_row_t*)data;
     (void)context;
     sv4_t* clock = (sv4_t*)reg_object(reader, row->clock);
-    if (reader->bad || !clock || !row->members || !row->chunk_count ||
+    if (reader->bad || !clock || !row->members || !row->chunk_members ||
+        row->chunk_count != (row->members - 1u) / row->chunk_members + 1u ||
         (row->edge != LLG_EV_POSEDGE && row->edge != LLG_EV_NEGEDGE))
         return assertion_batch_failure("malformed batch");
     g.assertion_batches[index] = (llg_assertion_batch_t){
@@ -1573,6 +1643,11 @@ static LLG_OUTLYING int32_t assertion_batch_row(llg_reg_reader_t* reader, const 
             row->chunk_count, sizeof(llg_assertion_batch_fn), "concurrent assertion batch chunks"),
         .members = row->members,
         .chunk_count = row->chunk_count,
+        .chunk_members = row->chunk_members,
+#ifdef LLG_CO_DEBUG
+        .verify = (uint8_t*)llg_checked_malloc(row->chunk_members, 1,
+                                               "concurrent assertion batch check"),
+#endif
         .edge = (uint8_t)row->edge};
     g.assertion_batch_count = index + 1u;
     return 1;
@@ -1972,6 +2047,111 @@ LLG_OUTLYING int32_t llg_assertion_register_table(const llg_reg_table_t* tables,
         if (g.assertion_batches[index].registered != g.assertion_batches[index].members)
             return assertion_batch_failure("members missing");
     return 1;
+}
+
+static LLG_OUTLYING int32_t assertion_input_refused(uint32_t index) {
+    (void)index;
+    return assertion_batch_failure("malformed member input");
+}
+
+/* The reader count and list of the input that a row names, or NULL for a
+ * malformed row. Counting (`store` 0) gives each signal image its watch. */
+static LLG_OUTLYING uint32_t** assertion_input_target(llg_reg_reader_t* reader,
+                                                      const llg_assertion_input_row_t* row,
+                                                      int32_t store, uint32_t** count) {
+    const sv4_t* signal = (const sv4_t*)reg_object(reader, row->signal);
+    const void* cells = reg_object(reader, row->cells);
+    if (reader->bad || row->position >= g.assertion_count ||
+        !g.assertion_hot[row->position].batched ||
+        (signal != NULL) + (cells != NULL) + (row->domain != 0) != 1)
+        return NULL;
+    if (signal) {
+        llg_sampled_value_t* item = sampled_record(signal);
+        if (!item) return NULL;
+        if (!item->watch) {
+            if (store) return NULL;
+            size_t at = g.sampled_watch_count;
+            if (at >= UINT32_MAX) return NULL;
+            if ((at & (at - 1u)) == 0) {
+                llg_sampled_watch_t* grown = (llg_sampled_watch_t*)llg_checked_malloc(
+                    at ? at * 2u : 1u, sizeof(*grown), "sampled image watches");
+                if (at) memcpy(grown, g.sampled_watches, at * sizeof(*grown));
+                free(g.sampled_watches);
+                g.sampled_watches = grown;
+            }
+            g.sampled_watches[at] = (llg_sampled_watch_t){.record = item};
+            g.sampled_watch_count = at + 1u;
+            item->watch = (uint32_t)(at + 1u);
+        }
+        llg_sampled_watch_t* watch = &g.sampled_watches[item->watch - 1u];
+        *count = &watch->reader_count;
+        return &watch->readers;
+    }
+    if (cells) {
+        llg_sampled_cells_t* item = sampled_cells_registered((uintptr_t)cells);
+        if (!item) return NULL;
+        *count = &item->reader_count;
+        return &item->readers;
+    }
+    llg_sampled_domain_t* domain = find_sampled_domain(row->domain - 1u);
+    if (!domain || !row->window) return NULL;
+    if (domain->window < row->window) domain->window = row->window;
+    *count = &domain->reader_count;
+    return &domain->readers;
+}
+
+static LLG_OUTLYING int32_t assertion_input_row(llg_reg_reader_t* reader, const void* data,
+                                                uint32_t index, void* context) {
+    const llg_assertion_input_row_t* row = (const llg_assertion_input_row_t*)data;
+    const int32_t store = *(const int32_t*)context;
+    uint32_t* count = NULL;
+    uint32_t** readers = assertion_input_target(reader, row, store, &count);
+    if (!readers || (!store && *count == UINT32_MAX)) return assertion_input_refused(index);
+    if (store) (*readers)[(*count)++] = row->position;
+    else ++*count;
+    return 1;
+}
+
+// The next `count` entries of the reader lists, from `at`.
+static uint32_t* assertion_input_span(uint32_t** at, uint32_t* count) {
+    uint32_t* span = *count ? *at : NULL;
+    *at += *count;
+    *count = 0;
+    return span;
+}
+
+/* Two passes over the rows: the first counts each input's readers, the
+ * second fills one owned list. Between them, the watched signal images
+ * leave the copy list for g.sampled_watches. */
+LLG_OUTLYING int32_t llg_assertion_register_inputs(const llg_reg_table_t* tables, uint32_t count) {
+    if (!g.initialized || g.running || g.config_error || g.assertion_input_readers)
+        return assertion_input_refused(0);
+    uint64_t rows = 0;
+    for (uint32_t table = 0; table < count; table++) rows += tables[table].count;
+    if (!rows || rows > UINT32_MAX) return assertion_input_refused(0);
+    int32_t store = 0;
+    if (!reg_tables_register(tables, count, sizeof(llg_assertion_input_row_t),
+                             assertion_input_row, &store, assertion_input_refused))
+        return 0;
+    for (llg_sampled_value_t** link = &g.sampled_values; *link;) {
+        if ((*link)->watch) *link = (*link)->next;
+        else link = &(*link)->next;
+    }
+    g.assertion_input_readers =
+        (uint32_t*)llg_checked_malloc((size_t)rows, sizeof(uint32_t), "assertion inputs");
+    uint32_t* at = g.assertion_input_readers;
+    for (size_t index = 0; index < g.sampled_watch_count; index++)
+        g.sampled_watches[index].readers =
+            assertion_input_span(&at, &g.sampled_watches[index].reader_count);
+    for (llg_sampled_cells_t* item = g.sampled_cells; item; item = item->next)
+        item->readers = assertion_input_span(&at, &item->reader_count);
+    for (size_t identity = 0; identity < g.sampled_domains_capacity; identity++)
+        if (g.sampled_domains[identity])
+            g.sampled_domains[identity]->readers =
+                assertion_input_span(&at, &g.sampled_domains[identity]->reader_count);
+    store = 1;
+    return reg_tables_register(tables, count, sizeof(llg_assertion_input_row_t),
+                               assertion_input_row, &store, assertion_input_refused);
 }
 
 void llg_assertion_clock_pulse(sv4_t* signal) {

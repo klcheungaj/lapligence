@@ -3330,6 +3330,41 @@ processes or clock edges, at the cost of a few bytes per object.
     to 14 kB); run peak RSS 200,676 kB to 184,180 kB without LTO (202,468 kB
     to 182,644 kB with it), the same output.
 
+### Settled batch members
+
+- **Trade-off:** with predicates evaluated per clock edge in line, the chunk
+  functions still took 5.4% to 5.9% of the samples of `core` and of two
+  larger testbenches around it, and 3.8% of `seq_top`: every edge evaluated
+  every member
+  (517 to 560 on one edge), although 65% to 69% of the evaluations were
+  vacuous successes and almost all others quiet passes, and well under 1%
+  of the sampled signals they read changed in a time step. Half of a
+  chunk's time was loading and testing those images.
+- **Decision:**
+  - A member settles on a quiet outcome (a vacuous success, a quiet `|->`
+    pass, no attempt while `disable iff` holds) when every input the
+    outcome depends on is one the runtime follows: a signal image, a dense
+    array's cell image, or a history domain ticking on the member's own
+    clock edge with no gate. The emitter records the inputs where it renders
+    each sampled read (`SampledReads::begin_inputs`); any other read (a
+    sparse array's sampled cells, a current value, an inlined call, a real,
+    a future or queued value) keeps the outcome unsettled. The choice is
+    static per predicate; nothing falls back at run time.
+  - The chunk writes the outcome into the member's state byte
+    (`LLG_ASSERTION_BATCH_SETTLED`, `..._VACUOUS`) and later edges count it
+    without evaluating. The runtime clears it when a watched signal image
+    differs at its Preponed sample (compared before the copy; those images
+    leave the copy list), when a written cell is listed in a watched cell
+    image, when a domain ticks within the window of samples its readers
+    read, when the disable condition changes and on every other state
+    change (controls, attempts). A chunk whose members with an edge have
+    all settled is not called; its vacuous count is added from the state
+    bytes. `LLG_CO_DEBUG` calls every chunk and aborts if a settled member
+    would settle differently.
+  - Memory: one 4-byte reader entry per member input, one 24-byte watch per
+    watched image and 24 bytes per domain; no per-edge allocation.
+- **Evidence:** EVIDENCE-PENDING
+
 ### Fixed arrays above 2^27 cells: hashed cells
 
 - **Trade-off:** fixed integral arrays now reach 2^44 cells. Up to 2^27 cells

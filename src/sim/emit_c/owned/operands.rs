@@ -233,6 +233,9 @@ impl Frame<'_, '_> {
     /// The image pointer through which this frame reads packed signal
     /// `index`, when it reads the signal's sampled value (recorded).
     pub(super) fn sampled_image(&self, index: usize) -> Option<String> {
+        if self.sampled_reads && self.ctx.model.reads_current_value(index) {
+            self.ctx.sampled_reads.input_opaque();
+        }
         let sampled = self.sampled_reads
             && !self.ctx.model.reads_current_value(index)
             && self.ctx.model.signal(index).ty.width() != 0;

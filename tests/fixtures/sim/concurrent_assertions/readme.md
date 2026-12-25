@@ -232,6 +232,47 @@ assertion. Lines of `SystemVerilog-1800-2009.txt`:
   attempt of 205 ns; `dis` high from 248 to 268 ns ends the attempt of
   245 ns and disables the ticks of 255 and 265 ns.
 
+`settled_predicates.sv` (expected output: the reference run of the same file;
+the `$finish(2)` statistics are llg's) holds the inputs of predicate
+assertions for many clock ticks, then changes them: plain signals, an NBA
+register, a 128-bit vector, an indexed array cell and its index, the sampled
+history of `$past` and of the value change functions, a gated `$past` and one
+of another clock, x and z values, a change that returns within its time step,
+a `disable iff` condition and `$assertoff`/`$asserton`. llg repeats a batched
+assertion's last quiet outcome (a vacuous success, a pass, no attempt while
+disabled) without evaluating it until one of its sampled inputs or its
+disable condition changes; every result and the vacuity count are those of
+evaluating each tick. Lines of `SystemVerilog-1800-2009.txt`:
+- 16.5.1 L21447: "All variables in a concurrent assertion use the value
+  sampled in the Preponed region of a time slot". `a_vac` fails at 105 and
+  115 ns, after `a` rose at 100 ns; the pulse of `g` at 700 ns is no sample,
+  so `a_glitch` never fails.
+- 16.9.3 L22767-22770: "$past returns the value of expression1 that was
+  sampled in the Preponed region of a particular time step strictly prior to
+  the one in which $past is evaluated. If number_of_ticks equals k and if ev
+  is the event expression underlying clocking_event, then the particular
+  time step is the kth strictly prior time step in which the event ev iff
+  expression2 occurred." `a_pastc` reads only the history of `c` and fails
+  two ticks after it, at 225 to 245 ns; `a_gate` fails from 825 to 845 ns
+  on the sample of the gated tick of 815 ns; `a_clk2` fails at 875 and
+  885 ns on samples of `clk2`.
+- 16.9.3 L22686-22688: "The change (or lack of change) is determined by
+  comparing the sampled value of the expression from the Preponed region of
+  the current time step with the sampled value of the expression from the
+  Preponed region of the most recent strictly prior time step in which the
+  clocking event occurred." `a_rose` fails at 205 ns, `a_fell` at 235 ns,
+  `a_stable` at 305 and 325 ns.
+- 16.6 L21539-21541: "if the expression evaluates to X, Z, or 0, then it is
+  interpreted as being false. Otherwise, it is true." `a_x` fails only at
+  725 ns, while `xin` is 1.
+- 16.12 L21560: "The expressions in a disable condition are evaluated using
+  the current values of variables (not sampled)". `a_dis` starts no attempt
+  while `en` holds and fails at 545, 555 and 605 ns, after `en` fell.
+- 20.11 L35047 and L35058: "$assertoff shall stop the checking of all
+  specified assertions until a subsequent $asserton", and "$asserton shall
+  reenable the execution of all specified assertions." `a_ctl` fails at 625
+  and 655 ns but not while it is off.
+
 `registration_tables.sv` (expected output: the reference run of the same
 file) declares 1100 loop generate blocks, each with one assertion over its
 own signal: batched `$rose` asserts, covers with a pass action, sequence

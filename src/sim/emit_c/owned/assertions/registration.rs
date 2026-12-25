@@ -310,7 +310,7 @@ impl<'a> Tables<'a> {
 
     /// Close the tables and return the line of `function` that registers
     /// them, or nothing for no rows.
-    fn finish_call(self, function: &str) -> Result<String, String> {
+    pub(super) fn finish_call(self, function: &str) -> Result<String, String> {
         Ok(match self.finish()? {
             Some((tables, count)) => {
                 format!("    if (!{function}({tables}, {count}u)) return 0;\n")
@@ -462,6 +462,8 @@ pub(in crate::sim::emit_c) fn render(
     // Batches precede their members, whose rows keep their place.
     calls.push_str(&batches.registrations(model, &mut out)?);
     calls.push_str(&assertion_tables(model, batches, actions, &mut out)?);
+    // Inputs name their members by position, so they follow every assertion.
+    calls.push_str(&batches.input_registrations(model, &mut out)?);
     // Free checker variable sets name assumes registered above.
     for (index, set) in model.free_sets().iter().enumerate() {
         if !set.assumes().is_empty() {

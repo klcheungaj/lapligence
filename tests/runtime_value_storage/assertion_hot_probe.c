@@ -475,7 +475,7 @@ static int plain_consequent(void* data) {
 
 /* What a generated chunk function does for its members, from the state
  * bytes alone. */
-static uint64_t batch_member(const uint8_t* state, uint32_t position, int has_antecedent,
+static uint64_t batch_member(uint8_t* state, uint32_t position, int has_antecedent,
                              int overlapped) {
     const uint8_t s = state[position];
     batch_seen[position] = s;
@@ -499,15 +499,15 @@ static uint64_t batch_member(const uint8_t* state, uint32_t position, int has_an
     return 0;
 }
 
-static uint64_t batch_chunk_0(const uint8_t* state) {
+static uint64_t batch_chunk_0(uint8_t* state) {
     batch_calls++;
     return batch_member(state, 1, 1, 1) + batch_member(state, 2, 1, 0);
 }
-static uint64_t batch_chunk_1(const uint8_t* state) {
+static uint64_t batch_chunk_1(uint8_t* state) {
     batch_calls++;
     return batch_member(state, 3, 0, 1);
 }
-static uint64_t batch_chunk_neg(const uint8_t* state) {
+static uint64_t batch_chunk_neg(uint8_t* state) {
     batch_calls++;
     return batch_member(state, 4, 1, 1);
 }
@@ -519,9 +519,11 @@ static int register_batches_but(sv4_t* clock, uint32_t members, uint32_t missing
     static llg_assertion_batch_row_t rows[2];
     static llg_assertion_chunk_row_t chunks[3];
     rows[0] = (llg_assertion_batch_row_t){.clock = probe_object(clock), .members = members,
-                                          .chunk_count = BATCH_CHUNKS, .edge = LLG_EV_POSEDGE};
+                                          .chunk_count = BATCH_CHUNKS, .chunk_members = 2,
+                                          .edge = LLG_EV_POSEDGE};
     rows[1] = (llg_assertion_batch_row_t){.clock = probe_object(clock), .members = 1,
-                                          .chunk_count = 1, .edge = LLG_EV_NEGEDGE};
+                                          .chunk_count = 1, .chunk_members = 2,
+                                          .edge = LLG_EV_NEGEDGE};
     chunks[0].chunk = probe_function((llg_reg_fn)batch_chunk_0);
     chunks[1].chunk = probe_function((llg_reg_fn)batch_chunk_1);
     chunks[2].chunk = probe_function((llg_reg_fn)batch_chunk_neg);
@@ -619,7 +621,8 @@ static void exercise_batches(void) {
     uint64_t failed = llg_assertion_failure_counts[LLG_ASSERTION_ASSERT];
     batch_calls = 0;
     CHECK(run_concurrent_assertions_pass() == 1);
-    CHECK(batch_calls == BATCH_CHUNKS);
+    /* Chunk 1's only member has no edge: nothing calls it. */
+    CHECK(batch_calls == 1);
     CHECK(batch_seen[2] ==
           (LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_OFF | LLG_ASSERTION_BATCH_ATTEMPTS));
     CHECK(llg_assertion_failure_counts[LLG_ASSERTION_ASSERT] == failed + 1u);
@@ -639,9 +642,10 @@ static void exercise_batches(void) {
     CHECK(g.assertion_state[1] == LLG_ASSERTION_BATCH_OFF);
     CHECK(g.assertion_state[4] == LLG_ASSERTION_BATCH_OFF);
     failed = llg_assertion_failure_counts[LLG_ASSERTION_ASSERT];
+    batch_calls = 0;
     CHECK(run_concurrent_assertions_pass() == 1);
     CHECK(llg_assertion_failure_counts[LLG_ASSERTION_ASSERT] == failed);
-    CHECK(batch_seen[1] == LLG_ASSERTION_BATCH_OFF);
+    CHECK(batch_calls == 0);
     llg_rt_cleanup();
     CHECK(g.assertion_state == NULL && g.assertion_batches == NULL);
     CHECK(g.assertion_batch_count == 0 && g.assertion_batches_pending == NULL);
@@ -756,6 +760,125 @@ static const llg_assertion_action_class_t shared_actions = {
 static const llg_assertion_action_class_t small_actions = {
     &small_action_desc, shared_action_records, sizeof(uint32_t), 3u};
 
+/* Settled members (LLG_ASSERTION_BATCH_SETTLED): one batch of one chunk
+ * whose member, `settle_image |-> 1` disabled by `settle_disable`, reads the
+ * Preponed image of `settle_input` (its input row). A quiet outcome repeats
+ * at later edges without a call (each call is checked under LLG_CO_DEBUG)
+ * until the image changes, the condition changes or a control task runs. */
+static unsigned settle_calls;
+static sv4_t settle_input;
+static sv4_t settle_disable;
+static const sv4_t* settle_image;
+
+static uint64_t settle_chunk(uint8_t* state) {
+    settle_calls++;
+    const uint8_t b = state[0];
+    const uint8_t s = (uint8_t)(b & ~LLG_ASSERTION_BATCH_SETTLED_BITS);
+    if (s == LLG_ASSERTION_BATCH_EDGE && (b & LLG_ASSERTION_BATCH_SETTLED))
+        return (b & LLG_ASSERTION_BATCH_SETTLED_VACUOUS) != 0;
+    if (s != LLG_ASSERTION_BATCH_EDGE) return 0;
+    if (sv4_to_bool(settle_disable)) {
+        state[0] = LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_SETTLED;
+        return 0;
+    }
+    if (!sv4_to_bool(*settle_image)) {
+        state[0] = LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_SETTLED_BITS;
+        return 1;
+    }
+    state[0] = LLG_ASSERTION_BATCH_EDGE | LLG_ASSERTION_BATCH_SETTLED;
+    return 0;
+}
+
+static void settle_sample(int value) {
+    sv4_replace(&settle_input, sv4_from_u64((uint64_t)value, 1, 0));
+    g.now++;
+    sample_preponed_values();
+}
+
+/* An edge and its Observed pass: whether the chunk ran, and the vacuous
+ * successes counted. */
+static int settle_edge(sv4_t* clock, uint64_t* vacuous) {
+    const unsigned calls = settle_calls;
+    const uint64_t before = llg_assertion_vacuous_total;
+    batch_edge(clock, 0);
+    batch_edge(clock, 1);
+    CHECK(run_concurrent_assertions_pass() == 1);
+    *vacuous = llg_assertion_vacuous_total - before;
+    return settle_calls != calls;
+}
+
+static void exercise_settled_members(void) {
+    llg_rt_init();
+    probe_ref_count = 0;
+    sv4_t clock = sv4_zero(1, 0);
+    settle_input = sv4_zero(1, 0);
+    settle_disable = sv4_zero(1, 0);
+    settle_image = llg_sampled_register_value(&settle_input);
+    static llg_assertion_batch_row_t batch_rows[1];
+    static llg_assertion_chunk_row_t chunk_rows[1];
+    batch_rows[0] = (llg_assertion_batch_row_t){.clock = probe_object(&clock), .members = 1,
+                                                .chunk_count = 1, .chunk_members = 8,
+                                                .edge = LLG_EV_POSEDGE};
+    chunk_rows[0].chunk = probe_function((llg_reg_fn)settle_chunk);
+    const llg_reg_table_t batches = probe_table(batch_rows, 1);
+    const llg_reg_table_t chunks = probe_table(chunk_rows, 1);
+    CHECK(llg_assertion_register_batches(&batches, 1, &chunks, 1) == 1);
+    llg_assertion_row_t member = batched_row(0, 1, LLG_ASSERTION_ASSERT, 1, 21u);
+    member.disable = probe_object(&settle_disable);
+    CHECK(register_row(&member) == 1);
+    static llg_assertion_input_row_t inputs[1];
+    inputs[0] = (llg_assertion_input_row_t){.position = 0, .signal = probe_object(&settle_input)};
+    const llg_reg_table_t input_table = probe_table(inputs, 1);
+    CHECK(llg_assertion_register_inputs(&input_table, 1) == 1);
+    /* The watched image leaves the copy list. */
+    CHECK(g.sampled_watch_count == 1 && g.sampled_values == NULL);
+    CHECK(g.sampled_watches[0].reader_count == 1 && g.sampled_watches[0].readers[0] == 0);
+    CHECK(llg_assertion_register_inputs(&input_table, 1) == 0);
+    llg_last_failure = 0;
+    g.finish = 0;
+#ifdef LLG_CO_DEBUG
+    const int skips = 0;
+#else
+    const int skips = 1;
+#endif
+    uint64_t vacuous = 0;
+    settle_sample(0);
+    CHECK(settle_edge(&clock, &vacuous) && vacuous == 1);
+    CHECK(g.assertion_state[0] == LLG_ASSERTION_BATCH_SETTLED_BITS);
+    CHECK(settle_edge(&clock, &vacuous) == !skips && vacuous == 1);
+    /* An unchanged image keeps the outcome; a changed one ends it. */
+    settle_sample(0);
+    CHECK(settle_edge(&clock, &vacuous) == !skips && vacuous == 1);
+    settle_sample(1);
+    CHECK(sv4_to_bool(*settle_image));
+    CHECK(g.assertion_state[0] == 0);
+    CHECK(settle_edge(&clock, &vacuous) && vacuous == 0);
+    CHECK(g.assertion_state[0] == LLG_ASSERTION_BATCH_SETTLED);
+    CHECK(settle_edge(&clock, &vacuous) == !skips && vacuous == 0);
+    /* The disable condition: no attempt while it holds, then again one. */
+    sv4_replace(&settle_disable, sv4_from_u64(1, 1, 0));
+    assertion_disable_signal_changed(&settle_disable);
+    CHECK(g.assertion_state[0] == 0);
+    CHECK(settle_edge(&clock, &vacuous) && vacuous == 0);
+    settle_sample(0);
+    CHECK(settle_edge(&clock, &vacuous) && vacuous == 0);
+    CHECK(settle_edge(&clock, &vacuous) == !skips && vacuous == 0);
+    sv4_replace(&settle_disable, sv4_zero(1, 0));
+    assertion_disable_signal_changed(&settle_disable);
+    CHECK(settle_edge(&clock, &vacuous) && vacuous == 1);
+    /* $assertoff and $asserton end the outcome as well. */
+    CHECK(llg_assertion_control(LLG_ASSERTION_CONTROL_OFF, NULL, 0, NULL, 0) == 1);
+    CHECK(llg_assertion_control(LLG_ASSERTION_CONTROL_ON, NULL, 0, NULL, 0) == 1);
+    CHECK(g.assertion_state[0] == 0);
+    CHECK(settle_edge(&clock, &vacuous) && vacuous == 1);
+    llg_rt_cleanup();
+    CHECK(g.sampled_watches == NULL && g.sampled_watch_count == 0);
+    CHECK(g.assertion_input_readers == NULL);
+    sv4_destroy(&clock);
+    sv4_destroy(&settle_input);
+    sv4_destroy(&settle_disable);
+}
+
 static void exercise_shared_actions(void) {
     sv4_t clock = sv4_zero(1, 0);
     for (int variant = 0; variant < 4; variant++) {
@@ -797,6 +920,7 @@ int main(void) {
     exercise_marks();
     exercise_batches();
     exercise_batch_refusals();
+    exercise_settled_members();
     exercise_shared_actions();
     CHECK(value_test_live() == 0);
     puts("assertion hot parts: OK");

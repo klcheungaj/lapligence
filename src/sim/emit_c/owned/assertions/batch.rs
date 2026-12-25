@@ -2,6 +2,7 @@
 //! `llg_assertion_register_batches` (`rt/llg_rt.h`), their chunk functions
 //! and their registration rows.
 use super::*;
+use crate::sim::emit_c::context::SampledInputs;
 
 /// Members per chunk function. A chunk function evaluates this many
 /// assertions of one leading clock edge in line. Fewer members make more
@@ -22,6 +23,9 @@ pub(in crate::sim::emit_c) struct AssertionBatches {
     /// The batch of each assertion, by IR index.
     member_of: Vec<Option<u32>>,
     batches: Vec<Batch>,
+    /// The inputs of every member that may settle, by position, collected
+    /// while the chunk functions render ([`AssertionBatches::chunks`]).
+    inputs: std::cell::RefCell<Vec<(u32, SampledInputs)>>,
 }
 
 struct Batch {
@@ -76,6 +80,7 @@ impl AssertionBatches {
             evaluated,
             member_of,
             batches,
+            inputs: std::cell::RefCell::new(Vec::new()),
         })
     }
 
@@ -93,11 +98,20 @@ impl AssertionBatches {
     /// The chunk functions of every batch.
     pub(in crate::sim::emit_c) fn chunks(&self, base: &RCtx<'_>) -> Result<String, String> {
         let mut out = String::new();
+        let mut inputs = Vec::new();
         for (batch_index, batch) in self.batches.iter().enumerate() {
             for (chunk_index, members) in batch.members.chunks(ASSERTION_BATCH_CHUNK).enumerate() {
-                out.push_str(&chunk(base, batch_index, chunk_index, members)?);
+                out.push_str(&chunk(
+                    base,
+                    batch,
+                    batch_index,
+                    chunk_index,
+                    members,
+                    &mut inputs,
+                )?);
             }
         }
+        *self.inputs.borrow_mut() = inputs;
         Ok(out)
     }
 
@@ -132,6 +146,10 @@ impl AssertionBatches {
                 ),
                 ("members", Field::Value(format!("{}u", batch.members.len()))),
                 ("chunk_count", Field::Value(format!("{chunks}u"))),
+                (
+                    "chunk_members",
+                    Field::Value(format!("{ASSERTION_BATCH_CHUNK}u")),
+                ),
                 (
                     "edge",
                     Field::Value(
@@ -169,6 +187,57 @@ impl AssertionBatches {
             "    if (!llg_assertion_register_batches({batches}, {batch_tables}u, {chunks}, {chunk_tables}u)) return 0;\n"
         ))
     }
+
+    /// The input rows of the members that may settle, written to `out`, and
+    /// their registration line, which follows every assertion's: a row names
+    /// its member by position.
+    pub(in crate::sim::emit_c) fn input_registrations(
+        &self,
+        model: &IrModel,
+        out: &mut String,
+    ) -> Result<String, String> {
+        use super::registration::{Field, Tables};
+        let inputs = self.inputs.borrow();
+        let count = inputs
+            .iter()
+            .map(|(_, inputs)| inputs.signals.len() + inputs.arrays.len() + inputs.domains.len())
+            .sum();
+        let mut rows = Tables::new(
+            out,
+            "llg_assertion_input_row_t",
+            "llg_reg_assertion_input",
+            count,
+        );
+        for (position, inputs) in inputs.iter() {
+            let position = || ("position", Field::Value(format!("{position}u")));
+            for &signal in &inputs.signals {
+                rows.row(vec![
+                    position(),
+                    (
+                        "signal",
+                        Field::Object(format!(
+                            "&{}",
+                            super::registration::signal_name(model, signal)
+                        )),
+                    ),
+                ])?;
+            }
+            for &array in &inputs.arrays {
+                rows.row(vec![
+                    position(),
+                    ("cells", Field::Object(model.array(array).c_name.clone())),
+                ])?;
+            }
+            for (&domain, &window) in &inputs.domains {
+                rows.row(vec![
+                    position(),
+                    ("domain", Field::Value(format!("{}ULL", domain + 1))),
+                    ("window", Field::Value(format!("{window}u"))),
+                ])?;
+            }
+        }
+        rows.finish_call("llg_assertion_register_inputs")
+    }
 }
 
 fn chunk_name(batch: usize, chunk: usize) -> String {
@@ -182,32 +251,60 @@ fn chunk_name(batch: usize, chunk: usize) -> String {
 /// attempt with a true antecedent lives on. A member with attempts in
 /// progress hands over both predicates. `st` and `llg_vacuous` are the
 /// chunk function's.
+///
+/// A quiet outcome whose predicates read only inputs the runtime follows
+/// (`tracked`) settles the member: its state byte keeps the outcome until
+/// one of those inputs changes, and edges before that repeat it without an
+/// evaluation. No attempt while `disable iff` holds settles as well; the
+/// condition's own watch ends that. Returns the inputs of the outcomes that
+/// settle, or `None` when none does on its inputs.
 fn member(
     frame: &mut Frame<'_, '_>,
+    owner: &Batch,
     assertion: &IrAssertion,
     position: u32,
     disabled: &str,
-) -> Result<(), String> {
+) -> Result<Option<SampledInputs>, String> {
     const EDGE: &str = "LLG_ASSERTION_BATCH_EDGE";
     let engine = format!("llg_assertion_batch_values({position}u, ");
+    let settle = |vacuous: bool| {
+        format!(
+            "st[{position}] = (uint8_t)({EDGE} | LLG_ASSERTION_BATCH_SETTLED{});",
+            if vacuous {
+                " | LLG_ASSERTION_BATCH_SETTLED_VACUOUS"
+            } else {
+                ""
+            }
+        )
+    };
     frame.line("{");
-    frame.line(format!("const uint8_t s = st[{position}];"));
+    frame.line(format!("const uint8_t b = st[{position}];"));
+    frame.line("const uint8_t s = (uint8_t)(b & ~LLG_ASSERTION_BATCH_SETTLED_BITS);");
     frame.line(format!(
-        "if (s == {EDGE} ? !{disabled} : (s & ({EDGE} | LLG_ASSERTION_BATCH_ATTEMPTS)) == ({EDGE} | LLG_ASSERTION_BATCH_ATTEMPTS)) {{"
+        "if (s == {EDGE} && (b & LLG_ASSERTION_BATCH_SETTLED)) {{"
     ));
+    frame.line("llg_vacuous += (b & LLG_ASSERTION_BATCH_SETTLED_VACUOUS) != 0;");
+    frame.line(format!(
+        "}} else if (s == {EDGE} ? !{disabled} : (s & ({EDGE} | LLG_ASSERTION_BATCH_ATTEMPTS)) == ({EDGE} | LLG_ASSERTION_BATCH_ATTEMPTS)) {{"
+    ));
+    let mut settled: Option<SampledInputs> = None;
     let antecedent = match assertion.antecedent() {
         Some(expression) => {
-            let truth = frame.condition(expression)?;
+            let (truth, read) = predicate(frame, owner, expression)?;
             frame.line(format!("if (!{truth} && s == {EDGE}) {{"));
             frame.line("llg_vacuous++;");
+            if let Some(read) = &read {
+                frame.line(settle(true));
+                settled = Some(read.clone());
+            }
             frame.line("} else {");
-            Some(truth)
+            Some((truth, read))
         }
         None => None,
     };
     let antecedent_bits = antecedent
         .as_ref()
-        .map(|truth| {
+        .map(|(truth, _)| {
             format!(
                 "({truth} ? LLG_ASSERTION_BATCH_ANTECEDENT : 0u) | LLG_ASSERTION_BATCH_ANTECEDENT_READ | "
             )
@@ -221,12 +318,25 @@ fn member(
         frame.line(format!("{engine}{antecedent_bits}0u);"));
         frame.line("} else {");
     }
-    let truth = frame.condition(consequent)?;
+    let (truth, read) = predicate(frame, owner, consequent)?;
     let values = format!(
         "{engine}{antecedent_bits}({truth} ? LLG_ASSERTION_BATCH_CONSEQUENT : 0u) | LLG_ASSERTION_BATCH_CONSEQUENT_READ);"
     );
     if assertion.overlapped() {
         frame.line(format!("if (s != {EDGE} || !{truth}) {values}"));
+        // A quiet pass repeats while neither predicate's inputs change.
+        let pass = match (&antecedent, read) {
+            (None, Some(read)) => Some(read),
+            (Some((_, Some(first))), Some(read)) => Some(first.clone().union(read)),
+            _ => None,
+        };
+        if let Some(pass) = pass {
+            frame.line(format!("else {}", settle(false)));
+            settled = Some(match settled {
+                Some(vacuous) => vacuous.union(pass),
+                None => pass,
+            });
+        }
     } else {
         frame.line(values);
         frame.line("}");
@@ -234,9 +344,46 @@ fn member(
     if antecedent.is_some() {
         frame.line("}");
     }
+    if disabled != "0" {
+        frame.line(format!("}} else if (s == {EDGE}) {{"));
+        frame.line(settle(false));
+    }
     frame.line("}");
     frame.line("}");
-    Ok(())
+    Ok(settled)
+}
+
+/// The truth value of one predicate, and what it reads when the runtime
+/// follows all of it.
+fn predicate(
+    frame: &mut Frame<'_, '_>,
+    owner: &Batch,
+    expression: &IrExpr,
+) -> Result<(String, Option<SampledInputs>), String> {
+    let reads = frame.ctx.sampled_reads;
+    reads.begin_inputs();
+    let truth = frame.condition(expression);
+    let read = reads.take_inputs();
+    let truth = truth?;
+    let tracked = tracked(frame.ctx.model, owner, &read);
+    Ok((truth, tracked.then_some(read)))
+}
+
+/// Whether the runtime sees every change of what `inputs` reads: sampled
+/// images, and history domains of the batch's own clock edge with no gate,
+/// which tick at each of its edges before the batch runs. A domain read in
+/// a step without its tick would see the step's own values.
+fn tracked(model: &IrModel, owner: &Batch, inputs: &SampledInputs) -> bool {
+    !inputs.opaque
+        && inputs.domains.keys().all(|&domain| {
+            let clock = &model.sampled_clocks()[model.sampled_domains()[domain].clock];
+            clock.gate.is_none()
+                && matches!(
+                    clock.kind,
+                    IrSampledClockKind::Edge { signal, posedge }
+                        if signal == owner.clock && posedge == owner.posedge
+                )
+        })
 }
 
 /// One chunk function: the members' disable iff conditions are read once,
@@ -244,9 +391,11 @@ fn member(
 /// while the chunk runs.
 fn chunk(
     base: &RCtx<'_>,
+    owner: &Batch,
     batch: usize,
     chunk: usize,
     members: &[(usize, u32)],
+    inputs: &mut Vec<(u32, SampledInputs)>,
 ) -> Result<String, String> {
     let model = base.model;
     let ctx = RCtx {
@@ -277,13 +426,16 @@ fn chunk(
             .disable_signal()
             .map(|signal| format!("llg_disabled_{}", disables[&signal]))
             .unwrap_or_else(|| "0".to_owned());
-        member(&mut frame, assertion, *position, &disabled)
+        let settled = member(&mut frame, owner, assertion, *position, &disabled)
             .map_err(|error| crate::sim::located::locate_at(assertion.location(), error))?;
+        if let Some(read) = settled {
+            inputs.push((*position, read));
+        }
     }
     frame.end_frame_scopes();
     frame.line("return llg_vacuous;");
     Ok(format!(
-        "static uint64_t {}(const uint8_t* st) {{\n{}\n}}\n\n",
+        "static uint64_t {}(uint8_t* st) {{\n{}\n}}\n\n",
         chunk_name(batch, chunk),
         frame.callback_code("return llg_vacuous;")
     ))

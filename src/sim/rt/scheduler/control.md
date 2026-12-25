@@ -165,7 +165,7 @@ no assertion result, counter or control.
 Models register from constant tables of rows (`llg_rt.h`, registration
 tables), one call per category in a fixed order: sampled signals, cell
 images, clocks, domains, batches with their chunk functions, assertions,
-free variable sets. Rows hold no address: their fields index the table's
+the inputs of settling batch members, free variable sets. Rows hold no address: their fields index the table's
 references, which the table's function stores into an array the runtime
 owns while the table registers (`registration.c`), and its string pool. A
 call registers its rows in order through the same checks as one row at a
@@ -178,6 +178,19 @@ that order. Batches register before every assertion and copy their chunk
 functions; each member takes the position of its row, so the runtime fills
 the batch's member positions, and every batch must be complete when the
 assertion table ends.
+
+A batch member whose evaluation was quiet and whose predicates read only
+signal images, dense cell images and history domains of its own ungated
+clock edge settles (`LLG_ASSERTION_BATCH_SETTLED`, `llg_rt.h`): later edges
+repeat the outcome, counting a vacuous success, without calling the chunk.
+Its input rows make it a reader of each of those inputs; a Preponed sample
+that changes a watched signal image (`g.sampled_watches`, compared before it
+is copied) or lists a written cell, a domain tick within the window its
+readers read, a change of its `disable iff` condition and any change of its
+other state bits clear the outcome. Watched value-only images leave
+`g.sampled_values` for the watch array. `LLG_CO_DEBUG` calls every chunk with
+the outcomes cleared and aborts if a settled member settles on a different
+one.
 
 A model registers every concurrent assertion but an `assert` or `assume`
 whose whole property is a constant that holds and that has no pass action,

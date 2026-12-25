@@ -138,7 +138,9 @@ impl Frame<'_, '_> {
                 // current value (IEEE 1800-2009 17.7.2).
                 let sampled = self.sampled_reads && !self.ctx.model.reads_current_value(*index);
                 if sampled && matches!(signal.ty, IrType::Real { .. }) {
-                    // Real variables keep their own numeric Preponed snapshot.
+                    // Real variables keep their own numeric Preponed snapshot,
+                    // which no batch member follows.
+                    self.ctx.sampled_reads.input_opaque();
                     let image = self.ctx.sampled_reads.image(*index);
                     self.value(format!("(*{image})"), 0, false)
                 } else if sampled && signal.ty.width() != 0 {
@@ -149,6 +151,9 @@ impl Frame<'_, '_> {
                         signal.ty.signed(),
                     )
                 } else {
+                    if self.sampled_reads {
+                        self.ctx.sampled_reads.input_opaque();
+                    }
                     let code = if matches!(signal.ty, IrType::Real { .. }) {
                         signal.c_name.clone()
                     } else if signal.net_alias.is_empty() {
