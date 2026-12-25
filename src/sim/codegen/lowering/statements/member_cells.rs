@@ -14,6 +14,9 @@ use super::*;
 /// The branches one statement's cell selections may multiply to.
 const MEMBER_CELL_BRANCH_LIMIT: usize = 256;
 
+/// The lowered branch of each declared cell, and the one for no cell.
+type CellBranches = (Vec<(i32, Option<IrStmt>)>, IrStmt);
+
 /// A run-time cell select whose container member a statement names.
 pub(super) struct MemberCell {
     /// The container member (`s.e[i].q`).
@@ -201,7 +204,7 @@ impl EmitCtx<'_, '_> {
         cell: &MemberCell,
         low: i32,
         high: i32,
-    ) -> Result<(Vec<(i32, Option<IrStmt>)>, IrStmt), String> {
+    ) -> Result<CellBranches, String> {
         let mut branches = Vec::with_capacity(low.abs_diff(high) as usize + 1);
         for declared in low..=high {
             self.cg.index_pins.insert(cell.index, i128::from(declared));
