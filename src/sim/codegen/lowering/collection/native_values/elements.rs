@@ -1629,13 +1629,15 @@ impl Codegen<'_> {
     /// storage, or a select inside one, with constant or run-time indices.
     pub(in crate::sim::codegen) fn names_element_member(&self, node: NodeId) -> bool {
         match self.kind(node) {
+            // The path may start at a member-array cell of the element
+            // (`a[1].e[2].m`).
             NodeKind::Expr(ExprKind::HierPath { parts, refs }) => {
                 parts.iter().skip(1).any(|part| !part.is_empty())
-                    && refs
-                        .first()
-                        .copied()
-                        .flatten()
-                        .is_some_and(|first| self.record_element_of(first).is_some())
+                    && refs.first().copied().flatten().is_some_and(|first| {
+                        self.record_element_of(first).is_some()
+                            || (matches!(self.kind(first), NodeKind::Expr(_))
+                                && self.names_element_member(first))
+                    })
             }
             NodeKind::Expr(ExprKind::ArraySelect { base, .. }) => {
                 self.db.array_select_path(node).is_some_and(|(owner, _)| {

@@ -444,6 +444,10 @@ Macros, includes and their edition-specific behavior are counted in §11.
   one, and its cells read whole at constant and run-time indices; one
   whose cells pass the 4096-leaf limit of a native value is held as one item
   ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
+  A member below a cell of a member array of such an element of a module
+  array (`a[1].e[1].q`, `a[1].e[1].v`) is written nonblocking like a direct
+  member: queued at issue and found again at the commit
+  ([ki_simb_defects_14](../tests/fixtures/sim/feature_completion/ki_simb_defects_14/readme.md)).
   Scalar members of a native record
   call result (`f(x).s`, `f(x).n + 1`) and nested record pattern items from
   calls (`'{inner: f()}`) are evaluated through a temporary. Multidimensional
