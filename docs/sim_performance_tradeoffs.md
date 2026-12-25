@@ -3423,6 +3423,53 @@ processes or clock edges, at the cost of a few bytes per object.
   - Model C +2.2% to +2.8% (442 to 1,537 input rows), text +0.5% to
     +0.8%, run peak RSS unchanged (14,080 kB at start on both sides).
 
+### Followed history domains, watch pairs and the disable index
+
+- **Trade-off:** after settled batch members, a history domain still
+  evaluated its sample at every tick of its clock and copied it into its
+  ring (5.9% of the samples of `seq_top`), although 98.8% to 98.9% of the
+  8.4M (`seq_top`) and 16.2M (`core`) ticks sampled the value of the tick
+  before; the Preponed compare of watched images chased a pointer per image
+  (5.7% self in `seq_top`); and a change of a `disable iff` condition walked
+  every assertion of the model (622,636 visits for 1,202 changes in
+  `core`), which grows with the model, not with the condition.
+- **Decision:**
+  - A domain whose sample is pure and reads only signal and dense cell
+    images is followed: the watches and cell images of its inputs list it,
+    and a change marks it stale. A tick of a domain that is not stale
+    evaluates nothing (images are fixed within a time step); the history is
+    a ring of runs of equal samples, so the tick extends the newest run with
+    two stores, and `$past(e, k)` finds its run by a binary search by age.
+    Every other domain starts a run per tick, as one sample per tick before.
+    The choice is static per domain; nothing falls back at run time.
+  - The watched images and their signals form a dense pair array compared
+    in line for narrow values.
+  - A disable condition's assertions are found through an index by the
+    condition's address, so a change visits only the assertions it
+    disables (scale test: 100K assertions, every 100th on one condition).
+  - Not done: per-chunk clean counts (the batch edge, pass and clear each
+    walk every member): 65% to 76% of the chunks were clean, but the
+    measured gain was within noise (`core` -0.9%, `seq_top` +0.6% median)
+    for an extra state to keep in step with every write of a member's
+    state byte. The Preponed copy of images no assertion reads and per-cell
+    unsettling showed no share (`seq_top` copies no plain image; `core`
+    copies 2 per step and 0.1 cell changes per step).
+  - Memory: 24 bytes more per domain and 8 per ring slot (the run tick
+    numbers), 16 more per watch and cell image (its followed domains), one
+    8-byte reader per followed domain input, one 16-byte pair per watched
+    image, and per disable condition a 24-byte entry with 4 bytes per
+    assertion it disables; no per-tick allocation.
+- **Evidence:** release `llg` against its base (the dev head it was merged
+  with), models built by `llg` itself, 5 rounds per row, base and tip
+  alternating on one CPU, rows in parallel under the load of other jobs,
+  the same output on every run: `seq_top` -6.6% paired (5/5), `core` -4.2%
+  paired in the quieter of two passes (5/5; -6.1% in the other, 4/5),
+  `greedy` -1.1% paired (4/5), `top` ambiguous (+0.1% paired, -2.6% best
+  round, 2/5; -9.5% paired in the noisier pass) and a model with no history
+  domain -1.4% (4/5). Per item, `seq_top`/`core`: followed domains
+  -1.6%/-1.2%, watch pairs with the index -/-1.8% (`seq_top` too noisy to
+  tell), runs of samples -2.4%/+0.2% (noise).
+
 ### Fixed arrays above 2^27 cells: hashed cells
 
 - **Trade-off:** fixed integral arrays now reach 2^44 cells. Up to 2^27 cells

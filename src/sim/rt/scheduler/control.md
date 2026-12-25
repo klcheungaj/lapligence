@@ -189,17 +189,25 @@ that changes a watched signal image (`g.sampled_watches`, compared before it
 is copied) or lists a written cell, a domain tick within the window its
 readers read, a change of its `disable iff` condition and any change of its
 other state bits clear the outcome. Watched value-only images leave
-`g.sampled_values` for the watch array. `LLG_CO_DEBUG` calls every chunk with
-the outcomes cleared and aborts if a settled member settles on a different
-one.
+`g.sampled_values` for the watch array; the Preponed compare reads each
+watched image and its signal from a dense pair array
+(`g.sampled_watch_pairs`) and compares narrow ones in line. `LLG_CO_DEBUG`
+calls every chunk with the outcomes cleared and aborts if a settled member
+settles on a different one.
+
+A change of a `disable iff` condition visits only the assertions it disables
+(`llg_assertion_disable_t`, found by the condition's address), in
+registration order.
 
 A history domain whose sample is pure and reads only signal and dense cell
 images is followed (`llg_sampled_register_domain_inputs`): the same watches
-and cell images list it, and a change marks it stale. A tick of a domain
-that is not stale takes no evaluation: a new time step copies the newest
-sample into its slot and a repeated tick of the step leaves it. Images
-cannot change within a time step, so the repeat is the value an evaluation
-gives; `LLG_CO_DEBUG` evaluates it anyway and aborts on a difference.
+and cell images list it, and a change marks it stale. A domain's history is
+a ring of runs, each one sample taken at consecutive ticks; a tick of a
+domain that is not stale takes no evaluation: a new time step extends the
+newest run and a repeated tick of the step leaves it. Images cannot change
+within a time step, so the repeat is the value an evaluation gives;
+`LLG_CO_DEBUG` evaluates it anyway and aborts on a difference. `$past(e, k)`
+finds the run of its tick by a binary search over the ring.
 
 A model registers every concurrent assertion but an `assert` or `assume`
 whose whole property is a constant that holds and that has no pass action,
