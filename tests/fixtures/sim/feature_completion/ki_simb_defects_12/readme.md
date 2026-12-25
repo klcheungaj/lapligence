@@ -141,3 +141,50 @@ displayed at the end of the time step ..."
 if any bit in the address is X or Z, then the index shall be invalid. The
 result of reading from an array with an invalid index shall return the
 default uninitialized value for the array element type."
+
+## Multi-dimensional member arrays through a class handle (`class_member_arrays_2d*`)
+
+A cell of a two- or three-dimensional record member array of a class
+property reached through a handle (`h.m.big[2][2].v`, `h.nxt.m.big[3][4]`)
+rejected ("hierarchical assignment target ... only plain per-instance
+signals are", "hierarchical reference ... is not supported", "unsupported
+object method receiver"), while a one-dimensional one worked. The frontend
+keeps the select of the leading indices as a child of a select of several
+unpacked dimensions, so the path naming the handle and the property sits
+below that child; the finders of that path looked at the direct children
+only. They now share `select_path_child`, which also searches the nested
+select: the packed-property projection, the native value path and its
+located selects, and the dependencies a task waiting on a `ref` formal bound
+to such a cell takes (which found nothing, so the wait slept).
+
+- `class_member_arrays_2d`: packed properties with 2x2, 4x5 and 2x3x4 member
+  arrays, native properties with a string member and with queue members
+  below 2x2 and 4x5 cells (fewer and 16 or more cells), constant and run-time
+  indices, whole cells and rows, a handle chain and a method's `this`.
+- `class_member_arrays_2d_waits`: an invalid run-time index reads the default
+  and drops writes, and tasks waiting on `ref` formals bound to such cells
+  wake. The expected output follows the clauses, checked by hand line by
+  line: the industry-standard simulator rejects such `ref` actuals ("not yet
+  supported") and stops the run at the invalid index ("Reference To Out Of
+  Bound Array Word").
+
+7.4.5 (L8122-8123): "A multidimensional array is an array of arrays.
+Multidimensional arrays can be declared by including multiple dimensions in
+a single declaration."
+
+8.5 (L9716): "The data fields of an object can be used by qualifying class
+property names with an instance name."
+
+7.4.6 (L8235-8237): "If an index expression is out of the address bounds or
+if any bit in the address is X or Z, then the index shall be invalid. The
+result of reading from an array with an invalid index shall return the
+default uninitialized value for the array element type. Writing to an array
+with an invalid index shall perform no operation."
+
+13.5.2 (L19103-19104): "Arguments passed by reference are not copied into the
+subroutine area, rather, a reference to the original argument is passed to
+the subroutine. The subroutine can then access the argument data via the
+reference."
+
+9.4.2 (L11807): "An implicit event shall be detected on any change in the
+value of the expression."

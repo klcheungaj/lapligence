@@ -5,6 +5,47 @@ use super::*;
 use crate::sim::ir::{IrPackedSelect, IrTaggedMemberGuard, IrTaggedSelectStep};
 
 impl<'a> Codegen<'a> {
+    /// The first child of select `select`, other than its indices, that
+    /// `found` accepts. A select of several unpacked dimensions
+    /// (`h.r.a[1][2]`) keeps the select of its leading indices as a child,
+    /// whose children are searched next: the path child naming a handle or
+    /// a property sits below the innermost one.
+    pub(super) fn select_path_child(
+        &self,
+        select: NodeId,
+        found: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
+        let mut node = select;
+        loop {
+            let indices = match self.kind(node) {
+                NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => indices.as_slice(),
+                NodeKind::Expr(ExprKind::BitSelect { index, .. }) => std::slice::from_ref(index),
+                _ => &[],
+            };
+            let mut paths = self
+                .node(node)
+                .children
+                .iter()
+                .copied()
+                .filter(|child| !indices.contains(child));
+            if let Some(child) = paths.clone().find(|child| found(*child)) {
+                return Some(child);
+            }
+            if !matches!(
+                self.kind(node),
+                NodeKind::Expr(ExprKind::ArraySelect { .. })
+            ) {
+                return None;
+            }
+            node = paths.find(|child| {
+                matches!(
+                    self.kind(*child),
+                    NodeKind::Expr(ExprKind::ArraySelect { .. })
+                )
+            })?;
+        }
+    }
+
     /// Resolve a hierarchical reference read (`a.b.sig`, or the 2-part
     /// interface member `m.data`) to its signal, when the LAST path element
     /// resolves to a captured Net/Var (per-instance, via the db's refs).

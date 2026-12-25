@@ -647,30 +647,13 @@ impl<'a> Codegen<'a> {
     /// The container selected by `select`, whose frontend `base` may be the
     /// record member's declaration (`m.q[i]` selects through field `q`); the
     /// select then carries its owning record and member path.
-    /// The receiver alias bound to the path `select` selects from. A
-    /// flattened select (`h.m[i][j]`) keeps its earlier indices as a nested
-    /// select child, so the path sits below that chain.
+    /// The receiver alias bound to the path `select` selects from (see
+    /// `select_path_child`).
     fn select_receiver_container(&self, select: NodeId) -> Option<usize> {
-        let mut node = select;
-        loop {
-            let children = &self.node(node).children;
-            if let Some(ir) = children
-                .iter()
-                .find_map(|child| self.receiver_containers.get(child))
-            {
-                return Some(*ir);
-            }
-            let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
-                return None;
-            };
-            node = children.iter().copied().find(|child| {
-                !indices.contains(child)
-                    && matches!(
-                        self.kind(*child),
-                        NodeKind::Expr(ExprKind::ArraySelect { .. })
-                    )
-            })?;
-        }
+        let child = self.select_path_child(select, |child| {
+            self.receiver_containers.contains_key(&child)
+        })?;
+        self.receiver_containers.get(&child).copied()
     }
 
     /// The alias a staging bound for the path child of select `select`

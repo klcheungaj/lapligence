@@ -356,12 +356,9 @@ impl Codegen<'_> {
                 }
                 // A member array through an explicit handle (`h.r.arr[k]`)
                 // is named by the select's path child (see `native_path_of`).
-                let aliased = self
-                    .node(node)
-                    .children
-                    .iter()
-                    .find(|child| self.receiver_native_values.contains_key(*child))
-                    .copied();
+                let aliased = self.select_path_child(node, |child| {
+                    self.receiver_native_values.contains_key(&child)
+                });
                 let (root, mut steps) = match self.db.array_select_path(node) {
                     Some(_) if aliased.is_some() => {
                         let (value, path) = self.native_path_of(aliased?).ok().flatten()?;

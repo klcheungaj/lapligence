@@ -1135,14 +1135,10 @@ impl Codegen<'_> {
                     let mut members = members.to_vec();
                     // A member array of a packed class property: the select's
                     // path child names the receiver and the members (SIM-011).
-                    let path_child = self.node(node).children.iter().copied().find(|child| {
-                        !indices.contains(child)
-                            && matches!(
-                                self.kind(*child),
-                                NodeKind::Expr(ExprKind::HierPath { .. })
-                            )
+                    let path_child = self.select_path_child(node, |child| {
+                        matches!(self.kind(child), NodeKind::Expr(ExprKind::HierPath { .. }))
                             && self
-                                .class_field_target(*child)
+                                .class_field_target(child)
                                 .is_some_and(|field| self.class_fields.contains_key(&field))
                     });
                     let cell = if let Some(child) = path_child {

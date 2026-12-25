@@ -90,3 +90,23 @@ fn deferred_reports_read_element_member_selections_when_printing() {
         &[],
     );
 }
+
+/// Cells of two- and three-dimensional record member arrays of class
+/// properties through a handle, a handle chain and `this`.
+#[test]
+fn class_property_multidimensional_member_arrays() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_12/class_member_arrays_2d.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "class_member_arrays_2d", expected, &[], &[]);
+}
+
+/// Invalid indices of such cells, and tasks waiting on `ref` formals bound
+/// to them.
+#[test]
+fn class_property_multidimensional_member_array_waits() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_12/class_member_arrays_2d_waits.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "class_member_arrays_2d_waits", expected, &[], &[]);
+}
