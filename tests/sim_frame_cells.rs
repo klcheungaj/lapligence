@@ -156,3 +156,22 @@ fn static_effect_site_keeps_stack_cells() {
         assert!(source.contains("    sv4_t _llg_cell_"));
     }
 }
+
+#[test]
+fn locals_of_bodies_that_draw_random_values_get_frame_cells() {
+    sim_cli::run_case(
+        "frame_cells",
+        "random_draws",
+        "draws 13 40\n",
+        "INFO: random_draws.sv:21:5: [SIM-001] (tb @ 0 ps) $finish called\n",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("random_draws", &options);
+        // `$urandom` and `$urandom_range` take values: the function's locals
+        // are cells, written without publication.
+        assert!(!source.contains("llg_value_scope_values(llg_value_scope_begin(1))"));
+        assert!(!source.contains("llg_ba_from("));
+        assert!(source.contains("llg_ba_local"));
+    }
+}

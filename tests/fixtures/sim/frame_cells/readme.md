@@ -56,3 +56,12 @@ index shall return the default uninitialized value for the array element
 type."; 11.5.1 L15738-15740: "If the bit-select is out of the address bounds
 or the bit-select is x or z, then the value returned by the reference shall be
 x."
+
+`random_draws.sv` checks that an automatic function drawing from the process
+stream keeps its locals in frame cells, written by the local stores
+(`llg_ba_local` and its forms): `$urandom` and `$urandom_range` take values,
+and no address of a local crosses the call. The draws are masked or of one value, so
+the output equals the trusted commercial simulator's. 18.13.1 L31018-31021:
+"function int unsigned $urandom [ (int seed ) ] ; The seed is an optional
+argument that determines the sequence of random numbers generated. The seed
+can be any integral expression."

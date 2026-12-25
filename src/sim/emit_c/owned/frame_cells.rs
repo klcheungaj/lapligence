@@ -319,6 +319,18 @@ impl CellEligibility {
                         self.expression(ctx, arg);
                     }
                 }
+                // The process stream draws from values; no address crosses.
+                IrSysFunc::Urandom { seed } => {
+                    if let Some(seed) = seed {
+                        self.expression(ctx, seed);
+                    }
+                }
+                IrSysFunc::UrandomRange { max, min } => {
+                    self.expression(ctx, max);
+                    if let Some(min) = min {
+                        self.expression(ctx, min);
+                    }
+                }
                 _ => self.proven = false,
             },
             // Unproven forms, including VPI, sampling, native access, and
