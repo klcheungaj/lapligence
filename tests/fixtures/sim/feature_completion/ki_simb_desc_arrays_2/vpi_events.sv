@@ -1,5 +1,5 @@
-// A VPI application reaches an event array of 5000 elements: the model that
-// keeps the VPI catalog declares each element, so the array is a
+// A VPI application reaches an event array of 5000 elements, which keeps
+// them on use also in a model that keeps the VPI catalog: the array is a
 // vpiNamedEventArray of vpiNamedEvent elements (decision A19-D69), and
 // vpi_put_value on an element triggers it.
 `timescale 1ns / 1ns

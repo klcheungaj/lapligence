@@ -276,7 +276,13 @@ structure kept one packed or real leaf per cell is a `vpiRegArray` row with
 `LLG_VPI_OBJ_CELLS`: its storage is a table of the cells' addresses in
 row-major order and its `dims` the member's ranges; a member kept in a
 descriptor column uses that column. A string, handle or container member is
-a dynamic row of its own (decision A19-D89). Unnamed rows (`LLG_VPI_OBJ_UNNAMED`) are left
+a dynamic row of its own (decision A19-D89). A named event array is one
+`vpiNamedEventArray` row whatever its size: its `storage` is the
+`llg_event_t* const[]` of its declared events or, with
+`LLG_VPI_OBJ_EVENT_CELLS`, the fixed view that keeps its events on use, and
+its elements are `SLOT_ELEMENT` handles made on request (by index, name or
+scan); a wait, trigger or callback through one reads the element's event,
+which creates a stored-on-use cell (decision A19-D69). Unnamed rows (`LLG_VPI_OBJ_UNNAMED`) are left
 out of the name index; instance array elements are found by composing the
 array's full name with the indices.
 Net and variable connectivity (vpiDriver, vpiLoad, their local forms,

@@ -1,4 +1,4 @@
-# simb-big-arrays-3: big records as container elements
+# simb-big-arrays-3: big records as container elements, event arrays in VPI models
 
 Fixtures of the simb-big-arrays-3 task
 ([suite](../../../../sim_feature_completion/ki_simb_big_arrays_3.rs)). Line
@@ -45,3 +45,54 @@ same source.
   the value as an assignment pattern with named elements." and L36415: "All
   other singular data types shall print their values as they would
   unformatted."
+
+Named event arrays: a static event array above 4,096 elements keeps its
+events on use (`rt/container/value_cells.c`) also in a model that keeps the
+VPI catalog, where the catalog describes the array in one row and makes an
+element object when an application asks for one.
+
+- `event_grid.sv`: a 3 x 2000 event array (stored on use) and a 2 x 4 one
+  (declared events): waits on elements, triggers, an element passed to a
+  `ref` formal, an element assignment that merges two elements, a wait on
+  `.triggered` with run-time indices and element comparison; run with the
+  default lowering, `--no-opt` and `--vpi`.
+- `vpi_event_elements.sv`, `vpi_event_elements.c`: a VPI application reaches
+  elements of a declared array (`sm`), of arrays stored on use (`big`,
+  `grid`) and of an array of a named block (`blk.be`) by index, multiple
+  index, name, relative name and scan: names, `vpiParent`, `vpiIndex`,
+  `vpiArrayMember`, the waiting processes, `vpi_compare_objects`,
+  out-of-range requests, value-change callbacks, `vpi_put_value` triggers
+  (also of `big[5]`, merged with `big[6]`) and `vpi_get_value`, in a model
+  generated with `--vpi` and in one whose user system task keeps the
+  catalog.
+- `vpi_event_scale.sv`: an event array of N elements under `--vpi`; the
+  suite runs it and generates it at N = 4,097, 2^20 and 2^24 + 1 elements,
+  whose models differ only in the spelled bound.
+
+`event_grid.out` is the output of a trusted commercial simulator on the same
+source. `vpi_event_elements.out` follows decision A19-D69, which the
+clauses below support; the answers of the declared array are those a model
+gave before the elements were made on request.
+
+- 7.4.2 L8084-8085: "Implementations may limit the maximum size of an array,
+  but they shall allow at least 16 777 216 (224) elements."
+- 15.5.1 L20703: "Named events triggered via the -> operator unblock all
+  processes currently waiting on that event."
+- 15.5.3 L20735-20736: "The triggered event property evaluates to true if
+  the given event has been triggered in the current time step and false
+  otherwise."
+- 15.5.5.1 L20862-20863: "When one event variable is assigned to another,
+  the two become merged. Thus, executing -> on either event variable affects
+  processes waiting on either event variable."
+- 37.25 L59284-59345 (named events, named event array): a named event has
+  `vpiArrayMember`, `vpiName`, `vpiFullName`, `vpi_put_value()` and
+  `vpiWaitingProcesses`; a named event array has access by index
+  (`vpi_handle_by_index()`, `vpi_handle_by_multi_index()`) and is the
+  `vpiParent` of its named events. Detail 1 of the array: "vpi_iterate(vpiIndex,
+  named_event_handle) shall return the set of indices for a named event
+  within an array, starting with the index for the named event and working
+  outward."
+- 38.12 L62368-62369: "The string shall be placed in a temporary buffer that
+  shall be used by every call to this routine. If the string is to be used
+  after a subsequent call, the string should be copied to another
+  location."

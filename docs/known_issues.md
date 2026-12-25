@@ -604,15 +604,6 @@ values and event arrays store only the elements written
   stored cells cost their product.
 - `reverse`, `foreach` and a reduction whose `with` map reads the index or
   calls a function visit every position.
-- In a model that keeps the VPI catalog (`--vpi`, or a user system task or
-  function), a static fixed event array declares every element in the
-  generated C (about 1.7 KiB of generator memory and 80 bytes of C per
-  element, at most 2^24 elements, `LLG_MAX_EVENT_ARRAY_ELEMENTS`): the
-  catalog lists each element as an object.
-- A record whose members are all integral, or that holds a packed member
-  array above 4,096 cells (the column form), cannot be a queue, dynamic or
-  associative element when one of its member arrays has more than 4,096
-  elements (CODEGEN-009).
 - `sort`, `rsort`, `shuffle`, `reverse` and the locator methods reject an
   array above 2^24 elements (`LLG_MAX_ARRAY_METHOD_CELLS`); on an array of
   values stored on use they, `$readmemh` and a DPI array argument work on a
@@ -623,17 +614,14 @@ values and event arrays store only the elements written
 A borrowed cell read returns a stable address, so an image range cell,
 which is computed from its sources, gets one when read. Interval writes
 walk the array's cell blocks, whose order is the publication order. The
-listed walks and methods are written per element. The VPI
-catalog has one object row per event. Column-form records in containers
-expand their member arrays into leaves.
+listed walks and methods are written per element.
 
 ### Intended direction
 
 Borrowed reads of image range cells with a per-site scratch value;
 interval writes that visit only the stored cells of their interval in
 publication order; ordering and
-locator methods over runs of equal cells; catalog objects for event
-elements created on use; column-form records as container elements.
+locator methods over runs of equal cells.
 
 ## Whole parameter arrays of strings or reals
 
@@ -2403,6 +2391,14 @@ limits apply to the form named:
 - column form: an event control on a member of a `ref` formal whose actual is an
   automatic record of a subroutine; a module, static or procedural-block record
   works, and so does an element of a column.
+- column form: a queue, dynamic or associative element compared with a
+  record variable (`q[0] == r`): a module or static record rejects ("has
+  incompatible leaf layouts", or with a member array above 4,096 cells
+  "pairs a container member with a scalar leaf"), and a procedural-block
+  or automatic record ("needs record variables on both sides"). Elements
+  compare with each other at any member size
+  (`ki_simb_big_arrays_3/column_elements.sv`); copy the record into an
+  element first.
 - column form: an automatic record, of a procedural block or a subroutine,
   that a fork branch names, also as a `ref` actual: it has no fork frame form,
   so the fork rejects ("references native record or container ... of the

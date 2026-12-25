@@ -7,9 +7,10 @@ record, or a queue, dynamic or associative element) keeps its elements in
 the pages of `src/sim/rt/container/value_cells.c`
 (`LLG_VALUE_FIXED_CELLS`), as do packed fixed arrays that are class
 properties and module or automatic event arrays; smaller arrays stay dense
-([suite](../../../../sim_feature_completion/ki_simb_desc_arrays_2.rs)). A
-model that keeps the VPI catalog declares each element of a static event
-array, which the catalog lists. Line numbers refer to
+([suite](../../../../sim_feature_completion/ki_simb_desc_arrays_2.rs)), also
+in a model that keeps the VPI catalog, which makes element objects on
+request ([ki_simb_big_arrays_3](../ki_simb_big_arrays_3/readme.md)). Line
+numbers refer to
 `docs/specification/SystemVerilog-1800-2009.txt`.
 
 - `small_nested.sv`, `large_nested.sv`: the same source with 16 and 5000

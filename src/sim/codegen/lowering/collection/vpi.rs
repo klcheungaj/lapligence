@@ -1477,6 +1477,53 @@ impl Codegen<'_> {
         })
     }
 
+    /// The catalog row of static fixed event array `id` without its names:
+    /// its declared ranges, leftmost first, and where its elements live, the
+    /// array event of its declared elements or the model-global fixed view
+    /// that stores them on use. `None` for any other declaration, an
+    /// automatic one included.
+    fn vpi_event_array(&self, model: &IrModel, id: NodeId) -> Option<IrVpiObject> {
+        let row = |dims: &[(i32, i32)], event, storage| {
+            (!dims.is_empty()).then(|| IrVpiObject {
+                kind: IrVpiObjectKind::NamedEventArray,
+                dims: dims
+                    .iter()
+                    .map(|(left, right)| (i64::from(*left), i64::from(*right)))
+                    .collect(),
+                event,
+                storage,
+                ..IrVpiObject::default()
+            })
+        };
+        let declared = self
+            .event_arrays
+            .get(&id)
+            .or_else(|| self.event_globals.get(&id).map(|info| &info.ir));
+        if let Some(&array) = declared {
+            return row(model.events.get(array)?.array_dims()?, Some(array), None);
+        }
+        let container = self.container_globals.get(&id)?.ir;
+        let storage = model.containers.get(container)?;
+        let metadata = self.db.event_array_meta(id)?;
+        if !storage.element.is_event()
+            || !storage.is_global_storage()
+            || storage.initial_size.is_none()
+            || !matches!(metadata.kind(), crate::core::db::ArrayKind::Static)
+        {
+            return None;
+        }
+        let dims = metadata
+            .dimensions()
+            .iter()
+            .copied()
+            .collect::<Option<Vec<_>>>()?;
+        row(
+            &dims,
+            None,
+            Some(crate::sim::ir::IrVpiStorage::Container(container)),
+        )
+    }
+
     /// Capture the source-owned hierarchy and storage identities used by the
     /// generated VPI catalog.  This runs after collection has assigned stable
     /// IR indices but before optimization can prune any otherwise dead signal.
@@ -2061,75 +2108,33 @@ impl Codegen<'_> {
                         ..IrVpiObject::default()
                     }));
                 }
+                // 37.25: a named event array is one row with its declared
+                // ranges, whatever its size; the runtime makes its elements,
+                // named events of their own, when they are asked for. They
+                // are declared events (`event`, an array event of the model)
+                // or stored on use (`storage`, a fixed view of event handles).
                 NodeKind::NamedEvent | NodeKind::Var { .. }
-                    if !node.name.is_empty()
-                        && (self.event_globals.contains_key(&id)
-                            || self.event_arrays.contains_key(&id)) =>
+                    if !node.name.is_empty() && self.vpi_event_array(model, id).is_some() =>
                 {
-                    let ir = self
-                        .event_globals
-                        .get(&id)
-                        .map_or_else(|| self.event_arrays[&id], |info| info.ir);
-                    let array = model.events.get(ir).and_then(|event| {
-                        Some((
-                            event.array_dims()?.to_vec(),
-                            event.array_elements().to_vec(),
-                        ))
-                    });
-                    if array.is_none() {
-                        insert(source(IrVpiObject {
-                            full_name: self.vpi_full_name(id),
-                            name: node.name.clone(),
-                            kind: IrVpiObjectKind::NamedEvent,
-                            event: Some(ir),
-                            ..IrVpiObject::default()
-                        }));
-                    }
-                    let (dims, elements) = array.unwrap_or_default();
-                    // 37.25: a named event array and its elements, each a
-                    // named event of its own whose `port_target` names the
-                    // array. The elements follow the array in row-major
-                    // order, the order the runtime indexes them in.
-                    let full_name = self.vpi_full_name(id);
-                    if !dims.is_empty() {
-                        insert(source(IrVpiObject {
-                            full_name: full_name.clone(),
-                            name: node.name.clone(),
-                            kind: IrVpiObjectKind::NamedEventArray,
-                            dims: dims
-                                .iter()
-                                .map(|(left, right)| (i64::from(*left), i64::from(*right)))
-                                .collect(),
-                            ..IrVpiObject::default()
-                        }));
-                        for (number, element) in elements.iter().enumerate() {
-                            let mut rest = number;
-                            let mut suffix = Vec::with_capacity(dims.len());
-                            for (left, right) in dims.iter().rev() {
-                                let extent =
-                                    usize::try_from(left.abs_diff(*right)).unwrap_or(0) + 1;
-                                let offset = i64::try_from(rest % extent).unwrap_or(0);
-                                rest /= extent;
-                                let index = if left >= right {
-                                    i64::from(*left) - offset
-                                } else {
-                                    i64::from(*left) + offset
-                                };
-                                suffix.push(format!("[{index}]"));
-                            }
-                            suffix.reverse();
-                            let suffix = suffix.concat();
-                            insert(source(IrVpiObject {
-                                full_name: format!("{full_name}{suffix}"),
-                                name: format!("{}{suffix}", node.name),
-                                kind: IrVpiObjectKind::NamedEvent,
-                                event: Some(*element),
-                                port_index: u32::try_from(number).unwrap_or(u32::MAX),
-                                port_target: Some(full_name.clone()),
-                                ..IrVpiObject::default()
-                            }));
-                        }
-                    }
+                    let Some(row) = self.vpi_event_array(model, id) else {
+                        continue;
+                    };
+                    insert(source(IrVpiObject {
+                        full_name: self.vpi_full_name(id),
+                        name: node.name.clone(),
+                        ..row
+                    }));
+                }
+                NodeKind::NamedEvent | NodeKind::Var { .. }
+                    if !node.name.is_empty() && self.event_globals.contains_key(&id) =>
+                {
+                    insert(source(IrVpiObject {
+                        full_name: self.vpi_full_name(id),
+                        name: node.name.clone(),
+                        kind: IrVpiObjectKind::NamedEvent,
+                        event: Some(self.event_globals[&id].ir),
+                        ..IrVpiObject::default()
+                    }));
                 }
                 NodeKind::Process { kind } => {
                     let (type_code, detail) = match kind {

@@ -2599,10 +2599,10 @@ static vpiHandle rts_iterate(int32_t type, vpiHandle reference, int32_t* handled
         vpi_error("LLG_VPI_RELATION", "this object has no such iteration");
         return NULL;
     }
-    if (type == vpiWaitingProcesses && slot->kind == SLOT_OBJECT) {
-        const llg_vpi_model_object_t* object = row_object(slot->object);
-        if (object && object->type == vpiNamedEvent && object->event)
-            return rts_event_waiters(object->event);
+    if (type == vpiWaitingProcesses && (slot->kind == SLOT_OBJECT || slot->kind == SLOT_ELEMENT)) {
+        llg_event_t scratch;
+        const llg_event_t* event = named_event(slot, &scratch);
+        if (event) return rts_event_waiters(event);
     }
     if (type == vpiWaitingProcesses && slot->kind == SLOT_BUILTINOBJ) {
         /* 37.29 detail 3: the threads waiting on a mailbox or semaphore. */

@@ -228,16 +228,6 @@ pub const LLG_MAX_EAGER_ARRAY_CELLS: u64 = 1 << 24;
 /// no such limit.
 pub const LLG_MAX_ARRAY_METHOD_CELLS: u64 = 1 << 24;
 
-/// Most elements of a fixed array of named events in a model that keeps the
-/// VPI catalog: the 2^24 elements every implementation allows (IEEE
-/// 1800-2009 7.4.2). The catalog lists each element, so each is a separate
-/// event object with its own declaration in the generated C, and generation
-/// time, generator memory and model source size grow with every element
-/// (about 1.7 KiB of generator memory and 80 bytes of C each). Without the
-/// catalog an array above [`LLG_DENSE_FIXED_ARRAY_CELLS`] stores its
-/// elements on use.
-pub const LLG_MAX_EVENT_ARRAY_ELEMENTS: u64 = 1 << 24;
-
 /// Most cells of a fixed array registered for waveform dumps. A dumped array
 /// registers, and so materializes, every cell when the model starts; a
 /// larger one is left out of the dump with a warning (memories are not dumped
