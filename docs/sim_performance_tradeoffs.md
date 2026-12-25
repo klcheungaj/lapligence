@@ -390,7 +390,12 @@ code at `-O1` instead of 0.13×).
   Untouched pages of cells cost one table entry, and the site stays about 261
   lines at any size. Elements without a packed form
   follow the same rule: `real` cells are a column of doubles, and `string`,
-  handle and record elements are one container.
+  handle and record elements are one container. A queue, dynamic or
+  associative element of a record of the column form keeps one leaf per
+  member cell while all its leaves fit `NATIVE_VALUE_MAX_LEAVES` (4,096);
+  past that, and for a member array above 4,096 cells, each member array of
+  16 or more cells is one item, dense or stored on use
+  ([known issue](known_issues.md#unpacked-records-with-dense-member-arrays-emit-per-cell-code)).
 - **Why a fixed rule:** nothing else selects the form. A use the column form
   cannot lower is an error at its source location, never a second lowering in
   the other form, so a design's speed does not depend on what else it does.
@@ -3097,7 +3102,8 @@ processes or clock edges, at the cost of a few bytes per object.
     it never returns records to the allocator: one burst of updates (an
     array cleared at time zero) would keep all its records for the whole
     run, and a bounded pool already cost peak RSS on the register corpus
-    (rejected below).
+    (rejected below). A pool of bare records trimmed by time window
+    followed (committed nonblocking records in a trimmed pool, below).
   - Not taken: out-of-line kernels for large word counts. The kernels are
     small loops, and executable text grew by at most 0.5% on the measured
     models (evidence below).
@@ -3208,6 +3214,87 @@ processes or clock edges, at the cost of a few bytes per object.
   its profile adds samples in unchanged code, so it moves with the
   position of the runtime's code. `v_assertions` (every assertion has a
   pass action) is -0.2% and +1.1% aligned (0/10).
+
+### Registration from constant tables
+
+- **Trade-off:** a model registered each sampled signal, cell image, sampled
+  clock, history domain, assertion batch, concurrent assertion (and each of
+  its rarer roles) and free checker variable set with its own call in
+  `llg_model_assertions_init`. At 100,000 assertions that one function kept
+  its unit compiling for 19 to 40 minutes and the LTO link from finishing in
+  72 minutes. Tables of rows that held pointers put the data in
+  `.data.rel.ro` instead, where each pointer costs a load-time relocation in
+  a position-independent executable and dirties its page: about 140 bytes of
+  resident memory per assertion more than the calls took. Relative
+  relocations packed by the linker (`DT_RELR`) would shrink the relocation
+  records but not the dirty pages, and not every toolchain has them.
+- **Decision:**
+  - Registration data are `static const` tables of
+    `REGISTRATION_TABLE_ROWS` (1024) rows of designated initializers, one
+    table of tables per category, and one runtime call per category
+    (`rt/llg_rt.h`, registration tables). The registration function keeps a
+    fixed size and the unit split spreads the tables like other data;
+    registration runs once, so the row count does not reach the simulation.
+  - Rows hold no address. Their 16-bit fields index the table's references,
+    which a cold function per table stores in code (through a `volatile`
+    pointer, so compilers do not gather the addresses into relocated vector
+    constants), and the table's text pool. The rows stay in clean read-only
+    pages with no relocation, and the references cost one store each in code
+    that runs once. A table also ends at 4096 references or 65,000 pool
+    bytes (16-bit fields; MSVC takes at most 65,535 bytes in one
+    concatenated literal).
+  - Registration reads rows but not text, which is read only when it is
+    reported: the pools of a call follow all of its rows, and registration
+    bounds a text field by the pool size without reading the pool. Fault
+    around maps the neighbours of a page that a run reads, so text between
+    rows was resident at 10,000 assertions.
+  - Each call registers its rows in order through the checks of a single
+    registration, so registration order, VPI iteration, controls and
+    messages are those of the calls. A batch member takes the position of
+    its row, which the runtime records, so the model emits no positions.
+  - Registration is linear in its rows: end points grow by doubling, free
+    variable sets append at a kept tail, and the cell image index grows by
+    doubling and is searched by base. Its code is in the outlying section
+    (`LLG_OUTLYING`), behind the hot runtime code. The frontend finds a type
+    by its dense identity instead of searching the snapshot's types for
+    each cast, which had made the import of 100,000 generate blocks
+    quadratic.
+- **Evidence:** the synthetic design of the section above, release `llg`,
+  models built with 13 jobs and no compiler cache:
+  - Generation in alternating pairs on one CPU: at 10,000 assertions tip
+    faster 4/4, median -1.6%, peak RSS 771 MB against 772 MB; at 100,000
+    99.7 s to 77.0 s (2/2), peak RSS 7.40 GB to 7.26 and 7.37 GB. The
+    import of 100,000 takes 41.6 s against 18.6 s (stage profile).
+  - C build at 10,000: 48 s to 24 s without LTO (longest unit 46.6 s, the
+    one with the registration function), 67 s to 43 s with it; at 1,000
+    about 30 s in both, most of it the runtime. At 100,000 the calls kept a
+    unit compiling for 19 to 40 minutes; rows build in 264 s without LTO
+    (32 units of up to 100 s) and 226 s with it (link 194 s).
+  - Load-time relocations at 1,000 assertions (no LTO): 3,372 for the calls,
+    8,508 for rows of pointers, 3,257 for rows of indices.
+  - Peak RSS of the run, median of 10 alternating runs: at 10,000
+    assertions 25,388 kB for the calls, 27.0 MB for rows of pointers, and
+    25,452 kB for rows of indices without LTO (25,706 kB with the text
+    between the rows); with LTO 25,162 kB against 24,940 kB. At 100,000,
+    without LTO, 218,294 kB for rows of pointers against 201,140 kB for rows
+    of indices (202,598 kB with LTO), with 812,809 against 300,548
+    relocations, the rest those of other model data. Two testbenches with
+    few assertions, 6 runs each: 25,600 kB against 25,600 kB and 29,846 kB
+    against 29,794 kB.
+  - Perf rows, 10 pairs: `v_assertions` (160 registered assertions) +1.4%
+    plain, +0.3% with both models built as one unit (the tip's smaller model
+    C fits one unit, the base's two) and +1.8% with both built with
+    `-falign-functions=64`. `d_prio_mux` registers nothing and its model C
+    is the base's; it is +7.1% plain and -5.9% aligned (10/10), since the
+    runtime is one translation unit and its other registration functions
+    move and inline the rest differently. With the code placement of the
+    runtime on both sides (ten rounds per row, plain, rows in parallel at
+    load 6 to 25): `d_prio_mux` -0.6% (5/10), `v_assertions` +1.3% (3/10),
+    the other rows -4.4% to +2.4%; four marked functions change code with
+    no edited definition in reach, two through the assertion record's
+    layout and two (`drain_region_queue`, `llg_ba_selected`) through the
+    scheduler unit's inlining budget. Testbench pairs: 1.002x (4/6) and
+    0.999x (1/4), with the same output.
 
 ### Fixed arrays above 2^27 cells: hashed cells
 
@@ -3378,6 +3465,71 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Left open:** the inlining budget above, the data layout (fields of `g`)
   and the function order inside the runtime units other than the scheduler.
 
+### Committed nonblocking records in a trimmed pool
+
+- **Trade-off:** an update without a static shadow (a variable or a cell of a
+  large array with several writers, a selected write of a shared vector, a
+  delayed update) took its record from `calloc` at issue and gave it to `free`
+  at commit. A pool that keeps the records it once needed avoids both, but
+  memory may stay allocated only while it is used: a pool that never returns
+  records keeps a burst's records (an array written at time zero) for the
+  whole run, and the allocator would otherwise reuse that memory. A burst of
+  100,000 updates followed by 100,000 class objects peaks 12.4 MB (25%) higher
+  when the records are kept than when they are freed. An earlier pool bounded
+  by a count (4,096 records of 264 bytes) cost peak RSS on the register corpus
+  (rejected below).
+- **Decision:** a committed record, its payload and value released, goes on
+  one free list (`nba_give`; `nba_take` serves the next update). The pool keeps
+  the fewest records it held since its trim window of `LLG_NBA_POOL_TRIM_STEPS`
+  (64) time steps began; when the window ends (`nba_pool_step`, at each time
+  advance) it frees that many, which stayed idle the whole window
+  (`nba_pool_trim`). So the records, open and pooled, never outnumber the most
+  open at once within the current and the previous window, a burst's records
+  go back to the allocator two windows after it, and a run whose demand
+  repeats allocates nothing after its first window. Records keep no value
+  words: the wide rows gained nothing from kept words when they were measured
+  (wide values by their words, above), and kept words would tie the pool's
+  memory to the widest value a record once held. Take and give are out of
+  line (`LLG_NOINLINE`, placed as hot functions) and the trim is cold and
+  outlying: inlined into every update entry point, the take changed the
+  inlining of 108 other runtime functions and the wide corpus row ran 3%
+  slower. The cost: one counter per
+  time step, one comparison per pooled take, and a record no longer needed is
+  freed when its window ends, cold (a burst of 100,000 records that is never
+  reused: +4% of a 23 ms run).
+- **Evidence:** CPU time of alternating base and tip runs on one CPU, ten
+  rounds per row, outputs identical, at load 7 to 11 from work outside the
+  runs; plain (with `-falign-functions=64`): `scheduler.sv` -5.7% (-5.8%), its
+  ten-times row -6.7% (-5.9%), the masked corpus row -5.0% (-1.0%), the
+  register corpus row -2.7% (-1.3%), 100,000 updated targets in every step
+  -28.6% (-28.8%), one burst of 100,000 never reused +4.1% (+3.6%). The
+  other rows open no record: -2.0% to +1.7% plain, -0.5% to +3.1% aligned
+  (`comb.sv` +1.7% plain; `rtl_datapath` narrow +1.6% and `gen64_proto`
+  +3.1% aligned, the latter's min-sample ratio -2.1%). `prio_mux` +11.5%
+  (-1.5%): it opens no record and its time-step
+  counter is not the cause (+11.9% without it); the same code before the
+  latest base merge measured +0.1%, and with only the pool's 32 bytes of
+  static data added to the base it measured +0.8%, so the plain build moves
+  with where the linked model's code lands. With the code placement of the
+  runtime (above) on both sides, ten rounds per row, plain, rows in
+  parallel at load 6 to 25: `scheduler.sv` -7.8% (10/10), its ten-times row
+  -11.0% (10/10), the masked corpus row -3.9% (9/10), `prio_mux` -0.1%
+  (5/10, min-sample ratio +3.2%); above +1.5% only rows that open no record
+  and have spreads of 5-17% (`testbench_tasks.sv` +3.6%, `fifo.sv` +3.1%,
+  `rtl_datapath` wide +2.1%, each 3/10), whose only changed hot code is the
+  time-step counter in `llg_rt_run` (the hot functions placed after the
+  take and give move by whole lines). Three clocked design
+  testbenches, ten alternating pairs (five for the third) at load 7 to 26,
+  same outputs: 0.989x, 0.993x and 1.029x paired (min-sample ratios 0.982x,
+  1.002x, 1.004x); their pools held at most 2, 16 and 8 records.
+  Peak RSS (maximum of the timed runs): every row and synthetic within one
+  256 kB step of the base; over the 33 design testbenches that run under a
+  minute, three runs each, every maximum within one step. Ten runs of the
+  five that moved by about a step: two maxima one step above the base, in one
+  and three runs of ten, with equal medians; the means moved by -26 to
+  +51 kB, the most on a testbench that opens no record, and the largest pool
+  among them held 340 records (43 kB).
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
@@ -3392,7 +3544,7 @@ processes or clock edges, at the cost of a few bytes per object.
 | Computed-goto resume dispatch (GNU C) | Dispatch lines take 0–0.05% of samples; adds a compiler-specific path | Rejected |
 | Split process identity from frames | Frees large finished frames early, but finished frames are 16 B each in the corpus (0.2% of peak RSS); costs an extra allocation per live process | Deferred |
 | Coroutine chain record 48 → 40 B | Saves 8 B per process, no speed gain; changes every runtime service signature and the coroutine ABI | Deferred until another ABI change |
-| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables and of the cells of small single-writer arrays now need no record and the record is 120 B (static nonblocking shadows, above); a pool for the remaining records was not measured again |
+| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables and of the cells of small single-writer arrays now need no record and the record is 120 B (static nonblocking shadows, above). A pool trimmed by time window replaced it (committed nonblocking records in a trimmed pool, above) |
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
 | Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `attn_block` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `attn_block` within the A/A spread of the host (3 pairs), `seq_top` flat; peak RSS +768 kB (+4%) on `attn_block` and +512 kB on `seq_top` from a wait-source row and a fanout per shadow target | Rejected |

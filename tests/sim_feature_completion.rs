@@ -424,6 +424,8 @@ mod ki_continuous_dynamic_reads;
 
 #[path = "sim_feature_completion/ki_simb_arrays_big.rs"]
 mod ki_simb_arrays_big;
+#[path = "sim_feature_completion/ki_simb_big_arrays_3.rs"]
+mod ki_simb_big_arrays_3;
 #[path = "sim_feature_completion/ki_simb_cells.rs"]
 mod ki_simb_cells;
 #[path = "sim_feature_completion/ki_simb_class_values.rs"]
@@ -432,10 +434,16 @@ mod ki_simb_class_values;
 mod ki_simb_class_wide;
 #[path = "sim_feature_completion/ki_simb_commit.rs"]
 mod ki_simb_commit;
+#[path = "sim_feature_completion/ki_simb_containers_3.rs"]
+mod ki_simb_containers_3;
 #[path = "sim_feature_completion/ki_simb_containers_boundary.rs"]
 mod ki_simb_containers_boundary;
 #[path = "sim_feature_completion/ki_simb_defects.rs"]
 mod ki_simb_defects;
+#[path = "sim_feature_completion/ki_simb_defects_10.rs"]
+mod ki_simb_defects_10;
+#[path = "sim_feature_completion/ki_simb_defects_11.rs"]
+mod ki_simb_defects_11;
 #[path = "sim_feature_completion/ki_simb_defects_2.rs"]
 mod ki_simb_defects_2;
 #[path = "sim_feature_completion/ki_simb_defects_3.rs"]
@@ -448,8 +456,14 @@ mod ki_simb_defects_5;
 mod ki_simb_defects_6;
 #[path = "sim_feature_completion/ki_simb_defects_7.rs"]
 mod ki_simb_defects_7;
+#[path = "sim_feature_completion/ki_simb_defects_8.rs"]
+mod ki_simb_defects_8;
+#[path = "sim_feature_completion/ki_simb_defects_9.rs"]
+mod ki_simb_defects_9;
 #[path = "sim_feature_completion/ki_simb_desc_arrays.rs"]
 mod ki_simb_desc_arrays;
+#[path = "sim_feature_completion/ki_simb_desc_arrays_2.rs"]
+mod ki_simb_desc_arrays_2;
 #[path = "sim_feature_completion/ki_simb_fuse.rs"]
 mod ki_simb_fuse;
 #[path = "sim_feature_completion/ki_simb_hybrid.rs"]
@@ -458,6 +472,8 @@ mod ki_simb_hybrid;
 mod ki_simb_netarrays;
 #[path = "sim_feature_completion/ki_simb_owners.rs"]
 mod ki_simb_owners;
+#[path = "sim_feature_completion/ki_simb_range_reads.rs"]
+mod ki_simb_range_reads;
 #[path = "sim_feature_completion/ki_simb_rows.rs"]
 mod ki_simb_rows;
 #[path = "sim_feature_completion/ki_simb_sampled.rs"]

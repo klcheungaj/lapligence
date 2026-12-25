@@ -884,18 +884,19 @@ impl<'a> Codegen<'a> {
             }
             // A member array of the minimum size whose elements have no cell
             // of their own is one container, like a declared array of such
-            // elements: a select reaches one element in place.
+            // elements: a select reaches one element in place, and elements
+            // above the dense limit are stored on use.
             TypeShape::FixedArray {
                 dimensions,
                 element,
             } if shared.is_none()
                 && !columns
-                && fixed_values::fixed_array_cell_count(dimensions)
+                && fixed_values::lazy_array_cell_count(dimensions)
                     .is_ok_and(|cells| cells >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS) =>
             {
                 let suffix = aggregate_path_suffix(member_path);
                 let ir = self.model.containers.len();
-                let total = fixed_values::fixed_array_cell_count(dimensions)?;
+                let total = fixed_values::lazy_array_cell_count(dimensions)?;
                 let lowered = lower_container_element(element)?;
                 self.element_staging_possible |= element_nests_container(&lowered);
                 if matches!(lowered, IrContainerElement::Aggregate { .. }) {

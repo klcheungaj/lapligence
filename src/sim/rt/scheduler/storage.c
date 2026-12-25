@@ -200,6 +200,67 @@ typedef struct llg_nba_hold {
     struct llg_nba_hold* next;
 } llg_nba_hold_t;
 
+// Time steps of one trim window of the record pool (nba_pool_trim).
+#ifndef LLG_NBA_POOL_TRIM_STEPS
+#define LLG_NBA_POOL_TRIM_STEPS 64u
+#endif
+
+// Finished update records, linked by queue_next, for the next updates
+// (nba_take), without their values. `low` is the fewest the list held since
+// the trim window began: so many stayed idle the whole window, and
+// nba_pool_trim frees them when it ends. So the records, open and pooled,
+// never outnumber the most open at once within the current and the previous
+// window, and a burst's records go back to the allocator within two windows.
+typedef struct {
+    llg_nba_t* free;
+    size_t count;
+    size_t low;
+    uint32_t steps;
+} llg_nba_pool_t;
+static llg_nba_pool_t nba_pool;
+
+// A zeroed record, from the pool when it holds one. Out of line, as is
+// nba_give: the update entry points that inline new_nba_in_region and
+// nba_destroy call one function where they called the allocator, so the
+// unit's other functions keep their inlining.
+static LLG_HOT LLG_NOINLINE llg_nba_t* nba_take(void) {
+    llg_nba_t* n = nba_pool.free;
+    if (LLG_CO_UNLIKELY(n == NULL))
+        return (llg_nba_t*)llg_checked_calloc(1, sizeof(llg_nba_t), "nonblocking assignment");
+    nba_pool.free = n->queue_next;
+    if (--nba_pool.count < nba_pool.low) nba_pool.low = nba_pool.count;
+    memset(n, 0, sizeof(*n));
+    return n;
+}
+
+static LLG_HOT LLG_NOINLINE void nba_give(llg_nba_t* n) {
+    n->queue_next = nba_pool.free;
+    nba_pool.free = n;
+    ++nba_pool.count;
+}
+
+static LLG_COLD LLG_OUTLYING void nba_pool_trim(void) {
+    for (size_t idle = nba_pool.low; idle; --idle) {
+        llg_nba_t* n = nba_pool.free;
+        nba_pool.free = n->queue_next;
+        free(n);
+    }
+    nba_pool.count -= nba_pool.low;
+    nba_pool.low = nba_pool.count;
+    nba_pool.steps = 0;
+}
+
+// Time advances to another step (llg_rt_run).
+static LLG_HOT inline void nba_pool_step(void) {
+    if (LLG_CO_UNLIKELY(++nba_pool.steps >= LLG_NBA_POOL_TRIM_STEPS)) nba_pool_trim();
+}
+
+// Frees every pooled record (llg_rt_cleanup, after every update is gone).
+static void nba_pool_release(void) {
+    nba_pool.low = nba_pool.count;
+    nba_pool_trim();
+}
+
 static LLG_HOT void nba_destroy(llg_nba_t* nba) {
     if (!nba) return;
     nba_locator_destroy(nba->locator);
@@ -231,7 +292,7 @@ static LLG_HOT void nba_destroy(llg_nba_t* nba) {
     default: break;
     }
     value_scope_release(nba->target_scope);
-    free(nba);
+    nba_give(nba);
 }
 
 // Further scheduled transitions of a module path destination bit after the

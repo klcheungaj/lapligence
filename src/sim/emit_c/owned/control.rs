@@ -821,7 +821,7 @@ impl Frame<'_, '_> {
             }
             IrInsideArray::Value { element, items } => {
                 let root = IrValueItemRoot::Element(element.clone());
-                let value = self.value_item_root(&root, items)?;
+                let value = self.value_item_root(&root, items, false)?;
                 Ok(format!("llg_value_inside({value}, {selector})"))
             }
         }

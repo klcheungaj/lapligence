@@ -124,10 +124,11 @@ static int32_t comb_entry_compare(const void* left, const void* right) {
     return 0;
 }
 
-LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
-                                       const llg_wait_dependency_t* deps, int32_t n,
-                                       sv4_t* const* outputs, uint32_t n_outputs,
-                                       uint32_t temps, uint32_t flags) {
+// llg_comb_describe and llg_comb_describe_runs: output entry k names
+// `counts[k]` (1 without `counts`) consecutive cells from `outputs[k]`.
+static int32_t comb_describe(llg_comb_describe_t* describe, const llg_wait_dependency_t* deps,
+                             int32_t n, sv4_t* const* outputs, const uint32_t* counts,
+                             uint32_t n_entries, uint32_t temps, uint32_t flags) {
     llg_comb_t* comb = &g.comb;
     if (!describe) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "combinational member described without a request");
@@ -136,7 +137,7 @@ LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
     if (describe->start) return 0;
     uint32_t member = describe->member;
     if (member >= comb->count || describe->described || n < 0 || (n && !deps) ||
-        (n_outputs && !outputs) || (flags & ~LLG_COMB_WAITS_FIRST) != 0) {
+        (n_entries && !outputs) || (flags & ~LLG_COMB_WAITS_FIRST) != 0) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member description");
         abort();
     }
@@ -164,23 +165,40 @@ LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
         comb_entry_add(key, member, width ? dependency->lsb : 0, width, LLG_COMB_NONE);
     }
     llg_comb_slot_t* slot = &comb->members[member];
-    if (n_outputs > UINT32_MAX - comb->n_outputs) {
-        llg_msg(LLG_MSG_INTERNAL, NULL, "too many combinational member outputs");
-        abort();
-    }
-    slot->outputs = comb->n_outputs;
-    for (uint32_t k = 0; k < n_outputs; k++) {
-        if (!outputs[k]) {
+    uint32_t n_outputs = 0;
+    for (uint32_t k = 0; k < n_entries; k++) {
+        uint32_t cells = counts ? counts[k] : 1u;
+        if (!outputs[k] || !cells || cells > UINT32_MAX - comb->n_outputs - n_outputs) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member output");
             abort();
         }
-        comb_entry_add(outputs[k], member, 0, 0, comb->n_outputs + k);
+        for (uint32_t cell = 0; cell < cells; cell++, n_outputs++)
+            comb_entry_add(outputs[k] + cell, member, 0, 0, comb->n_outputs + n_outputs);
     }
+    slot->outputs = comb->n_outputs;
     comb->n_outputs += n_outputs;
     slot->flags = (uint8_t)flags;
     if (temps > comb->n_temps) comb->n_temps = temps;
     describe->described = 1;
     return 1;
+}
+
+LLG_INTERNAL int32_t llg_comb_describe(llg_comb_describe_t* describe,
+                                       const llg_wait_dependency_t* deps, int32_t n,
+                                       sv4_t* const* outputs, uint32_t n_outputs,
+                                       uint32_t temps, uint32_t flags) {
+    return comb_describe(describe, deps, n, outputs, NULL, n_outputs, temps, flags);
+}
+
+LLG_INTERNAL int32_t llg_comb_describe_runs(llg_comb_describe_t* describe,
+                                            const llg_wait_dependency_t* deps, int32_t n,
+                                            sv4_t* const* outputs, const uint32_t* counts,
+                                            uint32_t n_entries, uint32_t temps, uint32_t flags) {
+    if (n_entries && !counts) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member output runs");
+        abort();
+    }
+    return comb_describe(describe, deps, n, outputs, counts, n_entries, temps, flags);
 }
 
 // Give each storage among the descriptions its fanout and permanent

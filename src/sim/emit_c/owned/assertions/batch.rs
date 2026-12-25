@@ -1,6 +1,6 @@
 //! Compiled per-clock evaluation of predicate assertions: the batches of
-//! `llg_assertion_batch` (`rt/llg_rt.h`), their chunk functions and their
-//! registration tables.
+//! `llg_assertion_register_batches` (`rt/llg_rt.h`), their chunk functions
+//! and their registration rows.
 use super::*;
 
 /// Members per chunk function. A chunk function evaluates this many
@@ -17,8 +17,8 @@ pub(in crate::sim::emit_c) const ASSERTION_BATCH_CHUNK: usize = 8;
 /// model keeps assertion coverage tables (whose items count and call back
 /// every attempt) or a free checker variable set names the assume.
 pub(in crate::sim::emit_c) struct AssertionBatches {
-    /// The batch and member of each assertion, by IR index.
-    member_of: Vec<Option<(u32, u32)>>,
+    /// The batch of each assertion, by IR index.
+    member_of: Vec<Option<u32>>,
     batches: Vec<Batch>,
 }
 
@@ -60,11 +60,11 @@ impl AssertionBatches {
                     batches.len() - 1
                 });
                 let member = &mut batches[batch].members;
-                member_of.push(Some((
+                u32::try_from(member.len())
+                    .map_err(|_| "too many assertions in one batch".to_owned())?;
+                member_of.push(Some(
                     u32::try_from(batch).map_err(|_| "too many assertion batches".to_owned())?,
-                    u32::try_from(member.len())
-                        .map_err(|_| "too many assertions in one batch".to_owned())?,
-                )));
+                ));
                 member.push((index, position));
             } else {
                 member_of.push(None);
@@ -76,8 +76,8 @@ impl AssertionBatches {
         Ok(Self { member_of, batches })
     }
 
-    /// The batch and member of assertion `index`, if a batch evaluates it.
-    pub(in crate::sim::emit_c) fn member(&self, index: usize) -> Option<(u32, u32)> {
+    /// The batch of assertion `index`, if a batch evaluates it.
+    pub(in crate::sim::emit_c) fn member(&self, index: usize) -> Option<u32> {
         self.member_of[index]
     }
 
@@ -92,56 +92,78 @@ impl AssertionBatches {
         Ok(out)
     }
 
-    /// The tables of every batch (file scope) and their registrations,
-    /// which precede every assertion's.
-    pub(in crate::sim::emit_c) fn registrations(&self, model: &IrModel) -> (String, String) {
-        let mut tables = String::new();
-        let mut calls = String::new();
-        for (batch_index, batch) in self.batches.iter().enumerate() {
-            let positions = batch
-                .members
-                .iter()
-                .map(|(_, position)| format!("{position}u"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let chunks = (0..batch.members.len().div_ceil(ASSERTION_BATCH_CHUNK))
-                .map(|chunk_index| chunk_name(batch_index, chunk_index))
-                .collect::<Vec<_>>();
-            tables.push_str(&format!(
-                "static const uint32_t {}[{}] = {{ {positions} }};\n\
-                 static const llg_assertion_batch_fn {}[{}] = {{ {} }};\n\n",
-                positions_name(batch_index),
-                batch.members.len(),
-                chunks_name(batch_index),
-                chunks.len(),
-                chunks.join(", "),
-            ));
-            calls.push_str(&format!(
-                "    if (!llg_assertion_batch({batch_index}u, &{}, {}, {}u, {}, {}u, {})) return 0;\n",
-                super::registration::signal_name(model, batch.clock),
-                if batch.posedge {
-                    "LLG_EV_POSEDGE"
-                } else {
-                    "LLG_EV_NEGEDGE"
-                },
-                batch.members.len(),
-                positions_name(batch_index),
-                chunks.len(),
-                chunks_name(batch_index),
-            ));
+    /// The chunk tables and rows of every batch, written to `out`, and the
+    /// registration line, which precedes every assertion's: the runtime
+    /// takes each member's position from its row's place.
+    pub(in crate::sim::emit_c) fn registrations(
+        &self,
+        model: &IrModel,
+        out: &mut String,
+    ) -> Result<String, String> {
+        use super::registration::{Field, Tables};
+        let chunk_counts = self
+            .batches
+            .iter()
+            .map(|batch| batch.members.len().div_ceil(ASSERTION_BATCH_CHUNK))
+            .collect::<Vec<_>>();
+        let mut rows = Tables::new(
+            out,
+            "llg_assertion_batch_row_t",
+            "llg_reg_assertion_batch",
+            self.batches.len(),
+        );
+        for (batch, chunks) in self.batches.iter().zip(&chunk_counts) {
+            rows.row(vec![
+                (
+                    "clock",
+                    Field::Object(format!(
+                        "&{}",
+                        super::registration::signal_name(model, batch.clock)
+                    )),
+                ),
+                ("members", Field::Value(format!("{}u", batch.members.len()))),
+                ("chunk_count", Field::Value(format!("{chunks}u"))),
+                (
+                    "edge",
+                    Field::Value(
+                        if batch.posedge {
+                            "LLG_EV_POSEDGE"
+                        } else {
+                            "LLG_EV_NEGEDGE"
+                        }
+                        .to_owned(),
+                    ),
+                ),
+            ])?;
         }
-        (tables, calls)
+        let Some((batches, batch_tables)) = rows.finish()? else {
+            return Ok(String::new());
+        };
+        let mut chunks = Tables::new(
+            out,
+            "llg_assertion_chunk_row_t",
+            "llg_reg_assertion_chunk",
+            chunk_counts.iter().sum(),
+        );
+        for (batch_index, count) in chunk_counts.iter().enumerate() {
+            for chunk_index in 0..*count {
+                chunks.row(vec![(
+                    "chunk",
+                    Field::Function(chunk_name(batch_index, chunk_index)),
+                )])?;
+            }
+        }
+        let (chunks, chunk_tables) = chunks
+            .finish()?
+            .ok_or_else(|| "assertion batches without chunks".to_owned())?;
+        Ok(format!(
+            "    if (!llg_assertion_register_batches({batches}, {batch_tables}u, {chunks}, {chunk_tables}u)) return 0;\n"
+        ))
     }
 }
 
 fn chunk_name(batch: usize, chunk: usize) -> String {
     format!("llg_assertion_batch_{batch}_{chunk}")
-}
-fn positions_name(batch: usize) -> String {
-    format!("llg_assertion_batch_{batch}_at")
-}
-fn chunks_name(batch: usize) -> String {
-    format!("llg_assertion_batch_{batch}_fns")
 }
 
 /// What a member's in-line evaluation shows when its state is exactly

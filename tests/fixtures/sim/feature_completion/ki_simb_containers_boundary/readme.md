@@ -156,8 +156,9 @@ the array bounds to specify the repeat count instead of an expression."
 once. The text does not say how often the array expression is evaluated;
 decision S12-D1 evaluates it at each bound test of an indexed level and now
 also at each key step of a keyed level, at every level: the handle locals
-are declared before the loop and assigned before each test and step, and a
-keyed level below a called selection binds it again in each step. The call
+are declared before the loop and assigned before each test and step, and
+each level below a called selection binds it again in each of its tests and
+steps (`ki_simb_defects_8/foreach_called_levels`). The call
 counts are those the industry-standard simulator prints (`calls 8` for
 `get().aq[k, i]` with two keys and three elements).
 

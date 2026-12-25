@@ -66,6 +66,9 @@ impl<'a> Codegen<'a> {
                 return Ok(Some(IrStmt::Block(statements)));
             }
         }
+        if let Some(statement) = self.discarded_query(path, node, &name)? {
+            return Ok(Some(statement));
+        }
         if self.nested_container_receiver(receiver).is_some() {
             return Err(format!(
                 "method `{name}` of a nested container element in `{path}` is not supported"
@@ -349,6 +352,35 @@ impl<'a> Codegen<'a> {
                         ),
                     ))])));
                 }
+                // A nested queue or array is deleted as `x = q.pop_back()`
+                // removes it; a record or fixed-array element is removed
+                // into an unused value of its type.
+                let element = self.model.containers[container.ir].element.clone();
+                if matches!(element, IrContainerElement::Container { .. }) {
+                    return Ok(Some(Self::queue_pop_removal(
+                        container.ir,
+                        name == "pop_back",
+                    )));
+                }
+                if matches!(
+                    element,
+                    IrContainerElement::Aggregate { .. } | IrContainerElement::FixedArray { .. }
+                ) {
+                    let value = self.element_value_temporary(element);
+                    let slot = if name == "pop_back" {
+                        crate::sim::ir::IrValueSlot::PopBack
+                    } else {
+                        crate::sim::ir::IrValueSlot::PopFront
+                    };
+                    return Ok(Some(IrStmt::Block(vec![
+                        IrStmt::NativeValueDeclare(value),
+                        IrStmt::Container(Box::new(IrContainerStmt::GetValue {
+                            container: container.ir,
+                            slot,
+                            value,
+                        })),
+                    ])));
+                }
                 let Some(value) = self.lower_container_query(path, node)? else {
                     return Ok(None);
                 };
@@ -370,6 +402,35 @@ impl<'a> Codegen<'a> {
         }
         prelude.push(operation);
         Ok(Some(IrStmt::Block(prelude)))
+    }
+
+    /// A query method called as a statement (`void'(qq[0].size())`, SV
+    /// 13.4.1): its packed value is evaluated into an unused local, so the
+    /// receiver's selection runs as an operand of the method would.
+    fn discarded_query(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        name: &str,
+    ) -> Result<Option<IrStmt>, String> {
+        if !matches!(
+            name,
+            "size" | "num" | "exists" | "sum" | "product" | "and" | "or" | "xor"
+        ) || self.db.method_call_has_with_clause(node)
+        {
+            return Ok(None);
+        }
+        let value = self.lower_expr(path, node)?;
+        if value.is_real() {
+            return Ok(None);
+        }
+        Ok(Some(IrStmt::DeclLocal {
+            name: format!("_llg_discard{}", node.0),
+            width: value.width,
+            signed: value.signed,
+            init: Some(Box::new(value)),
+            two_state: false,
+        }))
     }
 
     /// A fixed-array view of value elements stores its cells on use, so an

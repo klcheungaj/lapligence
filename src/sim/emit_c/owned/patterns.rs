@@ -39,16 +39,17 @@ pub(in crate::sim::emit_c) fn pattern_tables(model: &IrModel) -> String {
             .iter()
             .map(|field| {
                 format!(
-                    "{{{}, {}u, {}}}",
-                    // A hidden member (randomization mode bit, covergroup instance)
-                    // has no name.
+                    "{{{}, {}u, {}, {}u}}",
+                    // A hidden member (randomization mode bit, covergroup
+                    // instance, record companion) has no name.
                     if field.name.is_empty() {
                         "NULL".to_owned()
                     } else {
                         c_string_literal(&field.name)
                     },
                     field.ty,
-                    storage_code(field.storage)
+                    storage_code(field.storage),
+                    field.companions
                 )
             })
             .collect::<Vec<_>>()
@@ -244,9 +245,48 @@ fn type_entry(
         "    {{{kind}, {}, {}, {}, {}u, {count}u, {members}, {enums}, {bounds_table}, {element}}}",
         u8::from(signed),
         u8::from(shortreal),
-        u8::from(ty.spaced_close(types)),
+        spacing_flags(ty.spacing(types)),
         ty.width()
     )
+}
+
+/// The `spaced` bits of a display type (`LLG_PATTERN_SPACED*`).
+fn spacing_flags(spacing: IrPatternSpacing) -> String {
+    let flags: Vec<&str> = [
+        (spacing.close, "LLG_PATTERN_SPACED"),
+        (spacing.nested, "LLG_PATTERN_SPACED_NESTED"),
+        (spacing.rows, "LLG_PATTERN_SPACED_ROWS"),
+        (spacing.records, "LLG_PATTERN_SPACED_RECORDS"),
+    ]
+    .into_iter()
+    .filter_map(|(set, flag)| set.then_some(flag))
+    .collect();
+    if flags.is_empty() {
+        return "0".to_owned();
+    }
+    flags.join(" | ")
+}
+
+/// The `llg_pattern_format` flags of one pattern (`LLG_PATTERN_ABBREVIATED`,
+/// `LLG_PATTERN_NESTED`, `LLG_PATTERN_INNER_MEMBER`, `LLG_PATTERN_BITS`).
+fn format_flags(pattern: &IrPattern) -> String {
+    let place = match pattern.place {
+        IrPatternPlace::Value => None,
+        IrPatternPlace::Nested => Some("LLG_PATTERN_NESTED"),
+        IrPatternPlace::InnerMember => Some("LLG_PATTERN_INNER_MEMBER"),
+    };
+    let flags: Vec<&str> = [
+        pattern.abbreviated.then_some("LLG_PATTERN_ABBREVIATED"),
+        place,
+        pattern.bits.then_some("LLG_PATTERN_BITS"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if flags.is_empty() {
+        return "0u".to_owned();
+    }
+    flags.join(" | ")
 }
 
 impl Frame<'_, '_> {
@@ -257,7 +297,7 @@ impl Frame<'_, '_> {
             format!(
                 "llg_pattern_format({TYPES}, {count}u, {}u, {storage}, {source}, {})",
                 pattern.ty,
-                u8::from(pattern.abbreviated)
+                format_flags(pattern)
             )
         };
         Ok(match &pattern.source {

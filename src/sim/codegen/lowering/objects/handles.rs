@@ -198,29 +198,14 @@ impl Codegen<'_> {
         copy_in: bool,
         temporary: &str,
     ) -> Result<Option<(Vec<IrStmt>, String, IrStmt)>, String> {
-        let selected = self
-            .element_select(self.string_actual_operand(node))
-            .map(|(container, index)| (container.ir, index));
-        let Some((container, index)) = selected else {
-            return self.nested_string_element_copy_out(path, node, copy_in, temporary);
-        };
-        if !self.model.containers[container].element.is_string() {
-            return Ok(None);
+        let operand = self.string_actual_operand(node);
+        if self.copied_out_nested_element(operand) {
+            return self
+                .copied_nested_string_element(path, node, copy_in, temporary)
+                .map(Some);
         }
-        let value = IrStringExpr::LocalRead(temporary.to_owned());
-        let store = match self.model.containers[container].kind {
-            IrContainerKind::Associative {
-                key: IrAssocKey::String,
-            } => IrContainerStmt::SetStringString {
-                container,
-                key: self.lower_string(path, index)?,
-                value,
-            },
-            _ => IrContainerStmt::SetStringValue {
-                container,
-                index: self.lower_container_top_index(path, container, index)?,
-                value,
-            },
+        let Some(store) = self.string_element_store(path, operand, temporary)? else {
+            return Ok(None);
         };
         let init = copy_in.then(|| self.lower_string(path, node)).transpose()?;
         Ok(Some((
@@ -229,23 +214,98 @@ impl Codegen<'_> {
                 init,
             }],
             format!("&{temporary}"),
-            IrStmt::Container(Box::new(store)),
+            store,
         )))
     }
 
-    /// [`Self::string_element_copy_out`] of a string element below a nested
-    /// queue or dynamic array (`sq[k][i]`), stored by its index path as an
-    /// assignment to it is.
-    fn nested_string_element_copy_out(
+    /// [`Self::string_element_copy_out`] of a string element below an array
+    /// nested in a container element: an inout's copy-in binds the levels it
+    /// crosses where it reads the element, and the store binds them again,
+    /// as an assignment target, where it runs (decision EO-D3).
+    fn copied_nested_string_element(
         &mut self,
         path: &str,
         node: NodeId,
         copy_in: bool,
         temporary: &str,
-    ) -> Result<Option<(Vec<IrStmt>, String, IrStmt)>, String> {
-        let Some((container, indices)) =
-            self.container_element_path(self.string_actual_operand(node))
-        else {
+    ) -> Result<(Vec<IrStmt>, String, IrStmt), String> {
+        let operand = self.string_actual_operand(node);
+        let mut prelude = vec![IrStmt::DeclString {
+            name: temporary.to_owned(),
+            init: None,
+        }];
+        if copy_in {
+            let staged = self.stage_copied_element(path, operand, false)?;
+            let read = self.lower_string(path, node);
+            let mut statements = match staged {
+                Some((mut before, mut after)) => {
+                    self.end_element_member_staging();
+                    before.append(&mut after);
+                    before
+                }
+                None => Vec::new(),
+            };
+            statements.push(IrStmt::Object(Box::new(IrObjectStmt::StringAssignLocal(
+                temporary.to_owned(),
+                read?,
+            ))));
+            prelude.push(IrStmt::Block(statements));
+        }
+        let staged = self.stage_copied_element(path, operand, true)?;
+        let store = self.string_element_store(path, operand, temporary);
+        let (mut statements, publish) = match staged {
+            Some(staged) => {
+                self.end_element_member_staging();
+                staged
+            }
+            None => Default::default(),
+        };
+        let store = store?.ok_or_else(|| {
+            format!(
+                "output or inout actual `{}` in `{path}` does not select a string element of a nested array",
+                self.message_text(operand, "this actual")
+            )
+        })?;
+        statements.push(store);
+        statements.extend(publish);
+        Ok((prelude, format!("&{temporary}"), IrStmt::Block(statements)))
+    }
+
+    /// The store of string local `temporary` into the string element `node`
+    /// selects, located when it runs: an element of a queue, dynamic or
+    /// associative array, or of one nested in such an element by its index
+    /// path, as an assignment to it is. `None` for other operands.
+    fn string_element_store(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        temporary: &str,
+    ) -> Result<Option<IrStmt>, String> {
+        let value = IrStringExpr::LocalRead(temporary.to_owned());
+        if let Some((container, index)) = self
+            .element_select(node)
+            .map(|(container, index)| (container.ir, index))
+        {
+            if !self.model.containers[container].element.is_string() {
+                return Ok(None);
+            }
+            let store = match self.model.containers[container].kind {
+                IrContainerKind::Associative {
+                    key: IrAssocKey::String,
+                } => IrContainerStmt::SetStringString {
+                    container,
+                    key: self.lower_string(path, index)?,
+                    value,
+                },
+                _ => IrContainerStmt::SetStringValue {
+                    container,
+                    index: self.lower_container_top_index(path, container, index)?,
+                    value,
+                },
+            };
+            return Ok(Some(IrStmt::Container(Box::new(store))));
+        }
+        let Some((container, indices)) = self.container_element_path(node) else {
             return Ok(None);
         };
         if indices.len() < 2
@@ -255,20 +315,13 @@ impl Codegen<'_> {
         {
             return Ok(None);
         }
-        let store = IrContainerStmt::SetNestedString {
-            container,
-            indices: self.lower_container_path_indices(path, container, indices)?,
-            value: IrStringExpr::LocalRead(temporary.to_owned()),
-        };
-        let init = copy_in.then(|| self.lower_string(path, node)).transpose()?;
-        Ok(Some((
-            vec![IrStmt::DeclString {
-                name: temporary.to_owned(),
-                init,
-            }],
-            format!("&{temporary}"),
-            IrStmt::Container(Box::new(store)),
-        )))
+        Ok(Some(IrStmt::Container(Box::new(
+            IrContainerStmt::SetNestedString {
+                container,
+                indices: self.lower_container_path_indices(path, container, indices)?,
+                value,
+            },
+        ))))
     }
 
     /// A string actual without its assignment-compatible cast.

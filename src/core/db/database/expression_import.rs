@@ -135,10 +135,9 @@ pub(super) fn expression_from_slang(
             size_cast_expr: None,
             cast_kind_known: true,
             propagated: node.is_propagated_conversion(),
-            two_state: snapshot
-                .types
-                .iter()
-                .find(|candidate| Some(candidate.id) == node.type_id())
+            two_state: node
+                .type_id()
+                .and_then(|id| snapshot.type_by_id(id))
                 .is_some_and(|candidate| !candidate.is_four_state),
         },
         73 => {

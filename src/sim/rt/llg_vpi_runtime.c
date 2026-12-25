@@ -903,7 +903,7 @@ static int32_t rts_part_image(const rts_part_t* part, sv4_t* image) {
             vpi_error("LLG_VPI_MODEL", "the storage of this automatic variable disagrees with its type");
             return 0;
         }
-        *image = sv4_clone(llg_fixed_array_peek(cells, part->element));
+        *image = llg_fixed_array_get(cells, part->element);
         if (llg_sv4_width(*image) != leaf->width) {
             sv4_destroy(image);
             vpi_error("LLG_VPI_MODEL", "the storage of this automatic variable disagrees with its type");
@@ -2599,10 +2599,10 @@ static vpiHandle rts_iterate(int32_t type, vpiHandle reference, int32_t* handled
         vpi_error("LLG_VPI_RELATION", "this object has no such iteration");
         return NULL;
     }
-    if (type == vpiWaitingProcesses && slot->kind == SLOT_OBJECT) {
-        const llg_vpi_model_object_t* object = row_object(slot->object);
-        if (object && object->type == vpiNamedEvent && object->event)
-            return rts_event_waiters(object->event);
+    if (type == vpiWaitingProcesses && (slot->kind == SLOT_OBJECT || slot->kind == SLOT_ELEMENT)) {
+        llg_event_t scratch;
+        const llg_event_t* event = named_event(slot, &scratch);
+        if (event) return rts_event_waiters(event);
     }
     if (type == vpiWaitingProcesses && slot->kind == SLOT_BUILTINOBJ) {
         /* 37.29 detail 3: the threads waiting on a mailbox or semaphore. */

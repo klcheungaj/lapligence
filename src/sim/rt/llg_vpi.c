@@ -318,6 +318,12 @@ typedef struct {
     size_t value_strength_capacity;
     s_vpi_time value_time;
     char str_buffer[1024];        /* vpi_get_str result for composed names */
+    /* composed_name results: element and select names are made per call, so
+     * the last few stay valid together, as the catalog row names of named
+     * event array elements did (`vpiName` and `vpiFullName` in one printf);
+     * 38.12 lets an application rely on none past the next call. */
+    char name_ring[4][1024];
+    uint32_t name_next;
     char* mcd_name;               /* vpi_mcd_name result, overwritten by each call */
     size_t mcd_name_capacity;
     void* array_values;           /* vpi_get_value_array result, overwritten by each call */
@@ -709,7 +715,11 @@ static int32_t model_object_valid(const llg_vpi_model_object_t* object) {
         if (!object->storage || object->packed || object->real || object->dependency ||
             object->shape || object->type != vpiRegArray || !(object->flags & LLG_VPI_OBJ_MEMBER))
             return 0;
-    } else if (object->storage || object->dependency || object->shape) {
+    } else if (object->type == vpiNamedEventArray) {
+        /* Its elements: declared events or the fixed view that keeps them. */
+        if (!object->storage || object->dependency || object->shape) return 0;
+    } else if (object->storage || object->dependency || object->shape ||
+               (object->flags & LLG_VPI_OBJ_EVENT_CELLS)) {
         return 0;
     }
     if (object->flags & LLG_VPI_OBJ_RECORD)
@@ -748,15 +758,6 @@ static int32_t model_object_valid(const llg_vpi_model_object_t* object) {
     if (object->type == vpiModPath || object->type == vpiTchk) return object->timing != NULL;
     if (object->type == vpiNamedEventArray)
         return object->dim_count > 0 && !object->packed && !object->real && !object->event;
-    if (object->flags & LLG_VPI_OBJ_ELEMENT) {
-        /* An element follows its array, in row-major order. */
-        if (object->type != vpiNamedEvent || !object->target ||
-            object->target->type != vpiNamedEventArray || target >= g_vpi.object_count ||
-            (uint64_t)target + 1u + object->port_index >= g_vpi.object_count ||
-            &g_vpi.objects[target + 1u + object->port_index] != object ||
-            object->port_index >= dims_element_count(object->target))
-            return 0;
-    }
     if (is_structure_type(object->type)) {
         if (object->packed || object->real) return 0;
         if (object->type == vpiNamedEvent) return object->event != NULL;
@@ -1144,6 +1145,27 @@ static vpiHandle make_element(uint32_t row, uint64_t element, llg_vpi_call_t* ow
     return handle;
 }
 
+/* Whether `slot` is an element of a named event array (37.25). */
+static int32_t is_event_element(const llg_vpi_slot_t* slot) {
+    return slot->kind == SLOT_ELEMENT && g_vpi.objects[slot->object].type == vpiNamedEventArray;
+}
+
+/* The event of named event `slot`, a catalog row or an element of a named
+ * event array, else NULL. An element's is its declared event, or one over
+ * the cell of the fixed view that keeps the elements, which this use
+ * creates (rt/container/value_cells.c); `scratch` holds that one. */
+static llg_event_t* named_event(const llg_vpi_slot_t* slot, llg_event_t* scratch) {
+    if (slot->kind == SLOT_OBJECT && g_vpi.objects[slot->object].type == vpiNamedEvent)
+        return g_vpi.objects[slot->object].event;
+    if (!is_event_element(slot)) return NULL;
+    const llg_vpi_model_object_t* array = &g_vpi.objects[slot->object];
+    if (!(array->flags & LLG_VPI_OBJ_EVENT_CELLS))
+        return ((llg_event_t* const*)array->storage)[slot->element];
+    scratch->object = llg_dyn_value_chandle_at((const llg_dyn_value_array_t*)array->storage,
+                                               slot->element);
+    return scratch;
+}
+
 static vpiHandle make_select(uint32_t row, uint64_t element, uint32_t lsb, uint32_t width,
                              int64_t left, int64_t right, llg_vpi_call_t* owner) {
     vpiHandle handle;
@@ -1321,6 +1343,7 @@ static uint32_t find_row(const char* full_name) {
 
 /* Element vpiType of an array or the type of an element/value object. */
 static int32_t value_type_of(const llg_vpi_model_object_t* object, uint64_t element) {
+    if (element != LLG_VPI_NO_ELEMENT && object->type == vpiNamedEventArray) return vpiNamedEvent;
     if (element != LLG_VPI_NO_ELEMENT && is_array_type(object->type))
         return object->subtype ? object->subtype : (object->is_net ? vpiNet : vpiReg);
     return object->type;
@@ -1693,8 +1716,8 @@ static LLG_OUTLYING const sv4_t* packed_peek(const llg_vpi_target_t* target) {
     if (object && !object->is_real && (object->flags & LLG_VPI_OBJ_SPARSE))
         return target->element == LLG_VPI_NO_ELEMENT
                    ? NULL
-                   : llg_fixed_array_peek((const llg_fixed_array_t*)object->storage,
-                                          target->element);
+                   : llg_fixed_array_peek_read((const llg_fixed_array_t*)object->storage,
+                                               target->element);
     return packed_cell(target);
 }
 
@@ -1930,6 +1953,8 @@ static int32_t handle_target(const llg_vpi_slot_t* slot, llg_vpi_target_t* targe
             if (object->flags & LLG_VPI_OBJ_SLICE) target->span = object->width;
             return 1;
         case SLOT_ELEMENT:
+            /* A named event array element has no value (37.25). */
+            if (object && object->type == vpiNamedEventArray) return 0;
             target->element = slot->element;
             return 1;
         case SLOT_SELECT: {
@@ -2598,16 +2623,9 @@ static vpiHandle iterate_indices(const llg_vpi_slot_t* slot) {
     uint32_t packed_count = is_packed_select(slot) ? packed_select_indices(slot, packed) : 0u;
     int32_t bit = slot->kind == SLOT_SELECT && slot->span == 1 && !packed_count;
     uint32_t dims = slot->element != LLG_VPI_NO_ELEMENT && slot->kind != SLOT_OBJECT &&
-                            is_array_type(object->type)
+                            (is_array_type(object->type) || object->type == vpiNamedEventArray)
                         ? object->dim_count : 0u;
-    /* A named event array element row: the indices of its element number. */
-    const llg_vpi_model_object_t* array = object;
     uint64_t rest = slot->element;
-    if (slot->kind == SLOT_OBJECT && (object->flags & LLG_VPI_OBJ_ELEMENT)) {
-        array = object->target;
-        dims = array->dim_count;
-        rest = object->port_index;
-    }
     uint32_t count = dims + (bit ? 1u : 0u) + packed_count;
     if (!dims && !packed_count) {
         int32_t type = bit ? 0 : handle_type(slot);
@@ -2633,7 +2651,7 @@ static vpiHandle iterate_indices(const llg_vpi_slot_t* slot) {
     /* Row-major element number: the last dimension varies fastest. */
     for (uint32_t d = dims; d-- > 0;) {
         int64_t left = 0, right = 0;
-        array_dim(array, d, &left, &right);
+        array_dim(object, d, &left, &right);
         uint64_t extent = (uint64_t)(left >= right ? left - right : right - left) + 1u;
         uint64_t offset = rest % extent;
         rest /= extent;
@@ -4312,6 +4330,8 @@ static int32_t parse_index(const char** cursor, int64_t* value) {
 }
 
 static vpiHandle element_by_indices(uint32_t row, const int64_t* indices, int32_t count, int32_t quiet);
+static vpiHandle event_element(uint32_t row, const int64_t* values, uint32_t count,
+                               int32_t quiet);
 static PLI_INT32 release_handle(vpiHandle handle);
 /* How bit_by_index reports a failure: every error, none, or every error
  * except an index outside the declared range. */
@@ -4361,6 +4381,7 @@ static vpiHandle select_from_suffix(uint32_t row, const char* suffix) {
     }
     if (*p != '\0' || count == 0) return NULL;
     llg_vpi_model_object_t* object = row_object(row);
+    if (object->type == vpiNamedEventArray) return event_element(row, indices, (uint32_t)count, 1);
     if (is_array_type(object->type)) {
         if ((uint32_t)count == object->dim_count)
             return element_by_indices(row, indices, count, 1);
@@ -4644,12 +4665,14 @@ static vpiHandle declaration_relation(int32_t type, uint32_t row, int32_t* handl
 }
 
 /* Element `values` (one index per dimension) of named event array `row`
- * (37.25): the element row, which follows the array in row-major order;
- * NULL with an error for a wrong index count or an index out of range. */
-static vpiHandle event_element(uint32_t row, const int64_t* values, uint32_t count) {
+ * (37.25): a new element handle, which names its element number in
+ * row-major order; NULL for a wrong index count or an index out of range,
+ * with an error unless `quiet`. */
+static vpiHandle event_element(uint32_t row, const int64_t* values, uint32_t count,
+                               int32_t quiet) {
     const llg_vpi_model_object_t* array = row_object(row);
     if (count != array->dim_count) {
-        vpi_error("LLG_VPI_INDEX", "index count does not match the array dimensions");
+        if (!quiet) vpi_error("LLG_VPI_INDEX", "index count does not match the array dimensions");
         return NULL;
     }
     uint64_t flat = 0;
@@ -4658,7 +4681,7 @@ static vpiHandle event_element(uint32_t row, const int64_t* values, uint32_t cou
         array_dim(array, d, &left, &right);
         int64_t low = left < right ? left : right, high = left < right ? right : left;
         if (values[d] < low || values[d] > high) {
-            vpi_error("LLG_VPI_INDEX", "index outside the array range");
+            if (!quiet) vpi_error("LLG_VPI_INDEX", "index outside the array range");
             return NULL;
         }
         uint64_t extent = (uint64_t)(high - low) + 1u;
@@ -4666,7 +4689,7 @@ static vpiHandle event_element(uint32_t row, const int64_t* values, uint32_t cou
         flat = flat * extent + offset;
     }
     if (flat >= g_vpi.element_counts[row]) return NULL;
-    return object_handle(row + 1u + (uint32_t)flat);
+    return make_element(row, flat, NULL);
 }
 
 vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 index) {
@@ -4685,7 +4708,7 @@ vpiHandle vpi_handle_by_index(vpiHandle object, PLI_INT32 index) {
                           "use vpi_handle_by_multi_index for a multidimensional array");
                 return NULL;
             }
-            return event_element(slot->object, &value, 1u);
+            return event_element(slot->object, &value, 1u, 0);
         }
         if (is_instance_array_type(base->type)) {
             /* 37.11: an instance of the array; NULL outside its range. */
@@ -4760,7 +4783,7 @@ vpiHandle vpi_handle_by_multi_index(vpiHandle object, PLI_INT32 count, PLI_INT32
     }
     if (is_instance_array_type(base->type))
         return object_handle(instance_element(row, values, (uint32_t)count));
-    if (base->type == vpiNamedEventArray) return event_element(row, values, (uint32_t)count);
+    if (base->type == vpiNamedEventArray) return event_element(row, values, (uint32_t)count, 0);
     if (base->type == vpiPort) return port_bit_by_indices(row, values, (uint32_t)count);
     if (!is_array_type(base->type)) {
         if (packed_array_typespec(row, LLG_VPI_NO_ELEMENT))
@@ -8073,15 +8096,13 @@ vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref_handle) {
             if (slot->kind == SLOT_OBJECT && object &&
                 (object->type == vpiPackage || object->type == vpiProgram))
                 break;
-            /* 37.25: a named event array element's parent is its array. */
-            if (slot->kind == SLOT_OBJECT && object && (object->flags & LLG_VPI_OBJ_ELEMENT))
-                return object_handle(row_of(object->target));
             /* 37.17 detail 26: a class property has no parent. */
             if (slot->kind == SLOT_OBJECT && object && (object->flags & LLG_VPI_OBJ_CLASS_STATIC))
                 return NULL;
             if (slot->kind == SLOT_OBJECT)
                 return object && object->parent ? object_handle(row_of(object->parent)) : NULL;
-            /* A typespec's range has no owning object. */
+            /* A typespec's range has no owning object. 37.25: a named
+             * event array element's parent is its array. */
             if (slot->kind == SLOT_ELEMENT ||
                 (slot->kind == SLOT_RANGE && slot->object != LLG_VPI_NONE))
                 return object_handle(slot->object);
@@ -8180,20 +8201,12 @@ vpiHandle vpi_handle(PLI_INT32 type, vpiHandle ref_handle) {
                                               : left + (int64_t)slot->element;
                 return make_constant(value, vpiDecConst, constant_scope(slot));
             }
-            if (slot->kind == SLOT_OBJECT && (object->flags & LLG_VPI_OBJ_ELEMENT)) {
-                /* 37.25 detail 1: the index of a named event array element;
-                 * a deeper element's come from the vpiIndex iteration. */
-                const llg_vpi_model_object_t* array = object->target;
-                if (array->dim_count != 1) {
-                    vpi_error("LLG_VPI_RELATION",
-                              "vpiIndex of an element of a multidimensional array");
-                    return NULL;
-                }
-                int64_t left = 0, right = 0;
-                array_dim(array, 0, &left, &right);
-                int64_t value = left >= right ? left - (int64_t)object->port_index
-                                              : left + (int64_t)object->port_index;
-                return make_constant(value, vpiDecConst, constant_scope(slot));
+            if (slot->kind == SLOT_ELEMENT && object->type == vpiNamedEventArray) {
+                /* 37.25 detail 1: a deeper element's indices come from the
+                 * vpiIndex iteration. */
+                vpi_error("LLG_VPI_RELATION",
+                          "vpiIndex of an element of a multidimensional array");
+                return NULL;
             }
             /* A whole net, variable or named event is not an array element
              * and has no index: the text defines none (decision A19-D28). */
@@ -9389,8 +9402,6 @@ static vpiHandle cont_assign_bit_lhs(uint32_t row, uint32_t bit) {
 /* ── iteration ──────────────────────────────────────────────────────────── */
 
 static int32_t child_matches(const llg_vpi_model_object_t* child, int32_t type) {
-    /* A named event array element is reached through its array only. */
-    if (child->flags & LLG_VPI_OBJ_ELEMENT) return 0;
     switch (type) {
         case vpiVariables:
             /* 37.12: every variable, string, chandle, class and container
@@ -9898,12 +9909,19 @@ vpiHandle vpi_iterate(PLI_INT32 type, vpiHandle ref_handle) {
          * row-major order (they follow the array row). */
         if (type == vpiRange) return iterate_dims(slot->object, type);
         if (type == vpiNamedEvent) {
-            uint64_t total = g_vpi.element_counts[slot->object];
-            uint32_t row = slot->object;
-            uintptr_t* items = (uintptr_t*)vpi_calloc((size_t)total + 1u, sizeof(*items));
-            for (uint64_t i = 0; i < total; ++i)
-                items[i] = (uintptr_t)object_handle(row + 1u + (uint32_t)i);
-            return make_list_iterator(vpiNamedEvent, items, (uint32_t)total);
+            if (g_vpi.element_counts[slot->object] > UINT32_MAX) {
+                vpi_error("LLG_VPI_RELATION",
+                          "an iteration holds at most 2^32-1 elements; this array has more");
+                return NULL;
+            }
+            vpiHandle handle;
+            llg_vpi_slot_t* iterator = alloc_slot(SLOT_ITERATOR, &handle);
+            if (!iterator) return NULL;
+            iterator->iter_kind = ITER_ELEMENTS;
+            iterator->object = slot->object;
+            iterator->count = (uint32_t)g_vpi.element_counts[slot->object];
+            iterator->aux = type;
+            return handle;
         }
         vpi_error("LLG_VPI_RELATION", "a named event array iterates vpiRange and vpiNamedEvent");
         return NULL;
@@ -10453,6 +10471,12 @@ PLI_INT32 vpi_get(PLI_INT32 property, vpiHandle handle) {
     }
     llg_vpi_slot_t* slot = checked_handle(handle);
     if (!slot) return vpiUndefined;
+    /* 37.25: an element of a named event array is a named event, which has
+     * no size, sign or members. */
+    if (is_event_element(slot) && property != vpiType && property != vpiLineNo &&
+        property != vpiArray && property != vpiAutomatic && property != vpiArrayMember &&
+        property != vpiAllocScheme)
+        return unsupported_property();
     if (slot->kind == SLOT_REFOBJ && property != vpiType && property != vpiLineNo) {
         /* Decision A19-D95: an interface or modport port's reference object
          * has no bits (37.14 detail 11 gives a null port 0); a `ref` port's
@@ -10630,8 +10654,6 @@ PLI_INT32 vpi_get(PLI_INT32 property, vpiHandle handle) {
                 return unsupported_property();
             return is_array_type(object->type);
         case vpiArrayMember:
-            if (slot->kind == SLOT_OBJECT && object && (object->flags & LLG_VPI_OBJ_ELEMENT))
-                return 1;
             if (slot->kind == SLOT_OBJECT && object &&
                 (object->type == vpiModule || object->type == vpiInterface ||
                  object->type == vpiProgram || is_primitive_type(object->type)))
@@ -11218,8 +11240,8 @@ static const char* type_name(int32_t type) {
  * full name with every enclosing member (`tb.s.inner.x`, `tb.a[2].x`). */
 static char* composed_name(const llg_vpi_slot_t* slot, int32_t full) {
     llg_vpi_model_object_t* object = row_object(slot->object);
-    char* buffer = g_vpi.str_buffer;
-    size_t capacity = sizeof(g_vpi.str_buffer);
+    char* buffer = g_vpi.name_ring[g_vpi.name_next++ % 4u];
+    size_t capacity = sizeof(g_vpi.name_ring[0]);
     if (slot->kind == SLOT_MEMBER && !full) {
         const llg_vpi_member_node_t* node = node_at((uint32_t)slot->aux);
         return node ? (char*)node->name : NULL;
@@ -11283,6 +11305,11 @@ PLI_BYTE8* vpi_get_str(PLI_INT32 property, vpiHandle handle) {
     vpi_enter();
     llg_vpi_slot_t* slot = checked_handle(handle);
     if (!slot) return NULL;
+    if (is_event_element(slot) && property != vpiType && property != vpiName &&
+        property != vpiFullName && property != vpiFile) {
+        unsupported_property();
+        return NULL;
+    }
     if (dyn_slot(slot)) {
         int32_t handled;
         const char* text = dyn_get_str(property, slot, &handled);
@@ -11863,7 +11890,8 @@ vpiHandle vpi_put_value(vpiHandle handle, p_vpi_value input, p_vpi_time time,
         vpi_error("LLG_VPI_FLAGS", "vpiCancelEvent needs a vpiSchedEvent handle");
         return NULL;
     }
-    if (slot->kind == SLOT_OBJECT && g_vpi.objects[slot->object].type == vpiNamedEvent) {
+    if ((slot->kind == SLOT_OBJECT && g_vpi.objects[slot->object].type == vpiNamedEvent) ||
+        is_event_element(slot)) {
         /* 38.34: a put toggles the event; value_p may be NULL. */
         if (mode != vpiNoDelay) {
             vpi_error("LLG_VPI_UNSUPPORTED", "llg triggers a named event only with vpiNoDelay");
@@ -11873,7 +11901,8 @@ vpiHandle vpi_put_value(vpiHandle handle, p_vpi_value input, p_vpi_time time,
             vpi_error("LLG_VPI_VALUE", "a named event cannot be triggered from a read-only region");
             return NULL;
         }
-        llg_event_trigger(g_vpi.objects[slot->object].event);
+        llg_event_t scratch;
+        llg_event_trigger(named_event(slot, &scratch));
         return NULL;
     }
     if (slot->kind == SLOT_CALL) {
@@ -12462,7 +12491,7 @@ static int32_t handle_identity(const llg_vpi_slot_t* slot, uint32_t index, uint6
         identity[3] = (uint64_t)(uint32_t)slot->aux;
         return 1;
     }
-    if (handle_target(slot, &target) || slot->kind == SLOT_OBJECT) {
+    if (handle_target(slot, &target) || slot->kind == SLOT_OBJECT || is_event_element(slot)) {
         identity[0] = 1;
         identity[1] = slot->object;
         identity[2] = slot->kind == SLOT_OBJECT ? LLG_VPI_NO_ELEMENT : slot->element;
@@ -13706,24 +13735,25 @@ static int32_t bind_value_cb(llg_vpi_cb_t* cb, const s_cb_data* data) {
     if (data->reason == cbSizeChange) return dyn_bind_size_cb(cb, slot, data);
     int32_t dynamic = dyn_bind_value_cb(cb, slot);
     if (dynamic >= 0) return dynamic;
-    if (slot->kind == SLOT_OBJECT && g_vpi.objects[slot->object].type == vpiNamedEvent) {
+    llg_event_t scratch;
+    const llg_event_t* event = named_event(slot, &scratch);
+    if (event) {
         /* 38.36.1: the callback runs after each trigger of the event's
          * synchronization object (the one it names at registration). */
-        llg_vpi_model_object_t* object = &g_vpi.objects[slot->object];
-        if (!object->event->object) {
+        if (!event->object) {
             vpi_error("LLG_VPI_CALLBACK", "this event names no synchronization object");
             return 0;
         }
         llg_vpi_watch_t* watch = (llg_vpi_watch_t*)vpi_calloc(1, sizeof(*watch));
-        watch->key = object->event->object;
+        watch->key = event->object;
         watch->cb = cb;
         watch->element = LLG_VPI_NO_ELEMENT;
         watch->event = LLG_VPI_WATCH_EVENT;
         cb->watches = watch;
         cb->watch_total = 1;
         cb->target.object = slot->object;
-        cb->target.element = LLG_VPI_NO_ELEMENT;
-        cb->scope = object;
+        cb->target.element = slot->kind == SLOT_ELEMENT ? slot->element : LLG_VPI_NO_ELEMENT;
+        cb->scope = &g_vpi.objects[slot->object];
         cb->value_type = vpiNamedEvent;
         return 1;
     }

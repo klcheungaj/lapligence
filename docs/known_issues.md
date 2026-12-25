@@ -125,7 +125,9 @@ number of bits: RTL-011's same-depth collapse batches are linear in edges.
 
 Carry range bindings through partitioning and the IR so lowering work is
 proportional to connected ranges, preserving exact bit correspondence, source
-names and observation/dependency behavior. The undriven-cell classification in
+names and observation/dependency behavior. The emitter already publishes
+the cells from one table (`llg_array_net_cells`, a row per cell and one
+loop). The undriven-cell classification in
 [`collection/net_cells.rs`](../src/sim/codegen/lowering/collection/net_cells.rs)
 already works on cells and shape classes; the remaining steps are, in order:
 (1) an interval union-find over `(owner, element range, bit range)` replacing
@@ -583,22 +585,25 @@ with `--gen-only`, then measure `model.c`.
 
 ## Fixed arrays above 2^24 cells: costs that still follow the declared size
 
-**Status:** open; integral fixed arrays and fixed arrays of strings,
-handles, records, queues, dynamic or associative arrays reach 2^44 cells
-and store only the cells written
+**Status:** open; integral fixed arrays, fixed arrays of strings, handles,
+records, queues, dynamic or associative arrays, fixed arrays nested in
+values and event arrays store only the elements written
 ([sim_features](sim_features.md#resource-limits)).
 
 ### Symptom
 
-- A read of a cell that a pending range covers (after a row pattern, a row
-  copy or a copy of such an array) stores the cell, so a walk that reads
-  every such cell (`foreach`, `reverse`) costs memory per cell; reductions,
-  comparisons and `inside` do not.
+- An element read in generated code (`a[i]` in an expression, the body of
+  a `foreach`) of a cell of an image range (a stream with a slice or
+  between cell widths, an ambiguous conditional of arrays) stores the cell,
+  so a walk that reads every such cell costs memory per cell. Cells of
+  uniform ranges (row patterns, row copies and copies of such arrays) are
+  read in place, and runtime walks (`$writemem`, `%p`, streams,
+  reductions, comparisons, `inside`, VPI and file reads) store neither.
+- A whole-array or interval write visits every stored cell of the array to
+  find those it overwrites, so many row writes to an array with many
+  stored cells cost their product.
 - `reverse`, `foreach` and a reduction whose `with` map reads the index or
   calls a function visit every position.
-- A fixed event array other than a class property declares every element
-  in the generated C (about 1.7 KiB of generator memory and 80 bytes of C
-  per element).
 - `sort`, `rsort`, `shuffle`, `reverse` and the locator methods reject an
   array above 2^24 elements (`LLG_MAX_ARRAY_METHOD_CELLS`); on an array of
   values stored on use they, `$readmemh` and a DPI array argument work on a
@@ -606,14 +611,17 @@ and store only the cells written
 
 ### Cause
 
-A cell read returns a stable address, so a range cell gets one when read.
-The listed walks and methods are written per element; event arrays other
-than class properties have no lazy storage form.
+A borrowed cell read returns a stable address, so an image range cell,
+which is computed from its sources, gets one when read. Interval writes
+walk the array's cell blocks, whose order is the publication order. The
+listed walks and methods are written per element.
 
 ### Intended direction
 
-Range values read without storing the cell; ordering and locator methods
-over runs of equal cells; lazy storage for every event array.
+Borrowed reads of image range cells with a per-site scratch value;
+interval writes that visit only the stored cells of their interval in
+publication order; ordering and
+locator methods over runs of equal cells.
 
 ## Whole parameter arrays of strings or reals
 
@@ -687,22 +695,24 @@ assignment, call or system-task statement (a condition or loop header that
 pops it), or named as the target of a timing-controlled assignment or a
 `ref` actual (reads in conditions, loop headers,
 `foreach`, initializers and timed assignment values copy the member at each
-evaluation); instance class properties of a record type with container
-members (instance properties of records with string, real or handle members
-are one value per object, records of integral leaves are fixed-width
-properties, SIM-011, and static record properties are stored like package
-records);
+evaluation); VPI members of an instance class property of a record type with
+queue, dynamic or associative members (the property is listed without
+members, A19-D89: those members live in companion fields of the object that
+the value's slots do not reach);
 a run-time selection among more than 4,096 leaves of a module record
 (`NATIVE_MEMBER_SELECT_LIMIT`), and among more than 256 whole records of any
 record (`NATIVE_RECORD_SELECT_LIMIT`); a task waiting on a `ref` formal bound
 to a member of a subroutine record whose type has container members (the
 formal takes the record's companions, whose changes publish nothing it
-follows); a queue or dynamic-array member below an element of a member array
-of 16 or more cells, which a subroutine record holds in its own slot,
-anywhere but through a `ref` formal bound to the element
-(`t.e[1].q.push_back(x)`, `x = t.e[1].q[0]`, `v = t.e[1]`, `%p` of
-`t.e[1]`; located at the selection, since the member is a nested slot of the
-record's value that only the reference mirror reaches, about two days); as a
+follows); an element of a member array of 16 or more cells that a
+subroutine record or class record property holds in its own slot, read whole
+anywhere but as a `ref` actual when its type has queue or dynamic-array
+members (`v = t.e[1]`, `%p` of `t.e[1]`), and such a member below the element
+as the target of a timing-controlled assignment, a returned value or the
+`ref` actual of a task (`t.e[1].q[0] = #1 x`, `return t.e[1].q`,
+`tk(t.e[1].q)`; located at the selection: a statement binds the member's
+nested slot to an alias only for its own extent, and a task's alias would
+publish its changes only when the task returns); as a
 `ref` actual, a run-time-indexed record element
 of a module, static or block record of fewer than 16 cells bound by a function
 called in a condition, a loop header or another statement that is not an
@@ -769,7 +779,9 @@ reference shares the element's item array; a queue or dynamic-array member is
 a nested slot of another representation, so the call mirrors it in a companion
 container, at the member's size per change in either direction. A member of a
 subroutine record passes the record's own companions, or mirrors the nested
-slots of a member array the record holds in its own slot (16 or more cells).
+slots of a member array the record holds in its own slot (16 or more cells);
+a statement names such a slot through an alias it binds in place, and a
+change through the alias reloads those mirrors.
 
 ### Intended direction
 
@@ -787,42 +799,49 @@ automatic records a fork shares.
 `sim_008/neg_record_ref_subroutine_slot_container.sv`,
 `sim_007/bad_block_record_*.sv`,
 `sim_007/bad_record_member_default.sv`,
-`sim_007/bad_record_element_*.sv`, `sim_007/bad_record_container_element.sv`,
+`sim_007/bad_record_element_*.sv`,
 `sim_007/bad_module_record_element_queue.sv`,
-`sim_011/neg_record_container_property.sv`, `sim_007/bad_multidim_row_*.sv` and `sim_007/bad_tagged_*.sv`.
+`sim_007/bad_multidim_row_*.sv` and `sim_007/bad_tagged_*.sv`.
 
 ## Resizable containers at subroutine, object and nesting boundaries
 
-**Status:** open for the form below; every other container form at a
-subroutine, object or nesting boundary works. See
+**Status:** narrowed (simb-defects-8, simb-defects-9): selects four levels
+deep through a fixed level of an element, and fixed levels below a nested
+associative level, work (`ki_simb_defects_8/four_level_selects`), also after
+a call of the statement (decision EO-D4); the forms below remain. See
 [sim_features](sim_features.md).
 
 ### Symptom
 
-An associative array in a fixed array inside a container element, or in a
-member array of a container record element (`v[k][i][j]` on
-`logic [15:0] v[int][2][int]`, the level mixes AFA, DFA and QFA, or a record
-member `int m[2][int]`), rejects with "the element value has no nested
-associative form", for any access to the element.
+- `foreach` over a container selected inside a queue or associative array
+  that a fixed level of an element holds, by a selection that calls a
+  function (`foreach (v[f()][1][0][k])` on `int v[int][2][$][int]`), rejects
+  with "`foreach` over a container selected by a call inside a container
+  level of an element ... is not supported"; without a call it works
+  (`ki_simb_defects_9/foreach_four_levels`).
+- A `ref` actual whose nested queue bound differs from the formal's
+  (`ref int a[$][$]` bound to `int b[$][$:1]`) rejects with "ref actual of
+  container formal ... must be a container variable of the same type",
+  although the types are equivalent (SV 6.22.2).
 
 ### Cause
 
-A container element holds its queue and dynamic-array members as nested
-sequences, and its whole-element reads, writes and copies move each member
-between the element and a companion container
-(`llg_value_item_to_*`/`llg_value_item_from_*`), which exist only for
-sequences. The binding of a member alone would work.
+A `foreach` binds each container its select crosses once for the whole
+loop, while a called selection is evaluated again at each key step
+(decision S12-D1), which needs those binds again at every level. A
+`ref` formal aliases the actual's storage, whose nested queues keep the
+actual's bound, while the callee's operations follow the formal's type.
 
 ### Intended direction
 
-Give associative members the nested value form sequences have: item
-transfers to and from associative companions, so whole-element operations
-copy them.
+Rebind the levels below the fixed level at each key step, as the levels of
+a nested traversal are. Give a nested queue's bound
+to its storage alone, so a formal of another bound can alias it.
 
 ### Reproduce
 
-`ki_simb_defects_7/level_mixes` leaves out AFA, DFA and QFA; any statement
-naming `v[3][0][5]` on `int v[int][2][int]` rejects.
+`neg_foreach_called_four_levels.sv` and `neg_ref_nested_queue_bound.sv` in
+`tests/fixtures/sim/feature_completion/ki_simb_defects_9/`.
 
 ## Nested assignments in operands that may be skipped
 
@@ -861,14 +880,14 @@ holds the supported neighbours; the call-selected unpacked target rejects in
 queues, dynamic and associative arrays (`da[k][j]`, `aa[k][j] = v`, also below
 record members at run-time indices), whole elements of integral or real cells
 to and from array variables and patterns (`row = da[k]`, `da[k] = row`,
-`aa[k] = '{...}`), rows of multidimensional class properties of packed cells
-(`o.g[i]`), and writes to a member of a packed element of a class array
-property (`o.a[i].m = v`).
+`aa[k] = '{...}`), whole elements of any other cells to and from whole
+fixed-array variables (`sr = sd[k]`, `sd[k] = sr`), rows of multidimensional
+class properties of packed cells (`o.g[i]`), and writes to a member of a packed
+element of a class array property (`o.a[i].m = v`).
 
 ### Symptom
 
-These legal forms reject with a located diagnostic: a whole element of string,
-handle or record cells copied to or from an array variable (`sr = sd[k]`); a
+These legal forms reject with a located diagnostic: a
 row or slice of a larger array copied to or from a whole element
 (`m2[1] = da[k]`); a row of a multidimensional class property passed to a
 fixed-array formal or compared with `==`; a member of a packed element of a class array
@@ -880,20 +899,17 @@ element (`x = oq[0].arr`, `x = oq[0].e[1].arr`) fails without a location
 
 ### Cause
 
-Rows of string, handle or record cells live in a fixed view of the container
-runtime (a descriptor array), and the element's value holds its cells as items
-of one native value; no transfer between the two exists. Rows of a larger
-model array have no whole-array view. A class property row has no flattened
+Rows of a larger model array have no whole-array view. A class property row has no flattened
 value for a formal, and the packed-element member write is a statement form.
 
 ### Intended direction
 
-A transfer between a descriptor-array range and a fixed-array item of a
+A transfer between a range of a fixed view and a fixed-array item of a
 native value, and the row operand for fixed-array formals and equality.
 
 ### Reproduce
 
-`neg_container_native_row.sv` and `neg_container_row_slice.sv` in
+`neg_container_row_slice.sv` in
 `tests/fixtures/sim/feature_completion/sim_027/`; `neg_multidim_property_row_value.sv`,
 `neg_multidim_property_row_equality.sv`,
 `neg_multidim_property_real_cells.sv` and `neg_class_packed_member_actual.sv` in
@@ -2102,33 +2118,34 @@ decision case for the pull and supply combinations. Estimate: 1 day.
 
 ## Set membership items outside packed storage
 
-**Status:** narrowed (sim-defects-8). Arrays of strings, reals and handles,
-nested containers, elements of them and container-valued calls execute
-(`sim_019/string_inside`, `sim_019/inside_arrays`, decision R14-D2).
+**Status:** narrowed (sim-defects-8, simb-defects-10). Arrays of strings,
+reals and handles, nested containers, elements of them, container-valued calls
+and conditional expressions with an element of a container of containers as an
+operand (`x inside {c ? qq[0] : q}`) execute (`sim_019/string_inside`,
+`sim_019/inside_arrays`, `ki_simb_defects_10/conditional_nested_arms`, decision
+R14-D2).
 
 ### Symptom
 
-These legal `inside` set items reject with explicit diagnostics: a slice of an
-element of a container of containers (`x inside {qq[0][0:1]}`), a conditional
-expression with such an element as an operand, and a member that calls a
-function in a set of class handles (`h inside {g, mk()}`).
+This legal `inside` set item rejects with an explicit diagnostic: a member that
+calls a function in a set of class handles (`h inside {g, mk()}`). A slice of
+an element of a container of containers (`x inside {qq[0][0:1]}`) executes
+(`ki_simb_defects_8/nested_queue_slices`).
 
 ### Cause
 
 The item is copied into a temporary container first
 (`lower_inside_array`, `src/sim/codegen/lowering/expressions/membership.rs`), and
-no container assignment has these forms as a source outside a statement that
+no container assignment has this form as a source outside a statement that
 stages the element.
 
 ### Intended direction
 
-The addressed-container operand for the two forms.
+The addressed-container operand for the form.
 
 ### Reproduce
 
-`tests/fixtures/sim/feature_completion/sim_019/neg_inside_nested_slice.sv`;
-`tests/fixtures/sim/feature_completion/ki_audit/neg_inside_conditional_nested.sv`
-and `neg_inside_handle_call_member.sv`.
+`tests/fixtures/sim/feature_completion/ki_audit/neg_inside_handle_call_member.sv`.
 
 ## Waits on storage without a change notification
 
@@ -2231,30 +2248,61 @@ halves it.
 
 ## Driven net-array cells emit per-cell electrical code
 
-**Status:** open for driven cells. RTL-010 removed the quadratic net-array
+**Status:** narrowed (simb-net-cells). RTL-010 removed the quadratic net-array
 driver discovery; KI-NET-INTERVAL removed all per-cell cost of undriven cells.
+Driven cells now cost generated code only as table rows, and their lowering is
+linear: a continuous target's cells are one range and a cell's signal is found
+by binary search, where each used to scan the whole array.
 
 ### Symptom
 
-Driven cells still cost about 2.4 KB of C each: every driven cell owns an
-electrical group, a declared-view alias row and an observation cell, and a
-whole-array continuous driver gathers its RHS cells into one packed value with
-one element read per cell (19.8 MB for an 8,192-cell
-`wire [7:0] n[8192]; assign n = src;`). Lowering is linear in the cell count:
-driver sources are indexed by the cells they drive once.
+What a driven cell still costs depends on its electrical form:
 
-Input-port links into a net-array formal and `unconnected_drive` pulls on one
-(RTL-012) gather the cells into one packed contribution the same way. Above
-the packed width limit they keep the older per-element storage write, which
-bypasses the formal's internal drivers.
+- A cell whose one strong, undelayed driver is a whole-array assignment keeps
+  its value in the cell (`plain_groups/cells.rs`). The assignment is one
+  cell-run store (`llg_dense_cells_store`, or `llg_comb_store_cells` with one
+  output-run entry in a combinational member): O(1) C.
+- A loop-generate iteration's own driver is one record of a body all
+  iterations share (about 60 bytes per cell).
+- A cell with several drivers, a whole-array inout peer, or any driven cell
+  in a model with the VPI catalog keeps an electrical group: about 450 to
+  700 bytes of tables per cell, growing with the length of its names (its `llg_net_t` and storage row, the storage-less view of
+  the cell's signal, contribution rows, the publication row and its parts).
+
+Measured on a quick build (`--gen-only`, `model.c` bytes and seconds):
+
+| 4,096 cells | Before | After |
+| --- | ---: | ---: |
+| `assign n = src` | 1,414,346 / 1.4 s | 18,018 / 1.0 s |
+| one loop-generate driver per cell | 4,542,081 / 8.9 s | 499,801 / 3.2 s |
+| child inout, one generate driver per cell | 11,083,960 / 9.6 s | 1,977,803 / 6.4 s |
+| whole inout, a whole driver on each side | 6,529,021 / 3.1 s | 1,889,670 / 2.8 s |
+
+| 65,536 cells (peak RSS) | Before | After |
+| --- | ---: | ---: |
+| `assign n = src` | 20.3 MB / 146 s (383 MB) | 18.5 KB / 15 s (383 MB) |
+| one loop-generate driver per cell | 164 MB / 1,453 s (1.38 GB) | 4.1 MB / 66 s (0.88 GB) |
+| child inout, one generate driver per cell | 273 MB / 1,487 s (1.82 GB) | 34.7 MB / 215 s (1.17 GB) |
+| whole inout, a whole driver on each side | 78.4 MB / 175 s (0.70 GB) | 37.3 MB / 88 s (0.70 GB) |
+
+At 200,000 cells one generate driver per cell takes 13.2 MB and 328 s (2.2 GB
+peak RSS), and the child inout 137 MB and 366 s (3.0 GB). Generation is linear
+but still lowers every driven cell and every generate iteration one by one,
+with per-bit alias maps for electrical cells (about 1 ms per per-cell driver
+in a quick build).
+
+A whole-array continuous assignment whose value exceeds the packed width
+limit (2^20 - 1 bits, for example 200,000 cells of 8 bits) is rejected with
+"cannot resolve assignment target", as before: its value is gathered into one
+packed value. Input-port links into a net-array formal and
+`unconnected_drive` pulls on one (RTL-012) gather the cells the same way;
+above the packed width limit they keep the older per-element storage write,
+which bypasses the formal's internal drivers.
 
 ### Cause
 
-A driven cell keeps its electrical group, declared-view alias row and
-observation cell, and whole-array drivers gather their sources into one packed
-value. Undriven cells already avoid all of it:
-
-Lowering first classifies net-array cells by interval
+Undriven cells cost nothing per cell. Lowering first classifies net-array
+cells by interval
 ([`collection/net_cells.rs`](../src/sim/codegen/lowering/collection/net_cells.rs)).
 A cell that no structural driver, true alias, selected inout connection or
 force/release target reaches, together with every whole-array inout peer of
@@ -2264,34 +2312,30 @@ group, declared view, bit-level alias/type-plan entry or generated C. Only one
 representative class per connection shape enters the port type plan. A `%v`
 read of an undriven cell materializes just that cell's group. The runtime
 indexes dependency bindings by target, so dense net arrays no longer make
-startup binding quadratic or every signal write linear in the cell count.
+startup binding quadratic or every signal write linear in the cell count
+(a 200,000-cell array with one UDP output bit: 21 KB of `model.c`, 0.36 s of
+generation, 0.14 s of run time).
 
-Measured on a quick build (`--gen-only`; whole-array inout with one driver on
-each side, and one UDP output bit in a `wire [7:0]` array):
-
-| Fixture | Before | After |
-| --- | ---: | ---: |
-| inout, 4,096 cells | 2.1 s / 8.7 MB | 0.06 s / 31 KB |
-| inout, 65,537 cells | 28.0 s / 140.5 MB | 0.57 s / 31 KB (37 MB RSS) |
-| UDP, 4,096 cells | 1.1 s / 6.6 MB | 0.04 s / 21 KB |
-| UDP, 200,000 cells | > 500 s / 328 MB | 0.36 s / 21 KB (39 MB RSS) |
-
-The 200,000-cell model then ran in 217 s before the dependency index and
-0.14 s after. [`sim_net_interval`](../tests/sim_net_interval.rs) caps both
-large fixtures' `model.c` at 1 MiB and codegen at 20 s per optimizer mode.
+Each electrical group is its own `llg_net_t` object, so everything that names
+a group (its storage row, contribution rows, publication parts) is a row per
+cell even where consecutive cells have the same shape. Every net-array cell's
+signal also keeps a storage-less view on its group that code reads only when
+it names that signal. A whole-array driver's value is one packed value.
 
 ### Intended direction
 
-For driven cells: a descriptor-backed net-array cell table with a loop over a
-contiguous RHS view, keeping per-cell resolution state but not per-cell
-generated code; see the remaining steps in "Declared net views retain per-bit
-lowering bindings".
+Declare a run of same-shaped cell groups as one `llg_net_t` array, so storage,
+contribution and publication rows become run rows; drop the cell views nothing
+reads; lower a whole-array driver cell by cell (reads of the source cells)
+instead of through one packed value, which also lifts the width limit. See
+the remaining steps in "Declared net views retain per-bit lowering bindings".
 
 ### Reproduce
 
-`wire [7:0] n[8192]; assign n = src;` with `--gen-only`, then measure
-`model.c`; [`sim_net_interval`](../tests/sim_net_interval.rs) holds the
-undriven caps.
+`wire [7:0] n[4096]; assign n = src;` with `--gen-only`, then measure
+`model.c`; [`sim_net_interval`](../tests/sim_net_interval.rs) caps the
+undriven, per-cell, whole-array and inout fixtures (`cell_drivers_4500`,
+`whole_drivers`, `inout_cells_4500`: 640 bytes per electrical cell).
 
 ## Unpacked records with dense member arrays emit per-cell code
 
@@ -2354,6 +2398,23 @@ limits apply to the form named:
 - column form: an event control on a member of a `ref` formal whose actual is an
   automatic record of a subroutine; a module, static or procedural-block record
   works, and so does an element of a column.
+- column form, as a queue, dynamic or associative element: while all the
+  leaves of the record, one per member cell, fit 4,096, every copy,
+  comparison, pattern and `%p` of an element is per cell, so its C grows with
+  the member size (`ki_simb_big_arrays_3/column_elements.sv`: 16.6 MB at
+  1,000 cells, 47.6 MB at 4,000; 450 KB at 4,096, where each member array
+  is one item). Making every such member array one item at any size breaks
+  transfers between an element and a module record kept one leaf per cell
+  (`ki_record_shapes/shapes_pk.sv`, "pairs a member array with a scalar
+  leaf"), which would need the leaf and item forms paired.
+- column form: a queue, dynamic or associative element compared with a
+  record variable (`q[0] == r`): a module or static record rejects ("has
+  incompatible leaf layouts", or with a member array above 4,096 cells
+  "pairs a container member with a scalar leaf"), and a procedural-block
+  or automatic record ("needs record variables on both sides"). Elements
+  compare with each other at any member size
+  (`ki_simb_big_arrays_3/column_elements.sv`); copy the record into an
+  element first.
 - column form: an automatic record, of a procedural block or a subroutine,
   that a fork branch names, also as a `ref` actual: it has no fork frame form,
   so the fork rejects ("references native record or container ... of the
@@ -2388,36 +2449,35 @@ and `neg_record_ref_element_select_product.sv`; in
 `neg_record_ref_member_wait_automatic.sv`. Forms formerly listed here that
 run: `record_member_forms.sv`.
 
-## Gate and UDP array elements emit one process function each
+## Gate and UDP array elements are lowered one by one
 
-**Status:** open; found by RTL-020.
+**Status:** narrowed; found by RTL-020. Generated C is one shared body per
+array (instance body sharing): each element is one record of its bit offsets
+and one combinational member row, about 106 bytes (a 4,096-element `mux3`
+array over 4,096-bit vectors: 436 KB of `model.c`, measured at simb-net-cells).
 
 ### Symptom
 
-A 4,096-element mux UDP array produces 9.8 MB of `model.c`
-(about 2.4 KB per element) after RTL-020's dense-index lookup, which already
-removed the per-evaluation input copies (15.8 MB before). Evaluation cost per
-element is constant; the cost is C size and compile time, linear in the
-element count. Sequential UDP arrays (ADV-003) follow the same pattern: each
-element also owns one small state record, while the next-state table and the
-step function are shared per definition.
+Generation still lowers, executes and renders every element: in a quick build
+about 0.5 ms and 8 KB of memory per element (65,536 `and` gates: 35 to 45 s
+and 554 MB peak RSS; 200,000 UDP elements: 21.7 MB of `model.c`). Sequential UDP
+arrays (ADV-003) also own one small state record per element, while the
+next-state table and the step function are shared per definition.
 
 ### Cause
 
-Each element of a gate or UDP instance array is lowered to its own
-continuous process, and each process gets its own C function because the
-elements read and write different constant bits, so exact body sharing does
-not merge them.
+Each element of a gate or UDP instance array is lowered to its own continuous
+process; the emitter renders each body before sharing finds that they agree.
 
 ### Intended direction
 
-One shared process body per array declaration, parameterized by the element's
-bit offsets, like the table-driven net-contribution batches.
+Lower one element per array declaration and derive the others' records from
+their bit offsets, without a process and a rendered body per element.
 
 ### Reproduce
 
 `mux3 m[4095:0] (y, sel, a, b);` over 4,096-bit vectors and `--gen-only`, then
-measure `model.c`.
+measure generation time, peak RSS and `model.c`.
 
 ## Unsupported force and release targets
 
@@ -4460,25 +4520,3 @@ cancellation and a bound).
 
 Open a file with a module, send `textDocument/didChange` that adds a port to it, and
 `textDocument/documentSymbol`.
-
-## Fixed arrays of containers: row spacing
-
-**Status:** open; implementation-dependent white space (decision S24-D2).
-
-### Symptom
-
-A two-dimensional fixed array of queues prints `%p` without the space after
-its inner closing braces that another implementation prints (white space is
-implementation dependent, 21.2.1.7).
-
-### Cause
-
-The `%p` space follows the type of the whole array only (decision S24-D2).
-
-### Intended direction
-
-None planned while the spacing stays implementation dependent.
-
-### Reproduce
-
-`int q[2][$]; initial begin q[1].push_back(1); $display("%p", q); end`

@@ -143,7 +143,12 @@ pub(super) fn value_descriptor_tables(
                         container_name
                     )
                 })?;
-                ("LLG_VALUE_FIXED_ARRAY", 0, 0, 0, 0, 0, count)
+                let kind = if crate::sim::ir::fixed_cells(&node.element) {
+                    "LLG_VALUE_FIXED_CELLS"
+                } else {
+                    "LLG_VALUE_FIXED_ARRAY"
+                };
+                (kind, 0, 0, 0, 0, 0, count)
             }
             IrContainerElement::Container {
                 type_id,
@@ -376,16 +381,21 @@ pub(in crate::sim::emit_c) fn activation_storage(
     Ok((ty, init, format!("llg_owned_drop_{ty}")))
 }
 
-/// The start of a fixed-array view of value elements (SIM-011): its declared
-/// default elements, which the runtime stores on use above its dense limit
-/// (`llg_dyn_value_fixed`). `None` for a view without a fixed size or with
-/// packed elements, which are allocated whole by `llg_dyn_new`.
-pub(in crate::sim::emit_c) fn fixed_value_elements(
+/// The start of a fixed-array view (SIM-011): its declared default
+/// elements, which the runtime stores on use above its dense limit
+/// (`llg_dyn_fixed` for packed elements, `llg_dyn_value_fixed` for values).
+/// `None` for a view without a fixed size.
+pub(in crate::sim::emit_c) fn fixed_view_start(
     container: &crate::sim::ir::IrContainer,
     target: &str,
 ) -> Option<String> {
     let size = container.initial_size?;
-    (!container.element.is_packed()).then(|| format!("llg_dyn_value_fixed(&{target}, {size}ULL);"))
+    let start = if container.element.is_packed() {
+        "llg_dyn_fixed"
+    } else {
+        "llg_dyn_value_fixed"
+    };
+    Some(format!("{start}(&{target}, {size}ULL);"))
 }
 
 /// Destroy adapters for the activation container storage types of `model`.

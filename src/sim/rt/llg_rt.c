@@ -24,6 +24,7 @@
 #include "scheduler/lifecycle.c"
 #include "scheduler/plusargs.c"
 #include "scheduler/simulation_control.c"
+#include "scheduler/registration.c"
 #include "scheduler/sampling.c"
 #include "scheduler/time.c"
 #include "scheduler/process_waits.c"

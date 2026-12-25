@@ -400,9 +400,16 @@ static void llg_dpi_native_to_c(const llg_dpi_type_t* type, const llg_value_desc
     if (!desc) llg_dpi_bad_shape();
     switch (type->kind) {
     case LLG_DPI_ARRAY:
-        if (desc->kind != LLG_VALUE_FIXED_ARRAY ||
+        if ((desc->kind != LLG_VALUE_FIXED_ARRAY && desc->kind != LLG_VALUE_FIXED_CELLS) ||
             desc->item_count != type->count * llg_dpi_stride(type, 0))
             llg_dpi_bad_shape();
+        if (desc->kind == LLG_VALUE_FIXED_CELLS) {
+            llg_value_t* scratch;
+            llg_dpi_level_to_c(type, desc->element,
+                               llg_dyn_value_borrow_all(value->value.cells, &scratch), out);
+            free(scratch);
+            break;
+        }
         llg_dpi_level_to_c(type, desc->element, value->value.items, out);
         break;
     case LLG_DPI_STRUCT:
@@ -469,9 +476,19 @@ static void llg_dpi_native_from_c(const llg_dpi_type_t* type, const uint8_t* in,
     if (!desc) llg_dpi_bad_shape();
     switch (type->kind) {
     case LLG_DPI_ARRAY:
-        if (desc->kind != LLG_VALUE_FIXED_ARRAY ||
+        if ((desc->kind != LLG_VALUE_FIXED_ARRAY && desc->kind != LLG_VALUE_FIXED_CELLS) ||
             desc->item_count != type->count * llg_dpi_stride(type, 0))
             llg_dpi_bad_shape();
+        if (desc->kind == LLG_VALUE_FIXED_CELLS) {
+            /* The dense copy's string leaves take their text before it
+             * moves back into the cells. */
+            llg_value_t* data = llg_dyn_value_take_all(value->value.cells);
+            llg_dpi_strings_t local = {NULL, 0, 0};
+            llg_dpi_level_from_c(type, in, desc->element, data, &local);
+            llg_dpi_strings_store(&local);
+            llg_dyn_value_put_all(value->value.cells, data);
+            break;
+        }
         llg_dpi_level_from_c(type, in, desc->element, value->value.items, strings);
         break;
     case LLG_DPI_STRUCT:

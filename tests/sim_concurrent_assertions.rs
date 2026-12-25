@@ -3,7 +3,9 @@
 //! assertion controls, and attempt
 //! scheduling. Each fixture is run through both optimizer modes.
 
-use crate::sim_cli;
+use crate::{sim_cli, sim_harness};
+use std::process::Command;
+use std::time::Duration;
 
 #[test]
 fn concurrent_assertions_sample_before_nba_updates() {
@@ -444,6 +446,114 @@ fn concurrent_assertions_batch_predicates_per_clock_edge() {
          INFO: [SIM-008] assertion counts: assert_failed=152 assume_failed=0 cover=0\n\
          INFO: [SIM-008] assertion vacuous=5537\n",
         &[],
+    );
+}
+
+/// More assertions and sampled signals than one registration table holds:
+/// each of 1100 generate blocks reports its own index, from the first table,
+/// its end and the second, in each optimizer mode, and with VPI, where no
+/// assertion is batched.
+#[test]
+fn concurrent_assertions_register_from_several_tables() {
+    let expected = "15 a 0\n45 c 1\n85 s 2\n105 d 3\n135 d 1023\n165 a 1024\n195 c 1025\n\
+                    235 s 1026\n255 d 1099\n345 a 1024\n405 c 1025\n420 done\n";
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            "concurrent_assertions",
+            "registration_tables",
+            expected,
+            "INFO: registration_tables.sv:57:9: [SIM-001] (tb @ 420 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
+/// Registration rows hold no address (`llg_rt.h`, registration tables): on
+/// Linux hosts with binutils, the model of 1100 assertions over sampled
+/// values has no load-time relocation in a registration table, and, unless
+/// a sanitizer instruments it, few in data no symbol names, where a compiler
+/// gathering a table's stored addresses into constants would put one per
+/// address.
+#[test]
+fn registration_tables_need_no_relocation_per_row() {
+    let (directory, output) = sim_cli::run_case_keeping_dir(
+        "concurrent_assertions",
+        "registration_relocations",
+        true,
+        &[],
+        &[],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "120 done\n");
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let binary = directory.path().join("build/sim/tb/build/bin/sim");
+    let listing = |tool: &str, args: &[&str]| {
+        let mut command = Command::new(tool);
+        command.args(args).arg(&binary);
+        let output = sim_harness::run_command(&mut command, Duration::from_secs(120)).ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let (Some(symbols), Some(relocations)) = (
+        listing("nm", &["-S", "--defined-only"]),
+        listing("readelf", &["-rW"]),
+    ) else {
+        eprintln!("SKIP: no nm or readelf");
+        return;
+    };
+    let mut objects = symbols
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let address = u64::from_str_radix(parts.next()?, 16).ok()?;
+            let size = u64::from_str_radix(parts.next()?, 16).ok()?;
+            let name = parts.nth(1)?;
+            Some((address, size.max(1), name))
+        })
+        .collect::<Vec<_>>();
+    objects.sort_unstable();
+    let (mut registration, mut unnamed, mut dynamic) = (0, 0, false);
+    for line in relocations.lines() {
+        if line.starts_with("Relocation section") {
+            dynamic = line.contains("'.rela.dyn'");
+            continue;
+        }
+        let offset = line
+            .split_whitespace()
+            .next()
+            .and_then(|offset| u64::from_str_radix(offset, 16).ok());
+        let Some(offset) = offset.filter(|_| dynamic) else {
+            continue;
+        };
+        let at = objects.partition_point(|(address, _, _)| *address <= offset);
+        match at
+            .checked_sub(1)
+            .map(|index| objects[index])
+            .filter(|(address, size, _)| offset < address + size)
+        {
+            Some((_, _, name)) if name.starts_with("llg_reg_") => registration += 1,
+            Some(_) => {}
+            None => unnamed += 1,
+        }
+    }
+    // Sanitizers add relocated records of their own for each instrumented
+    // global or check (a runtime linked shared or static), which are not
+    // model data: there only the registration tables count.
+    let instrumented = ["__asan_", "__ubsan_", "__tsan_", "__msan_"]
+        .iter()
+        .any(|prefix| symbols.contains(prefix) || relocations.contains(prefix));
+    let counted = registration + if instrumented { 0 } else { unnamed };
+    // A pointer per row would put at least one relocation per assertion
+    // there.
+    assert!(
+        counted < 128,
+        "{registration} relocations in registration tables, {unnamed} in unnamed data \
+         (instrumented: {instrumented})"
     );
 }
 

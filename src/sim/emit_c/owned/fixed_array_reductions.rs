@@ -82,12 +82,8 @@ impl Frame<'_, '_> {
             (IrFixedArrayReductionSource::Array(array), None) => {
                 // A sampled read takes the Preponed cell: the image of a
                 // static dense array, a descriptor's saved cell.
-                let address = self.fixed_cell_address(*array, &ordinal, false)?;
-                self.value(
-                    format!("sv4_clone({address})"),
-                    reduction.element_width,
-                    reduction.element_signed,
-                )
+                let owned = self.fixed_cell_owned(*array, &ordinal)?;
+                self.value(owned, reduction.element_width, reduction.element_signed)
             }
             (IrFixedArrayReductionSource::Cells(storage), None) => {
                 let view = cells

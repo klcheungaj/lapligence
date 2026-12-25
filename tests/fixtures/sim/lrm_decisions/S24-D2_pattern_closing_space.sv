@@ -8,10 +8,12 @@
 //     non-enum integral value, a real, a string or a chandle, or an unpacked
 //     structure whose members are all integral (enums included), real,
 //     chandle, or structures or fixed arrays of those.
-// An empty array, a structure, a fixed array of enums, of class handles or
-// of structures holding a string, a handle or a container, and a queue or
-// dynamic array of unpacked arrays have no such space. $sformatf, $swrite,
-// $write and $display print the same text.
+// A fixed array of containers or of structures holding a string, a handle
+// or a container has the space only where it is an element or a member, not
+// as the printed value itself; a fixed array of containers also has it after
+// each inner row. An empty array, a structure, a fixed array of enums or
+// class handles, and a queue or dynamic array of unpacked arrays have no
+// such space. $sformatf, $swrite, $write and $display print the same text.
 //
 // IEEE 1800-2009 21.2.1.7 (SystemVerilog-1800-2009.txt L36402-36404):
 //   "The use of white space is implementation dependent; however the output
@@ -47,6 +49,12 @@ module tb;
   int qq[$][$];
   int qf[$][2];
   int aq[string][$];
+  int fq[2][$];
+  int ffq[2][2][$];
+  int qfq[$][2][$];
+  named_t qnu[$][2];
+  typedef struct { int a; int f[2][$]; } rows_t;
+  rows_t r;
   string text;
   initial begin
     as["x"] = 1; as["yy"] = 2;
@@ -55,6 +63,11 @@ module tb;
     aq["k"] = q; aq["m"] = qe;
     h.a = 1; h.q.push_back(5);
     hu[0] = h;
+    fq[0] = q;
+    ffq[1] = fq;
+    qfq.push_back(fq);
+    qnu.push_back(nu);
+    r.f[1] = q;
     $display("q=[%p] qe=[%p]", q, qe);
     $display("d=[%p] de=[%p]", d, de);
     $display("as=[%p] ae=[%p]", as, ae);
@@ -66,6 +79,9 @@ module tb;
     $display("h=[%p] hu=[%p]", h, hu);
     $display("qq=[%p] qf=[%p]", qq, qf);
     $display("aq=[%p]", aq);
+    $display("fq=[%p] ffq=[%p]", fq, ffq);
+    $display("qfq=[%p] qnu=[%p]", qfq, qnu);
+    $display("r=[%p]", r);
     $write("w=[%p]\n", q);
     text = $sformatf("[%p]", q);
     $display("sformatf %s %0d", text, text.len());

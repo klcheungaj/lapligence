@@ -27,6 +27,142 @@ mod sequential_predicates;
 mod wide_trees;
 use crate::sim::execution::ExecutionModel;
 
+/// The rows of the registration tables named `prefix` in `source`, in
+/// order, each the text of its designated initializers with its reference
+/// fields replaced by the expressions their table stores (`&G_clk`, a
+/// function) and its text fields by their strings in quotes.
+fn registration_rows(source: &str, prefix: &str) -> Vec<String> {
+    const REFERENCES: &[&str] = &[
+        "value",
+        "value_image",
+        "real",
+        "real_image",
+        "cells",
+        "image",
+        "real_cells",
+        "signal",
+        "gate",
+        "chunk",
+        "disable",
+        "antecedent",
+        "consequent",
+        "abort_condition",
+        "pass_desc",
+        "fail_desc",
+        "extra",
+        "solve",
+        "assumes",
+    ];
+    const TEXTS: &[&str] = &["label", "location", "scope"];
+    // The clock of a sampled clock row is its identity.
+    let references = |name: &str| {
+        REFERENCES.contains(&name) || (name == "clock" && prefix != "llg_reg_sampled_clock")
+    };
+    let mut rows = Vec::new();
+    let mut table = None;
+    for line in source.lines() {
+        let Some(at) = line.find(&format!(" {prefix}_rows_")) else {
+            if table.is_some() && line == "};" {
+                table = None;
+            } else if let Some(index) = table {
+                let row = line.trim().trim_start_matches("{ ").trim_end_matches(" },");
+                let stores = registration_stores(source, prefix, index);
+                let pool = registration_pool(source, prefix, index);
+                let fields = row
+                    .split(", ")
+                    .map(|field| {
+                        let (name, value) = field.split_once(" = ").unwrap();
+                        let name = name.trim_start_matches('.');
+                        let index = || value.trim_end_matches('u').parse::<usize>().unwrap() - 1;
+                        if references(name) {
+                            format!(".{name} = {}", stores[index()])
+                        } else if TEXTS.contains(&name) {
+                            let text = &pool[index()..];
+                            let end = text.iter().position(|byte| *byte == 0).unwrap();
+                            format!(".{name} = {:?}", String::from_utf8_lossy(&text[..end]))
+                        } else {
+                            field.to_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                rows.push(fields.join(", "));
+            }
+            continue;
+        };
+        if line.contains("static const ") && line.ends_with("= {") {
+            let rest = &line[at + prefix.len() + 7..];
+            table = Some(rest[..rest.find('[').unwrap()].parse::<usize>().unwrap());
+        }
+    }
+    rows
+}
+
+/// What the reference function of table `index` of `prefix` stores, by
+/// reference, without the conversion.
+fn registration_stores(source: &str, prefix: &str, index: usize) -> Vec<String> {
+    let opening = format!(" {prefix}_refs_{index}(volatile llg_reg_ref_t* refs) {{");
+    let Some(start) = source.find(&opening) else {
+        return Vec::new();
+    };
+    source[start..]
+        .lines()
+        .skip(1)
+        .take_while(|line| *line != "}")
+        .enumerate()
+        .map(|(at, line)| {
+            let store = line
+                .trim()
+                .strip_prefix(&format!("refs[{at}]."))
+                .unwrap()
+                .trim_end_matches(';');
+            let (_, value) = store.split_once(" = ").unwrap();
+            value
+                .trim_start_matches("(void*)")
+                .trim_start_matches("(llg_reg_fn)")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The pool bytes of table `index` of `prefix`.
+fn registration_pool(source: &str, prefix: &str, index: usize) -> Vec<u8> {
+    let opening = format!(" {prefix}_pool_{index}[");
+    let Some(start) = source.find(&opening) else {
+        return Vec::new();
+    };
+    let mut pool = Vec::new();
+    for line in source[start..].lines().skip(1) {
+        let literal = line.trim().trim_end_matches(';');
+        let bytes = &literal.as_bytes()[1..literal.len() - 1];
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] == b'\\' {
+                let digits = std::str::from_utf8(&bytes[at + 1..at + 4]).unwrap();
+                pool.push(u8::from_str_radix(digits, 8).unwrap());
+                at += 4;
+            } else {
+                pool.push(bytes[at]);
+                at += 1;
+            }
+        }
+        if line.ends_with(';') {
+            break;
+        }
+    }
+    pool.push(0);
+    pool
+}
+
+/// Field `name` of a registration row, without its designator.
+fn row_field<'a>(row: &'a str, name: &str) -> Option<&'a str> {
+    row.split(", ").find_map(|field| {
+        field
+            .strip_prefix('.')?
+            .strip_prefix(name)?
+            .strip_prefix(" = ")
+    })
+}
+
 #[test]
 fn identifier_use_count_ignores_string_contents() {
     let names = std::collections::HashSet::from(["local", "use", "other"]);

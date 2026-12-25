@@ -215,6 +215,9 @@ pub(super) struct Frame<'a, 'm> {
     /// Activation containers bound in this frame (container lvalue
     /// expressions, such as `(*ptr)`).
     containers: HashMap<usize, String>,
+    /// The item each alias of an array nested in a native value binds
+    /// (`IrContainerStmt::BindElement`), for its `TouchValue`.
+    value_slots: HashMap<usize, String>,
     slots: Vec<bool>,
     /// Scalars reused per type and free slot (`pooled.rs`).
     pools: pooled::ScalarPools,
@@ -315,6 +318,9 @@ pub(super) struct Frame<'a, 'm> {
     container_receivers: std::cell::RefCell<Vec<String>>,
     /// The next access resolved is a read (see `read_lookup`).
     access_read: bool,
+    /// The item locators being rendered serve a read: an element stored on
+    /// use is located without being created (`llg_value_cells_read`).
+    locator_read: bool,
     construction_stack: Vec<usize>,
     layout: FrameLayout,
     declarations: Vec<DeferredDeclaration>,
@@ -399,7 +405,7 @@ pub(super) struct Frame<'a, 'm> {
     /// The function of a combinational member (`model::member_function`):
     /// the address of each signal it stores through `llg_comb_store` or
     /// `llg_comb_store_v`, by output index.
-    pub(super) comb_outputs: Option<Vec<String>>,
+    pub(super) comb_outputs: Option<stores::CombOutputs>,
     /// The body is a clock domain member's (`ExecutionModel::domains`): its
     /// one event control joins the domain (`llg_domain_join_*`), and each turn
     /// ends at the end of its loop by suspending at that control's resume
@@ -651,6 +657,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             interface_views: HashMap::new(),
             native_values: HashMap::new(),
             containers: HashMap::new(),
+            value_slots: HashMap::new(),
             slots: Vec::new(),
             pools: pooled::ScalarPools::default(),
             feed_temps: BTreeMap::new(),
@@ -703,6 +710,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             pending_touches: Vec::new(),
             container_receivers: Default::default(),
             access_read: false,
+            locator_read: false,
             construction_stack: Vec::new(),
             layout: FrameLayout::with_backend(storage, ctx.value_backend),
             declarations: Vec::new(),

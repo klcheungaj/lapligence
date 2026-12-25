@@ -1414,6 +1414,19 @@ struct CallOperands {
     result: Option<NodeId>,
 }
 
+/// The queue a `$` names (see `Codegen::queue_end`).
+#[derive(Clone)]
+enum QueueEnd {
+    /// A queue container.
+    Container(usize),
+    /// The queue nested in the element of `container` that `indices` select
+    /// (`qq[i][$]`).
+    Nested {
+        container: usize,
+        indices: Vec<NodeId>,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum ReceiverScope {
     /// Evaluated once with the statement.
@@ -2017,6 +2030,12 @@ struct Codegen<'a> {
     /// statement precedes (decision EO-D4), through
     /// `placed_interface_bindings`.
     placed_member_starts: Vec<NodeId>,
+    /// The start nodes among `placed_member_starts` that bind a nested
+    /// container element, for the error of one whose lowering did not.
+    placed_nested_starts: HashSet<NodeId>,
+    /// Aliases bound where their use starts, by alias container → that start:
+    /// an alias bound through one is bound there too, after it.
+    placed_aliases: HashMap<usize, NodeId>,
     /// The placed member bindings that an alternative of a conditional
     /// operator assigned to a queue or dynamic array ran, by alternative,
     /// for its further lowerings (`ContainerConditional`); cleared with
@@ -2185,9 +2204,10 @@ struct Codegen<'a> {
     /// (`h.q`), keyed by the selecting path expression: receiver-qualified
     /// aliases of the property's container (SIM-011).
     receiver_containers: HashMap<NodeId, usize>,
-    /// The queue whose last index `$` stands for while a memory-task slice
-    /// bound is lowered (IEEE 1800-2009 7.10.1); `None` elsewhere.
-    queue_end: Option<usize>,
+    /// The queue whose last index `$` stands for while a queue index or a
+    /// memory-task slice bound is lowered (IEEE 1800-2009 7.10.1); `None`
+    /// elsewhere.
+    queue_end: Option<QueueEnd>,
     /// Native record class properties by declaration: their per-object
     /// value (SIM-011).
     class_native_fields: HashMap<NodeId, usize>,
@@ -2822,6 +2842,8 @@ impl<'a> Codegen<'a> {
             mailbox_statement_prelude: None,
             staged_element_members: HashMap::new(),
             placed_member_starts: Vec::new(),
+            placed_nested_starts: HashSet::new(),
+            placed_aliases: HashMap::new(),
             repeated_member_bindings: HashMap::new(),
             unplaced_member: None,
             staged_nested_elements: HashMap::new(),

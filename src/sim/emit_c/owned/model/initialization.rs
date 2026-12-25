@@ -982,28 +982,19 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     }
     arrays.flush(&mut tables, &mut initialize, &mut destroy);
     late_cells(model, &mut tables, &mut initialize);
-    let array_aliases = model
+    if model
         .arrays
         .iter()
-        .enumerate()
-        .flat_map(|(array_index, array)| {
-            array
-                .net_elements
-                .iter()
-                .map(move |(index, _)| format!("llg_array_net_{array_index}_{index}"))
-        })
-        .collect::<Vec<_>>();
-    if !array_aliases.is_empty() {
-        let table = "llg_array_net_storage";
-        tables.named_pointer_table("llg_net_alias_t", table, &array_aliases);
-        // Preserve array order and bind each view immediately after its copy.
+        .any(|array| !array.net_elements.is_empty())
+    {
+        // The cell table of `render_array_net_cells`: in array order, each
+        // view is described, copied and bound before the next.
+        let each = table_loop("llg_array_net_cells");
         initialize.push_str(&format!(
-            "    {} {{\n        llg_net_alias_t* alias = {table}[_llg_n];\n        sv4_copy(&alias->visible, alias->storage);\n        llg_net_alias_bind(alias);\n    }}\n",
-            table_loop(table)
+            "    {each} {{\n        const llg_array_net_cell_t* row = &llg_array_net_cells[_llg_n];\n        llg_net_alias_t* alias = &llg_array_nets[_llg_n];\n        alias->storage = row->cell;\n        alias->width = row->width;\n        alias->is_signed = row->is_signed;\n        alias->parts = &llg_array_net_parts[row->first_part];\n        alias->n_parts = row->n_parts;\n        alias->publication_target = row->cell;\n        sv4_copy(&alias->visible, alias->storage);\n        llg_net_alias_bind(alias);\n    }}\n"
         ));
         destroy.push_str(&format!(
-            "    {}\n        sv4_destroy(&{table}[_llg_n]->visible);\n",
-            table_loop(table)
+            "    {each}\n        sv4_destroy(&llg_array_nets[_llg_n].visible);\n"
         ));
     }
     // The runtime unlinks held shadows at cleanup, before this releases them.
@@ -1066,11 +1057,8 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
         );
         initialize.push_str(&super::super::super::containers::declaration_and_init(container)?.1);
         destroy.push_str(&super::super::super::containers::destroy(container));
-        if let Some(start) = super::super::super::containers::fixed_value_elements(container, name)
-        {
+        if let Some(start) = super::super::super::containers::fixed_view_start(container, name) {
             initialize.push_str(&format!("    {start}\n"));
-        } else if let Some(size) = container.initial_size {
-            initialize.push_str(&format!("    {{ sv4_t size = sv4_from_u64({size}ULL, 64, 0); llg_dyn_new(&{name}, size, NULL); sv4_destroy(&size); }}\n"));
         }
     }
     for object in &model.objects {
@@ -1458,7 +1446,7 @@ fn initialization_step(
                 frame.line(format!(
                     "for (size_t _llg_n = {offset}; _llg_n < {end}; ++_llg_n) {{"
                 ));
-                frame.line("llg_net_alias_t* alias = llg_array_net_storage[_llg_n];");
+                frame.line("llg_net_alias_t* alias = &llg_array_nets[_llg_n];");
                 frame.line("sv4_replace(alias->storage, llg_net_alias_read(alias));");
                 frame.line("}");
             }

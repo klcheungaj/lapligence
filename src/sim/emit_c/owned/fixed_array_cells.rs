@@ -97,6 +97,21 @@ impl Frame<'_, '_> {
             })
     }
 
+    /// C expression of an owned copy of one linear cell; a descriptor read
+    /// stores no cell a pending range covers.
+    pub(super) fn fixed_cell_owned(&self, array: usize, linear: &str) -> Result<String, String> {
+        if self.ctx.model.array(array).sparse() && !self.sampled_reads {
+            return Ok(format!(
+                "llg_fixed_array_get({}, {linear})",
+                self.fixed_array_address(array)?
+            ));
+        }
+        Ok(format!(
+            "sv4_clone({})",
+            self.fixed_cell_address(array, linear, false)?
+        ))
+    }
+
     /// Owned copy of one packed cell, or the element's invalid-index default.
     pub(super) fn fixed_cell_read(
         &mut self,
@@ -107,12 +122,8 @@ impl Frame<'_, '_> {
         let info = self.ctx.model.array(array);
         let (width, signed) = (info.elem_width, info.signed);
         let default = self.fixed_cell_default(array);
-        let address = self.fixed_cell_address(array, linear, false)?;
-        Ok(self.value(
-            format!("({valid}) ? sv4_clone({address}) : {default}"),
-            width,
-            signed,
-        ))
+        let owned = self.fixed_cell_owned(array, linear)?;
+        Ok(self.value(format!("({valid}) ? {owned} : {default}"), width, signed))
     }
 
     /// Evaluate whether `source` matches any selected cell (SV 11.4.13). A
@@ -256,11 +267,19 @@ impl Frame<'_, '_> {
                 ));
                 let first = cell(&element, &offset);
                 let second = cell(&format!("{}ULL - 1ULL - {element}", count), &offset);
-                // Two unmaterialized descriptor cells share the default; leave
-                // them unmaterialized rather than publishing equal values.
-                let first_read = self.fixed_cell_address(array, &first, false)?;
-                let second_read = self.fixed_cell_address(array, &second, false)?;
-                self.line(format!("if ({first_read} != {second_read}) {{"));
+                // Two unmaterialized descriptor cells share the default, or a
+                // pending range's value; leave them unmaterialized rather than
+                // publishing equal values.
+                if self.ctx.model.array(array).sparse() && !self.sampled_reads {
+                    let address = self.fixed_array_address(array)?;
+                    self.line(format!(
+                        "if (llg_fixed_array_cells_differ({address}, {first}, {second})) {{"
+                    ));
+                } else {
+                    let first_read = self.fixed_cell_address(array, &first, false)?;
+                    let second_read = self.fixed_cell_address(array, &second, false)?;
+                    self.line(format!("if ({first_read} != {second_read}) {{"));
+                }
                 let first = self.fixed_cell_address(array, &first, true)?;
                 let first = self.scalar("sv4_t*", first);
                 let second = self.fixed_cell_address(array, &second, true)?;

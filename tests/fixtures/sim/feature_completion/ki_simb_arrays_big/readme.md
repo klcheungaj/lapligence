@@ -45,9 +45,8 @@ form when the `with` map does not read the index, comparisons pair runs, and
 - `huge_dump_scope.sv`: `$dumpvars(0, tb)` dumps every variable but the array
   above 2^24 cells (`LLG_MAX_WAVE_ARRAY_CELLS`), which a warning names.
 - `neg_*.sv`: each named limit stops generation with its error: a real array
-  above 2^24 cells (`LLG_MAX_EAGER_ARRAY_CELLS`, storage allocated whole), an
-  event array above 2^24 elements (`LLG_MAX_EVENT_ARRAY_ELEMENTS`), `sort`
-  and a locator method on an array above 2^24 elements
+  above 2^24 cells (`LLG_MAX_EAGER_ARRAY_CELLS`, storage allocated whole),
+  `sort` and a locator method on an array above 2^24 elements
   (`LLG_MAX_ARRAY_METHOD_CELLS`) and a `$dumpvars` argument naming an array
   above the waveform bound.
 

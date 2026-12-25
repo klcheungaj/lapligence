@@ -332,3 +332,27 @@ fn few_names_that_are_no_frame_field_are_looked_up_as_one() {
         );
     }
 }
+
+/// Generate blocks whose range selects each have a type of their own, to
+/// which a value is converted.
+fn typed_blocks(count: usize) -> String {
+    format!(
+        "module tb;\n    logic [15:0] a;\n    for (genvar i = 0; i < {count}; i++) begin : g\n        \
+         wire w = a[3:0] != 4'hf;\n    end\nendmodule\n"
+    )
+}
+
+#[test]
+fn a_type_is_found_by_its_identity_without_a_search() {
+    let [small, large] = [256, 512].map(|count| {
+        let source = typed_blocks(count);
+        crate::stack::run_pipeline(|| {
+            counted(Work::TypeSteps, || {
+                database(&source);
+            })
+        })
+        .expect("a pipeline thread")
+    });
+    assert!(small > 0);
+    assert!(large <= 2 * small + 64, "{small} to {large} type steps");
+}

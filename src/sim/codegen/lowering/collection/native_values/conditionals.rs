@@ -4,9 +4,9 @@
 //! evaluates both arms once and merges a record leaf by leaf: a leaf
 //! (including each element of a fixed array member) that matches keeps that
 //! value, and any other leaf takes its default-uninitialized value. A
-//! queue, dynamic or associative member is one leaf, compared as a whole
-//! and emptied when it differs. A tagged union merges its tag and each
-//! member as a whole.
+//! queue, dynamic or associative member merges element by element, as a
+//! whole container operand does (decision R05-D2). A tagged union merges
+//! its tag and each member as a whole.
 
 use super::super::super::expressions::ExpandedConditional;
 use super::*;
@@ -193,7 +193,12 @@ impl Codegen<'_> {
                 "native record conditional in `{path}` has incompatible leaf layouts"
             ));
         }
-        // A fixed member array in a slot merges by element, in temporaries.
+        let tagged = matches!(
+            &descriptor.shape,
+            TypeShape::Aggregate(layout) if layout.kind == AggregateKind::TaggedUnion
+        );
+        // A fixed member array in a slot, and a container member of a
+        // record, merge by element, in temporaries.
         let mut slots = Vec::new();
         let mut position = 0;
         while position < targets.len() {
@@ -202,16 +207,30 @@ impl Codegen<'_> {
                 &lefts[position].1,
                 &rights[position].1,
             ];
-            let Some(fixed) = trio.iter().find_map(|leaf| match leaf {
+            let fixed = trio.iter().find_map(|leaf| match leaf {
                 NativeEndpointLeaf::Slot(_, fixed) => Some((**fixed).clone()),
                 _ => None,
-            }) else {
+            });
+            let containers = trio.map(|leaf| match leaf {
+                NativeEndpointLeaf::Container(container) => Some(*container),
+                _ => None,
+            });
+            let operands = match (fixed, containers) {
+                (Some(fixed), _) => {
+                    let left = self.slot_merge_arm(&fixed, &lefts[position].1, &mut statements)?;
+                    let right =
+                        self.slot_merge_arm(&fixed, &rights[position].1, &mut statements)?;
+                    Some((left, right, self.fixed_leaf_temporary(&fixed)))
+                }
+                (None, [Some(target), Some(left), Some(right)]) if !tagged => {
+                    Some((left, right, self.container_temporary_like(target)))
+                }
+                _ => None,
+            };
+            let Some((left, right, merged)) = operands else {
                 position += 1;
                 continue;
             };
-            let left = self.slot_merge_arm(&fixed, &lefts[position].1, &mut statements)?;
-            let right = self.slot_merge_arm(&fixed, &rights[position].1, &mut statements)?;
-            let merged = self.fixed_leaf_temporary(&fixed);
             statements.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
                 merged,
             ))));
@@ -241,10 +260,6 @@ impl Codegen<'_> {
         // the leaves of one immediate member of a tagged union. Container
         // members follow the scalar leaves, so a union member's leaves need
         // not be adjacent.
-        let tagged = matches!(
-            &descriptor.shape,
-            TypeShape::Aggregate(layout) if layout.kind == AggregateKind::TaggedUnion
-        );
         let mut members: Vec<(Vec<AggregatePathPart>, Vec<usize>)> = Vec::new();
         for (position, (leaf_path, _)) in targets.iter().enumerate() {
             let member = if tagged {
@@ -271,7 +286,8 @@ impl Codegen<'_> {
                 });
                 keep.push(self.endpoint_leaf_write(path, leaf, left.clone(), nba)?);
                 match leaf {
-                    // An unmatched container member is empty (SV Table 6-7).
+                    // A container in an unmatched tagged-union member is
+                    // empty (SV Table 6-7).
                     NativeEndpointLeaf::Container(container) => {
                         reset.extend(self.container_cleared(*container));
                     }

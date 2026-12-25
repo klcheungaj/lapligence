@@ -132,7 +132,7 @@ impl Frame<'_, '_> {
             if !reading {
                 self.note_ref_store(value)?;
             }
-            let address = self.native_value_leaf(value, &access.item_path, ty)?;
+            let address = self.native_value_leaf(value, &access.item_path, ty, !reading)?;
             let c_type = match ty {
                 IrClassFieldType::Packed { .. } => "sv4_t*",
                 IrClassFieldType::Real { .. } => "double*",
@@ -149,15 +149,32 @@ impl Frame<'_, '_> {
                     self.note_ref_store(value)?;
                 }
             }
-            let element = self.chandle(&access.receiver)?;
-            let mut item = format!("((llg_value_t*){element})");
-            for (depth, step) in access.item_path.iter().enumerate() {
-                item = if depth == 0 {
-                    format!("{item}->value.items[{step}]")
-                } else {
-                    format!("{item}.value.items[{step}]")
-                };
-            }
+            // A locator that selects the leaf itself (an event element's
+            // handle) has no path, nor a value type to walk.
+            let receiver_type = if access.item_path.is_empty() {
+                None
+            } else {
+                Some(
+                    access
+                        .receiver
+                        .located_value(self.ctx.model)
+                        .map_err(|error| error.to_string())?,
+                )
+            };
+            // A read locates elements stored on use without creating them.
+            let outer = std::mem::replace(&mut self.locator_read, reading);
+            let element = self.chandle(&access.receiver);
+            self.locator_read = outer;
+            let element = element?;
+            let item = match receiver_type {
+                Some(ty) => super::native_values::item_path(
+                    &format!("((llg_value_t*){element})"),
+                    ty,
+                    &access.item_path,
+                    !reading,
+                )?,
+                None => format!("((llg_value_t*){element})"),
+            };
             // A locator that selects the leaf itself leaves no path.
             let item = if access.item_path.is_empty() {
                 format!("(*{item})")

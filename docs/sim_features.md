@@ -240,7 +240,7 @@ not convert is an error naming the override.
 | Resource | Limit or behavior |
 | --- | --- |
 | Packed element or value | 1–1,048,575 bits inclusive; `LLG_SUPPORTED_WIDTH_LIMIT = 1 << 20` is exclusive. Each packed cell uses its actual width. |
-| Generated fixed unpacked array | Integral variable arrays: at most 2^44 cells in the product of all dimensions (`LLG_MAX_FIXED_ARRAY_CELLS`), numbered in 64 bits and stored only once written (pages up to 2^27 cells, a hash table above); the frontend limits one array to 2^34 bits, which is lower. Arrays of strings, class handles, chandles, records of them, queues, dynamic and associative arrays (module and class members, automatic variables) and event arrays that are class properties, above 4,096 elements (`LLG_VALUE_DENSE_CELLS`) keep their elements in pages of 16 that exist once written, under the same 2^44 bound; the frontend limits these to 2^31 bytes of selectable bits ([ki_simb_desc_arrays](../tests/fixtures/sim/feature_completion/ki_simb_desc_arrays/readme.md)). Arrays allocated whole when the model starts (real and net arrays, member arrays of records in columns): at most 16,777,216 cells (`LLG_MAX_EAGER_ARRAY_CELLS`). Other fixed event arrays: at most 16,777,216 elements (`LLG_MAX_EVENT_ARRAY_ELEMENTS`), each declared separately. Array manipulation methods other than the reductions take at most 16,777,216 elements (`LLG_MAX_ARRAY_METHOD_CELLS`). Waveforms dump arrays of at most 16,777,216 cells (`LLG_MAX_WAVE_ARRAY_CELLS`): a larger one is left out with a warning, and naming it in `$dumpvars` is an error. VPI: `vpi_get(vpiSize)` of an array above 2^31 - 1 elements is an error that points to `vpi_get64`, an element iteration holds at most 2^32 - 1 elements, and an automatic fixed-size array reached through VPI at most 2^31 - 1. Extents/products are checked before allocation; an over-limit declaration receives a resource diagnostic ([ki_simb_arrays_big](../tests/fixtures/sim/feature_completion/ki_simb_arrays_big/readme.md)). |
+| Generated fixed unpacked array | Integral variable arrays: at most 2^44 cells in the product of all dimensions (`LLG_MAX_FIXED_ARRAY_CELLS`), numbered in 64 bits and stored only once written (pages up to 2^27 cells, a hash table above); the frontend limits one array to 2^34 bits, which is lower. Arrays of strings, class handles, chandles, records of them, queues, dynamic and associative arrays (module and class members, automatic variables) and event arrays, above 4,096 elements (`LLG_VALUE_DENSE_CELLS`) keep their elements in pages of 16 that exist once written, under the same 2^44 bound; the frontend limits these to 2^31 bytes of selectable bits ([ki_simb_desc_arrays](../tests/fixtures/sim/feature_completion/ki_simb_desc_arrays/readme.md)). So do packed fixed arrays that are class properties, and fixed arrays nested in values (record members of container elements, of class properties and of automatic records, and queue, dynamic and associative elements) above 4,096 elements (`LLG_DENSE_FIXED_ARRAY_CELLS`), at most 2^32 per level ([ki_simb_desc_arrays_2](../tests/fixtures/sim/feature_completion/ki_simb_desc_arrays_2/readme.md)). Arrays allocated whole when the model starts (real and net arrays, member arrays of records in columns): at most 16,777,216 cells (`LLG_MAX_EAGER_ARRAY_CELLS`). A model that keeps the VPI catalog stores event arrays the same way: the catalog describes a named event array once and makes its element objects when an application asks for them ([ki_simb_big_arrays_3](../tests/fixtures/sim/feature_completion/ki_simb_big_arrays_3/readme.md)). Array manipulation methods other than the reductions take at most 16,777,216 elements (`LLG_MAX_ARRAY_METHOD_CELLS`). Waveforms dump arrays of at most 16,777,216 cells (`LLG_MAX_WAVE_ARRAY_CELLS`): a larger one is left out with a warning, and naming it in `$dumpvars` is an error. VPI: `vpi_get(vpiSize)` of an array above 2^31 - 1 elements is an error that points to `vpi_get64`, an element iteration holds at most 2^32 - 1 elements, and an automatic fixed-size array reached through VPI at most 2^31 - 1. Extents/products are checked before allocation; an over-limit declaration receives a resource diagnostic ([ki_simb_arrays_big](../tests/fixtures/sim/feature_completion/ki_simb_arrays_big/readme.md)). |
 | Fixed array used as a value, formal or stream | Integral variable arrays use non-flattened descriptor transport: whole and selected-row copies, equality, conditionals (leaf-by-leaf merge for an ambiguous selector, decision R05-D1), default fills, declaration initializers, array-valued pattern items, pattern-lvalue row scatter and multi-segment/unaligned streams, including runtime `with` ranges, dense rows and nested streams; dense rows also serve as pattern items and scatter targets of descriptor sources (RTL-103). Module, package, function-static and block-static declaration initializers run in the static schedule; automatic block and function arrays initialize per entry. Static, automatic and recursive functions pass such arrays through input, output, inout and ref formals and return them. Arrays of unpacked records whose elements fit the packed limit use the same transport ([RTL-099](../tests/sim_feature_completion/rtl_099.rs) executes 1,048,576 mixed-state records through copies, equality, ambiguous conditionals, function values and an NBA with a bounded model). Records with a member array above the 4,096-cell dense threshold, and records or finite tagged unions wider than 1,048,575 bits, keep each member array and scalar leaf in its own descriptor column: they copy, compare, merge ambiguous conditionals leaf by leaf, match structure and tagged patterns, bind whole values to pattern variables, and pass through module ports and static, automatic and recursive subroutine formals, results and locals, with generated C independent of the member extent ([RTL-101](../tests/sim_feature_completion/rtl_101.rs)). Module, block and subroutine static declaration initializers run column by column in the static schedule, automatic block locals initialize per entry, a uniform member initializer becomes the column's element default, real/string/chandle members travel in a SIM-003 native value next to the columns, and a record call result compares and has scalar members and member-array elements selected inside an expression ([RTL-101b](../tests/sim_feature_completion/rtl_101b.rs); remaining limits in the [known issue](known_issues.md#remaining-non-flattened-fixed-value-contexts)). Reductions, comparisons and `inside` over integral descriptor arrays walk runs of equal cells, so unwritten cells are neither stored nor visited one by one; a reduction whose `with` map does not read the index folds each run in closed form. |
 | Subroutine recursion | At most 256 active calls; a further call emits a recursion-limit diagnostic and returns the result type's default. Recursive calls, including through class virtual and virtual-interface dispatch, use heap frames, so their depth does not consume native stack; recursion re-entering through DPI C code does. |
 | Read-only helper inlining | At most 32 nested callback calls; deeper emission receives an explicit diagnostic. |
@@ -460,8 +460,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   missing element, a `ref` actual that selects no element and a negative or
   X/Z `new[]` size (S07-D17; off, the array becomes empty with a warning).
   `$` may appear in an index expression
-  (`q[$-1]`). The `wide-index` lint rule warns at such an index.
-  Associative members of element records, class-property storage of
+  (`q[$-1]`), also of a queue nested in an element (`qq[i][$]`, its selecting
+  indices free of side effects). The `wide-index` lint rule warns at such an
+  index. Class-property storage of
   container record members, record ports with built-in
   semaphore/mailbox/process members, the `ref` actuals the
   [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)
@@ -587,8 +588,9 @@ Macros, includes and their edition-specific behavior are counted in §11.
   Elements may be
   fixed unpacked arrays (a cell read and written in place at constant or
   run-time indices, also below record members; whole elements to and from
-  fixed-array variables of integral or real cells and patterns; index rules
-  in S07-D19), records (whole and member access, push/insert/pop), nested containers
+  fixed-array variables of any cells and patterns, and compared with them
+  ([ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md));
+  index rules in S07-D19), records (whole and member access, push/insert/pop), nested containers
   (written from dynamic arrays, patterns or concatenations, records at any
   depth, and `new[]` at any depth; nested `size()`; below an element of a
   multidimensional fixed array of containers too)
@@ -601,20 +603,28 @@ Macros, includes and their edition-specific behavior are counted in §11.
   writes (`sa[k][i]`)
   ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
   [ki_simb_defects_7](../tests/fixtures/sim/feature_completion/ki_simb_defects_7/readme.md)).
-  Dynamic arrays and queues assign to each other whole, and records holding
+  Dynamic arrays and queues assign to each other whole (a dynamic array also
+  from a queue slice, `d = q[a:b]`), and records holding
   queue, dynamic or associative members copy them whole, also into a selected
   record member (`w.inner = src`)
   ([sim_019](../tests/fixtures/sim/feature_completion/sim_019/readme.md)).
   A queue or dynamic array nested in an element (`qq[i]`, `sq["k"]`), and a
   queue or dynamic-array member of a record element (`rq[i].m`), takes
-  every method and is read or written whole (`row = qq[i]`, `sq["k"] = src`,
-  `qq.push_back(qq[0])`, `$display("%p", qq[i])`) in assignment, call and
-  system-task statements. It is not copied: the statement binds a lexical
+  every method, is read or written whole (`row = qq[i]`, `sq["k"] = src`,
+  `qq.push_back(qq[0])`, `$display("%p", qq[i])`) and is sliced as a source
+  (`t = qq[i][a:b]`) in assignment, call and system-task statements; an
+  alternative of a conditional operator of its type (`t = c ? qq[i] : t`)
+  binds it only when the predicate selects it
+  ([ki_simb_defects_10](../tests/fixtures/sim/feature_completion/ki_simb_defects_10/readme.md)). It is not copied: the statement binds a lexical
   alias to the element's own storage, pinned for the statement, so two names
   of one element in a statement change the same array
   (`sq[a].push_back(sq[b].pop_front())`), a selector may call a function
-  (it runs once), a bounded nested queue keeps its bound, and a write at the
-  size of a nested queue appends
+  (it runs once; `$` in the index of a nested queue evaluates the selection
+  once more, decision S07-D20), a use that a call or an assignment operator
+  of the statement precedes binds an alias of its own where it starts, so
+  its selectors are read after that effect, at every depth (decision EO-D4),
+  a bounded nested queue keeps its bound, and a write at the size of a nested
+  queue appends
   ([sim_006](../tests/fixtures/sim/feature_completion/sim_006/readme.md),
   [sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)).
   Other expressions (an `if` condition, a loop bound, a `return`, an
@@ -628,8 +638,22 @@ Macros, includes and their edition-specific behavior are counted in §11.
   (`afq[k][i]` of `int afq[int][2][$]`, `rq[0].q[i]`); an index outside the
   fixed range reads an empty array and drops a change (7.4.6)
   ([ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
-  An associative array in such a fixed array (`v[int][2][int]`) rejects
-  ([known issue](known_issues.md#resizable-containers-at-subroutine-object-and-nesting-boundaries)).
+  A select binds every container level it crosses, so it reaches containers
+  inside such a fixed level and fixed levels below a nested associative level
+  (`v[k][i][j][x]` on `int v[int][2][$][int]`, `v[k][j][i][x]` on
+  `int v[int][int][2][$]`), and a cell of a record variable's member array of
+  containers (`r.m[0][k]`)
+  ([ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md)).
+  An associative array in such a fixed array (`v[int][2][int]`), and an
+  associative member of a record element (`rq[0].m`, also in a member array),
+  moves with whole-element copies, pushes, pops, patterns, call results and
+  nonblocking member writes with its entries and its `default:` value; a
+  fixed-array variable of queues, associative arrays, strings, records or
+  handles copies to and from a whole element (`t = afq[k]`, `q.push_back(t)`),
+  and `%p` prints such an element; a pop or a query method called as a
+  statement (`void'(qq.pop_back())`, `void'(qq[0].size())`) works on any
+  queue, an empty one unchanged
+  ([ki_simb_containers_3](../tests/fixtures/sim/feature_completion/ki_simb_containers_3/readme.md)).
   An associative array nested in an element (`int aa[string][int]`,
   `int qa[$][int]`) is bound the same way, so element access costs one lookup
   per level; it takes every method, whole reads and writes, patterns, `foreach`,
@@ -654,7 +678,10 @@ Macros, includes and their edition-specific behavior are counted in §11.
   ([sim_040](../tests/fixtures/sim/feature_completion/sim_040/readme.md)).
   `ref` formals of queue, dynamic and associative type alias the caller's
   container variable, including from timed tasks and fork branches
-  ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)).
+  ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)); a
+  result or `ref` formal of a container type takes a container declared
+  apart with an equivalent type (SV 6.22.2, nested levels included)
+  ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)).
   Automatic containers that fork branches use are shared with them, and
   event controls and `wait` on them wake on another process's change
   ([sim_010](../tests/fixtures/sim/feature_completion/sim_010/readme.md)).
@@ -705,8 +732,8 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
 | NBA target or source | module record and static subroutine root: yes (untimed and `#delay`), members of fixed-array elements and container members too; automatic: illegal | yes, issue-time copy | n/a | constant: yes | n/a | commit or cancellation |
 | Fork branch capture | automatic locals and by-value formals: one shared value for the subroutine and the branches of every join kind, outputs copied out at return ([sim_010](../tests/fixtures/sim/feature_completion/sim_010/readme.md)) | shared, not copied | n/a | n/a | n/a | with the last of the activation and its branches |
 | Unpacked array element, slice | fixed arrays of any dimension: yes, elements and rows ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); row equality and rows as `ref` actuals: rejected | yes, elements, rows, constant/indexed slices, patterns, conditional merges, untimed and `#delay` NBAs | yes, element-wise | yes | SIM-008 | owner scope or model close |
-| Queue/dynamic/associative element | yes (missing: default), including queue and dynamic-array members ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); associative members: rejected | yes, whole element and push/insert/pop | yes, element-wise, including container members (whole associative arrays of records: rejected, [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | constant and run-time element index: yes; container members in assignment, call and system-task statements | SIM-008 | delete, resize, container close |
-| Class property | instance property: yes, one value per object with member defaults and a per-object initializer, through `this`, handles and handle chains ([sim_011](../tests/fixtures/sim/feature_completion/sim_011/readme.md)); static, or with container members: rejected | yes | yes | constant: yes | SIM-011 | with its object, when the collector reclaims it or at model close ([sim_018](../tests/fixtures/sim/feature_completion/sim_018/readme.md)) |
+| Queue/dynamic/associative element | yes (missing: default), including queue, dynamic-array and associative members ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md), [ki_simb_containers_3](../tests/fixtures/sim/feature_completion/ki_simb_containers_3/readme.md)) | yes, whole element and push/insert/pop | yes, element-wise, including container members (whole associative arrays of records: rejected, [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | constant and run-time element index: yes; container members in assignment, call and system-task statements | SIM-008 | delete, resize, container close |
+| Class property | instance property: yes, one value per object with member defaults and a per-object initializer, through `this`, handles and handle chains ([sim_011](../tests/fixtures/sim/feature_completion/sim_011/readme.md)), also with queue, dynamic or associative members, each a companion field of the object ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)); static: rejected | yes | yes | constant: yes | SIM-011 | with its object, when the collector reclaims it or at model close ([sim_018](../tests/fixtures/sim/feature_completion/sim_018/readme.md)) |
 | DPI argument | sized unpacked structure formal of bit/logic/integral members, nested records and arrays: yes, in the C layout ([sim_040](../tests/fixtures/sim/feature_completion/sim_040/readme.md)); string, real, shortreal or chandle members: rejected ([known issue](known_issues.md#dpi-c-import-limits-sim-040)) | yes, copy-in/out through a thunk-owned buffer | n/a | n/a | n/a | end of the call |
 | Process-block local (static or automatic) | yes, including container members, member defaults and call initializers ([sim_007](../tests/fixtures/sim/feature_completion/sim_007/readme.md)); automatic record that a `join_any`/`join_none` fork running again can keep live: rejected ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)) | yes | yes, including nested records and member arrays | constant and run-time index: yes | `ref`/`const ref` actual, whole or a constant selection: yes ([sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md)) | model close; automatic leaves reset at the next entry |
 
@@ -1107,10 +1134,16 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   [ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)),
   dynamic levels below a string key (`foreach (s[k, i, j])`), the fixed
   levels of a selected element that holds containers
-  (`foreach (af[3][j, i])`), and an array selected through a call, a computed
-  handle or a selection that calls a function, which each bound test and key
-  step evaluates again (decision S12-D1,
-  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md)).
+  (`foreach (af[3][j, i])`), a container selected inside a container that a
+  fixed level of an element holds (`foreach (v[5][1][0][k])`; a selection
+  that calls rejects,
+  [ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)),
+  and an array selected through a call, a computed
+  handle or a selection that calls a function (also by a string key), which
+  each bound test and key step of every level evaluates again (decision
+  S12-D1,
+  [ki_simb_containers_boundary](../tests/fixtures/sim/feature_completion/ki_simb_containers_boundary/readme.md),
+  [ki_simb_defects_8](../tests/fixtures/sim/feature_completion/ki_simb_defects_8/readme.md)).
   A `join_none`/`join_any` branch nested in the
   loop body shares the loop's one iterator, an integral index or a string
   key, and reads the value the loop leaves; a loop inside a fork branch with
@@ -1395,7 +1428,8 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   String, chandle and native-record results follow the same immediate-boundary
   rule: equal strings/pointers survive, otherwise `""`/null; native record
   members merge as wholes, an integral member survives only when known equal,
-  and each reached arm (calls included) is evaluated once (SIM-004). Fixed
+  a queue, dynamic or associative member merges element by element (decision
+  R05-D1), and each reached arm (calls included) is evaluated once (SIM-004). Fixed
   arrays of strings, handles and native records merge known-equal immediate
   elements and default the rest (SIM-007). Queue, dynamic-array and
   associative-array operands (packed, string, record and nested-container
@@ -2053,8 +2087,11 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   evaluates an input with an effect before a later inout actual is copied in
   (decision EO-D3,
   [sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md));
-  a string element of a queue or dynamic array nested in such an element
-  (`sq[0][1]`) copies out the same way, in a call statement too.
+  a packed, real or string element of a queue, dynamic or associative array
+  nested in such an element, at any depth (`sq[0][1]`, `aq[k][2][0]`,
+  `sk["a"][0]`), copies out the same way, in a call statement too: the copy-out
+  locates the element when the callee returns, and an inout's copy-in when the
+  call starts, each at every level (decision EO-D3).
   V §§10.2–10.3; SV §§13.3–13.5 **[1995/2001/SV-2005]**.
 - 🟦 **Automatic/reentrant and finite zero-time calls** — Per-activation
   storage, finite recursion, local named-block exits, selected copy-out and
@@ -2119,9 +2156,15 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   (`S07-D15_ref_stop_nested_call`). A run-time record
   element (`o.m[1].a[k]`, `t.e[k]`) compares with `==`, `!=` and `===`, and a
   subroutine record's `t.m[1].a[k]` is an assignment source and target
-  (`record_element_select_equality`). At 16 or more cells a subroutine
-  record's queue or dynamic-array member below an element is reached only
-  through a `ref` formal bound to the element
+  (`record_element_select_equality`). At 16 or more cells a queue, dynamic
+  or associative member below an element of a subroutine record or class
+  record property (`h.m.big[k].q`, `t.e[1].q`) is the element's nested slot,
+  which a statement, condition, loop header or wait binds to an alias in
+  place: a write is a store into the record for its waiters, record watches
+  and the mirrors of `ref` formals bound to the element
+  ([ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md));
+  as a timed assignment target, a returned value or a task `ref` actual it
+  rejects, as does the element read whole
   ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)).
   Run-time elements of module records below 16 cells in calls inside
   conditions and loop headers, and reference-formal NBAs remain restricted. Fixed packed scanner destinations retain checked selected
@@ -2281,8 +2324,17 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   ([sim_024](../tests/fixtures/sim/feature_completion/sim_024/readme.md)).
   A whole descriptor array, or a row of one, wider than a packed value prints
   from its cells in place ([ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)).
+  A queue slice, also of a queue nested in an element, and a call result or
+  conditional operator of a queue, dynamic or associative type print from a
+  temporary of their type, also into a string
+  ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md),
+  [ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md)).
   A non-empty array pattern may be followed by one space after its closing
-  brace, as industry-standard output places it ([S24-D2](lrm_decisions.md#display-formatting-sim-024)).
+  brace, as industry-standard output places it, also by the place of a fixed
+  array of records or queues in the printed value and, for fixed arrays of
+  integral records, by the kind of the printed value ([S24-D2](lrm_decisions.md#display-formatting-sim-024),
+  [ki_simb_defects_10](../tests/fixtures/sim/feature_completion/ki_simb_defects_10/readme.md),
+  [ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md)).
   A class pattern leaves embedded covergroup instances out ([ki_uvm_run](../tests/fixtures/sim/feature_completion/ki_uvm_run/readme.md)).
   Tagged unions and semaphore/mailbox handles reject under `%p`; non-`%p`
   conversions of unpacked values or handles reject. V §17.1.1.2; SV §21.2 **[1995/SV-2005]**.

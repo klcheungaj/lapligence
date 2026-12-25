@@ -531,15 +531,30 @@ impl<'a> Codegen<'a> {
             NodeKind::Expr(ExprKind::HierPath { .. }) => {
                 self.lower_hierarchical_path(scope_path, h)
             }
-            // `$` inside a queue slice bound of a memory task: the queue's
-            // current last index (IEEE 1800-2009 7.10.1).
+            // `$` inside a queue index or a memory-task slice bound: the
+            // queue's current last index (IEEE 1800-2009 7.10.1).
             NodeKind::Expr(ExprKind::Unbounded) if self.queue_end.is_some() => {
-                let container = self.queue_end.unwrap_or_default();
-                self.lower_queue_index(scope_path, container, h)
+                match self.queue_end.clone().ok_or("`$` outside a queue index")? {
+                    QueueEnd::Container(container) => {
+                        self.lower_queue_index(scope_path, container, h)
+                    }
+                    QueueEnd::Nested { container, indices } => {
+                        self.lower_nested_queue_end(scope_path, container, indices)
+                    }
+                }
             }
-            other => Err(self.unstaged_element_member(h).unwrap_or_else(|| {
-                format!("unsupported expression in `{scope_path}` (node kind {other:?})")
-            })),
+            other => Err(self
+                .unstaged_element_member(h)
+                .or_else(|| match other {
+                    NodeKind::MethodCall {
+                        receiver: Some(receiver),
+                        ..
+                    } => self.record_result_member_error(*receiver, scope_path),
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    format!("unsupported expression in `{scope_path}` (node kind {other:?})")
+                })),
         }
     }
 
@@ -948,6 +963,7 @@ impl<'a> Codegen<'a> {
             .cloned()
             .ok_or_else(|| {
                 self.nested_associative_select_error(base, scope_path)
+                    .or_else(|| self.record_result_member_error(base, scope_path))
                     .unwrap_or_else(|| {
                         self.locate_error(
                             h,

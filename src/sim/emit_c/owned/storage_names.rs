@@ -33,12 +33,20 @@ pub(in crate::sim::emit_c) struct StorageNames<'m> {
     locals: HashMap<&'m str, (usize, usize)>,
     signals: HashMap<&'m str, usize>,
     markers: HashSet<&'m str>,
+    /// The C name of each net-array cell that stores a plain group's value
+    /// (`IrNetArray::stored`): its array and linear cell.
+    stored_cells: HashMap<&'m str, (usize, u64)>,
 }
 
 impl<'m> StorageNames<'m> {
     /// The signal whose storage has C name `name`.
     pub(in crate::sim::emit_c) fn signal_named(&self, name: &str) -> Option<usize> {
         self.signals.get(name).copied()
+    }
+
+    /// The array and linear cell of the stored net-array cell named `name`.
+    pub(in crate::sim::emit_c) fn stored_cell(&self, name: &str) -> Option<(usize, u64)> {
+        self.stored_cells.get(name).copied()
     }
 
     pub(in crate::sim::emit_c) fn new(model: &'m IrModel) -> Self {
@@ -60,11 +68,24 @@ impl<'m> StorageNames<'m> {
             .filter(|object| object.ty.has_change_marker())
             .map(|object| object.c_name.as_str())
             .collect();
+        let stored_cells = model
+            .arrays
+            .iter()
+            .enumerate()
+            .flat_map(|(array, info)| {
+                info.net.iter().flat_map(move |net| {
+                    net.stored.iter().map(move |(element, signal)| {
+                        (model.signals[*signal].c_name.as_str(), (array, *element))
+                    })
+                })
+            })
+            .collect();
         Self {
             model,
             locals,
             signals,
             markers,
+            stored_cells,
         }
     }
 

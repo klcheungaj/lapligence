@@ -455,6 +455,31 @@ impl Codegen<'_> {
 
     /// Store a call to a container-result function directly into `dst`: the
     /// call gives the callee fresh result storage and copies it back.
+    /// The fixed-view result container of the function `rhs` calls, when it
+    /// returns a fixed array kept as container storage.
+    pub(in super::super) fn container_result_view(
+        &mut self,
+        rhs: NodeId,
+    ) -> Result<Option<usize>, String> {
+        let call = self.p30_unwrap_cast(rhs);
+        let function = match self.kind(call) {
+            NodeKind::FuncCall { name, callee, .. } => {
+                let (name, callee) = (name.clone(), *callee);
+                self.resolve_callee_env(self.inst, &name, false, callee)?.0
+            }
+            NodeKind::MethodCall {
+                callee: Some(function),
+                ..
+            } => *function,
+            _ => return Ok(None),
+        };
+        if !self.container_return(function) {
+            return Ok(None);
+        }
+        let result = self.container_formal_type(function)?;
+        Ok(self.is_fixed_view(result).then_some(result))
+    }
+
     pub(in super::super) fn lower_container_result_into(
         &mut self,
         path: &str,
@@ -482,9 +507,26 @@ impl Codegen<'_> {
         }
         let result = self.container_formal_type(function)?;
         if !self.model.containers[dst].same_storage_type(&self.model.containers[result]) {
-            return Err(format!(
-                "result of `{name}` in `{path}` must be assigned to a container of the same type"
-            ));
+            if !self.model.containers[dst].equivalent_type(&self.model.containers[result]) {
+                return Err(format!(
+                    "result of `{name}` in `{path}` must be assigned to a container of the same type"
+                ));
+            }
+            // An equivalent type of another storage (a nested queue's bound
+            // differs) takes the result through a temporary of the result's
+            // type, copied element by element.
+            let temporary = self.container_temporary_like(result);
+            let call = self
+                .lower_container_result_into(path, rhs, temporary)?
+                .ok_or("container result call did not lower into its temporary")?;
+            return Ok(Some(IrStmt::Block(vec![
+                IrStmt::Container(Box::new(IrContainerStmt::Declare(temporary))),
+                call,
+                IrStmt::Container(Box::new(IrContainerStmt::Copy {
+                    dst,
+                    src: temporary,
+                })),
+            ])));
         }
         let saved = std::mem::replace(&mut self.container_result_call, true);
         let expression = self.lower_func_call_expr(path, call, &name, callee);

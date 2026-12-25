@@ -7,15 +7,67 @@ use crate::IdSet;
 const NET_DECLARATIONS_PER_LINE: usize = 8;
 
 /// Signal globals plus collapsed inout-net group storage.
+/// The published cells of every net array as data: one zero-initialized
+/// `llg_net_alias_t` per cell (`llg_array_nets`, in array and cell order),
+/// one row per cell naming its storage and its run of
+/// `llg_array_net_parts`, which the model's storage start binds. A cell
+/// costs a row and its parts instead of its own descriptor and part array.
+pub(super) fn render_array_net_cells(model: &IrModel, out: &mut String) {
+    let cells = model
+        .arrays
+        .iter()
+        .map(|array| array.net_elements.len())
+        .sum::<usize>();
+    if cells == 0 {
+        return;
+    }
+    let (mut rows, mut parts) = (String::new(), String::new());
+    let mut part_count = 0usize;
+    for array in &model.arrays {
+        for (index, signal) in &array.net_elements {
+            let signal = &model.signals[*signal];
+            let bindings = if let Some((group, slot)) = signal.net_driver {
+                (0..array.elem_width)
+                    .map(|bit| crate::sim::ir::IrNetAliasBinding {
+                        group,
+                        slot,
+                        signal_bit: bit,
+                        group_bit: bit,
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                signal.net_alias.clone()
+            };
+            let (cell_parts, count) = render_alias_parts(model, &bindings);
+            for part in cell_parts {
+                parts.push_str(&format!("    {part},\n"));
+            }
+            rows.push_str(&format!(
+                "    {{ &{}[{index}], {part_count}u, {count}u, {}u, {} }},\n",
+                array.c_name,
+                array.elem_width,
+                u8::from(array.signed)
+            ));
+            part_count += count;
+        }
+    }
+    out.push_str(&format!(
+        "typedef struct {{ sv4_t* cell; uint32_t first_part; uint32_t n_parts; uint32_t width; int8_t is_signed; }} llg_array_net_cell_t;\n\
+         static llg_net_alias_t llg_array_nets[{cells}];\n\
+         static const llg_net_alias_part_t llg_array_net_parts[{part_count}] = {{\n{parts}}};\n\
+         static const llg_array_net_cell_t llg_array_net_cells[{cells}] = {{\n{rows}}};\n"
+    ));
+}
+
 /// Render alias-view bindings as run-length `llg_net_alias_part_t` rows.
 /// Bindings that map consecutive view bits onto consecutive bits of the same
 /// group driver slot share one `{ net, slot, signal_lsb, group_lsb, bit_count }`
 /// row, so a declared view costs one row per contiguous run rather than one
-/// per bit. Returns the initializer list and its row count.
+/// per bit. Returns the initializers and their count.
 pub(super) fn render_alias_parts(
     model: &IrModel,
     bindings: &[crate::sim::ir::IrNetAliasBinding],
-) -> (String, usize) {
+) -> (Vec<String>, usize) {
     let mut ordered = bindings.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|binding| (binding.group, binding.slot, binding.signal_bit));
     let mut runs: Vec<(usize, usize, u32, u32, u32)> = Vec::new();
@@ -46,8 +98,7 @@ pub(super) fn render_alias_parts(
                 model.net_group(*group).c_name
             )
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<Vec<_>>();
     (parts, runs.len())
 }
 
@@ -165,6 +216,7 @@ pub(super) fn render_signal_decls(model: &IrModel, out: &mut String) {
             continue;
         }
         let (parts, part_count) = render_alias_parts(model, &sig.net_alias);
+        let parts = parts.join(", ");
         let visible = "SV4_EMPTY";
         out.push_str(&format!(
             "static const llg_net_alias_part_t llg_net_alias_{index}__parts[] = {{ {parts} }};\n\

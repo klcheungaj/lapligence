@@ -147,12 +147,13 @@ impl Codegen<'_> {
             }
             IrDependency::PackedRange { storage, .. } => self.dependency_alias_groups(storage, out),
             IrDependency::ArrayElement { array, index } => {
-                if let Some(array) = self.model.arrays.get(*array) {
-                    for (element, signal) in &array.net_elements {
-                        if element == index {
-                            signal_groups(*signal, out);
-                        }
-                    }
+                if let Some(signal) = self
+                    .model
+                    .arrays
+                    .get(*array)
+                    .and_then(|array| array.net_element_signal(*index))
+                {
+                    signal_groups(signal, out);
                 }
             }
             IrDependency::ArrayContents(array) => {

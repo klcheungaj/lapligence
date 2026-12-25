@@ -1173,13 +1173,21 @@ impl EmitCtx<'_, '_> {
         body: NodeId,
         steps: &StepEvaluation,
     ) -> Result<Vec<IrStmt>, String> {
+        // A level's `rebinds` bind its storage again from a called
+        // selection, through the aliases above it, before each bound test
+        // or key step.
         enum Level {
-            Counted(ProcLocalInfo, IrContainerExpr, Option<IrStmt>),
+            Counted {
+                local: ProcLocalInfo,
+                size: IrContainerExpr,
+                bind: Option<IrStmt>,
+                rebinds: Vec<IrStmt>,
+            },
             Keyed {
                 storage: usize,
                 key: AssocKeyStorage,
                 bind: Option<IrStmt>,
-                rebind: bool,
+                rebinds: Vec<IrStmt>,
                 first: String,
             },
             Fixed(ProcLocalInfo, i32, i32, bool),
@@ -1240,6 +1248,8 @@ impl EmitCtx<'_, '_> {
             indices.push(index);
         }
         let mut omitted = false;
+        // The binds that derive `storage` from a called selection.
+        let mut chain = Vec::new();
         // The loop variables of the fixed levels inside the selected element
         // (`j` of `foreach (af[3][j, i])` on `int af[int][2][$]`): they select
         // the cell of the element's fixed array the levels below size or walk.
@@ -1369,6 +1379,14 @@ impl EmitCtx<'_, '_> {
             let keyed = (selected == 0 || bind.is_some())
                 .then(|| self.cg.model.containers[storage].kind.clone())
                 .filter(|kind| matches!(kind, IrContainerKind::Associative { .. }));
+            // A called selection is evaluated again at each bound test and
+            // key step of every level (decision S12-D1).
+            let rebinds = if steps.called_selection {
+                chain.extend(bind.take());
+                chain.clone()
+            } else {
+                Vec::new()
+            };
             if let Some(kind) = keyed {
                 if kind
                     == (IrContainerKind::Associative {
@@ -1391,14 +1409,11 @@ impl EmitCtx<'_, '_> {
                         key = Some(IrStringExpr::LocalRead(local.clone()))
                     }
                 }
-                // The first level's alias binds through the selection, which
-                // a called selection evaluates at each key step.
-                let rebind = steps.called_selection && levels.is_empty();
                 levels.push(Level::Keyed {
                     storage,
                     key: storage_key,
                     bind,
-                    rebind,
+                    rebinds,
                     first: format!("_fe_first_{}_{depth}", h.0),
                 });
                 continue;
@@ -1423,7 +1438,12 @@ impl EmitCtx<'_, '_> {
                 }
             };
             indices.push(IrExpr::resize_to(foreach_local_read(&local), 32, true));
-            levels.push(Level::Counted(local, size, bind));
+            levels.push(Level::Counted {
+                local,
+                size,
+                bind,
+                rebinds,
+            });
         }
         if levels.is_empty() {
             return Ok(Vec::new());
@@ -1431,16 +1451,53 @@ impl EmitCtx<'_, '_> {
         let (mut nested, brk) = self.lower_loop_body(body)?;
         for level in levels.into_iter().rev() {
             match level {
-                Level::Counted(local, size, bind) => {
+                Level::Counted {
+                    local,
+                    size,
+                    bind,
+                    rebinds,
+                } => {
                     let read = || foreach_local_read(&local);
                     let size = IrExpr::new(IrExprKind::Container(Box::new(size)), 32, true, None);
-                    nested = vec![IrStmt::For {
-                        init: vec![IrStmt::Assign {
-                            lhs: foreach_local_lhs(&local),
-                            rhs: IrExpr::resize_to(loop_index_expr(0), local.width, local.signed),
+                    let mut init = vec![IrStmt::Assign {
+                        lhs: foreach_local_lhs(&local),
+                        rhs: IrExpr::resize_to(loop_index_expr(0), local.width, local.signed),
+                        nba: false,
+                    }];
+                    // The aliases bound for a bound test are released with
+                    // it: the test only keeps the size.
+                    let (before, size) = if rebinds.is_empty() {
+                        (steps.refresh.clone(), size)
+                    } else {
+                        let bound = ProcLocalInfo {
+                            c_name: format!("{}_bound", local.c_name),
+                            width: 32,
+                            signed: true,
+                            two_state: true,
+                            static_signal: None,
+                        };
+                        init.insert(
+                            0,
+                            IrStmt::DeclLocal {
+                                name: bound.c_name.clone(),
+                                width: 32,
+                                signed: true,
+                                two_state: true,
+                                init: None,
+                            },
+                        );
+                        let mut test = steps.refresh.clone();
+                        test.extend(rebinds);
+                        test.push(IrStmt::Assign {
+                            lhs: foreach_local_lhs(&bound),
+                            rhs: size,
                             nba: false,
-                        }],
-                        cond: sequenced(&steps.refresh, common_bin_expr(IrBinOp::Lt, read(), size)),
+                        });
+                        (vec![IrStmt::Block(test)], foreach_local_read(&bound))
+                    };
+                    nested = vec![IrStmt::For {
+                        init,
+                        cond: sequenced(&before, common_bin_expr(IrBinOp::Lt, read(), size)),
                         incr: vec![IrStmt::Assign {
                             lhs: foreach_local_lhs(&local),
                             rhs: IrExpr::resize_to(
@@ -1463,15 +1520,12 @@ impl EmitCtx<'_, '_> {
                     storage,
                     key,
                     bind,
-                    rebind,
+                    rebinds,
                     first,
                 } => {
                     let mut step = steps.refresh.clone();
-                    let mut statements = Vec::new();
-                    match (bind, rebind) {
-                        (Some(bind), true) => step.push(bind),
-                        (bind, _) => statements.extend(bind),
-                    }
+                    step.extend(rebinds);
+                    let mut statements: Vec<IrStmt> = bind.into_iter().collect();
                     statements.extend(self.keyed_foreach_loop(storage, &key, first, nested, step));
                     nested = vec![IrStmt::Block(statements)];
                 }
@@ -1838,18 +1892,41 @@ impl EmitCtx<'_, '_> {
             .collect::<Vec<_>>();
         // `foreach (aa["k"][j])`: the frontend's array is the variable, and
         // the selected element is the loop's array; `sqq["a"][1]` selects
-        // below such an element, `af[k][1]` a member of a fixed element.
-        let nested_element = expressions.iter().any(|expression| {
-            self.cg.is_nested_element(*expression)
-                || self.cg.is_element_member_container(*expression)
-                || self.cg.selects_below_string_element(*expression)
-        });
+        // below such an element, `af[k][1]` a member of a fixed element, and
+        // `v[5][1][0]` a container inside that member.
+        let named_element = |expression: NodeId| {
+            self.cg.is_nested_element(expression)
+                || self.cg.is_element_member_container(expression)
+                || self.cg.selects_below_string_element(expression)
+        };
+        let below_level = |expression: NodeId| {
+            !named_element(expression) && self.cg.selects_below_staged_level(expression)
+        };
+        // Such a selection that calls a subroutine would bind its levels once
+        // for the whole loop, where each key step evaluates it again
+        // (decision S12-D1).
+        if let Some(called) = expressions
+            .iter()
+            .find(|expression| below_level(**expression) && !self.cg.side_effect_free(**expression))
+        {
+            return Err(self.cg.locate_error(
+                *called,
+                format!(
+                    "`foreach` over a container selected by a call inside a container level of an element in `{}` is not supported; assign the selection to a variable first",
+                    self.path
+                ),
+            ));
+        }
+        let nested_element = expressions
+            .iter()
+            .any(|expression| named_element(*expression) || below_level(*expression));
         // A selection that calls a subroutine is evaluated again at each
         // bound test and key step (decision S12-D1), so it binds no alias
         // for the whole loop.
         let called_selection = expressions.iter().any(|expression| {
             !self.cg.side_effect_free(*expression)
-                && self.cg.container_element_path(*expression).is_some()
+                && (self.cg.container_element_path(*expression).is_some()
+                    || self.cg.associative_string_element(*expression).is_some())
         });
         if (!array_declared || nested_element) && !called_selection {
             for expression in expressions {
@@ -2094,6 +2171,15 @@ impl EmitCtx<'_, '_> {
         else {
             if let Some(statements) = self.lower_string_foreach(h, array, false, &vars, body)? {
                 return Ok(statements);
+            }
+            if let Some(error) = self
+                .cg
+                .node(h)
+                .children
+                .iter()
+                .find_map(|child| self.cg.record_result_member_error(*child, &self.path))
+            {
+                return Err(error);
             }
             return Err(format!(
                 "`foreach` target `{}` in `{}` is not a supported fixed array or container",

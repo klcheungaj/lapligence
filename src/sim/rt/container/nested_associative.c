@@ -88,11 +88,33 @@ static int32_t llg_assoc_value_entry_key_equal(
                                       b->string_key, b->string_length);
 }
 
+/* Whether two arrays have the same `default:` value (SV 7.9.11), set or not;
+ * null has none. */
+static LLG_OUTLYING int32_t llg_nested_assoc_defaults_equal(
+    const llg_nested_assoc_t* a, const llg_nested_assoc_t* b) {
+    const llg_nested_assoc_t* any = a ? a : b;
+    if (!any) return 1;
+    if (any->desc->element->kind == LLG_VALUE_PACKED) {
+        int32_t left = a && a->array.packed.has_default_value;
+        int32_t right = b && b->array.packed.has_default_value;
+        return left == right &&
+               (!left || sv4_same(a->array.packed.default_value,
+                                  b->array.packed.default_value));
+    }
+    int32_t left = a && a->array.values.has_default_value;
+    int32_t right = b && b->array.values.has_default_value;
+    return left == right &&
+           (!left || llg_value_equal(&a->array.values.default_value,
+                                     &b->array.values.default_value));
+}
+
 int32_t llg_nested_assoc_equal(const llg_nested_assoc_t* a,
                            const llg_nested_assoc_t* b) {
     if (a == b) return 1;
     size_t size = llg_nested_assoc_size(a);
-    if (size != llg_nested_assoc_size(b)) return 0;
+    if (size != llg_nested_assoc_size(b) ||
+        !llg_nested_assoc_defaults_equal(a, b))
+        return 0;
     if (size == 0) return 1;
     if (a->desc->element->kind == LLG_VALUE_PACKED) {
         for (size_t i = 0; i < size; ++i) {

@@ -487,7 +487,8 @@ only cleanup frees, with the fields an Observed visit of a predicate
 assertion reads in their first two lines, and the attempts of predicate
 assertions are reused through a free list. Predicate assertions that a model
 evaluates per clock edge in generated code are members of a batch
-(`llg_assertion_batch`, one per leading clock edge): the clock signal record
+(`llg_assertion_register_batches`, one per leading clock edge, whose member
+positions the runtime fills as the members' rows register): the clock signal record
 lists its batches, and an edge sets the edge bit in the state byte of each
 member that is enabled or has attempts (`g.assertion_state`, one byte per
 position, which mirrors the member's enable state and attempts through every
@@ -547,6 +548,12 @@ A queued update (`llg_nba_t`, `storage.c`) is a header every kind has (queue
 links, time, sequence, region, kind, locator, value-scope pin, packed value)
 and the payload of its kind in a union: `kind` alone selects what the commit,
 the release and the collector's trace read. A mask, rare, is held out of line.
+A committed record, its payload released, waits in a pool for the next update
+(`nba_take`); the records that stayed in the pool for a whole trim window of
+`LLG_NBA_POOL_TRIM_STEPS` time steps go back to the allocator when it ends
+(`nba_pool_trim`), so the records, open and pooled, never outnumber the most
+open at once within the current and the previous window, and a burst's
+records are freed two windows after it.
 Tagged-member NBAs own a copy of their tag checks and re-check the target's tags
 at commit; a mismatch reports a runtime error and stores nothing.
 Inertial sites own pending Active events: changed pending values cancel, unchanged

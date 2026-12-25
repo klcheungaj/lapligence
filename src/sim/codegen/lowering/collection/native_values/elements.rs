@@ -136,6 +136,9 @@ enum StageRoot {
     Statement(NodeId),
     Expression(NodeId),
     Initializer(NodeId),
+    /// An element written outside a statement's staging: the copy-out of an
+    /// output or inout actual (`stage_copied_element`).
+    Target(NodeId),
 }
 
 /// One queue or dynamic-array member of a container record element that a
@@ -149,6 +152,10 @@ struct StagedMember {
     /// A member a run-time index selects is its select's own: `path` holds
     /// the lowest index of each run-time dimension.
     run_time: bool,
+    /// An array nested in a member-array cell of a native value
+    /// (`value_slot_member`), named by `node` (also `element`); `path` is
+    /// empty. Its alias is the node's own.
+    slot: bool,
 }
 
 /// The key suffix of the member a run-time select stages (keyed by the
@@ -162,6 +169,9 @@ struct StagedNested {
     nodes: Vec<NodeId>,
     selection: ElementSelection,
     mutated: bool,
+    /// The node whose lowering binds it, when an effect of the statement
+    /// precedes its use.
+    start: Option<NodeId>,
 }
 
 fn unstaged_member_error(path: &[AggregatePathPart]) -> String {
@@ -361,19 +371,6 @@ impl Codegen<'_> {
         };
         collect_native_root_leaves(&descriptor, &element, &mut leaves)
             .map_err(|error| format!("{error} (container element `{}`)", descriptor.name))?;
-        // A container element owns a queue or dynamic-array member as a
-        // nested dynamic array inside its value; the runtime has no nested
-        // associative form.
-        if let Some(leaf) = leaves
-            .containers
-            .iter()
-            .find(|leaf| matches!(leaf.kind, IrContainerKind::Associative { .. }))
-        {
-            return Err(format!(
-                "record elements of a queue, dynamic, associative or fixed array with associative array member `{}` are not supported: the element value has no nested associative form",
-                aggregate_path_suffix(&leaf.path)
-            ));
-        }
         Ok((element, descriptor, leaves))
     }
 
@@ -431,18 +428,7 @@ impl Codegen<'_> {
         site: NodeId,
     ) -> Result<usize, String> {
         let (element, descriptor, leaves) = self.element_leaves(container, depth)?;
-        let ty = match self
-            .model
-            .native_types
-            .iter()
-            .position(|existing| *existing == element)
-        {
-            Some(ty) => ty,
-            None => {
-                self.model.native_types.push(element);
-                self.model.native_types.len() - 1
-            }
-        };
+        let ty = self.native_type_index(element);
         // `site` is an expression, never a declaration that native storage
         // collection could mistake for a record variable.
         // Queue and dynamic-array members travel in companion containers,
@@ -559,6 +545,16 @@ impl Codegen<'_> {
                 slot,
                 value: *temporary,
             })));
+        }
+        if let Some((value, mut statements)) =
+            self.view_element_value(path, container, depth, rhs)?
+        {
+            statements.push(IrStmt::Container(Box::new(IrContainerStmt::SetValue {
+                container,
+                slot,
+                value,
+            })));
+            return Ok(IrStmt::Block(statements));
         }
         let temporary = self.element_temporary(container, depth, site)?;
         let descriptor = self.native_layout_of_value(temporary)?.descriptor.clone();
@@ -911,10 +907,13 @@ impl Codegen<'_> {
         }
         let source = self.p30_unwrap_cast(rhs);
         let Some((total, leaf)) = self.fixed_element_row(selection) else {
-            if matches!(
-                self.container_element_type(selection.container, selection.depth()),
-                Some(IrContainerElement::FixedArray { .. })
-            ) && self.container_of(source).is_some()
+            let element = self.container_element_type(selection.container, selection.depth());
+            if matches!(element, Some(IrContainerElement::FixedArray { .. }))
+                && self.container_of(source).is_some()
+                && !self
+                    .whole_fixed_view(source)
+                    .zip(element)
+                    .is_some_and(|(view, element)| self.view_holds(view, &element))
             {
                 return Err(crate::sim::codegen::error::located(
                     &self.source_location(source),
@@ -1228,17 +1227,7 @@ impl Codegen<'_> {
         path: &str,
         source: NodeId,
     ) -> Result<Option<(usize, Vec<IrStmt>)>, String> {
-        let (container, depth, slot) = if let Some(selection) = self.record_element_of(source) {
-            let slot = self.lower_element_slot(path, &selection)?;
-            (selection.container, selection.depth(), slot)
-        } else if let Some((container, back)) = self.record_queue_pop(source) {
-            let slot = if back {
-                IrValueSlot::PopBack
-            } else {
-                IrValueSlot::PopFront
-            };
-            (container, 1, slot)
-        } else {
+        let Some((container, depth, slot)) = self.element_source(path, source)? else {
             return Ok(None);
         };
         let temporary = self.element_temporary(container, depth, source)?;
@@ -1252,6 +1241,311 @@ impl Codegen<'_> {
         ];
         statements.extend(self.element_items_to_companions(temporary)?);
         Ok(Some((temporary, statements)))
+    }
+
+    /// The container, element depth and slot of a whole record element
+    /// `source` names, or of the record a queue pop removes.
+    fn element_source(
+        &mut self,
+        path: &str,
+        source: NodeId,
+    ) -> Result<Option<(usize, usize, IrValueSlot)>, String> {
+        if let Some(selection) = self.record_element_of(source) {
+            let slot = self.lower_element_slot(path, &selection)?;
+            return Ok(Some((selection.container, selection.depth(), slot)));
+        }
+        Ok(self.record_queue_pop(source).map(|(container, back)| {
+            let slot = if back {
+                IrValueSlot::PopBack
+            } else {
+                IrValueSlot::PopFront
+            };
+            (container, 1, slot)
+        }))
+    }
+
+    /// The fixed-view container `node` names whole: a fixed-array variable
+    /// kept as container storage (`t` of `int t[2][$]` or `string t[2]`).
+    fn whole_fixed_view(&self, node: NodeId) -> Option<usize> {
+        let node = self.p30_unwrap_cast(node);
+        if self.is_fixed_view_slice(node) {
+            return None;
+        }
+        self.container_of(node)
+            .map(|container| container.ir)
+            .filter(|container| self.is_fixed_view(*container))
+    }
+
+    /// Whether fixed view `view` holds the cells of a value of fixed-array
+    /// type `element`: equal extents per dimension and equivalent cells (SV
+    /// 7.6), the cells one level, as both keep them.
+    fn view_holds(&self, view: usize, element: &IrContainerElement) -> bool {
+        let IrContainerElement::FixedArray {
+            dimensions,
+            element: cell,
+        } = element
+        else {
+            return false;
+        };
+        let view_dimensions = match (
+            self.fixed_view_dims.get(&view),
+            self.fixed_view_ranges.get(&view),
+        ) {
+            (Some(dimensions), _) => dimensions.clone(),
+            (None, Some(range)) => vec![*range],
+            (None, None) => return false,
+        };
+        let extents = |dimensions: &[(i32, i32)]| {
+            dimensions
+                .iter()
+                .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)))
+                .collect::<Vec<_>>()
+        };
+        let storage = &self.model.containers[view].element;
+        !matches!(**cell, IrContainerElement::FixedArray { .. })
+            && extents(&view_dimensions) == extents(dimensions)
+            && storage.compatible_with(cell)
+            && cell.compatible_with(storage)
+    }
+
+    /// A lexical native value of container element type `element` that keeps
+    /// its members and cells in its own items, with no companions: a whole
+    /// transfer to or from a fixed view moves them in one statement for any
+    /// size, and a discarded pop drops them. The caller declares it.
+    pub(in crate::sim::codegen) fn element_value_temporary(
+        &mut self,
+        element: IrContainerElement,
+    ) -> usize {
+        let ty = self.native_type_index(element);
+        let index = self.model.native_values.len();
+        self.model.native_values.push(IrNativeValue {
+            c_name: format!("S_llg_native_{index}"),
+            ty,
+            activation: true,
+            companions: Vec::new(),
+            class_field: None,
+            receiver: None,
+            marker: false,
+            ref_rooted: false,
+        });
+        index
+    }
+
+    /// The whole fixed view `rhs` names, or the fixed-view result of the
+    /// call `rhs` is, as a fixed-array element of `container` at `depth`
+    /// (`q.push_back(t)`, `v[k] = f()`): its cells move into a value that the
+    /// caller stores.
+    fn view_element_value(
+        &mut self,
+        path: &str,
+        container: usize,
+        depth: usize,
+        rhs: NodeId,
+    ) -> Result<Option<(usize, Vec<IrStmt>)>, String> {
+        let Some(element) = self.container_element_type(container, depth) else {
+            return Ok(None);
+        };
+        let mut statements = Vec::new();
+        let view = match self.whole_fixed_view(rhs) {
+            Some(view) => view,
+            None => {
+                let Some(result) = self.container_result_view(rhs)? else {
+                    return Ok(None);
+                };
+                if !self.view_holds(result, &element) {
+                    return Ok(None);
+                }
+                let view = self.container_temporary_like(result);
+                statements.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(view))));
+                statements.push(
+                    self.lower_container_result_into(path, rhs, view)?
+                        .ok_or("container result call has no lowering")?,
+                );
+                view
+            }
+        };
+        if !self.view_holds(view, &element) {
+            return Ok(None);
+        }
+        let value = self.element_value_temporary(element);
+        statements.push(IrStmt::NativeValueDeclare(value));
+        statements.push(IrStmt::Container(Box::new(
+            IrContainerStmt::ContainerToValueItem {
+                container: view,
+                root: IrValueItemRoot::Value(value),
+                items: Vec::new(),
+            },
+        )));
+        Ok(Some((value, statements)))
+    }
+
+    /// The container and depth of the whole element of container storage
+    /// that `source` names (`v[k]`, `q.pop_back()`).
+    fn whole_element_of(&self, source: NodeId) -> Option<(usize, usize)> {
+        let source = self.p30_unwrap_cast(source);
+        self.record_element_of(source)
+            .map(|selection| (selection.container, selection.depth()))
+            .or_else(|| {
+                self.record_queue_pop(source)
+                    .map(|(container, _)| (container, 1))
+            })
+    }
+
+    /// The type of the whole fixed-array element of container storage that
+    /// `source` names, when fixed view `view` holds its cells.
+    fn element_held_by_view(&self, view: usize, source: NodeId) -> Option<IrContainerElement> {
+        if !self.is_fixed_view(view) {
+            return None;
+        }
+        self.whole_element_of(source)
+            .and_then(|(container, depth)| self.container_element_type(container, depth))
+            .filter(|element| self.view_holds(view, element))
+    }
+
+    /// The whole fixed-array variable `row` (a fixed view, or an array of
+    /// packed or real cells) copied in `setup` into a lexical value of the
+    /// type of the whole element `element` names, with the layout of that
+    /// element's copies, so the two compare leaf by leaf (`v[k] == t`, SV
+    /// 7.4.3); `None` when `row` is no such variable or `element` no
+    /// fixed-array element.
+    pub(super) fn row_as_element_value(
+        &mut self,
+        path: &str,
+        element: NodeId,
+        row: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<usize>, String> {
+        enum Row {
+            View(usize),
+            Array(usize),
+        }
+        let Some((container, depth)) = self.whole_element_of(element) else {
+            return Ok(None);
+        };
+        let Some(ty) = self.container_element_type(container, depth) else {
+            return Ok(None);
+        };
+        let IrContainerElement::FixedArray {
+            dimensions,
+            element: cell,
+        } = &ty
+        else {
+            return Ok(None);
+        };
+        let source = match self.whole_fixed_view(row) {
+            Some(view) if self.view_holds(view, &ty) => Row::View(view),
+            Some(_) => return Ok(None),
+            None if matches!(
+                **cell,
+                IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
+            ) =>
+            {
+                let total = dimensions
+                    .iter()
+                    .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)) + 1)
+                    .product();
+                match self.row_variable(path, row, total, cell)? {
+                    Some(array) => Row::Array(array),
+                    None => return Ok(None),
+                }
+            }
+            None => return Ok(None),
+        };
+        let value = self.element_temporary(container, depth, element)?;
+        let root = IrValueItemRoot::Value(value);
+        let items = Vec::new();
+        setup.push(IrStmt::NativeValueDeclare(value));
+        setup.push(IrStmt::Container(Box::new(match source {
+            Row::View(container) => IrContainerStmt::ContainerToValueItem {
+                container,
+                root,
+                items,
+            },
+            Row::Array(array) => IrContainerStmt::FixedToValueItem { array, root, items },
+        })));
+        setup.extend(self.element_items_to_companions(value)?);
+        Ok(Some(value))
+    }
+
+    /// `t = v[k]` or `t = q.pop_back()`: a whole fixed-array element of
+    /// container storage (the Table 7-1 default for a missing one) copied
+    /// into the whole fixed view `view` (SV 7.6); `None` for other sources.
+    pub(in crate::sim::codegen) fn view_from_element(
+        &mut self,
+        path: &str,
+        view: usize,
+        rhs: NodeId,
+    ) -> Result<Option<IrStmt>, String> {
+        let Some(element) = self.element_held_by_view(view, rhs) else {
+            return Ok(None);
+        };
+        let source = self.p30_unwrap_cast(rhs);
+        let Some((container, _, slot)) = self.element_source(path, source)? else {
+            return Ok(None);
+        };
+        let value = self.element_value_temporary(element);
+        Ok(Some(IrStmt::Block(vec![
+            IrStmt::NativeValueDeclare(value),
+            IrStmt::Container(Box::new(IrContainerStmt::GetValue {
+                container,
+                slot,
+                value,
+            })),
+            IrStmt::Container(Box::new(IrContainerStmt::ValueItemToContainer {
+                root: IrValueItemRoot::Value(value),
+                items: Vec::new(),
+                container: view,
+            })),
+        ])))
+    }
+
+    /// `%p` of a whole fixed-array element of container storage whose cells
+    /// are queues, dynamic or associative arrays (`afq[k]` of
+    /// `int afq[int][2][$]`): copied before the statement into a fixed view
+    /// shaped like it, which the pattern prints. `None` where no statement
+    /// prelude runs or the operand has effects of its own.
+    pub(in crate::sim::codegen) fn element_pattern_view(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        descriptor: &TypeDescriptor,
+    ) -> Result<Option<usize>, String> {
+        if self.container_call_prelude.is_none()
+            || self.deferred_display_args
+            || !self.side_effect_free(node)
+        {
+            return Ok(None);
+        }
+        let Some(selection) = self.record_element_of(node) else {
+            return Ok(None);
+        };
+        let Some(IrContainerElement::FixedArray {
+            dimensions,
+            element,
+        }) = self.container_element_type(selection.container, selection.depth())
+        else {
+            return Ok(None);
+        };
+        if !matches!(*element, IrContainerElement::Container { .. }) {
+            return Ok(None);
+        }
+        let view = self.fixed_leaf_temporary(&NativeFixedLeaf {
+            path: Vec::new(),
+            items: Vec::new(),
+            element: *element,
+            descriptor: descriptor.clone(),
+            dimensions,
+        });
+        let copy = self
+            .view_from_element(path, view, node)?
+            .ok_or("fixed-array element has no copy into its view")?;
+        let prelude = self
+            .container_call_prelude
+            .as_mut()
+            .ok_or("container call prelude closed while lowering its operand")?;
+        prelude.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(view))));
+        prelude.push(copy);
+        Ok(Some(view))
     }
 
     /// The member/index path from a record element to `node`, for constant
@@ -1899,6 +2193,29 @@ impl Codegen<'_> {
         out: &mut Vec<StagedMember>,
         nested: &mut Vec<(NodeId, ElementSelection, bool)>,
     ) {
+        // An array nested in a member-array cell of a native value has no
+        // companion container; its run-time indices are read before it is
+        // bound.
+        if let Some(slot) = self.value_slot_member(node) {
+            match out
+                .iter_mut()
+                .find(|member| member.slot && member.node == node)
+            {
+                Some(member) => member.mutated |= mutated,
+                None => out.push(StagedMember {
+                    element: node,
+                    path: Vec::new(),
+                    mutated,
+                    node,
+                    run_time: false,
+                    slot: true,
+                }),
+            }
+            for index in slot.indices {
+                self.collect_staged_members(index, false, out, nested);
+            }
+            return;
+        }
         // A queue or dynamic array nested in an element of a string-keyed
         // array has no other access form; it is staged wherever it is named.
         if let Some(selection) = self.nested_element_selection(node) {
@@ -1933,6 +2250,7 @@ impl Codegen<'_> {
                     mutated,
                     node,
                     run_time: true,
+                    slot: false,
                 });
             }
             if let Some(selection) = self.record_element_of(element) {
@@ -1960,6 +2278,7 @@ impl Codegen<'_> {
                     mutated,
                     node,
                     run_time: false,
+                    slot: false,
                 });
             }
             // A select's indices are read before the member is written.
@@ -2002,6 +2321,16 @@ impl Codegen<'_> {
                             )
                         );
                     self.collect_staged_members(child, child == base || chain, out, nested);
+                }
+            }
+            // A slice of a queue nested in an element (`qq[0][1:2]`) reads
+            // the queue through its alias.
+            NodeKind::Expr(ExprKind::PartSelect { base, .. }) => {
+                let base = *base;
+                for child in children {
+                    if child != base || !self.stage_whole_read(child, out, nested) {
+                        self.collect_staged_members(child, false, out, nested);
+                    }
                 }
             }
             // A member of an element of the staged container (`a[1].q[0].s`).
@@ -2117,6 +2446,17 @@ impl Codegen<'_> {
                                 continue;
                             }
                         }
+                        // The copies bind the levels themselves.
+                        if !by_reference && self.copied_out_nested_element(actual) {
+                            if let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) =
+                                self.kind(actual)
+                            {
+                                for index in indices.clone() {
+                                    self.collect_staged_members(index, false, out, nested);
+                                }
+                            }
+                            continue;
+                        }
                     }
                     // An input actual is only read: the callee may change
                     // the array through another name.
@@ -2155,12 +2495,13 @@ impl Codegen<'_> {
                     }
                 }
             }
-            // A nested element printed whole (`%p`) is read through its
-            // alias; a report formatted after its statement (`$strobe`,
-            // `$monitor`) binds it where it prints.
+            // A nested element printed whole (`%p`), also into a string, is
+            // read through its alias; a report formatted after its statement
+            // (`$strobe`, `$monitor`) binds it where it prints.
             NodeKind::SysCall { name }
                 if crate::sim::codegen::lowering::statements::immediate_display_task(name)
-                    || crate::sim::codegen::lowering::statements::deferred_display_task(name) =>
+                    || crate::sim::codegen::lowering::statements::deferred_display_task(name)
+                    || crate::sim::codegen::lowering::statements::string_format_task(name) =>
             {
                 for child in children {
                     if !self.stage_whole_read(child, out, nested) {
@@ -2252,7 +2593,7 @@ impl Codegen<'_> {
         root: StageRoot,
     ) -> Result<(), String> {
         loop {
-            if self.staged_nested_elements.is_empty() {
+            if self.staged_nested_elements.is_empty() && self.staged_element_members.is_empty() {
                 return Ok(());
             }
             let (mut members, mut nested) = (Vec::new(), Vec::new());
@@ -2268,13 +2609,34 @@ impl Codegen<'_> {
                         self.collect_staged_members(node, false, &mut members, &mut nested);
                     }
                 }
+                StageRoot::Target(node) => {
+                    self.collect_staged_members(node, true, &mut members, &mut nested)
+                }
             }
             nested.retain(|(node, _, _)| self.staged_nested_element(*node).is_none());
-            if nested.is_empty() {
+            members.retain(|member| !self.member_staged(member));
+            if nested.is_empty() && members.is_empty() {
                 return Ok(());
             }
-            self.stage_nested_elements(path, nested, before, after)?;
+            // Members and nested elements of an alias bind where the alias
+            // does: before the statement, or where its use starts.
+            let (inner_before, inner_after) =
+                self.build_element_staging(path, members, nested, None)?;
+            before.extend(inner_before);
+            after.extend(inner_after);
         }
+    }
+
+    /// Whether `member` is bound already.
+    fn member_staged(&self, member: &StagedMember) -> bool {
+        if member.slot {
+            return self.staged_nested_elements.contains_key(&member.node);
+        }
+        let key = match member.run_time {
+            true => (member.node, RUN_TIME_MEMBER.to_owned()),
+            false => (member.element, aggregate_path_suffix(&member.path)),
+        };
+        self.staged_element_members.contains_key(&key)
     }
 
     /// Stage the members and nested elements a container initializer reads;
@@ -2293,6 +2655,98 @@ impl Codegen<'_> {
         self.stage_below_aliases(path, &mut before, &mut after, StageRoot::Initializer(node))?;
         debug_assert!(after.is_empty(), "an initializer writes back nothing");
         Ok(before)
+    }
+
+    /// Stage the nested element that alternative `arm` of a conditional
+    /// operator of container type names whole (`c ? qq[5] : t`), bound where
+    /// the alternative is assigned: a skipped alternative is not evaluated
+    /// (SV 11.4.11), so it neither locates the element nor calls a selector.
+    /// `None` when `arm` names none or its statement bound it already. The
+    /// caller lowers `arm` and then ends the staging with
+    /// `end_element_member_staging`.
+    pub(in crate::sim::codegen) fn stage_conditional_arm(
+        &mut self,
+        path: &str,
+        arm: NodeId,
+    ) -> Result<Option<Vec<IrStmt>>, String> {
+        if !self.element_staging_possible {
+            return Ok(None);
+        }
+        let (mut members, mut nested) = (Vec::new(), Vec::new());
+        if !self.stage_whole_read(arm, &mut members, &mut nested) {
+            return Ok(None);
+        }
+        nested.retain(|(node, _, _)| self.staged_nested_element(*node).is_none());
+        if nested.is_empty() {
+            return Ok(None);
+        }
+        let (mut before, mut after) =
+            self.stage_in_place(path, members, nested, StageRoot::Initializer(arm))?;
+        debug_assert!(after.is_empty(), "an alternative read writes back nothing");
+        before.append(&mut after);
+        Ok(Some(before))
+    }
+
+    /// Bind the arrays nested in container elements that the output or
+    /// inout actual `actual` crosses ([`Self::copied_out_nested_element`]),
+    /// where its copy-out stores the formal (`write`: a missing associative
+    /// entry is created, as by an assignment) or where an inout's copy-in
+    /// reads it, so each locates the element when it runs (SV 13.5.2,
+    /// decision EO-D3). Returns the bindings and the statements publishing
+    /// a write, or `None` when `actual` crosses no level a staging binds.
+    /// The caller lowers the element and then ends the staging with
+    /// `end_element_member_staging`.
+    pub(in crate::sim::codegen) fn stage_copied_element(
+        &mut self,
+        path: &str,
+        actual: NodeId,
+        write: bool,
+    ) -> Result<Option<StagingStatements>, String> {
+        if !self.element_staging_possible {
+            return Ok(None);
+        }
+        let (mut members, mut nested) = (Vec::new(), Vec::new());
+        self.collect_staged_members(actual, write, &mut members, &mut nested);
+        nested.retain(|(node, _, _)| self.staged_nested_element(*node).is_none());
+        if nested.is_empty() {
+            return Ok(None);
+        }
+        let root = match write {
+            true => StageRoot::Target(actual),
+            false => StageRoot::Expression(actual),
+        };
+        self.stage_in_place(path, members, nested, root).map(Some)
+    }
+
+    /// Bind `members` and `nested`, which `root` names, at one place of
+    /// its lowering, nothing placed elsewhere. Inside a statement's staging
+    /// the members are the statement's, which collects the selectors of
+    /// `root` too, and only the nested elements bound here end with this
+    /// staging.
+    fn stage_in_place(
+        &mut self,
+        path: &str,
+        mut members: Vec<StagedMember>,
+        nested: Vec<(NodeId, ElementSelection, bool)>,
+        root: StageRoot,
+    ) -> Result<StagingStatements, String> {
+        let inner =
+            !self.staged_element_members.is_empty() || !self.staged_nested_elements.is_empty();
+        if inner {
+            members.clear();
+        }
+        let outer: HashSet<NodeId> = self.staged_nested_elements.keys().copied().collect();
+        let staged = self.build_staging(path, members, nested, None, root)?;
+        if inner {
+            let added = self
+                .staged_nested_elements
+                .keys()
+                .copied()
+                .filter(|node| !outer.contains(node))
+                .collect();
+            self.inner_stagings.push(added);
+        }
+        Ok(staged)
     }
 
     /// Whether the declaration initializer `initializer` reads an element of
@@ -2622,17 +3076,22 @@ impl Codegen<'_> {
     /// form taking a placed binding.
     fn end_placed_members(&mut self) {
         self.repeated_member_bindings.clear();
+        self.placed_aliases.clear();
+        let nested = std::mem::take(&mut self.placed_nested_starts);
         for start in std::mem::take(&mut self.placed_member_starts) {
             if self.placed_interface_bindings.remove(&start).is_some()
                 && self.unplaced_member.is_none()
             {
-                self.unplaced_member = Some(self.locate_error(
-                    start,
+                let error = if nested.contains(&start) {
+                    "an array nested in a container element that a call or assignment operator \
+                     of the statement precedes is not supported in this operand; assign it to a \
+                     variable first"
+                } else {
                     "a queue or dynamic-array member of a record element of a queue or dynamic \
                      array that a call or assignment operator of the statement precedes is \
                      not supported in this operand; assign the member to a variable first"
-                        .to_owned(),
-                ));
+                };
+                self.unplaced_member = Some(self.locate_error(start, error.to_owned()));
             }
         }
     }
@@ -2686,7 +3145,10 @@ impl Codegen<'_> {
     /// the changed ones. A member that `h` (a statement, or an expression
     /// staged outside one) only reads, and that an effect of `h` precedes in
     /// evaluation order, is bound where its use starts instead, so its
-    /// element's selectors are evaluated after that effect (decision EO-D4).
+    /// element's selectors are evaluated after that effect (decision EO-D4);
+    /// so is a nested element ([`Self::nested_element_starts`]). A member or
+    /// nested element of an alias bound where its use starts is bound there
+    /// too, after the alias.
     fn build_element_staging(
         &mut self,
         path: &str,
@@ -2695,16 +3157,20 @@ impl Codegen<'_> {
         h: Option<NodeId>,
     ) -> Result<(Vec<IrStmt>, Vec<IrStmt>), String> {
         let (mut before, mut after) = (Vec::new(), Vec::new());
-        // Nested aliases resolve through the aliases above them, which
-        // therefore bind before the statement.
-        let h = h.filter(|h| nested.is_empty() && self.has_evaluation_effect(*h));
+        let h = h.filter(|h| self.has_evaluation_effect(*h));
         for member in members {
-            let start = h
-                .filter(|_| !member.mutated)
-                .and_then(|h| self.member_use_start(h, member.node));
+            if member.slot {
+                self.stage_slot_member(path, &member, h, &mut before, &mut after)?;
+                continue;
+            }
             let selection = self
                 .record_element_of(member.element)
                 .ok_or("staged element member has no element")?;
+            let inherited = self.placed_aliases.get(&selection.container).copied();
+            let start = inherited.or_else(|| {
+                h.filter(|_| !member.mutated)
+                    .and_then(|h| self.member_use_start(h, member.node))
+            });
             let (_, record, leaves) =
                 self.element_leaves(selection.container, selection.depth())?;
             let leaf = leaves
@@ -2762,23 +3228,95 @@ impl Codegen<'_> {
                 live,
             }));
             match start {
-                Some(start) => {
-                    self.placed_interface_bindings
-                        .entry(start)
-                        .or_default()
-                        .push(bind);
-                    self.placed_member_starts.push(start);
-                }
+                Some(start) => self.place_binding(start, ir, bind),
                 None => before.push(bind),
             }
             if member.mutated {
-                after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchContents(
-                    selection.container,
-                ))));
+                self.publish_after(selection.container, &mut after);
             }
         }
-        self.stage_nested_elements(path, nested, &mut before, &mut after)?;
+        self.stage_nested_elements(path, nested, h, &mut before, &mut after)?;
         Ok((before, after))
+    }
+
+    /// Bind an alias of the array `member` names in a member-array cell of a
+    /// native value, in place: the cell is located once, as an element
+    /// member's element is. A change through the alias is a store into the
+    /// value, which publishes after the statement as a leaf store does.
+    fn stage_slot_member(
+        &mut self,
+        path: &str,
+        member: &StagedMember,
+        h: Option<NodeId>,
+        before: &mut Vec<IrStmt>,
+        after: &mut Vec<IrStmt>,
+    ) -> Result<(), String> {
+        let slot = self
+            .value_slot_member(member.node)
+            .ok_or("staged slot member names no nested array")?;
+        let (IrContainerElement::Container { element, .. }, Some(kind)) =
+            (&slot.nested, slot.nested.nested_kind())
+        else {
+            return Err("staged slot member names no nested array".to_owned());
+        };
+        let start = h
+            .filter(|_| !member.mutated)
+            .and_then(|h| self.member_use_start(h, member.node));
+        let ir = self.model.containers.len();
+        self.model.containers.push(IrContainer {
+            c_name: format!("S_llg_container_{ir}"),
+            element: (**element).clone(),
+            kind,
+            initial_size: None,
+            activation: true,
+            class_field: None,
+            receiver: None,
+        });
+        if let Some(typed) = self.query_descriptor(member.node).cloned() {
+            self.staged_container_types.insert(ir, typed);
+        }
+        self.staged_nested_elements.insert(member.node, ir);
+        let (locator, items) = self.value_slot_locator(path, &slot)?;
+        let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
+            root: IrValueItemRoot::Element(locator),
+            items,
+            container: ir,
+            live: false,
+        }));
+        match start {
+            Some(start) => self.place_binding(start, ir, bind),
+            None => before.push(bind),
+        }
+        if member.mutated {
+            after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchValue {
+                value: slot.value,
+                container: ir,
+            })));
+        }
+        Ok(())
+    }
+
+    /// Bind alias `ir` with `bind` where the use starting at `start` is
+    /// lowered.
+    fn place_binding(&mut self, start: NodeId, ir: usize, bind: IrStmt) {
+        self.placed_interface_bindings
+            .entry(start)
+            .or_default()
+            .push(bind);
+        self.placed_member_starts.push(start);
+        self.placed_aliases.insert(ir, start);
+    }
+
+    /// Publish a change made through an alias of an element of `container`
+    /// after the statement. An alias bound where its use starts may be out of
+    /// scope there; a non-live alias has no waiters of its own, and the
+    /// container it was bound from publishes the change.
+    fn publish_after(&self, container: usize, after: &mut Vec<IrStmt>) {
+        if !self.placed_aliases.contains_key(&container) {
+            after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchContents(
+                container,
+            ))));
+        }
     }
 
     /// Bind the queues, dynamic and associative arrays nested in container elements
@@ -2791,15 +3329,27 @@ impl Codegen<'_> {
         &mut self,
         path: &str,
         nested: Vec<(NodeId, ElementSelection, bool)>,
+        h: Option<NodeId>,
         before: &mut Vec<IrStmt>,
         after: &mut Vec<IrStmt>,
     ) -> Result<(), String> {
+        let starts = match h {
+            Some(h) => self.nested_element_starts(path, h, &nested)?,
+            None => HashMap::new(),
+        };
         let mut groups: Vec<StagedNested> = Vec::new();
         for (node, selection, mutated) in nested {
-            if let Some(group) = groups
-                .iter_mut()
-                .find(|group| self.same_element_selection(&group.selection, &selection))
-            {
+            // A use bound where it starts has an alias of its own.
+            let start = self
+                .placed_aliases
+                .get(&selection.container)
+                .or_else(|| starts.get(&node))
+                .copied();
+            if let Some(group) = groups.iter_mut().find(|group| {
+                start.is_none()
+                    && group.start.is_none()
+                    && self.same_element_selection(&group.selection, &selection)
+            }) {
                 group.nodes.push(node);
                 group.mutated |= mutated;
                 continue;
@@ -2808,6 +3358,7 @@ impl Codegen<'_> {
                 nodes: vec![node],
                 selection,
                 mutated,
+                start,
             });
         }
         for group in groups {
@@ -2863,24 +3414,182 @@ impl Codegen<'_> {
             let live = group.mutated && group.nodes.iter().any(|node| self.task_ref_actual(*node));
             // The array is used in place: a copy would cost its size at
             // every statement and lose a change made through another name.
-            before.push(IrStmt::Container(Box::new(IrContainerStmt::BindElement {
+            let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root: locator(self, group.mutated)?,
                 items: Vec::new(),
                 container: ir,
                 live,
-            })));
+            }));
+            match group.start {
+                Some(start) => {
+                    self.placed_nested_starts.insert(start);
+                    self.place_binding(start, ir, bind);
+                }
+                None => before.push(bind),
+            }
             if group.mutated {
-                after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchContents(
-                    selection.container,
-                ))));
+                self.publish_after(selection.container, after);
             }
         }
         Ok(())
     }
 
+    /// Where the nested elements `nested` that `h` (a statement, or an
+    /// expression staged outside one) names are bound when an effect of `h`
+    /// precedes their use in evaluation order (decision EO-D4): at the node
+    /// their use starts at, so their selectors are evaluated after that
+    /// effect; or, for a use that is `h` itself or its assignment target,
+    /// after the nested assignments `h` runs first (EO-D1), which the
+    /// statement's lowering runs. A use whose lowering binds nothing there
+    /// rejects with its location. Uses no effect precedes are bound before
+    /// `h` (absent from the map).
+    fn nested_element_starts(
+        &self,
+        path: &str,
+        h: NodeId,
+        nested: &[(NodeId, ElementSelection, bool)],
+    ) -> Result<HashMap<NodeId, NodeId>, String> {
+        let mut uses: Vec<NodeId> = Vec::new();
+        let mut nodes_of: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for (node, selection, _) in nested {
+            if self.placed_aliases.contains_key(&selection.container) {
+                continue;
+            }
+            let start = self.nested_use_start(*node);
+            let nodes = nodes_of.entry(start).or_default();
+            if nodes.is_empty() {
+                uses.push(start);
+            }
+            nodes.push(*node);
+        }
+        let mut starts = HashMap::new();
+        if uses.is_empty() {
+            return Ok(starts);
+        }
+        let named: HashSet<NodeId> = uses.iter().copied().collect();
+        let placed = self.uses_after_effects_with(
+            h,
+            &uses,
+            &|node| named.contains(&node).then_some(node),
+            false,
+        );
+        let target = match self.kind(h) {
+            NodeKind::Stmt(StmtKind::Assign { .. }) => self.node(h).children.first().copied(),
+            _ => None,
+        };
+        for (use_start, _) in placed {
+            let start = if use_start == h || Some(use_start) == target {
+                h
+            } else if self.lowers_packed_value(use_start)
+                || self.lowers_string_select(use_start)
+                || self.binds_whole_member_read(h, use_start)
+            {
+                use_start
+            } else {
+                return Err(self.locate_error(
+                    use_start,
+                    format!(
+                        "an array nested in a container element that a call or assignment \
+                         operator of the statement precedes is not supported in this operand \
+                         in `{path}`; assign it to a variable first"
+                    ),
+                ));
+            };
+            for node in nodes_of.get(&use_start).into_iter().flatten() {
+                starts.insert(*node, start);
+            }
+        }
+        Ok(starts)
+    }
+
+    /// The outermost node of the use that reads the nested element `node`:
+    /// the selects and member selects whose base it is, the method call
+    /// whose receiver it is, a query of it, an increment or decrement of it,
+    /// and an equality that compares it whole.
+    fn nested_use_start(&self, node: NodeId) -> NodeId {
+        let mut current = node;
+        while let Some(parent) = self.node(current).parent {
+            if !self.continues_nested_use(parent, current) {
+                break;
+            }
+            current = parent;
+        }
+        current
+    }
+
+    /// Whether evaluating `parent` continues the use of its operand `child`
+    /// ([`Self::nested_use_start`]).
+    fn continues_nested_use(&self, parent: NodeId, child: NodeId) -> bool {
+        match self.kind(parent) {
+            NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => !indices.contains(&child),
+            NodeKind::Expr(
+                ExprKind::BitSelect { base, .. }
+                | ExprKind::PartSelect { base, .. }
+                | ExprKind::IndexedPartSelect { base, .. },
+            ) => *base == child,
+            NodeKind::Expr(ExprKind::HierPath { refs, .. }) => {
+                refs.first().copied().flatten() == Some(child)
+            }
+            NodeKind::MethodCall {
+                receiver: Some(receiver),
+                ..
+            } => *receiver == child,
+            NodeKind::SysCall { name }
+                if crate::sim::codegen::lowering::collection::data_query(name) =>
+            {
+                self.node(parent).children.first() == Some(&child)
+            }
+            NodeKind::Expr(ExprKind::Operation {
+                op:
+                    Operation::PostIncrement
+                    | Operation::PreIncrement
+                    | Operation::PostDecrement
+                    | Operation::PreDecrement,
+                operands,
+                ..
+            }) => operands.first() == Some(&child),
+            // A whole array compared by an equality is read where the
+            // equality starts, unless an operand before it has an effect.
+            NodeKind::Expr(ExprKind::Cast { operand, .. }) => {
+                *operand == child
+                    && self
+                        .node(parent)
+                        .parent
+                        .is_some_and(|equality| self.compares_whole(equality, parent))
+            }
+            NodeKind::Expr(ExprKind::Operation { .. }) => self.compares_whole(parent, child),
+            _ => false,
+        }
+    }
+
+    /// Whether equality `node` compares its operand `operand` (through
+    /// conversions) as a whole array, and no operand before it has an
+    /// effect.
+    fn compares_whole(&self, node: NodeId, operand: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::Operation {
+            op:
+                Operation::Equal | Operation::NotEqual | Operation::CaseEqual | Operation::CaseNotEqual,
+            operands,
+            ..
+        }) = self.kind(node)
+        else {
+            return false;
+        };
+        operands.contains(&operand)
+            && matches!(
+                self.query_descriptor(self.p30_unwrap_cast(operand))
+                    .map(|descriptor| &descriptor.shape),
+                Some(TypeShape::Container { .. })
+            )
+            && operands
+                .iter()
+                .take_while(|before| **before != operand)
+                .all(|before| !self.contains_evaluation_effect(*before))
+    }
+
     /// Whether `actual` is the actual of a `ref` formal of a task call (the
     /// frontend may wrap it in an assignment).
-    fn task_ref_actual(&self, actual: NodeId) -> bool {
+    pub(super) fn task_ref_actual(&self, actual: NodeId) -> bool {
         let mut argument = actual;
         let mut call = self.node(actual).parent;
         if let Some(parent) = call.filter(|parent| {
@@ -2971,6 +3680,64 @@ impl Codegen<'_> {
                     })
                 )
             })
+    }
+
+    /// Whether the flattened select `node` sits below a container level
+    /// that only a staging binds: a nested element or a container member of
+    /// an element in the chain of outer selects it keeps (`v[5][1]` of
+    /// `v[5][1][0]` on `int v[int][2][$][int]`).
+    pub(in crate::sim::codegen) fn selects_below_staged_level(&self, node: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return false;
+        };
+        self.node(node)
+            .children
+            .iter()
+            .filter(|child| indices.last() != Some(*child))
+            .filter(|child| {
+                matches!(
+                    self.kind(**child),
+                    NodeKind::Expr(ExprKind::ArraySelect { .. })
+                )
+            })
+            .any(|child| {
+                self.is_nested_element(*child)
+                    || self.is_element_member_container(*child)
+                    || self.selects_below_staged_level(*child)
+            })
+    }
+
+    /// Whether `node` is a packed, real or string element below an array
+    /// nested in a container element (`aq[k][2][0]`, `dq[k][0]`,
+    /// `sk["a"][0]`). As an output or inout actual it is located where it
+    /// is copied out and, for an inout, where it is copied in, each binding
+    /// the levels it crosses there ([`Self::stage_copied_element`]); its
+    /// statement reads only its indices.
+    pub(in crate::sim::codegen) fn copied_out_nested_element(&self, node: NodeId) -> bool {
+        matches!(
+            self.query_descriptor(node)
+                .map(|descriptor| &descriptor.shape),
+            Some(TypeShape::PackedAtom { .. } | TypeShape::Real { .. } | TypeShape::String)
+        ) && self.below_nested_element(node)
+    }
+
+    /// Whether the chain of outer selects that the flattened select `node`
+    /// keeps holds a nested container element.
+    fn below_nested_element(&self, node: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return false;
+        };
+        self.node(node)
+            .children
+            .iter()
+            .filter(|child| indices.last() != Some(*child))
+            .filter(|child| {
+                matches!(
+                    self.kind(**child),
+                    NodeKind::Expr(ExprKind::ArraySelect { .. })
+                )
+            })
+            .any(|child| self.is_nested_element(*child) || self.below_nested_element(*child))
     }
 
     /// Whether `node` names a nested container element whole.

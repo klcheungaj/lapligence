@@ -210,23 +210,19 @@ impl<'a> Codegen<'a> {
                         ir: arr,
                     };
                     if let Some(index) = Codegen::array_constant_linear_index(&info, &indices) {
-                        if let Some((_, signal)) = array
-                            .net_elements
-                            .iter()
-                            .find(|(element, _)| *element == index)
-                        {
+                        if let Some(signal) = array.net_element_signal(index) {
                             return Ok(match elem_sel {
-                                IrElemSel::Whole => IrLhs::Whole(*signal),
-                                IrElemSel::Bit(index) => IrLhs::Bit(*signal, index, false),
+                                IrElemSel::Whole => IrLhs::Whole(signal),
+                                IrElemSel::Bit(index) => IrLhs::Bit(signal, index, false),
                                 IrElemSel::Part(left, right) => {
-                                    IrLhs::Part(*signal, left, right, false)
+                                    IrLhs::Part(signal, left, right, false)
                                 }
                                 IrElemSel::Indexed {
                                     base,
                                     width,
                                     negative,
                                 } => IrLhs::IdxPart(
-                                    *signal,
+                                    signal,
                                     base,
                                     Box::new(lhs_integer_expr(i128::from(width))),
                                     width,
@@ -234,7 +230,7 @@ impl<'a> Codegen<'a> {
                                     false,
                                 ),
                                 IrElemSel::PackedChain(steps) => IrLhs::PackedSelect {
-                                    target: Box::new(IrLhs::Whole(*signal)),
+                                    target: Box::new(IrLhs::Whole(signal)),
                                     steps,
                                     signed: false,
                                     two_state: false,

@@ -25,14 +25,15 @@ mod native_access;
 pub use native_access::{IrClassAllocation, IrInterfacePart, IrNativeAccess, IrNativeAccessKind};
 mod native_values;
 pub(in crate::sim) use native_values::{
-    is_class_handle_kind, native_item_count, native_leaf_type, validate_native_type,
+    fixed_cells, fixed_cells_count, is_class_handle_kind, native_item_count, native_leaf_type,
+    validate_native_type,
 };
 pub use native_values::{IrNativeLeafExpr, IrNativeLeafValue, IrNativeValue};
 mod objects;
 mod patterns;
 pub use patterns::{
     IrPattern, IrPatternClass, IrPatternEnumMember, IrPatternField, IrPatternMember,
-    IrPatternSource, IrPatternStorage, IrPatternType,
+    IrPatternPlace, IrPatternSource, IrPatternSpacing, IrPatternStorage, IrPatternType,
 };
 mod validate;
 pub use containers::{
@@ -227,13 +228,6 @@ pub const LLG_MAX_EAGER_ARRAY_CELLS: u64 = 1 << 24;
 /// no such limit.
 pub const LLG_MAX_ARRAY_METHOD_CELLS: u64 = 1 << 24;
 
-/// Most elements of a fixed array of named events: the 2^24 elements every
-/// implementation allows (IEEE 1800-2009 7.4.2). Each element is a separate
-/// event object with its own declaration in the generated C, so generation
-/// time, generator memory and model source size grow with every element
-/// (about 1.7 KiB of generator memory and 80 bytes of C each).
-pub const LLG_MAX_EVENT_ARRAY_ELEMENTS: u64 = 1 << 24;
-
 /// Most cells of a fixed array registered for waveform dumps. A dumped array
 /// registers, and so materializes, every cell when the model starts; a
 /// larger one is left out of the dump with a warning (memories are not dumped
@@ -241,7 +235,11 @@ pub const LLG_MAX_EVENT_ARRAY_ELEMENTS: u64 = 1 << 24;
 /// error.
 pub const LLG_MAX_WAVE_ARRAY_CELLS: u64 = 1 << 24;
 
-/// Integral variable arrays above this count use lazy, stable cell storage.
+/// Fixed arrays above this count store their cells on use, in lazy, stable
+/// cell storage: integral variable arrays (`rt/scheduler/fixed_arrays.c`),
+/// fixed arrays nested in values (`LLG_VALUE_FIXED_CELLS`,
+/// [`fixed_cells`]) and fixed arrays of named events, which
+/// become containers of event elements (`rt/container/value_cells.c`).
 pub const LLG_DENSE_FIXED_ARRAY_CELLS: u64 = 4096;
 
 /// Most cells of an array whose nonblocking element updates go to a static

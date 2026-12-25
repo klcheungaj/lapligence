@@ -351,13 +351,24 @@ fn component_only_sampled_arrays_keep_a_cell_image() {
         assert!(output.status.success(), "{output:?}");
         let model = std::fs::read_to_string(directory.path().join("build/sim/tb/model.c"))
             .expect("generated model");
-        assert_eq!(model.matches("llg_sampled_cells(").count(), 1, "{model}");
+        assert_eq!(model.matches(".image = ").count(), 1, "{model}");
         assert!(!model.contains("G_tb_plain_llg_sampled"), "{model}");
+        assert!(
+            model.contains("{ .count = 4ULL, .cells = 1u, .image = 2u },"),
+            "{model}"
+        );
+        assert!(
+            model.contains(
+                "refs[0].object = (void*)G_tb_arr;\n    \
+                 refs[1].object = (void*)&G_tb_arr_llg_sampled;\n"
+            ),
+            "{model}"
+        );
         let image = model
-            .find("G_tb_arr_llg_sampled = llg_sampled_cells(G_tb_arr, 4ULL);")
+            .find("llg_sampled_register_cell_images(")
             .expect("image registration");
         let domain = model
-            .find("llg_sampled_domain_register(")
+            .find("llg_sampled_register_domains(")
             .expect("domain registration");
         assert!(image < domain, "{model}");
     }

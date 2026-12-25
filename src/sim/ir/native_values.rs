@@ -11,9 +11,14 @@ use super::*;
 /// Deepest native type accepted, matching the runtime `LLG_VALUE_DESC_MAX_DEPTH`.
 pub(in crate::sim) const LLG_MAX_NATIVE_TYPE_DEPTH: usize = 64;
 
-/// Largest item count of one native aggregate or fixed-array level. Item
-/// paths use `u32` indices and each item is one runtime `llg_value_t`.
+/// Largest item count of one native aggregate or dense fixed-array level.
+/// Item paths use `u32` indices and each item is one runtime `llg_value_t`.
 pub(in crate::sim) const LLG_MAX_NATIVE_TYPE_ITEMS: u64 = 1 << 24;
+
+/// Largest item count of one fixed-array level that stores its items on use
+/// ([`fixed_cells`]): item paths use `u32` indices, and only the items
+/// written have storage.
+pub(in crate::sim) const LLG_MAX_NATIVE_CELLS_ITEMS: u64 = 1 << 32;
 
 /// One descriptor-backed native value slot.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,6 +144,21 @@ pub(in crate::sim) fn native_item_count(element: &IrContainerElement) -> Option<
     }
 }
 
+/// Whether a fixed-array level of a value stores its elements on use
+/// (`LLG_VALUE_FIXED_CELLS`, `rt/container/value_cells.c`): more than
+/// [`super::LLG_DENSE_FIXED_ARRAY_CELLS`] elements. Smaller arrays keep one
+/// dense items array (`LLG_VALUE_FIXED_ARRAY`).
+pub(in crate::sim) fn fixed_cells(level: &IrContainerElement) -> bool {
+    matches!(level, IrContainerElement::FixedArray { .. })
+        && native_item_count(level).is_none_or(fixed_cells_count)
+}
+
+/// Whether a fixed array of `count` elements nested in a value stores them
+/// on use ([`fixed_cells`]).
+pub(in crate::sim) fn fixed_cells_count(count: u64) -> bool {
+    count > super::LLG_DENSE_FIXED_ARRAY_CELLS
+}
+
 /// Resolve an item path to its leaf type, if every step is in range.
 pub(in crate::sim) fn native_leaf_type<'a>(
     root: &'a IrContainerElement,
@@ -247,12 +267,15 @@ fn validate_native_level(
             let count = native_item_count(element).ok_or_else(|| {
                 IrValidationError::new(path, "native fixed-array item count overflows")
             })?;
-            if count > LLG_MAX_NATIVE_TYPE_ITEMS {
+            let limit = if fixed_cells_count(count) {
+                LLG_MAX_NATIVE_CELLS_ITEMS
+            } else {
+                LLG_MAX_NATIVE_TYPE_ITEMS
+            };
+            if count > limit {
                 return Err(IrValidationError::new(
                     path,
-                    format!(
-                        "native fixed array has {count} items; the limit is {LLG_MAX_NATIVE_TYPE_ITEMS}"
-                    ),
+                    format!("native fixed array has {count} items; the limit is {limit}"),
                 ));
             }
             validate_native_level(item, format_args!("{path}.element"), depth + 1)

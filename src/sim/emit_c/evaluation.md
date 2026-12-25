@@ -439,6 +439,14 @@ left-to-right streaming target, as an assignment or call copy-out, whose leaves
 are exactly such a run. The runtime writes cells in order through
 `llg_ba`/`llg_nba_after` after the same cast and two-state conversion as
 `store`, so publication, force and NBA behaviour are per cell as before.
+A blocking whole store into a net-array cell that holds a plain group's
+value (`IrNetArray::stored`, through any signal of its group) is such a cell
+store too, unless the cell's store is local-only. In a combinational
+member those cells are outputs: the run registers them as consecutive
+outputs at once, the description names the run as one entry
+(`llg_comb_describe_runs`) and the store is `llg_comb_store_cells`, which
+does `llg_comb_store` cell by cell; a constant fill of them, or a run whose
+cells are already outputs, keeps per-element code.
 Shorter runs and any other shape keep per-element code.
 
 ## Value-scope regions

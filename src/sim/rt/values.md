@@ -210,7 +210,28 @@ on every access, so each read sees its own event. Copies, comparisons,
 membership, merges, `%p`, streams and GC tracing walk pages and treat the
 positions no page covers as one default; methods, `$readmem`/`$writemem` and
 DPI transport take a dense copy (`llg_dyn_value_take_all`/`put_all`), which
-the array method limit bounds.
+the array method limit bounds. The same store holds the items of a fixed
+array nested in a value (`LLG_VALUE_FIXED_CELLS`, a record member or a
+container element above the emitter's dense limit: `llg_value_item_at` and
+`llg_value_item_read` reach an item of either fixed kind) and the cells of a
+packed fixed-array view (`llg_dyn_fixed`, `llg_dyn_array_t.cells` above
+`LLG_VALUE_DENSE_CELLS`: `llg_dyn_cell_read`/`llg_dyn_cell_store` per cell,
+`llg_dyn_borrow_all`/`take_all`/`put_all` for a dense run).
+
+Pending ranges of an integral descriptor array (`scheduler/fixed_arrays.c`:
+row patterns, row and array copies, stream and conditional images) are
+disjoint and kept in a treap by start, so finding the range of a cell, and
+replacing the ranges of a written interval, take O(log n) in the number of
+ranges plus the ranges removed; adjacent uniform ranges of one value merge,
+and a uniform range equal to the default is not kept. A uniform range holds
+its value in the array's cell type. Reads store no cell such a range covers:
+`llg_fixed_array_peek` (generated code) borrows the stored cell, the default
+or the range's value, valid until the array's next whole or interval write;
+`llg_fixed_array_peek_read` (runtime walks) also computes an image range cell
+into one shared scratch value, valid until its next call;
+`llg_fixed_array_get` returns an owner; `llg_fixed_array_cells_differ`
+compares two cells. `peek` stores an image range cell, whose value has no
+address of its own.
 
 Recursive equality (SIM-007) `llg_value_equality` returns unequal, equal or
 unknown: a known packed mismatch dominates, strings compare bytes, handles
@@ -240,9 +261,12 @@ and `llg_nba_hold_close`), traced by the GC and freed at cleanup, and
 `llg_nba_hold_release` queues them when the control fires. These requests are
 for whatever NBA comes next, so a model evaluates the operands of a write,
 which may queue updates of their own, before it makes one.
-`llg_value_item_{to,from}_{dyn,queue,dyn_value,queue_value}` move a record's
-queue or dynamic-array member between its nested slot in a value (null when
-empty) and a standalone container; they never notify the slot's owner.
+`llg_value_item_{to,from}_{dyn,queue,assoc,dyn_value,queue_value,assoc_value}`
+move a record's queue, dynamic-array or associative member between its nested
+slot in a value and a standalone container; they never notify the slot's
+owner. A null slot is the empty array; an associative one also has no
+`default:` value, so a slot whose array has one stays allocated when empty
+(SV 7.9.11), and equality compares the defaults too.
 
 Method result helpers (SIM-019, `container/method_gather.c`; `gather` and the
 no-callback rule: `llg_container.h` comment). `llg_method_unique_positions` and `..._value_positions` keep the

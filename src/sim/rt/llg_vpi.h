@@ -35,10 +35,11 @@ extern "C" {
 #define LLG_VPI_OBJ_DPI_EXPORT 0x100000u
 #define LLG_VPI_OBJ_DPI_PURE 0x200000u
 #define LLG_VPI_OBJ_DPI_CONTEXT 0x400000u
-/* An element of the named event array row `target` (37.25): element number
- * `port_index` in row-major order. The elements of an array follow its row
- * in that order; `parent` stays the declaring scope. */
-#define LLG_VPI_OBJ_ELEMENT 0x800000u
+/* A named event array row (37.25) whose `storage` is the fixed view
+ * (llg_dyn_value_array_t) that keeps its events, row-major, on use; without
+ * the flag `storage` is the llg_event_t* const[] of its declared events.
+ * Either way the runtime makes element handles on request. */
+#define LLG_VPI_OBJ_EVENT_CELLS 0x800000u
 /* `packed` names a one-cell descriptor array (a scalar member of a column
  * record) until the rows are decoded, then its cell, which never moves. */
 #define LLG_VPI_OBJ_FIXED_CELL 0x1000000u
@@ -357,7 +358,8 @@ typedef struct llg_vpi_model_object {
      * publishes (NULL for strings and containers, which publish their own),
      * and its shape index + 1 in the dynamic tables. A sequential UDP that
      * takes vpi_put_value has its llg_vpi_udp_put_t as `storage`, with no
-     * dependency and no shape. */
+     * dependency and no shape. A named event array has its elements
+     * (LLG_VPI_OBJ_EVENT_CELLS). */
     void* storage;
     sv4_t* dependency;
     uint32_t shape;

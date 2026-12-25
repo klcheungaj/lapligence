@@ -1,0 +1,8 @@
+q 2 r3 b end [] 1
+eq 1 0
+qi 9 -1 0
+aa 2 r3 six one []
+key 2 [end]
+key 7 []
+dyn 3c 01 xx x
+resize 3 3c xx
