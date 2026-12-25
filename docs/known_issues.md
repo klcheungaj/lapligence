@@ -716,12 +716,15 @@ a run-time selection among more than 4,096 leaves of a module record
 record (`NATIVE_RECORD_SELECT_LIMIT`); a task waiting on a `ref` formal bound
 to a member of a subroutine record whose type has container members (the
 formal takes the record's companions, whose changes publish nothing it
-follows); a queue or dynamic-array member below an element of a member array
-of 16 or more cells, which a subroutine record holds in its own slot,
-anywhere but through a `ref` formal bound to the element
-(`t.e[1].q.push_back(x)`, `x = t.e[1].q[0]`, `v = t.e[1]`, `%p` of
-`t.e[1]`; located at the selection, since the member is a nested slot of the
-record's value that only the reference mirror reaches, about two days); as a
+follows); an element of a member array of 16 or more cells that a
+subroutine record or class record property holds in its own slot, read whole
+anywhere but as a `ref` actual when its type has queue or dynamic-array
+members (`v = t.e[1]`, `%p` of `t.e[1]`), and such a member below the element
+as the target of a timing-controlled assignment, a returned value or the
+`ref` actual of a task (`t.e[1].q[0] = #1 x`, `return t.e[1].q`,
+`tk(t.e[1].q)`; located at the selection: a statement binds the member's
+nested slot to an alias only for its own extent, and a task's alias would
+publish its changes only when the task returns); as a
 `ref` actual, a run-time-indexed record element
 of a module, static or block record of fewer than 16 cells bound by a function
 called in a condition, a loop header or another statement that is not an
@@ -788,7 +791,9 @@ reference shares the element's item array; a queue or dynamic-array member is
 a nested slot of another representation, so the call mirrors it in a companion
 container, at the member's size per change in either direction. A member of a
 subroutine record passes the record's own companions, or mirrors the nested
-slots of a member array the record holds in its own slot (16 or more cells).
+slots of a member array the record holds in its own slot (16 or more cells);
+a statement names such a slot through an alias it binds in place, and a
+change through the alias reloads those mirrors.
 
 ### Intended direction
 

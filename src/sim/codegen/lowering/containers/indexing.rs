@@ -673,6 +673,24 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// The alias a staging bound for the path child of select `select`
+    /// (not one of its indices).
+    fn staged_path_child(&self, select: NodeId) -> Option<usize> {
+        if self.staged_nested_elements.is_empty() {
+            return None;
+        }
+        let indices = match self.kind(select) {
+            NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => indices.as_slice(),
+            NodeKind::Expr(ExprKind::BitSelect { index, .. }) => std::slice::from_ref(index),
+            _ => return None,
+        };
+        self.node(select)
+            .children
+            .iter()
+            .filter(|child| !indices.contains(child))
+            .find_map(|child| self.staged_nested_element(*child))
+    }
+
     pub(in super::super) fn container_of_select(
         &self,
         select: NodeId,
@@ -702,6 +720,11 @@ impl<'a> Codegen<'a> {
         }
         if let Some(container) = self.container_of(base) {
             return Some(container);
+        }
+        // An element of an array nested in a member-array cell of a native
+        // value: the select's path child names the array its staging bound.
+        if let Some(ir) = self.staged_path_child(select) {
+            return Some(ContainerInfo { ir });
         }
         let (owner, members) = self.db.array_select_path(select)?;
         if let Some(ir) = self.staged_owner_member(owner, members) {
@@ -1214,6 +1237,10 @@ impl<'a> Codegen<'a> {
                 };
                 let depth = match self.kind(*child) {
                     NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => indices.len(),
+                    // An array a member path names (`h.r.e[1].q` of
+                    // `h.r.e[1].q[0]`, `value_slot_member`): every index of
+                    // the select is its own.
+                    NodeKind::Expr(ExprKind::HierPath { .. } | ExprKind::MemberSelect { .. }) => 0,
                     _ => 1,
                 };
                 Some((staged, depth))

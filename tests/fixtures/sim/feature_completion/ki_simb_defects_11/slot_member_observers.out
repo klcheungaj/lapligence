@@ -1,0 +1,10 @@
+1 a wait sees '{10} 
+2 b wait sees '{10, 20} 
+3 c method sees '{10, 20, 30} 
+4 e cell ref sees '{10, 20, 30} 
+5 f after cell ref '{10, 20, 30, 50} 
+6 g wait sees ref push '{10, 20, 30, 50, 60} 
+7 j event sees 99
+8 l static wait sees '{10} 
+9 k static wait sees '{10, 20} 
+9 m 0 0 5

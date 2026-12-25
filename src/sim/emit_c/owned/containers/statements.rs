@@ -41,6 +41,7 @@ pub(super) fn render(
         IrContainerStmt::Declare(_)
         | IrContainerStmt::SharedDeclare(_)
         | IrContainerStmt::BindElement { .. }
+        | IrContainerStmt::TouchValue { .. }
         | IrContainerStmt::NbaBindOpen
         | IrContainerStmt::NbaBindClose
         | IrContainerStmt::NbaHoldOpen(_)

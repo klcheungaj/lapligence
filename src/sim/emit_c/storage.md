@@ -225,7 +225,9 @@ unwinding detaches it before the container goes (`IrElementRef::companions`). A
 member of a subroutine record instead passes the record's own companion, chosen
 among the candidates by the run-time positions, or an empty call-owned
 container when none matches (`IrRefCompanion::Root`); below a member array the
-record holds in its own slot it is mirrored like an element's. A
+record holds in its own slot it is mirrored like an element's; a statement
+that changes that slot through an alias (`IrContainerStmt::TouchValue`)
+reloads its mirrors (`llg_native_ref_slot_stored`). A
 run-time index into a module-like record picks among the leaves' stable
 addresses instead (`IrElementRoot::Leaves`); for a whole record element, a
 statement call lowers once per element (`lower_per_record_element`). A `ref` event

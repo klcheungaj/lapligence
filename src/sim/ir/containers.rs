@@ -1196,6 +1196,15 @@ pub enum IrContainerStmt {
     /// Publish a change of `container` made through an alias of one of its
     /// nested elements.
     TouchContents(usize),
+    /// Publish a change of native value `value` made through `container`, an
+    /// alias of an array nested in one of its items (a queue member of a
+    /// cell of a member array the value holds in one item): the store is the
+    /// value's, as a store into one of its leaves is, and the mirrors of the
+    /// array (`IrRefCompanion::Mirror`) copy it again.
+    TouchValue {
+        value: usize,
+        container: usize,
+    },
 }
 
 /// A position of an item path that run-time indices select in a fixed array.
@@ -1310,8 +1319,13 @@ impl IrValueItemRoot {
         model: &'a super::CheckedModel<'_>,
         string_return: Option<bool>,
     ) -> Result<&'a IrContainerElement, IrValidationError> {
-        // A member of a fixed-array cell a run-time index selects.
-        if let Self::Element(locator @ super::IrChandleExpr::ItemElement { .. }) = self {
+        // A member of a fixed-array cell a run-time index selects, or of a
+        // native value.
+        if let Self::Element(
+            locator @ (super::IrChandleExpr::ItemElement { .. }
+            | super::IrChandleExpr::NativeRoot(_)),
+        ) = self
+        {
             return locator.located_value(model);
         }
         let Self::AssocDefault(container) = self else {
@@ -2377,6 +2391,12 @@ impl IrContainerStmt {
                 }
             }
             Self::TouchContents(container) => container_kind(model, *container, None).map(|_| ()),
+            Self::TouchValue { value, container } => {
+                container_kind(model, *container, None)?;
+                model.native_values.get(*value).map(|_| ()).ok_or_else(|| {
+                    IrValidationError::new("container value", "native value is out of bounds")
+                })
+            }
             Self::CopyRange {
                 dst,
                 dst_start,
@@ -3406,7 +3426,8 @@ impl IrContainerStmt {
             | Self::CopyDefault { .. }
             | Self::Declare(_)
             | Self::SharedDeclare(_)
-            | Self::TouchContents(_) => {}
+            | Self::TouchContents(_)
+            | Self::TouchValue { .. } => {}
             Self::NbaLocateEnd => {}
             Self::ValueItemToContainer { root, .. }
             | Self::ContainerToValueItem { root, .. }
@@ -3573,7 +3594,8 @@ impl IrContainerStmt {
             | Self::CopyDefault { .. }
             | Self::Declare(_)
             | Self::SharedDeclare(_)
-            | Self::TouchContents(_) => {}
+            | Self::TouchContents(_)
+            | Self::TouchValue { .. } => {}
             Self::NbaLocateEnd => {}
             Self::ValueItemToContainer { root, .. }
             | Self::ContainerToValueItem { root, .. }

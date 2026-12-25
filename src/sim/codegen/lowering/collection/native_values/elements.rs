@@ -152,6 +152,10 @@ struct StagedMember {
     /// A member a run-time index selects is its select's own: `path` holds
     /// the lowest index of each run-time dimension.
     run_time: bool,
+    /// An array nested in a member-array cell of a native value
+    /// (`value_slot_member`), named by `node` (also `element`); `path` is
+    /// empty. Its alias is the node's own.
+    slot: bool,
 }
 
 /// The key suffix of the member a run-time select stages (keyed by the
@@ -2189,6 +2193,29 @@ impl Codegen<'_> {
         out: &mut Vec<StagedMember>,
         nested: &mut Vec<(NodeId, ElementSelection, bool)>,
     ) {
+        // An array nested in a member-array cell of a native value has no
+        // companion container; its run-time indices are read before it is
+        // bound.
+        if let Some(slot) = self.value_slot_member(node) {
+            match out
+                .iter_mut()
+                .find(|member| member.slot && member.node == node)
+            {
+                Some(member) => member.mutated |= mutated,
+                None => out.push(StagedMember {
+                    element: node,
+                    path: Vec::new(),
+                    mutated,
+                    node,
+                    run_time: false,
+                    slot: true,
+                }),
+            }
+            for index in slot.indices {
+                self.collect_staged_members(index, false, out, nested);
+            }
+            return;
+        }
         // A queue or dynamic array nested in an element of a string-keyed
         // array has no other access form; it is staged wherever it is named.
         if let Some(selection) = self.nested_element_selection(node) {
@@ -2223,6 +2250,7 @@ impl Codegen<'_> {
                     mutated,
                     node,
                     run_time: true,
+                    slot: false,
                 });
             }
             if let Some(selection) = self.record_element_of(element) {
@@ -2250,6 +2278,7 @@ impl Codegen<'_> {
                     mutated,
                     node,
                     run_time: false,
+                    slot: false,
                 });
             }
             // A select's indices are read before the member is written.
@@ -2600,6 +2629,9 @@ impl Codegen<'_> {
 
     /// Whether `member` is bound already.
     fn member_staged(&self, member: &StagedMember) -> bool {
+        if member.slot {
+            return self.staged_nested_elements.contains_key(&member.node);
+        }
         let key = match member.run_time {
             true => (member.node, RUN_TIME_MEMBER.to_owned()),
             false => (member.element, aggregate_path_suffix(&member.path)),
@@ -3127,6 +3159,10 @@ impl Codegen<'_> {
         let (mut before, mut after) = (Vec::new(), Vec::new());
         let h = h.filter(|h| self.has_evaluation_effect(*h));
         for member in members {
+            if member.slot {
+                self.stage_slot_member(path, &member, h, &mut before, &mut after)?;
+                continue;
+            }
             let selection = self
                 .record_element_of(member.element)
                 .ok_or("staged element member has no element")?;
@@ -3201,6 +3237,63 @@ impl Codegen<'_> {
         }
         self.stage_nested_elements(path, nested, h, &mut before, &mut after)?;
         Ok((before, after))
+    }
+
+    /// Bind an alias of the array `member` names in a member-array cell of a
+    /// native value, in place: the cell is located once, as an element
+    /// member's element is. A change through the alias is a store into the
+    /// value, which publishes after the statement as a leaf store does.
+    fn stage_slot_member(
+        &mut self,
+        path: &str,
+        member: &StagedMember,
+        h: Option<NodeId>,
+        before: &mut Vec<IrStmt>,
+        after: &mut Vec<IrStmt>,
+    ) -> Result<(), String> {
+        let slot = self
+            .value_slot_member(member.node)
+            .ok_or("staged slot member names no nested array")?;
+        let (IrContainerElement::Container { element, .. }, Some(kind)) =
+            (&slot.nested, slot.nested.nested_kind())
+        else {
+            return Err("staged slot member names no nested array".to_owned());
+        };
+        let start = h
+            .filter(|_| !member.mutated)
+            .and_then(|h| self.member_use_start(h, member.node));
+        let ir = self.model.containers.len();
+        self.model.containers.push(IrContainer {
+            c_name: format!("S_llg_container_{ir}"),
+            element: (**element).clone(),
+            kind,
+            initial_size: None,
+            activation: true,
+            class_field: None,
+            receiver: None,
+        });
+        if let Some(typed) = self.query_descriptor(member.node).cloned() {
+            self.staged_container_types.insert(ir, typed);
+        }
+        self.staged_nested_elements.insert(member.node, ir);
+        let (locator, items) = self.value_slot_locator(path, &slot)?;
+        let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
+            root: IrValueItemRoot::Element(locator),
+            items,
+            container: ir,
+            live: false,
+        }));
+        match start {
+            Some(start) => self.place_binding(start, ir, bind),
+            None => before.push(bind),
+        }
+        if member.mutated {
+            after.push(IrStmt::Container(Box::new(IrContainerStmt::TouchValue {
+                value: slot.value,
+                container: ir,
+            })));
+        }
+        Ok(())
     }
 
     /// Bind alias `ir` with `bind` where the use starting at `start` is
@@ -3496,7 +3589,7 @@ impl Codegen<'_> {
 
     /// Whether `actual` is the actual of a `ref` formal of a task call (the
     /// frontend may wrap it in an assignment).
-    fn task_ref_actual(&self, actual: NodeId) -> bool {
+    pub(super) fn task_ref_actual(&self, actual: NodeId) -> bool {
         let mut argument = actual;
         let mut call = self.node(actual).parent;
         if let Some(parent) = call.filter(|parent| {

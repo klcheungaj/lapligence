@@ -154,6 +154,20 @@ pub(in crate::sim::codegen) struct NativeMemberSelect {
     selects: Vec<(NodeId, Select)>,
 }
 
+/// A queue, dynamic or associative array nested in a cell of a member array
+/// that a native value holds in one item of its own (at least
+/// [`crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS`] cells): `h.m.big[19].q`,
+/// `t.e[k].q`. No companion container holds it; a statement binds an alias
+/// of it in place (`IrContainerStmt::BindElement`).
+pub(in crate::sim::codegen) struct ValueSlotMember {
+    pub(in crate::sim::codegen) value: usize,
+    levels: Vec<ItemLevel>,
+    /// The run-time indices, outermost first.
+    pub(in crate::sim::codegen) indices: Vec<NodeId>,
+    /// The array's own type (`IrContainerElement::Container`).
+    pub(in crate::sim::codegen) nested: IrContainerElement,
+}
+
 /// The indices of one evaluation of a selection.
 struct LoweredSelect {
     element: Option<IrValueSlot>,
@@ -440,6 +454,132 @@ impl Codegen<'_> {
             }
         }
         Some((self.selected_element_node(node)?, path, indices))
+    }
+
+    /// The array nested in a member-array cell of a native value that
+    /// `node` names whole ([`ValueSlotMember`]).
+    pub(in crate::sim::codegen) fn value_slot_member(
+        &self,
+        node: NodeId,
+    ) -> Option<ValueSlotMember> {
+        if !matches!(
+            self.kind(node),
+            NodeKind::Expr(
+                ExprKind::HierPath { .. }
+                    | ExprKind::ArraySelect { .. }
+                    | ExprKind::BitSelect { .. }
+                    | ExprKind::MemberSelect { .. }
+            )
+        ) || (self.native_roots.is_empty() && self.receiver_native_values.is_empty())
+        {
+            return None;
+        }
+        let (SelectRoot::Value(value), steps) = self.selected_steps(node)? else {
+            return None;
+        };
+        let layout = self.native_layout_of_value(value).ok()?;
+        if layout.fixed.is_empty() {
+            return None;
+        }
+        let mut level = self
+            .model
+            .native_types
+            .get(self.model.native_values.get(value)?.ty)?;
+        // The path the selection has with each run-time index at the lowest
+        // index of its dimension: the cells of an array share one layout.
+        let mut representative = Vec::new();
+        let (mut levels, mut indices, mut used, mut in_slot) = (Vec::new(), Vec::new(), 0, false);
+        loop {
+            match level {
+                // A member of a tagged union needs a check of its tag.
+                IrContainerElement::Aggregate { members, .. }
+                    if members
+                        .first()
+                        .is_some_and(|member| member.name != NATIVE_TAG_MEMBER) =>
+                {
+                    let Some(SelectStep::Member(name)) = steps.get(used) else {
+                        return None;
+                    };
+                    let position = members.iter().position(|member| member.name == *name)?;
+                    levels.push(ItemLevel::Item(u32::try_from(position).ok()?));
+                    representative.push(AggregatePathPart::Member(name.clone()));
+                    level = &members[position].element;
+                    used += 1;
+                }
+                IrContainerElement::FixedArray {
+                    dimensions,
+                    element,
+                } => {
+                    in_slot |= layout.fixed.iter().any(|leaf| leaf.path == representative);
+                    let mut operands = Vec::with_capacity(dimensions.len());
+                    for (left, right) in dimensions {
+                        operands.push(match steps.get(used)? {
+                            SelectStep::Constant(index) => {
+                                representative.push(AggregatePathPart::Index(*index));
+                                ItemOperand::Constant(*index)
+                            }
+                            SelectStep::Run(index) => {
+                                representative.push(AggregatePathPart::Index(*left.min(right)));
+                                indices.push(*index);
+                                ItemOperand::Run(indices.len() - 1)
+                            }
+                            SelectStep::Member(_) => return None,
+                        });
+                        used += 1;
+                    }
+                    let constants = operands
+                        .iter()
+                        .map(|operand| match operand {
+                            ItemOperand::Constant(index) => Some(*index),
+                            ItemOperand::Run(_) => None,
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    levels.push(
+                        match constants.and_then(|list| constant_position(&list, dimensions)) {
+                            Some(position) => ItemLevel::Item(position),
+                            None => ItemLevel::Select {
+                                operands,
+                                dimensions: dimensions.clone(),
+                            },
+                        },
+                    );
+                    level = element;
+                }
+                IrContainerElement::Container { .. } if used == steps.len() => break,
+                _ => return None,
+            }
+        }
+        in_slot.then(|| ValueSlotMember {
+            value,
+            levels,
+            indices,
+            nested: level.clone(),
+        })
+    }
+
+    /// The locator of `member` and the items below it, with its run-time
+    /// indices evaluated now. An index that selects no cell locates a default
+    /// scratch cell, so reads see the array empty and changes are dropped
+    /// (SV 7.4.6).
+    pub(in crate::sim::codegen) fn value_slot_locator(
+        &mut self,
+        path: &str,
+        member: &ValueSlotMember,
+    ) -> Result<(IrChandleExpr, Vec<u32>), String> {
+        let mut indices = Vec::with_capacity(member.indices.len());
+        for index in &member.indices {
+            indices.push(self.lower_container_index(path, *index)?);
+        }
+        let lowered = LoweredSelect {
+            element: None,
+            indices,
+        };
+        self.item_locator(
+            &ItemRoot::Value(member.value),
+            &member.levels,
+            &lowered,
+            false,
+        )
     }
 
     /// The node naming the whole container record element that the

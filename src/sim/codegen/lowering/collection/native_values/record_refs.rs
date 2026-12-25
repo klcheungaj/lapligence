@@ -254,11 +254,14 @@ impl Codegen<'_> {
     /// A queue or dynamic-array member below a member array that a native
     /// value holds in one slot of its own (at least
     /// [`crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS`] cells) is a nested
-    /// slot, which only a `ref` formal bound to its element reaches
-    /// (`IrRefCompanion::Mirror`). Reject any other use of it in the
-    /// expressions of statement `statement`, and an element holding such a
-    /// member anywhere but as the actual of a `ref` formal, at the
-    /// selection, before lowerings that have no form for them.
+    /// slot, which a statement binds to an alias in place
+    /// (`value_slot_member`). Reject, at the selection, the uses of it in the
+    /// expressions of statement `statement` that no such alias serves: the
+    /// target of a timing-controlled assignment (stored when the delay
+    /// ends), the whole array returned, the `ref` actual of a task (which
+    /// may wait while it changes the array), a selection the alias cannot
+    /// locate, and an element holding such a member anywhere but as the
+    /// actual of a `ref` formal (`IrRefCompanion::Mirror`).
     pub(in crate::sim::codegen::lowering) fn reject_slot_container_members(
         &self,
         path: &str,
@@ -268,36 +271,71 @@ impl Codegen<'_> {
         if self.native_roots.is_empty() && self.receiver_native_values.is_empty() {
             return Ok(());
         }
+        let (timed_target, returned) = match self.kind(statement) {
+            NodeKind::Stmt(StmtKind::Assign { delay: Some(_), .. }) => {
+                (self.node(statement).children.first().copied(), None)
+            }
+            NodeKind::Stmt(StmtKind::Return { value }) => (None, *value),
+            _ => (None, None),
+        };
         let mut pending = if matches!(self.kind(statement), NodeKind::Stmt(_)) {
             self.node(statement)
                 .children
                 .iter()
-                .map(|child| (*child, statement))
+                .map(|child| (*child, statement, Some(*child) == timed_target))
                 .collect::<Vec<_>>()
         } else {
-            vec![(statement, statement)]
+            vec![(statement, statement, false)]
         };
-        while let Some((node, parent)) = pending.pop() {
+        while let Some((node, parent, target)) = pending.pop() {
             // Nested statements check their own expressions.
             if matches!(self.kind(node), NodeKind::Stmt(_)) {
                 continue;
             }
+            let children = |node: NodeId| {
+                self.node(node)
+                    .children
+                    .iter()
+                    .map(move |child| (*child, node, target))
+            };
             // A selection is checked whole: its base is no use of its own.
             let Ok(Some((value, selection))) = self.native_path_of(node) else {
-                pending.extend(self.node(node).children.iter().map(|child| (*child, node)));
+                pending.extend(children(node));
                 continue;
             };
-            if let Some(slot) = self.slot_container_select(value, &selection) {
-                if slot == SlotSelect::Container || !self.ref_actual_of(parent, node) {
-                    return Err(crate::sim::codegen::error::located(
-                        &self.source_location(node),
-                        format!(
-                            "a queue or dynamic-array member below an element of a record member array of {} or more cells in `{}` is supported only through a `ref` formal bound to the element (SIM-008)",
-                            crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS,
-                            self.source_path(path)
-                        ),
-                    ));
+            let use_of = match self.slot_container_select(value, &selection) {
+                Some(SlotSelect::Container) => {
+                    if target {
+                        Some("as the target of a timing-controlled assignment is not supported")
+                    } else if returned == Some(node) {
+                        Some("as a returned value is not supported")
+                    } else if self.task_ref_actual(node) {
+                        Some("as the `ref` actual of a task is not supported")
+                    } else if self.value_slot_member(node).is_none() {
+                        Some("is not supported in this selection")
+                    } else {
+                        None
+                    }
                 }
+                // The select's path child names the array.
+                Some(SlotSelect::Below) => {
+                    pending.extend(children(node));
+                    None
+                }
+                Some(SlotSelect::Holder) if !self.ref_actual_of(parent, node) => {
+                    Some("is supported only through a `ref` formal bound to the element")
+                }
+                Some(SlotSelect::Holder) | None => None,
+            };
+            if let Some(use_of) = use_of {
+                return Err(crate::sim::codegen::error::located(
+                    &self.source_location(node),
+                    format!(
+                        "a queue or dynamic-array member below an element of a record member array of {} or more cells in `{}` {use_of} (SIM-008)",
+                        crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS,
+                        self.source_path(path)
+                    ),
+                ));
             }
         }
         Ok(())
@@ -336,6 +374,20 @@ impl Codegen<'_> {
             })
     }
 
+    /// Whether `path` of native value `value` names an array nested in a
+    /// cell of a member array the value holds in one item, or selects inside
+    /// one: no record value, a staged alias (`value_slot_member`).
+    pub(in crate::sim::codegen::lowering) fn selects_slot_array(
+        &self,
+        value: usize,
+        path: &[AggregatePathPart],
+    ) -> bool {
+        matches!(
+            self.slot_container_select(value, path),
+            Some(SlotSelect::Container | SlotSelect::Below)
+        )
+    }
+
     /// What `path` of native value `value` selects below a member array the
     /// value holds in its own slot, whose element type has container
     /// members: the container member itself (or a selection below it), or a
@@ -358,7 +410,11 @@ impl Codegen<'_> {
             prefix.push(part.clone());
             let descriptor = Self::descriptor_at_path(&layout.descriptor, &prefix)?;
             if matches!(descriptor.shape, TypeShape::Container { .. }) {
-                return Some(SlotSelect::Container);
+                return Some(if prefix.len() == path.len() {
+                    SlotSelect::Container
+                } else {
+                    SlotSelect::Below
+                });
             }
         }
         let descriptor = Self::descriptor_at_path(&layout.descriptor, path)?;
@@ -996,7 +1052,11 @@ impl Codegen<'_> {
 /// See [`Codegen::slot_container_select`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SlotSelect {
+    /// The array itself.
     Container,
+    /// A selection below the array.
+    Below,
+    /// A value holding such an array.
     Holder,
 }
 

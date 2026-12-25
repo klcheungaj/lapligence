@@ -546,6 +546,15 @@ void* llg_native_ref_mirror(void* reference, llg_value_t* item, void* container,
     return mirror;
 }
 
+void llg_native_ref_slot_stored(const llg_value_t* item) {
+    if (!llg_native_refs_live) return;
+    for (llg_native_ref_t* ref = llg_native_refs_all; ref; ref = ref->all_next)
+        for (llg_native_ref_mirror_t* mirror = ref->mirrors; mirror;
+             mirror = mirror->next)
+            if (mirror->item == item && !mirror->syncing)
+                llg_native_ref_mirror_load(mirror);
+}
+
 void llg_native_ref_mirror_scope_release(void* object) {
     llg_native_ref_mirror_t* mirror = *(void**)object;
     if (!mirror) return;

@@ -371,6 +371,17 @@ impl Frame<'_, '_> {
         if self.update_mark(operation)? {
             return Ok(());
         }
+        // The statement ends here, so the value's observers learn of the
+        // change now (`publish_touches`).
+        if let IrContainerStmt::TouchValue { value, container } = operation {
+            let slot = self
+                .value_slots
+                .get(container)
+                .cloned()
+                .ok_or("a value touch names no bound alias of the value")?;
+            self.line(format!("llg_native_ref_slot_stored({slot});"));
+            return self.note_ref_store(*value);
+        }
         if let IrContainerStmt::Declare(container) = operation {
             if !self.ctx.model.containers[*container].activation {
                 return Err("only activation containers are declared lexically".to_owned());
@@ -407,6 +418,16 @@ impl Frame<'_, '_> {
                 _ => self.value_item_root(root, items, true)?,
             };
             self.pending_touches.truncate(touches);
+            // An array nested in a native value's item: its change publishes
+            // through `TouchValue`, which needs the item.
+            let slot = match root {
+                IrValueItemRoot::Element(element) if element.located_native_root().is_some() => {
+                    let slot = self.scalar("llg_value_t*", slot);
+                    self.value_slots.insert(*container, slot.clone());
+                    slot
+                }
+                _ => slot,
+            };
             // A live alias forwards its changes to the waiters of the
             // container whose element it binds until it is unpinned.
             let owner = match (live, root) {
