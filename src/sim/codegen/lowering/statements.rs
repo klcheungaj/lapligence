@@ -20,6 +20,7 @@ mod drivers;
 mod events;
 mod forks;
 mod formatting;
+mod member_cells;
 mod memory_tasks;
 mod native_delays;
 pub(super) mod nba_merge;

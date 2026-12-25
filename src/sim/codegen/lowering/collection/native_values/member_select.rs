@@ -1389,7 +1389,7 @@ impl Codegen<'_> {
 
     /// The index of a select as a signed value that holds every declared
     /// index, stored once in a local when `hoist`.
-    fn member_select_index(
+    pub(in crate::sim::codegen) fn member_select_index(
         &mut self,
         path: &str,
         node: NodeId,

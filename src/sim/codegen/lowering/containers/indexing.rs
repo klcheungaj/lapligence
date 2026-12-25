@@ -550,6 +550,9 @@ impl<'a> Codegen<'a> {
         if let Some(ir) = self.call_result_containers.get(&node) {
             return Some(ContainerInfo { ir: *ir });
         }
+        if let Some(ir) = self.unselected_cell_containers.get(&node) {
+            return Some(ContainerInfo { ir: *ir });
+        }
         match self.kind(node) {
             // A subroutine's implicit result variable names its result.
             NodeKind::Array { .. } => self.container_declaration(node).or_else(|| {
@@ -686,6 +689,18 @@ impl<'a> Codegen<'a> {
                 .children
                 .iter()
                 .find_map(|child| self.call_result_containers.get(child))
+            {
+                return Some(ContainerInfo { ir: *ir });
+            }
+        }
+        // An element of a container member of a cell no index selects: the
+        // select's path child names the member.
+        if !self.unselected_cell_containers.is_empty() {
+            if let Some(ir) = self
+                .node(select)
+                .children
+                .iter()
+                .find_map(|child| self.unselected_cell_containers.get(child))
             {
                 return Some(ContainerInfo { ir: *ir });
             }

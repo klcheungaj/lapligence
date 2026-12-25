@@ -2181,6 +2181,12 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   index outside a member array of a native value reads the default and drops
   a write, as a run-time one does (SV 7.4.6)
   ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
+  A queue, dynamic or associative member of a cell selected at run time
+  below 16 cells (`s.e[i].q`, `mr.e[i].q`, `h.m.e[i].q`) is the cell's own
+  array: an assignment, call, system-task or `return` statement lowers once
+  per cell with the index taken when it starts, and an index selecting no
+  cell reads an empty array and writes nowhere (SV 7.4.6)
+  ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
   Run-time elements of module records below 16 cells in calls inside
   conditions and loop headers, and reference-formal NBAs remain restricted. Fixed packed scanner destinations retain checked selected
   views through ref formals. Subroutine actuals must be

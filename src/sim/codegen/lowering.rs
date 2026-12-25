@@ -2120,6 +2120,14 @@ struct Codegen<'a> {
     /// element, and the branches the selections so far multiply to.
     record_ref_pins: HashMap<NodeId, collection::RecordRefPin>,
     record_ref_pin_span: usize,
+    /// Run-time indices of member-array cell selects that the statement
+    /// being lowered fixes to one declared value per branch
+    /// (`lower_per_member_cell`); `eval_bound_i128` reads them as constants.
+    index_pins: HashMap<NodeId, i128>,
+    /// Container members of a cell no index selects, standing for the empty
+    /// array a read sees and a write leaves unchanged (SV 7.4.6), while the
+    /// unselected branch of `lower_per_member_cell` is lowered.
+    unselected_cell_containers: HashMap<NodeId, usize>,
     /// The statement call whose operands are being lowered: where a waited
     /// record `ref` actual that selects no element reports its stop.
     record_ref_call_site: Option<NodeId>,
@@ -2872,6 +2880,8 @@ impl<'a> Codegen<'a> {
             record_ref_natives: HashSet::new(),
             record_ref_pins: HashMap::new(),
             record_ref_pin_span: 1,
+            index_pins: HashMap::new(),
+            unselected_cell_containers: HashMap::new(),
             record_ref_call_site: None,
             native_leaf_symbols: HashMap::new(),
             native_copy_sequence: 0,

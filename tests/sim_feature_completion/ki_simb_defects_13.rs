@@ -108,3 +108,42 @@ fn timing_controlled_element_member_targets_reject_located() {
         &["-D", "NBA"],
     );
 }
+
+/// A queue, dynamic or associative member of a member-array cell selected at
+/// run time below 16 cells, of subroutine, module and class property
+/// records: the statement lowers once per cell, and an index selecting no
+/// cell reads an empty array and writes nowhere.
+#[test]
+fn run_time_member_cell_containers() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/member_cell_containers.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "member_cell_containers", expected, &[], &[]);
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/member_cell_containers_clauses.out"
+    );
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "member_cell_containers",
+        expected,
+        &["-D", "CLAUSES"],
+        &[],
+    );
+}
+
+/// Such a member in a condition or a `wait` rejects at the member.
+#[test]
+fn run_time_member_cell_containers_in_conditions_reject_located() {
+    let message = "[CODEGEN-009] a queue, dynamic or associative member of a member-array cell selected at run time in `tb` is supported in assignments without timing control, calls, system tasks and `return` statements, not in a condition, loop header, wait or timed assignment; copy it to a variable first";
+    sim_cli::reject_case(
+        SUITE,
+        "neg_member_cell_condition",
+        &format!("neg_member_cell_condition.sv:14:9: {message}"),
+    );
+    sim_cli::reject_case_with_args(
+        SUITE,
+        "neg_member_cell_condition",
+        &format!("neg_member_cell_condition.sv:12:11: {message}"),
+        &["-D", "WAIT"],
+    );
+}

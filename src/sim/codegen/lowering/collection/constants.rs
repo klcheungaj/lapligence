@@ -10,6 +10,9 @@ impl<'a> Codegen<'a> {
     /// A select selector the frontend folded takes that value
     /// (`Db::folded_integer`), constant system and function calls included.
     pub(in super::super) fn eval_bound_i128(&self, node: NodeId) -> Result<i128, String> {
+        if let Some(value) = self.index_pins.get(&node) {
+            return Ok(*value);
+        }
         if let Some(value) = self.db.folded_integer(node) {
             return Ok(value);
         }

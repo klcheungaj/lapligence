@@ -174,3 +174,38 @@ temp; end"
 variables—class properties and dynamically sized variables—shall not be
 written with nonblocking, continuous, or procedural continuous
 assignments."
+
+## Container members of member-array cells selected at run time (`member_cell_containers`, `neg_member_cell_condition`)
+
+Below 16 cells each cell of a record member array keeps its queue, dynamic
+and associative members as arrays of their own, so a run-time cell select
+(`s.e[i].q`, `mr.e[i].q`, `h.m.e[i].q`) named no array: "unsupported object
+method receiver", "cannot resolve its array base" or "hierarchical
+assignment target". An assignment without timing control, a call, a system
+task or a `return` statement naming such a member now lowers once per cell
+under a decision tree over the index, taken when the statement starts
+(S07-D16), and once more for an index selecting no cell, where the member is
+an empty array of its type that the statement may change without effect.
+A constant index outside such an array (`s.e[6].q`, `mr.e[7].q`,
+`h.m.e[-1].q`), which rejected too ("does not name a member", "unsupported
+object method receiver"), lowers that branch alone, completing
+`constant_index_oob` for container members below 16 cells. Statements whose
+selections multiply past 256 branches reject. A condition,
+loop header, wait or timed assignment evaluates the member again or after
+the statement starts, so there it rejects at the member, with a message
+naming the forms that work (`neg_member_cell_condition`, `-D WAIT`).
+
+The output without `-D CLAUSES` agrees with the industry-standard simulator.
+`-D CLAUSES` adds indices selecting no cell (`none`, `constant`, `constant
+module`) and nonblocking writes of a module record's member (`before`,
+`nba`, `nba none`): that simulator stops at the first ("Reference To Out Of
+Bound Array Word") and rejects the others ("Dynamic type in non-blocking
+assignment"), so those lines follow the clauses.
+
+7.4.6 (L8235-8238), quoted above for `constant_index_oob`.
+
+10.4.2 (L13044-13046): "The nonblocking procedural assignment allows
+assignment scheduling without blocking the procedural flow. The nonblocking
+procedural assignment statement can be used whenever several variable
+assignments within the same time step can be made without regard to order
+or dependence upon each other."

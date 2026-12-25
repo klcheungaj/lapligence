@@ -725,11 +725,12 @@ element, `tr(o.e[i])`, `x = f(o.e[i])`; a task that waits on
 the formal stops the run if the index selects no element); an event control on
 a member of a native record `ref` formal when the actual is a subroutine record
 (a generic lowering
-diagnostic); a queue, dynamic or associative member of a module record element selected at
-run time (`m.e[k].q`, "unsupported object method receiver" at the select; a constant `m.e[1].q` works,
-as does a run-time element of a fixed array of records, `a[k].q`, because each
-element of a module record owns its own container and the select would need a
-run-time choice among them, about three days); an unpacked array of integral records as a whole
+diagnostic); a queue, dynamic or associative member of a member-array cell selected at
+run time below 16 cells (`m.e[k].q`, `s.e[k].q`, `h.m.e[k].q`) in a condition, loop header,
+wait or timed assignment (located "is supported in assignments without timing control,
+calls, system tasks and `return` statements": each cell owns its own array, so a statement
+lowers once per cell, [ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md));
+an unpacked array of integral records as a whole
 value into a container element from anything but an array variable (a conditional operator
 or a function result, "assign it to an array variable first": only the variable holds the records'
 images); sub-record, member-array or handle selects of a native call

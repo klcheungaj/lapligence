@@ -43,7 +43,7 @@ impl EmitCtx<'_, '_> {
         Ok(statements)
     }
 
-    fn lower_checked_stmt(&mut self, h: NodeId) -> Result<Vec<IrStmt>, String> {
+    pub(super) fn lower_checked_stmt(&mut self, h: NodeId) -> Result<Vec<IrStmt>, String> {
         // A function called in an expression with a run-time selected record
         // element as a `ref` actual: the statement lowers once per element.
         if let Some(select) = self.statement_record_ref_select(h)? {
@@ -56,6 +56,14 @@ impl EmitCtx<'_, '_> {
                 })
                 .map(|statement| vec![statement]);
         }
+        // A container member of a member-array cell selected at run time:
+        // the statement lowers once per cell.
+        if let Some(cell) = self.statement_member_cell(h) {
+            return self
+                .lower_per_member_cell(h, cell)
+                .map(|statement| vec![statement]);
+        }
+        self.reject_member_cells(h)?;
         // Nested assignments of the operands run first (decision EO-D1); the
         // stagings' evaluation-order walks see them there.
         let (hoists, outer_hoists) = self.begin_hoisting(h);
