@@ -109,6 +109,25 @@ impl<'a> Codegen<'a> {
         Ok(IrStmt::Container(Box::new(operation)))
     }
 
+    /// The storage position of the cell that one index per dimension
+    /// selects in a multidimensional fixed view, which keeps its cells in
+    /// one row-major level; `None` for any other container or selection.
+    pub(in super::super) fn view_cell_position(
+        &mut self,
+        path: &str,
+        container: usize,
+        indices: &[NodeId],
+    ) -> Result<Option<IrExpr>, String> {
+        let Some(dimensions) = self.fixed_view_dims.get(&container).cloned() else {
+            return Ok(None);
+        };
+        if dimensions.len() != indices.len() {
+            return Ok(None);
+        }
+        self.lower_view_position(path, &dimensions, indices)
+            .map(Some)
+    }
+
     /// The identity stored in one element of a resizable event container.
     /// A missing or invalid element yields null (SV Table 7-1), which the
     /// runtime treats as the null event handle.
@@ -124,6 +143,17 @@ impl<'a> Codegen<'a> {
                 "event container `{name}` in `{scope_path}` must be selected to one element"
             ));
         };
+        let events = self.model.containers[container].element.is_event();
+        if let Some(index) = events
+            .then(|| self.view_cell_position(scope_path, container, indices))
+            .transpose()?
+            .flatten()
+        {
+            return Ok(IrChandleExpr::ContainerGet {
+                container,
+                index: Box::new(index),
+            });
+        }
         if !self
             .container_element_type(container, indices.len())
             .is_some_and(|element| element.is_event())

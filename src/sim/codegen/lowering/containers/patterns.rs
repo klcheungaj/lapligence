@@ -997,6 +997,59 @@ impl<'a> Codegen<'a> {
             };
             rewritten.push(lowered);
         }
+        // One value for every cell of a fixed view above the dense limit
+        // (`'{default: v}`) fills it in a loop: the code stays one statement
+        // whatever the extent.
+        let cells = u64::try_from(rewritten.len()).unwrap_or(u64::MAX);
+        if let ([(name, _)], Some(value)) = (
+            captured.iter().collect::<Vec<_>>().as_slice(),
+            rewritten.first().cloned(),
+        ) {
+            if self.model.containers[container].initial_size == Some(cells)
+                && cells > crate::sim::ir::LLG_DENSE_FIXED_ARRAY_CELLS
+            {
+                let counter = format!("_container{container}_fill_{}", name.0);
+                let read = || IrExpr::new(IrExprKind::LocalRead(counter.clone()), 64, false, None);
+                let count = pattern_key_expr(i128::from(cells), 64, false, true);
+                captures.push(IrStmt::DeclLocal {
+                    name: counter.clone(),
+                    width: 64,
+                    signed: false,
+                    two_state: true,
+                    init: Some(Box::new(pattern_key_expr(0, 64, false, true))),
+                });
+                captures.push(IrStmt::For {
+                    init: Vec::new(),
+                    cond: cmp_expr_ir(IrBinOp::Lt, read(), count),
+                    incr: vec![IrStmt::Assign {
+                        lhs: IrLhs::WholeRef {
+                            addr: format!("&{counter}"),
+                            width: 64,
+                            signed: false,
+                            two_state: true,
+                            shortreal: false,
+                        },
+                        rhs: IrExpr::new(
+                            IrExprKind::Bin {
+                                op: IrBinOp::Add,
+                                a: Box::new(read()),
+                                b: Box::new(pattern_key_expr(1, 64, false, true)),
+                            },
+                            64,
+                            false,
+                            None,
+                        ),
+                        nba: false,
+                    }],
+                    body: vec![IrStmt::Container(Box::new(IrContainerStmt::Set {
+                        container,
+                        index: read(),
+                        value,
+                    }))],
+                });
+                return Ok(IrStmt::Block(captures));
+            }
+        }
         captures.push(IrStmt::Container(Box::new(IrContainerStmt::AssignValues {
             container,
             values: rewritten,

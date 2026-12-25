@@ -69,10 +69,10 @@ fn nested_arrays_of_two_to_the_28_elements_store_only_written_cells() {
 }
 
 /// A VPI application sees each element of an event array above the dense
-/// limit, in a model generated for VPI and in one that keeps the catalog for
-/// a user system task (lowered again with declared elements).
+/// limit, stored on use, in a model generated for VPI and in one that keeps
+/// the catalog for a user system task.
 #[test]
-fn vpi_sees_declared_elements_of_large_event_arrays() {
+fn vpi_sees_elements_of_large_event_arrays() {
     let directory =
         sim_harness::TempDir::new("simb-desc-arrays-2-vpi").expect("temporary directory");
     let vpi = super::sim_041::static_archive(SUITE, &directory, "vpi_events", &[]);

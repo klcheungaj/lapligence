@@ -162,6 +162,30 @@ pub(super) struct NativeLeaves {
     /// The record has the column form: its packed member arrays are columns,
     /// which a transfer pairs with their items.
     pub(super) columns: bool,
+    /// A column-form record whose member arrays, one leaf per cell, would
+    /// exceed [`NATIVE_VALUE_MAX_LEAVES`]: each member array of at least
+    /// `LLG_RECORD_COLUMN_MIN_CELLS` cells moves as one instead.
+    whole_members: bool,
+}
+
+/// The scalar leaves of a column-form value whose member arrays up to the
+/// dense limit have one leaf per cell (a larger one moves as one).
+fn column_cell_leaves(element: &IrContainerElement) -> u64 {
+    match element {
+        IrContainerElement::Aggregate { members, .. } => {
+            members.iter().fold(0u64, |total, member| {
+                total.saturating_add(column_cell_leaves(&member.element))
+            })
+        }
+        IrContainerElement::FixedArray { element: item, .. } => match native_item_count(element) {
+            Some(count) if !crate::sim::ir::fixed_cells_count(count) => {
+                count.saturating_mul(column_cell_leaves(item))
+            }
+            _ => 0,
+        },
+        IrContainerElement::Container { .. } => 0,
+        _ => 1,
+    }
 }
 
 fn collect_native_leaves(
@@ -202,20 +226,22 @@ fn collect_native_leaves(
             Ok(())
         }
         // A member array of the minimum size that a record keeps in a
-        // container moves as one.
+        // container moves as one; so does every such member array of a
+        // record of the column form whose cells, one leaf each, would exceed
+        // the leaf limit.
         (
             IrContainerElement::FixedArray {
                 dimensions,
                 element: item,
             },
             TypeShape::FixedArray { .. },
-        ) if !output.columns
-            && native_item_count(element).is_some_and(|count| {
-                (!path.is_empty()
-                    && !super::record_columns::member_column(descriptor)
-                    && count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS)
-                    || crate::sim::ir::fixed_cells_count(count)
-            }) =>
+        ) if native_item_count(element).is_some_and(|count| {
+            (!path.is_empty()
+                && count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS
+                && (output.whole_members
+                    || (!output.columns && !super::record_columns::member_column(descriptor))))
+                || crate::sim::ir::fixed_cells_count(count)
+        }) =>
         {
             output.fixed.push(NativeFixedLeaf {
                 path: path.clone(),
@@ -352,6 +378,8 @@ pub(super) fn collect_native_root_leaves(
     element: &IrContainerElement,
     output: &mut NativeLeaves,
 ) -> Result<(), String> {
+    output.whole_members =
+        output.columns && column_cell_leaves(element) > NATIVE_VALUE_MAX_LEAVES as u64;
     let (TypeShape::Aggregate(layout), IrContainerElement::Aggregate { members, .. }) =
         (&descriptor.shape, element)
     else {
@@ -2927,10 +2955,29 @@ impl Codegen<'_> {
             return Ok(None);
         }
         let layout = self.native_layout_of_value(value)?.clone();
-        if !layout.containers.is_empty() || !layout.fixed.is_empty() || layout.leaves.is_empty() {
+        if !layout.containers.is_empty()
+            || (layout.leaves.is_empty() && layout.fixed.is_empty())
+            || layout
+                .fixed
+                .iter()
+                .any(|leaf| leaf.element.packed().is_none())
+        {
             return Ok(None);
         }
-        let mut pieces = Vec::with_capacity(layout.leaves.len());
+        let mut setup = Vec::new();
+        let mut pieces = Vec::with_capacity(layout.leaves.len() + layout.fixed.len());
+        for leaf in &layout.fixed {
+            let Some((member, lsb)) = Self::fixed_descriptor_path(descriptor, &leaf.path) else {
+                return Ok(None);
+            };
+            let Some(member_width) = Self::fixed_descriptor_width(&member) else {
+                return Ok(None);
+            };
+            pieces.push((
+                lsb,
+                self.fixed_leaf_image(value, leaf, member_width, &mut setup),
+            ));
+        }
         for leaf in &layout.leaves {
             let Some((member, lsb)) = Self::fixed_descriptor_path(descriptor, &leaf.path) else {
                 return Ok(None);
@@ -2966,11 +3013,60 @@ impl Codegen<'_> {
         let analyzed = self.analyze_lhs(path, destination)?;
         let lhs = self.lhs_to_ir(analyzed)?;
         let rhs = apply_lhs_assignment_context(&self.model, &lhs, packed);
-        Ok(Some(IrStmt::Assign {
+        let write = IrStmt::Assign {
             lhs,
             rhs,
             nba: false,
-        }))
+        };
+        if setup.is_empty() {
+            return Ok(Some(write));
+        }
+        setup.push(write);
+        Ok(Some(IrStmt::Block(setup)))
+    }
+
+    /// The packed image of fixed member array `leaf` of native value
+    /// `value`, `width` bits with the leftmost cell most significant (SV
+    /// 7.2): the item is copied into a lexical array in `setup` and
+    /// streamed from it, in one runtime copy whatever its extent.
+    fn fixed_leaf_image(
+        &mut self,
+        value: usize,
+        leaf: &NativeFixedLeaf,
+        width: u32,
+        setup: &mut Vec<IrStmt>,
+    ) -> IrExpr {
+        let temporary = self.fixed_leaf_temporary(leaf);
+        setup.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
+            temporary,
+        ))));
+        setup.push(IrStmt::Container(Box::new(
+            IrContainerStmt::ValueItemToContainer {
+                root: IrValueItemRoot::Value(value),
+                items: leaf.items.clone(),
+                container: temporary,
+            },
+        )));
+        let stream = IrExpr::new(
+            IrExprKind::Container(Box::new(IrContainerExpr::Stream {
+                container: temporary,
+                slice: 1,
+                direction: IrStreamDirection::LeftToRight,
+                selector: None,
+            })),
+            LLG_MAX_WIDTH,
+            false,
+            None,
+        );
+        IrExpr::new(
+            IrExprKind::StreamToFixed {
+                a: Box::new(stream),
+                exact: true,
+            },
+            width,
+            false,
+            None,
+        )
     }
 
     /// Assign a fixed record source held as one packed value to the leaves
@@ -2996,10 +3092,14 @@ impl Codegen<'_> {
         let leaves = self.endpoint_leaves(target)?;
         let mut slices = Vec::with_capacity(leaves.len());
         for (relative, leaf) in &leaves {
-            if !matches!(
-                self.endpoint_leaf_type(leaf),
-                Ok(IrClassFieldType::Packed { .. })
-            ) {
+            let packed = match leaf {
+                NativeEndpointLeaf::Slot(_, slot) => slot.element.packed().is_some(),
+                leaf => matches!(
+                    self.endpoint_leaf_type(leaf),
+                    Ok(IrClassFieldType::Packed { .. })
+                ),
+            };
+            if !packed {
                 return Ok(None);
             }
             let Some((member, lsb)) = Self::fixed_descriptor_path(descriptor, relative) else {
@@ -3045,7 +3145,26 @@ impl Codegen<'_> {
                 false,
                 None,
             );
-            statements.push(self.endpoint_leaf_write(path, leaf, LeafValue::Packed(bits), nba)?);
+            let value = match leaf {
+                // A member array moves as one: its bits fill a lexical array
+                // of its shape, leftmost cell first.
+                NativeEndpointLeaf::Slot(_, slot) => {
+                    let temporary = self.fixed_leaf_temporary(slot);
+                    statements.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
+                        temporary,
+                    ))));
+                    statements.push(IrStmt::Container(Box::new(IrContainerStmt::StreamAssign {
+                        container: temporary,
+                        source: bits,
+                        slice: 1,
+                        direction: IrStreamDirection::LeftToRight,
+                        selector: None,
+                    })));
+                    LeafValue::Container(temporary)
+                }
+                _ => LeafValue::Packed(bits),
+            };
+            statements.push(self.endpoint_leaf_write(path, leaf, value, nba)?);
         }
         Ok(Some(IrStmt::Block(statements)))
     }

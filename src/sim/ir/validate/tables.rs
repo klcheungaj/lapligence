@@ -324,11 +324,34 @@ impl Validator<'_> {
                         return self.fail(path, "VPI named event references no IR event");
                     }
                 }
+                IrVpiObjectKind::NamedEventArray => {
+                    if object.signal.is_some() || object.array.is_some() {
+                        return self.fail(path, "VPI named event array has no value storage");
+                    }
+                    let declared = object
+                        .event
+                        .and_then(|event| self.model.events.get(event))
+                        .is_some_and(|event| event.is_array());
+                    let stored = match object.storage {
+                        Some(crate::sim::ir::IrVpiStorage::Container(index)) => self
+                            .model
+                            .containers
+                            .get(index)
+                            .is_some_and(|container| container.element.is_event()),
+                        _ => false,
+                    };
+                    if declared == stored || object.dims.is_empty() {
+                        return self.fail(
+                            path,
+                            "VPI named event array names neither its declared elements nor \
+                             their container",
+                        );
+                    }
+                }
                 IrVpiObjectKind::Process
                 | IrVpiObjectKind::ContAssign
                 | IrVpiObjectKind::Primitive
                 | IrVpiObjectKind::InstanceArray
-                | IrVpiObjectKind::NamedEventArray
                 | IrVpiObjectKind::Modport
                 | IrVpiObjectKind::ModPath
                 | IrVpiObjectKind::Tchk

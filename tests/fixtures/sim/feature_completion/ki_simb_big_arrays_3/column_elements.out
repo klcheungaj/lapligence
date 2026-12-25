@@ -1,0 +1,20 @@
+q 4: 3 4 7 9 m 04 55 11 ee
+read 9 09 ee 3 03 256
+compare 1 0 x 1
+copy 4 ee 01
+find '{3}  2 3 9
+sort 3 4 7 9
+reverse 9 ee
+delete 2 7 3
+each 0 7 aa
+each 1 4 xx
+write 3 ee
+dyn 3 5 05 22 xx 0
+assoc 2 -1 6 06
+first -1 -1
+next 5 6
+strings hello world 1.5 01 02 xx world fe
+strings compare 0 1
+nested 1 2 77 66 66
+pattern 12 '{a:1, v:'{15, 15, 15 ... 5, 15, 15} }
+rows 2 9 5 0 0

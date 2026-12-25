@@ -136,14 +136,6 @@ fn named_limits_reject_with_their_errors() {
         "fixed-array storage has 16777217 cells, above the limit of 16777216 cells of an array \
          allocated whole when the model starts (LLG_MAX_EAGER_ARRAY_CELLS)",
     );
-    sim_cli::reject_case_with_args(
-        SUITE,
-        "vpi_event_array_limit",
-        "vpi_event_array_limit.sv:7:11: [CODEGEN-005] named event array `e` in `tb` has 16777217 \
-         elements, above the limit of 16777216 (LLG_MAX_EVENT_ARRAY_ELEMENTS) of a model that \
-         keeps the VPI catalog: the catalog lists each element of a fixed event array",
-        &["--vpi"],
-    );
     sim_cli::reject_case_with_id(
         SUITE,
         "neg_array_method",

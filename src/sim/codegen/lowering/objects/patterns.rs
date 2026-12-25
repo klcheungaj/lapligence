@@ -166,6 +166,23 @@ impl Codegen<'_> {
                     .record_pattern(path, &descriptor, reads, (abbreviated, bits))
                     .map_err(unsupported);
             }
+            // A record element whose member array moves as one is copied
+            // before the statement, as a fixed-array element is.
+            if self.container_call_prelude.is_some()
+                && !self.deferred_display_args
+                && self.side_effect_free(node)
+            {
+                let mut setup = Vec::new();
+                if let Some(reads) = self.record_leaf_reads(path, node, &mut setup)? {
+                    self.container_call_prelude
+                        .as_mut()
+                        .ok_or("container call prelude closed while lowering its operand")?
+                        .append(&mut setup);
+                    return self
+                        .record_pattern(path, &descriptor, reads, (abbreviated, bits))
+                        .map_err(unsupported);
+                }
+            }
         }
         if let Some(cells) = self.pattern_cells(path, node, ty)? {
             return Ok(pattern(IrPatternSource::Cells(cells)));

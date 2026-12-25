@@ -65,6 +65,10 @@ struct Entry {
     record: bool,
     detail: &'static str,
     event: String,
+    /// The elements of a named event array: the `llg_event_t* const[]`
+    /// table of its declared elements, or (`true`) the fixed view of event
+    /// handles that stores them on use (LLG_VPI_OBJ_EVENT_CELLS).
+    event_elements: Option<(String, bool)>,
     conns: Vec<IrVpiConn>,
     unnamed: bool,
     qualifier: bool,
@@ -121,6 +125,7 @@ impl Entry {
             record: false,
             detail: "0",
             event: "NULL".to_owned(),
+            event_elements: None,
             conns: Vec::new(),
             unnamed: false,
             qualifier: false,
@@ -306,6 +311,26 @@ fn catalog(model: &IrModel, objects: &[IrVpiObject]) -> Vec<Entry> {
         if object.kind == IrVpiObjectKind::NamedEvent && event == "NULL" {
             continue;
         }
+        let event_elements = if object.kind == IrVpiObjectKind::NamedEventArray {
+            let declared = object
+                .event
+                .and_then(|event| model.events.get(event))
+                .filter(|event| event.is_array())
+                .map(|event| (format!("(const void*){}__elements", event.c_name), false));
+            let stored = match object.storage {
+                Some(crate::sim::ir::IrVpiStorage::Container(container)) => model
+                    .containers
+                    .get(container)
+                    .map(|container| (format!("(const void*)&{}", container.c_name), true)),
+                _ => None,
+            };
+            let Some(elements) = declared.or(stored) else {
+                continue;
+            };
+            Some(elements)
+        } else {
+            None
+        };
         let dims = if matches!(
             object.kind,
             IrVpiObjectKind::InstanceArray | IrVpiObjectKind::NamedEventArray
@@ -388,6 +413,7 @@ fn catalog(model: &IrModel, objects: &[IrVpiObject]) -> Vec<Entry> {
             record: object.kind == IrVpiObjectKind::Record,
             detail: object.detail.unwrap_or("0"),
             event,
+            event_elements,
             conns: object.conns.clone(),
             unnamed: object.unnamed,
             qualifier: object.qualifier,
@@ -842,8 +868,12 @@ fn pack_objects(
         if entry.member {
             flags.push("LLG_VPI_OBJ_MEMBER");
         }
-        if entry.type_code == "vpiNamedEvent" && entry.port_target.is_some() {
-            flags.push("LLG_VPI_OBJ_ELEMENT");
+        if entry
+            .event_elements
+            .as_ref()
+            .is_some_and(|(_, stored)| *stored)
+        {
+            flags.push("LLG_VPI_OBJ_EVENT_CELLS");
         }
         if entry.slice {
             flags.push("LLG_VPI_OBJ_SLICE");
@@ -1010,9 +1040,17 @@ fn pack_objects(
             });
         let storage = match udp_puts[index] {
             Some(record) => Some(format!("&llg_vpi_udp_puts[{record}]")),
-            None => storage.or_else(|| entry.sparse.clone()).or_else(|| {
-                (!entry.cells.is_empty()).then(|| format!("(void*)llg_vpi_cells_{index}"))
-            }),
+            None => storage
+                .or_else(|| entry.sparse.clone())
+                .or_else(|| {
+                    (!entry.cells.is_empty()).then(|| format!("(void*)llg_vpi_cells_{index}"))
+                })
+                .or_else(|| {
+                    entry
+                        .event_elements
+                        .as_ref()
+                        .map(|(table, _)| table.clone())
+                }),
         };
         let references = [
             (REF_PACKED, present(&entry.packed)),
