@@ -469,6 +469,12 @@ impl Codegen<'_> {
                 LeafValue::Slot(..) => {
                     return Err("record pattern reads a fixed member array in place".to_owned())
                 }
+                LeafValue::Nested(..) => {
+                    return Err(
+                        "record pattern reads an array nested in a member array in place"
+                            .to_owned(),
+                    )
+                }
                 LeafValue::Container(container) => {
                     typed(self, IrPatternSource::Container(container))?
                 }

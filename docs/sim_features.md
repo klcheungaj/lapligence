@@ -2164,8 +2164,12 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   and the mirrors of `ref` formals bound to the element
   ([ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md));
   as a timed assignment target, a returned value or a task `ref` actual it
-  rejects, as does the element read whole
+  rejects, as does the element read whole outside an assignment without a
+  blocking timing control
   ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)).
+  Such a member array moves whole, and its cells whole, to and from records,
+  fixed, dynamic and queue arrays, blocking and nonblocking
+  ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
   Run-time elements of module records below 16 cells in calls inside
   conditions and loop headers, and reference-formal NBAs remain restricted. Fixed packed scanner destinations retain checked selected
   views through ref formals. Subroutine actuals must be

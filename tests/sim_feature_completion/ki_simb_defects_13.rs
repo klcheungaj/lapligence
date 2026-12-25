@@ -1,0 +1,29 @@
+//! Reduced cases of simb-defects-13: the record and container forms left
+//! open by simb-defects-12. The fixture readme says what each exercises and
+//! quotes the clauses; every `.out` is the output of an industry-standard
+//! simulator unless the readme says it follows the clauses.
+use super::sim_cli;
+
+const SUITE: &str = "feature_completion/ki_simb_defects_13";
+
+/// A member array of 20 cells that a subroutine or class record holds in
+/// one item moves whole, and so do its cells holding queue, dynamic,
+/// associative and string members, to and from records, fixed, dynamic and
+/// queue arrays of every storage kind.
+#[test]
+fn slot_member_arrays_assign_whole_and_by_cell() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/slot_member_arrays.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "slot_member_arrays", expected, &[], &[]);
+}
+
+/// The same member arrays and cells written nonblocking: the source is
+/// taken at issue, the target written at the commit.
+#[test]
+fn slot_member_arrays_assign_nonblocking() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/slot_member_array_nbas.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "slot_member_array_nbas", expected, &[], &[]);
+}

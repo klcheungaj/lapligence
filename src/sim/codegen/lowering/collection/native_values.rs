@@ -25,6 +25,7 @@ mod member_select;
 mod messages;
 mod nba;
 mod record_refs;
+mod slots;
 pub(in crate::sim::codegen::lowering) use member_select::{
     member_select_statement, RecordRefPin, RecordRefSelect,
 };
@@ -72,6 +73,10 @@ pub(in super::super) enum LeafValue {
     /// A queue, dynamic or associative member's own storage (SIM-007),
     /// read in place: transfers copy it after every scalar leaf is captured.
     Container(usize),
+    /// A queue, dynamic or associative member of a cell of a member array
+    /// that a native value holds in its slot: an array nested in that slot,
+    /// read in place as [`Self::Container`] is.
+    Nested(usize, NativeContainerLeaf),
 }
 
 /// Diagnostic for a container member where only scalar leaves can travel.
@@ -85,7 +90,7 @@ impl LeafValue {
             LeafValue::Real(value) => IrNativeLeafExpr::Real(value),
             LeafValue::String(value) => IrNativeLeafExpr::String(value),
             LeafValue::Chandle(value) => IrNativeLeafExpr::Chandle(value),
-            LeafValue::Container(_) | LeafValue::Slot(..) => {
+            LeafValue::Container(_) | LeafValue::Slot(..) | LeafValue::Nested(..) => {
                 return Err(CONTAINER_LEAF_UNSUPPORTED.to_owned())
             }
         })
@@ -97,6 +102,7 @@ fn capture_leaf(value: LeafValue, name: String, captures: &mut Vec<IrStmt>) -> L
     match value {
         LeafValue::Container(container) => LeafValue::Container(container),
         LeafValue::Slot(value, items) => LeafValue::Slot(value, items),
+        LeafValue::Nested(value, leaf) => LeafValue::Nested(value, leaf),
         LeafValue::String(value) => {
             captures.push(IrStmt::DeclString {
                 name: name.clone(),
@@ -1476,15 +1482,46 @@ impl Codegen<'_> {
                             NativeEndpointLeaf::Slot(*value, Box::new(leaf.clone())),
                         ));
                     } else if prefix.starts_with(&leaf.path) {
-                        // A sub-record inside one item of the array.
-                        for item in fixed_leaf_items(leaf)? {
-                            if item.path.starts_with(prefix) {
-                                leaves.push((
-                                    item.path[prefix.len()..].to_vec(),
-                                    NativeEndpointLeaf::Value(*value, item),
-                                ));
+                        // A sub-record inside one item of the array: its
+                        // scalar items, then the arrays nested in it.
+                        let (mut scalars, mut nested) = (Vec::new(), Vec::new());
+                        match fixed_item_at(leaf, prefix) {
+                            Some((items, element)) => fixed_item_leaves(
+                                prefix.clone(),
+                                items,
+                                element,
+                                &mut scalars,
+                                Some(&mut nested),
+                            )?,
+                            // A row of a multidimensional array is a run of
+                            // items, not one.
+                            None => {
+                                fixed_item_leaves(
+                                    leaf.path.clone(),
+                                    leaf.items.clone(),
+                                    &IrContainerElement::FixedArray {
+                                        dimensions: leaf.dimensions.clone(),
+                                        element: Box::new(leaf.element.clone()),
+                                    },
+                                    &mut scalars,
+                                    Some(&mut nested),
+                                )?;
+                                scalars.retain(|item| item.path.starts_with(prefix));
+                                nested.retain(|item| item.path.starts_with(prefix));
                             }
                         }
+                        leaves.extend(scalars.into_iter().map(|item| {
+                            (
+                                item.path[prefix.len()..].to_vec(),
+                                NativeEndpointLeaf::Value(*value, item),
+                            )
+                        }));
+                        leaves.extend(nested.into_iter().map(|item| {
+                            (
+                                item.path[prefix.len()..].to_vec(),
+                                NativeEndpointLeaf::Nested(*value, Box::new(item)),
+                            )
+                        }));
                     }
                 }
                 Ok(leaves)
@@ -1523,6 +1560,9 @@ impl Codegen<'_> {
             NativeEndpointLeaf::Value(value, leaf) => Ok(self.native_leaf_read(*value, leaf)),
             NativeEndpointLeaf::Container(container) => Ok(LeafValue::Container(*container)),
             NativeEndpointLeaf::Slot(value, leaf) => Ok(LeafValue::Slot(*value, (**leaf).clone())),
+            NativeEndpointLeaf::Nested(value, leaf) => {
+                Ok(LeafValue::Nested(*value, (**leaf).clone()))
+            }
             NativeEndpointLeaf::Column(_) => Err(CONTAINER_LEAF_UNSUPPORTED.to_owned()),
             NativeEndpointLeaf::Cell(array) => Ok(LeafValue::Packed(
                 self.record_column_read(&RecordColumn::Cell(*array))?,
@@ -1638,6 +1678,66 @@ impl Codegen<'_> {
                     "native record transfer pairs a member array with a scalar leaf in `{path}`"
                 ));
             }
+            (LeafValue::Nested(source, nested), NativeEndpointLeaf::Container(target)) if !nba => {
+                return Ok(IrStmt::Container(Box::new(
+                    IrContainerStmt::ValueItemToContainer {
+                        root: IrValueItemRoot::Value(*source),
+                        items: nested.items.clone(),
+                        container: *target,
+                    },
+                )));
+            }
+            (LeafValue::Container(source), NativeEndpointLeaf::Nested(target, nested)) if nba => {
+                // As for a member array in the slot: the copy is taken now
+                // and finds the nested array again when it commits.
+                self.require_persistent_native(path, *target)?;
+                return Ok(IrStmt::Block(vec![
+                    IrStmt::Container(Box::new(IrContainerStmt::NbaLocate {
+                        root: IrValueItemRoot::Value(*target),
+                        items: nested.items.clone(),
+                        selects: Vec::new(),
+                    })),
+                    IrStmt::Container(Box::new(IrContainerStmt::ContainerNonblocking {
+                        target: None,
+                        src: *source,
+                        delay: None,
+                    })),
+                    IrStmt::Container(Box::new(IrContainerStmt::NbaLocateEnd)),
+                ]));
+            }
+            (LeafValue::Container(source), NativeEndpointLeaf::Nested(target, nested)) => {
+                return Ok(IrStmt::Container(Box::new(
+                    IrContainerStmt::ContainerToValueItem {
+                        container: *source,
+                        root: IrValueItemRoot::Value(*target),
+                        items: nested.items.clone(),
+                    },
+                )));
+            }
+            (LeafValue::Nested(source, nested), target @ NativeEndpointLeaf::Nested(..))
+            | (LeafValue::Nested(source, nested), target @ NativeEndpointLeaf::Container(_)) => {
+                let temporary = self.native_companion_container(nested, true);
+                let mut block = vec![
+                    IrStmt::Container(Box::new(IrContainerStmt::Declare(temporary))),
+                    IrStmt::Container(Box::new(IrContainerStmt::ValueItemToContainer {
+                        root: IrValueItemRoot::Value(*source),
+                        items: nested.items.clone(),
+                        container: temporary,
+                    })),
+                ];
+                block.push(self.endpoint_leaf_write(
+                    path,
+                    target,
+                    LeafValue::Container(temporary),
+                    nba,
+                )?);
+                return Ok(IrStmt::Block(block));
+            }
+            (_, NativeEndpointLeaf::Nested(..)) | (LeafValue::Nested(..), _) => {
+                return Err(format!(
+                    "native record transfer pairs a container member with a scalar leaf in `{path}`"
+                ));
+            }
             _ => {}
         }
         if let LeafValue::Container(source) = value {
@@ -1678,11 +1778,12 @@ impl Codegen<'_> {
                 }
                 NativeEndpointLeaf::Container(_)
                 | NativeEndpointLeaf::Slot(..)
+                | NativeEndpointLeaf::Nested(..)
                 | NativeEndpointLeaf::Column(_)
                 | NativeEndpointLeaf::Cell(_) => return Err(CONTAINER_LEAF_UNSUPPORTED.to_owned()),
             };
             return match value {
-                LeafValue::Container(_) | LeafValue::Slot(..) => {
+                LeafValue::Container(_) | LeafValue::Slot(..) | LeafValue::Nested(..) => {
                     Err(CONTAINER_LEAF_UNSUPPORTED.to_owned())
                 }
                 LeafValue::String(value) => self.object_leaf_nba(
@@ -1709,11 +1810,12 @@ impl Codegen<'_> {
             (
                 NativeEndpointLeaf::Container(_)
                 | NativeEndpointLeaf::Slot(..)
+                | NativeEndpointLeaf::Nested(..)
                 | NativeEndpointLeaf::Column(_)
                 | NativeEndpointLeaf::Cell(_),
                 _,
             )
-            | (_, LeafValue::Container(_) | LeafValue::Slot(..)) => {
+            | (_, LeafValue::Container(_) | LeafValue::Slot(..) | LeafValue::Nested(..)) => {
                 Err(CONTAINER_LEAF_UNSUPPORTED.to_owned())
             }
             (NativeEndpointLeaf::Value(native, leaf), LeafValue::String(value)) => {
@@ -1924,6 +2026,7 @@ impl Codegen<'_> {
     ) -> Result<IrStmt, String> {
         let columns =
             self.native_column_transfers(path, descriptor, &mut targets, &mut sources, nba)?;
+        pair_leaves_by_path(&targets, &mut sources);
         if targets.len() != sources.len()
             || (targets.is_empty() && columns.is_empty())
             || targets
@@ -2190,8 +2293,22 @@ pub(super) fn fixed_item_leaf(
     let leaf = fixed
         .iter()
         .find(|leaf| path.len() > leaf.path.len() && path.starts_with(&leaf.path))?;
+    let (items, element) = fixed_item_at(leaf, path)?;
+    Some(NativeLeaf {
+        path: path.to_vec(),
+        items,
+        ty: leaf_ty(element).ok()?,
+    })
+}
+
+/// The item path and type of what a constant `path`, below `leaf`'s own,
+/// names inside fixed member array `leaf`.
+fn fixed_item_at<'a>(
+    leaf: &'a NativeFixedLeaf,
+    path: &[AggregatePathPart],
+) -> Option<(Vec<u32>, &'a IrContainerElement)> {
     let mut items = leaf.items.clone();
-    let mut rest = &path[leaf.path.len()..];
+    let mut rest = path.get(leaf.path.len()..)?;
     let subscript = |rest: &mut &[AggregatePathPart], dimensions: &[(i32, i32)]| {
         let (indices, tail) = rest.split_at_checked(dimensions.len())?;
         let indices = indices
@@ -2208,6 +2325,7 @@ pub(super) fn fixed_item_leaf(
     let mut element = &leaf.element;
     loop {
         match (element, rest.first()) {
+            (_, None) => return Some((items, element)),
             (
                 IrContainerElement::Aggregate { members, .. },
                 Some(AggregatePathPart::Member(name)),
@@ -2222,29 +2340,24 @@ pub(super) fn fixed_item_leaf(
                     dimensions,
                     element: inner,
                 },
-                _,
+                Some(_),
             ) => {
                 items.push(subscript(&mut rest, dimensions)?);
                 element = inner;
-            }
-            (_, None) => {
-                return Some(NativeLeaf {
-                    path: path.to_vec(),
-                    items,
-                    ty: leaf_ty(element).ok()?,
-                });
             }
             _ => return None,
         }
     }
 }
 
-/// One leaf per scalar item of `element` at `items`, named below `path`.
+/// One leaf per scalar item of `element` at `items`, named below `path`, and
+/// one per array nested there when `nested` takes them.
 fn fixed_item_leaves(
     path: Vec<AggregatePathPart>,
     items: Vec<u32>,
     element: &IrContainerElement,
     leaves: &mut Vec<NativeLeaf>,
+    mut nested: Option<&mut Vec<NativeContainerLeaf>>,
 ) -> Result<(), String> {
     match element {
         IrContainerElement::Aggregate { members, .. } => {
@@ -2254,7 +2367,13 @@ fn fixed_item_leaves(
                 let mut member_items = items.clone();
                 member_items
                     .push(u32::try_from(position).map_err(|_| "native record is too wide")?);
-                fixed_item_leaves(member_path, member_items, &member.element, leaves)?;
+                fixed_item_leaves(
+                    member_path,
+                    member_items,
+                    &member.element,
+                    leaves,
+                    nested.as_deref_mut(),
+                )?;
             }
             Ok(())
         }
@@ -2269,11 +2388,28 @@ fn fixed_item_leaves(
                 cell_path.extend(coordinates.into_iter().map(AggregatePathPart::Index));
                 let mut cell_items = items.clone();
                 cell_items.push(u32::try_from(position).map_err(|_| "native record is too wide")?);
-                fixed_item_leaves(cell_path, cell_items, element, leaves)?;
+                fixed_item_leaves(
+                    cell_path,
+                    cell_items,
+                    element,
+                    leaves,
+                    nested.as_deref_mut(),
+                )?;
             }
             Ok(())
         }
-        IrContainerElement::Container { .. } => Err(CONTAINER_LEAF_UNSUPPORTED.to_owned()),
+        IrContainerElement::Container { element: item, .. } => {
+            let (Some(nested), Some(kind)) = (nested, element.nested_kind()) else {
+                return Err(CONTAINER_LEAF_UNSUPPORTED.to_owned());
+            };
+            nested.push(NativeContainerLeaf {
+                path,
+                items,
+                element: item.as_ref().clone(),
+                kind,
+            });
+            Ok(())
+        }
         leaf => {
             leaves.push(NativeLeaf {
                 path,
@@ -2296,6 +2432,7 @@ pub(super) fn fixed_leaf_items(leaf: &NativeFixedLeaf) -> Result<Vec<NativeLeaf>
             element: Box::new(leaf.element.clone()),
         },
         &mut leaves,
+        None,
     )?;
     Ok(leaves)
 }
@@ -2414,7 +2551,7 @@ impl Codegen<'_> {
                 self.native_copy_sequence
             );
             let captured = match source {
-                LeafValue::Container(_) | LeafValue::Slot(..) => {
+                LeafValue::Container(_) | LeafValue::Slot(..) | LeafValue::Nested(..) => {
                     return Err(CONTAINER_LEAF_UNSUPPORTED.to_owned())
                 }
                 LeafValue::String(source) => {
@@ -3227,6 +3364,9 @@ impl Codegen<'_> {
                     .native_record_select_into(path, &select, &target, source, nba)
                     .map(Some);
             }
+        }
+        if let Some(statement) = self.lower_native_slot_assignment(path, lhs, rhs, nba, op)? {
+            return Ok(Some(statement));
         }
         let lhs_native = self.native_path_of(lhs)?.is_some();
         let rhs_native = self
@@ -4228,6 +4368,7 @@ impl Codegen<'_> {
             NativeEndpointLeaf::Value(_, leaf) => Ok(leaf.ty),
             NativeEndpointLeaf::Container(_)
             | NativeEndpointLeaf::Slot(..)
+            | NativeEndpointLeaf::Nested(..)
             | NativeEndpointLeaf::Column(_)
             | NativeEndpointLeaf::Cell(_) => Err(CONTAINER_LEAF_UNSUPPORTED.to_owned()),
             NativeEndpointLeaf::Module(leaf) => {
@@ -4358,6 +4499,42 @@ type NativeLeafPairs = Vec<(Vec<AggregatePathPart>, NativeEndpointLeaf)>;
 /// The leaves of record `value`, each scalar at the position of its partner
 /// in `partners`: scalars pair by position, and a value lists its columns in
 /// declaration order where an endpoint lists its kinds of leaf in turn.
+/// Put `sources` in the order of `targets` when both name the same leaves in
+/// different orders: a module record keeps a member array of record cells
+/// with container members among its containers, a native value after them
+/// as the slot that holds it.
+fn pair_leaves_by_path(targets: &NativeLeafPairs, sources: &mut NativeLeafPairs) {
+    if targets.len() != sources.len()
+        || targets
+            .iter()
+            .zip(sources.iter())
+            .all(|((left, _), (right, _))| left == right)
+    {
+        return;
+    }
+    let mut positions = HashMap::with_capacity(sources.len());
+    for (position, (leaf, _)) in sources.iter().enumerate() {
+        if positions.insert(leaf.as_slice(), position).is_some() {
+            return;
+        }
+    }
+    let Some(order) = targets
+        .iter()
+        .map(|(leaf, _)| positions.get(leaf.as_slice()).copied())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    let mut taken = std::mem::take(sources)
+        .into_iter()
+        .map(Some)
+        .collect::<Vec<_>>();
+    *sources = order
+        .into_iter()
+        .filter_map(|position| taken[position].take())
+        .collect();
+}
+
 fn record_value_leaves(value: &RecordValue, partners: &NativeLeafPairs) -> NativeLeafPairs {
     let mut leaves = value
         .columns
@@ -4410,6 +4587,9 @@ pub(in super::super) enum NativeEndpointLeaf {
     Container(usize),
     /// A fixed member array in the slot of a native value.
     Slot(usize, Box<NativeFixedLeaf>),
+    /// A container member of a cell of a member array in the slot of a
+    /// native value.
+    Nested(usize, Box<NativeContainerLeaf>),
     /// A member array column of a record value.
     Column(usize),
     /// The one-cell column of a scalar member of a record value.

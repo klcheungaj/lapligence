@@ -486,6 +486,7 @@ impl Codegen<'_> {
                 NativeEndpointLeaf::Value(value, leaf) => self.native_leaf_lhs(*value, leaf),
                 NativeEndpointLeaf::Container(_)
                 | NativeEndpointLeaf::Slot(..)
+                | NativeEndpointLeaf::Nested(..)
                 | NativeEndpointLeaf::Column(_)
                 | NativeEndpointLeaf::Cell(_) => {
                     return Err("tagged union tag is not a packed leaf".to_owned())

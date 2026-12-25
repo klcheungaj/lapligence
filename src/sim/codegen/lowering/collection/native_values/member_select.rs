@@ -1592,7 +1592,7 @@ impl Codegen<'_> {
                     _ => false,
                 };
                 let default = match values.first().map(|(_, value)| value) {
-                    Some(LeafValue::Container(_) | LeafValue::Slot(..)) => {
+                    Some(LeafValue::Container(_) | LeafValue::Slot(..) | LeafValue::Nested(..)) => {
                         return Err(CONTAINER_LEAF_UNSUPPORTED.to_owned())
                     }
                     Some(LeafValue::String(_)) => {
@@ -1715,6 +1715,7 @@ impl Codegen<'_> {
                 match first {
                     NativeEndpointLeaf::Container(_)
                     | NativeEndpointLeaf::Slot(..)
+                    | NativeEndpointLeaf::Nested(..)
                     | NativeEndpointLeaf::Column(_)
                     | NativeEndpointLeaf::Cell(_) => Err(CONTAINER_LEAF_UNSUPPORTED.to_owned()),
                     NativeEndpointLeaf::Value(_, leaf) => Ok(leaf.ty),

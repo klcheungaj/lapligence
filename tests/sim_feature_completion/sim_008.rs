@@ -669,7 +669,7 @@ fn slot_container_members_of_subroutine_records_reject_located() {
     sim_cli::reject_case(
         SUITE,
         "neg_record_ref_subroutine_slot_container",
-        "neg_record_ref_subroutine_slot_container.sv:12:9: [CODEGEN-009] a queue or dynamic-array member below an element of a record member array of 16 or more cells in `tb` is supported only through a `ref` formal bound to the element (SIM-008)",
+        "neg_record_ref_subroutine_slot_container.sv:13:32: [CODEGEN-009] a queue or dynamic-array member below an element of a record member array of 16 or more cells in `tb` is supported only through a `ref` formal bound to the element or as a whole operand of an assignment without a blocking timing control (SIM-008)",
     );
 }
 

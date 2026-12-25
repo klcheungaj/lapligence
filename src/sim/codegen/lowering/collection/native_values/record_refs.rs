@@ -322,8 +322,11 @@ impl Codegen<'_> {
                     pending.extend(children(node));
                     None
                 }
-                Some(SlotSelect::Holder) if !self.ref_actual_of(parent, node) => {
-                    Some("is supported only through a `ref` formal bound to the element")
+                Some(SlotSelect::Holder)
+                    if !self.ref_actual_of(parent, node)
+                        && !self.whole_assignment_operand(statement, node) =>
+                {
+                    Some("is supported only through a `ref` formal bound to the element or as a whole operand of an assignment without a blocking timing control")
                 }
                 Some(SlotSelect::Holder) | None => None,
             };
@@ -339,6 +342,24 @@ impl Codegen<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether `node` is the whole target or source of `statement`, a plain
+    /// assignment without timing control or a nonblocking one: the transfer
+    /// moves each array nested in the element by its item path
+    /// (`NativeEndpointLeaf::Nested`), a queued one when it commits.
+    fn whole_assignment_operand(&self, statement: NodeId, node: NodeId) -> bool {
+        matches!(
+            self.kind(statement),
+            NodeKind::Stmt(StmtKind::Assign {
+                blocking,
+                delay,
+                op: Operation::Assignment,
+            }) if delay.is_none() || !blocking
+        ) && self.node(statement).children[..]
+            .iter()
+            .take(2)
+            .any(|operand| self.p30_unwrap_cast(*operand) == node)
     }
 
     /// Whether `actual` is the actual of a `ref` formal of call `call`.

@@ -138,8 +138,17 @@ impl Codegen<'_> {
     /// Whether the native root `lhs` selects lives as long as the model: a
     /// static subroutine or package record, not an activation or an object.
     pub(in crate::sim::codegen) fn persistent_native_target(&self, lhs: NodeId) -> bool {
-        matches!(self.native_path_of(lhs), Ok(Some((value, _)))
-            if self.persistent_native_value(value))
+        let value = match self.native_path_of(lhs) {
+            Ok(Some((value, _))) => value,
+            // A run-time index below the root (`r.e[i]`) has no constant
+            // path, but names the root's storage all the same.
+            Err(_) => match self.selected_steps(lhs) {
+                Some((member_select::SelectRoot::Value(value), _)) => value,
+                _ => return false,
+            },
+            Ok(None) => return false,
+        };
+        self.persistent_native_value(value)
     }
 
     fn persistent_native_value(&self, value: usize) -> bool {

@@ -656,6 +656,10 @@ impl<'a> Codegen<'a> {
         if let Some(statement) = self.lower_queue_slice_into_dynamic(path, dst.ir, rhs)? {
             return Ok(statement);
         }
+        // A member array a native value holds in its own slot (SV 7.6).
+        if let Some(statement) = self.native_slot_into_container(path, dst.ir, rhs)? {
+            return Ok(statement);
+        }
         if let Some(statement) = self.lower_bitstream_cast_container_assignment(path, rhs, &dst)? {
             return Ok(statement);
         }

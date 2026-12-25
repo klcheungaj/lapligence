@@ -706,8 +706,9 @@ to a member of a subroutine record whose type has container members (the
 formal takes the record's companions, whose changes publish nothing it
 follows); an element of a member array of 16 or more cells that a
 subroutine record or class record property holds in its own slot, read whole
-anywhere but as a `ref` actual when its type has queue or dynamic-array
-members (`v = t.e[1]`, `%p` of `t.e[1]`), and such a member below the element
+anywhere but as a `ref` actual or a whole operand of an assignment without a
+blocking timing control when its type has queue or dynamic-array members
+(`%p` of `t.e[1]`, `t.e[1] == v`, `t.e[1] = #1 v`), and such a member below the element
 as the target of a timing-controlled assignment, a returned value or the
 `ref` actual of a task (`t.e[1].q[0] = #1 x`, `return t.e[1].q`,
 `tk(t.e[1].q)`; located at the selection: a statement binds the member's
