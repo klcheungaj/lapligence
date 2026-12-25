@@ -1375,6 +1375,15 @@ pub(super) fn render(
                 format!(
                     "    for (uint64_t _llg_n = 0; _llg_n < {total}ULL; ++_llg_n) {element}.value.real = *{source};\n"
                 )
+            } else if !frame.ctx.model.array(*array).sparse()
+                && !matches!(
+                    super::super::native_values::fixed_item_cell(frame.ctx.model, root, items)?,
+                    IrContainerElement::Packed { .. }
+                )
+            {
+                // A record cell holds its items' packed image.
+                let cells = frame.dense_array_base(*array)?;
+                format!("    llg_dense_cells_items_store({item}, {cells}, {total}ULL);\n")
             } else if !frame.ctx.model.array(*array).sparse() {
                 // Dense cells hold the items' own type (SV 7.6 equivalence).
                 let source = frame.cell_address(*array, "_llg_n")?;

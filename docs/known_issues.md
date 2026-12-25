@@ -740,7 +740,10 @@ diagnostic); a queue, dynamic or associative member of a module record element s
 run time (`m.e[k].q`, "unsupported object method receiver" at the select; a constant `m.e[1].q` works,
 as does a run-time element of a fixed array of records, `a[k].q`, because each
 element of a module record owns its own container and the select would need a
-run-time choice among them, about three days); sub-record, member-array or handle selects of a native call
+run-time choice among them, about three days); an unpacked array of integral records as a whole
+value into a container element from anything but an array variable (a conditional operator
+or a function result, "assign it to an array variable first": only the variable holds the records'
+images); sub-record, member-array or handle selects of a native call
 result (`f(...).inner`; scalar members such as `f(...).s` work); native outputs
 bound inside an expression (call them as a statement instead); record ports
 whose type has a built-in semaphore, mailbox or process member (those handles

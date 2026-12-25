@@ -221,6 +221,28 @@ fn record_element(element: &IrContainerElement) -> bool {
     )
 }
 
+/// The width of the packed image an array cell holds for one row cell of
+/// type `cell`: an integral value, or a record or fixed array whose every
+/// leaf is integral and has bits of its own (no union), stored with its first
+/// item in the leading bits. `None` for any other cell.
+fn image_cell_width(cell: &IrContainerElement) -> Option<u32> {
+    match cell {
+        IrContainerElement::Packed { width, .. } => Some(*width),
+        IrContainerElement::Aggregate { .. } | IrContainerElement::FixedArray { .. }
+            if cell.is_bit_stream() =>
+        {
+            cell.fixed_packed_width()
+        }
+        _ => None,
+    }
+}
+
+/// Whether a row of `cell` cells moves cell by cell between a fixed-array
+/// item and an array variable.
+fn row_cell(cell: &IrContainerElement) -> bool {
+    matches!(cell, IrContainerElement::Real { .. }) || image_cell_width(cell).is_some()
+}
+
 impl Codegen<'_> {
     /// `q[i]`, `q[i][j]` or `a["k"]` naming a whole record element.
     pub(super) fn record_element_of(&self, node: NodeId) -> Option<ElementSelection> {
@@ -762,7 +784,8 @@ impl Codegen<'_> {
     }
 
     /// The cell count and leaf of a fixed-array element of container
-    /// storage whose cells are integral or real; `None` for other elements.
+    /// storage whose cells are integral, real or integral records; `None`
+    /// for other elements.
     fn fixed_element_row(&self, selection: &ElementSelection) -> Option<(u64, IrContainerElement)> {
         let IrContainerElement::FixedArray {
             dimensions,
@@ -771,10 +794,7 @@ impl Codegen<'_> {
         else {
             return None;
         };
-        if !matches!(
-            *element,
-            IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
-        ) {
+        if !row_cell(&element) {
             return None;
         }
         let total = dimensions
@@ -836,11 +856,12 @@ impl Codegen<'_> {
             ));
         }
         let matches = match leaf {
-            IrContainerElement::Packed { width, .. } => {
-                !storage.real && !storage.is_net() && storage.elem_width == *width
-            }
             IrContainerElement::Real { .. } => storage.real,
-            _ => false,
+            _ => {
+                !storage.real
+                    && !storage.is_net()
+                    && image_cell_width(leaf) == Some(storage.elem_width)
+            }
         };
         if !matches || storage.total != total {
             return Err(crate::sim::codegen::error::located(
@@ -938,7 +959,8 @@ impl Codegen<'_> {
     }
 
     /// The whole fixed-array variable `source` into native value `value`
-    /// of an unpacked-array type with integral or real cells.
+    /// of an unpacked-array type with integral, real or integral record
+    /// cells.
     pub(in crate::sim::codegen) fn native_row_from_array(
         &mut self,
         path: &str,
@@ -953,10 +975,7 @@ impl Codegen<'_> {
         else {
             return Ok(None);
         };
-        if !matches!(
-            *element,
-            IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
-        ) {
+        if !row_cell(&element) {
             return Ok(None);
         }
         let total = dimensions
@@ -999,6 +1018,16 @@ impl Codegen<'_> {
             *element,
             IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
         ) {
+            if image_cell_width(&element).is_some() {
+                // Only a whole array variable holds the records' images.
+                return Err(crate::sim::codegen::error::located(
+                    &self.source_location(source),
+                    format!(
+                        "an unpacked array of integral records from `{}` as a whole value in `{path}` is not supported; assign it to an array variable first",
+                        self.message_text(source, "this source")
+                    ),
+                ));
+            }
             return Ok(None);
         }
         let array = self.row_activation_array(&dimensions, &element)?;

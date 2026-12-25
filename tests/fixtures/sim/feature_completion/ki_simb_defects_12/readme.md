@@ -54,3 +54,46 @@ the delay."
 9.4.2 (L11767-11768): "The execution of a procedural statement can be
 synchronized with a value change on a net or variable or the occurrence of a
 declared event."
+
+## Module fixed arrays of integral records as container elements (`record_array_rows*`)
+
+A module fixed array of records whose members are all integral
+(`ii_t fa[2]`, `ii_t = {int k; int v;}`) stores each record as one packed
+image, first member in the leading bits. Pushing it into a queue of such
+arrays (`qa.push_back(fa)`) failed with the internal error CODEGEN-006
+("native record assignment ... has no record source"); copying an element
+back (`fb = qa[0]`) failed with "container element access ... requires a
+scalar value". Each cell now moves between the array and the element's
+items in one runtime loop over the cells, splitting or joining the image
+by the same rule as descriptor arrays already did.
+
+- `record_array_rows`: `push_back`, `push_front`, `insert`, element
+  assignment of queues, dynamic and associative arrays; copies back from
+  each, blocking and nonblocking (a wait on a cell wakes at the commit);
+  records with four-state, signed and array members; 20 and 5,000 cells.
+  The industry-standard simulator stops with an internal assertion at an
+  unpacked array concatenation of such arrays, so the concatenations are in
+  the next case.
+- `record_array_rows_concat`: the array as an item of unpacked array
+  concatenations, and a two-dimensional array pushed and copied back. The
+  expected output follows the clauses, checked by hand line by line: the
+  industry-standard simulator stops at the concatenation and, in
+  simb-defects-11, at pushing two-dimensional record arrays.
+- `neg_record_array_row_conditional`: such an array from a conditional
+  operator (also a function result) as a whole value rejects at the source
+  ("... is not supported; assign it to an array variable first"), as only
+  an array variable holds the images.
+
+7.10.2.7 (L9145): "The push_back() method inserts the given element at the
+end of the queue."
+
+7.6 (L8421-8425): "A fixed-size unpacked array, dynamic array or queue, or a
+slice of such an array, shall be assignment compatible with any other such
+array or slice if all the following conditions are satisfied: — The element
+types of source and target shall be equivalent. — If the target is a
+fixed-size array or a slice, the source array shall have the same number of
+elements as the target."
+
+10.10 (L13824-13826): "An item whose self-determined type is
+assignment-compatible with the element type of the target array shall
+represent a single element"

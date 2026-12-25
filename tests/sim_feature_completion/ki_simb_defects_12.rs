@@ -33,3 +33,35 @@ fn static_record_nba_commits_member_array_containers() {
         &[],
     );
 }
+
+/// A module fixed array of integral records moves whole into and out of
+/// queue, dynamic and associative arrays of such arrays, cell by cell from
+/// the records' packed images.
+#[test]
+fn integral_record_arrays_move_into_and_out_of_containers() {
+    let expected =
+        include_str!("../fixtures/sim/feature_completion/ki_simb_defects_12/record_array_rows.out");
+    sim_cli::run_case_backend_parity(SUITE, "record_array_rows", expected, &[], &[]);
+}
+
+/// The same arrays as items of an unpacked array concatenation, and a
+/// two-dimensional one.
+#[test]
+fn integral_record_arrays_concatenate_into_queues() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_12/record_array_rows_concat.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "record_array_rows_concat", expected, &[], &[]);
+}
+
+/// Any other source of such an array as a whole value rejects at the source.
+#[test]
+fn integral_record_array_values_other_than_variables_reject_located() {
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_record_array_row_conditional",
+        "CODEGEN-001",
+        Some("11:18"),
+        "an unpacked array of integral records from `c ? fa : fb` as a whole value in `tb` is not supported; assign it to an array variable first",
+    );
+}

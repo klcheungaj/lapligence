@@ -1668,6 +1668,31 @@ void llg_fixed_array_items_store(llg_value_t* item, const llg_fixed_array_t* arr
     }
 }
 
+void llg_dense_cells_items_store(llg_value_t* item, const sv4_t* cells, uint64_t total) {
+    if (!item || !cells ||
+        (item->desc->kind != LLG_VALUE_FIXED_ARRAY && item->desc->kind != LLG_VALUE_FIXED_CELLS) ||
+        item->desc->item_count != total)
+        fixed_bad_state("invalid native fixed array item");
+    for (uint64_t i = 0; i < total; ++i) {
+        uint32_t low = llg_sv4_width(cells[i]);
+        fixed_item_store(llg_value_item_at(item, (size_t)i), cells[i], &low);
+    }
+}
+
+void llg_dense_cells_assign_items(sv4_t* cells, uint64_t total, const llg_value_t* item,
+                                  int32_t nba) {
+    if (!item || !cells ||
+        (item->desc->kind != LLG_VALUE_FIXED_ARRAY && item->desc->kind != LLG_VALUE_FIXED_CELLS) ||
+        item->desc->item_count != total)
+        fixed_bad_state("invalid native fixed array item");
+    for (uint64_t i = 0; i < total; ++i) {
+        sv4_t image = fixed_item_image(llg_value_item_read(item, (size_t)i));
+        if (nba) llg_nba_after(&cells[i], image, 0);
+        else llg_ba(&cells[i], image);
+        sv4_destroy(&image);
+    }
+}
+
 int32_t llg_fixed_array_with_source(llg_fixed_array_t* result, const llg_fixed_array_t* array,
                                 int64_t declaration_left, int64_t declaration_right,
                                 sv4_t fallback, int32_t selector_kind, sv4_t first, sv4_t second) {
