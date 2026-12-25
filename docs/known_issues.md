@@ -4535,33 +4535,3 @@ None planned while the spacing stays implementation dependent.
 ### Reproduce
 
 `int q[2][$]; initial begin q[1].push_back(1); $display("%p", q); end`
-
-## Fixed arrays of integral records: space by place
-
-**Status:** open; implementation-dependent white space (decision S24-D2).
-
-### Symptom
-
-A non-empty fixed array of records whose members are all integral, real or
-chandle values prints `%p` with one space after its closing brace wherever it
-is printed. The industry-standard simulator omits that space where the array
-is a member inside a record holding a string or container, an object or a
-queue element (`'{e:'{'{k:0, v:0}, '{k:0, v:0}}, s:""}`), and keeps it in a
-value of such records only and as a queue element.
-
-### Cause
-
-The space of such an array follows its type alone (decision S24-D2); the
-place the walker and the module-record template track decides it only for
-fixed arrays of containers and of records holding a string, a handle or a
-container.
-
-### Intended direction
-
-Extend that place to these arrays once the other implementation's rule is
-established at every place.
-
-### Reproduce
-
-`typedef struct { int k; int v; } ii_t; typedef struct { ii_t e[2]; string s; } ri_t;
-ri_t r; initial $display("%p", r);`

@@ -72,9 +72,8 @@ a record that is itself a member of a record or an object does not (`hr.m.r.e`,
 `rr.r.e`, `rf.r.fq`, a queue element's `r.e`). The walker and the
 module-record template now track that place. The case prints such arrays in
 module records, class properties, queue elements, fixed arrays of records and
-`$sformatf`. Fixed arrays of records of integral members keep their space at
-every place (known issue "Fixed arrays of integral records: space by
-place").
+`$sformatf`. Fixed arrays of records of integral members follow another
+rule ([ki_simb_defects_11](../ki_simb_defects_11/readme.md)).
 
 21.2.1.7 (L36400-36402): "The use of white space is implementation
 dependent; however the output shall be a legal interpretation of the

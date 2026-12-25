@@ -36,6 +36,13 @@ pub struct IrPatternSpacing {
     pub(in crate::sim) nested: bool,
     /// After each row of an inner dimension of a fixed array.
     pub(in crate::sim) rows: bool,
+    /// A fixed array of records whose members are all
+    /// [`IrPatternType::bit_like`]: in the pattern of a bit-like value
+    /// ([`IrPattern::bits`]) after each innermost row, the array itself
+    /// when it has one dimension; in any other pattern only after the
+    /// array where it is an element of a queue, dynamic or associative
+    /// array.
+    pub(in crate::sim) records: bool,
 }
 
 /// Display type of one value. `width` is the packed or flattened width of a
@@ -109,11 +116,12 @@ impl IrPatternType {
     /// to the implementation, decision S24-D2). An associative array always
     /// has it; a queue or dynamic array has it unless its elements are
     /// unpacked arrays; a fixed array (all its unpacked dimensions together)
-    /// has it when its element is [`Self::plain_fixed_element`], and only
-    /// where it is an element or a member of a record that is not itself a
-    /// member ([`IrPatternPlace`]) when its element is a container or
-    /// another record; the rows of its inner dimensions have it when its
-    /// element is a container. Other types never do.
+    /// has it when its element is [`Self::plain_fixed_element`] other than
+    /// a record, by [`IrPatternSpacing::records`] when its element is such
+    /// a record, and only where it is an element or a member of a record
+    /// that is not itself a member ([`IrPatternPlace`]) when its element is
+    /// a container or another record; the rows of its inner dimensions have
+    /// it when its element is a container. Other types never do.
     pub(in crate::sim) fn spacing(&self, types: &[IrPatternType]) -> IrPatternSpacing {
         let at = |index: usize| types.get(index);
         let close = IrPatternSpacing {
@@ -128,6 +136,14 @@ impl IrPatternType {
                 close
             }
             Self::FixedArray { element, .. } => match at(*element) {
+                Some(element @ (Self::Struct { .. } | Self::Union { .. }))
+                    if element.plain_fixed_element(types) =>
+                {
+                    IrPatternSpacing {
+                        records: true,
+                        ..IrPatternSpacing::default()
+                    }
+                }
                 Some(element) if element.plain_fixed_element(types) => close,
                 Some(Self::Queue { .. } | Self::Dynamic { .. } | Self::Associative { .. }) => {
                     IrPatternSpacing {
@@ -164,7 +180,7 @@ impl IrPatternType {
 
     /// A record member kept as plain bits: packed values (enums included),
     /// reals, chandles, and records or fixed arrays of those.
-    fn bit_like(&self, types: &[IrPatternType]) -> bool {
+    pub(in crate::sim) fn bit_like(&self, types: &[IrPatternType]) -> bool {
         match self {
             Self::Packed { .. } | Self::PackedStruct { .. } | Self::Real { .. } | Self::Chandle => {
                 true
@@ -185,6 +201,18 @@ impl IrPatternType {
                 .get(member.ty)
                 .is_some_and(|member| member.bit_like(types))
         })
+    }
+
+    /// Whether a value of this [`Self::bit_like`] type holds a fixed array
+    /// spaced by [`IrPatternSpacing::records`]. Bit-like types hold no
+    /// class or container, so the walk ends.
+    pub(in crate::sim) fn holds_record_array(&self, types: &[IrPatternType]) -> bool {
+        self.spacing(types).records
+            || self.children().into_iter().any(|child| {
+                types
+                    .get(child)
+                    .is_some_and(|child| child.holds_record_array(types))
+            })
     }
 
     fn is_unpacked_array(&self) -> bool {
@@ -270,6 +298,12 @@ pub struct IrPattern {
     pub(in crate::sim) abbreviated: bool,
     /// Where the value sits in the pattern a template writes around it.
     pub(in crate::sim) place: IrPatternPlace,
+    /// The printed value (the template's, for a value it writes around) is
+    /// a [`IrPatternType::bit_like`] value that is not read as an element
+    /// of a queue, dynamic or associative array: the industry-standard
+    /// formatter spaces its fixed arrays of records otherwise
+    /// ([`IrPatternSpacing::records`]).
+    pub(in crate::sim) bits: bool,
 }
 
 /// Where a pattern's value sits in the printed value, which decides the

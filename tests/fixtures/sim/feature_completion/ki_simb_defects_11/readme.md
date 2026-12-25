@@ -132,3 +132,40 @@ arguments, the simulator sets up a mechanism whereby each time a variable or
 an expression in the argument list changes value—with the exception of the
 $time, $stime, or $realtime system functions—the entire argument list is
 displayed at the end of the time step ..."
+
+## Spaces after fixed arrays of integral records (`pattern_record_arrays`)
+
+A fixed array of records whose members are all integral, real, enum or
+chandle values (`ii_t e[2]`, `ii_t = {int k; int v;}`) printed one space
+after its closing brace wherever it was printed (decision S24-D2). The
+industry-standard simulator decides it by the printed value, as the case
+shows:
+
+- In a value made only of such values that is not read as an element of a
+  queue, dynamic or associative array (a module or automatic record, a
+  formal, a class property selected through a handle, a function result, an
+  element of a fixed array, a member below a queue element), each innermost
+  row of such an array ends with a space at every place: the array itself
+  when it has one dimension, the rows of the last dimension otherwise
+  (`'{'{'{k:0, v:0}, '{k:0, v:0}} , '{'{k:0, v:0}, '{k:0, v:0}} }`).
+- In any other value (one holding a string, a queue or a handle, an object,
+  a queue, dynamic or associative array, or an element of one printed alone:
+  `qr[0]`, `ar["b"]`, `qa[0]`) only an array that is itself an element of a
+  queue, dynamic or associative array has the space, after its outermost
+  brace.
+
+The pattern walker now knows the printed value's kind (`LLG_PATTERN_BITS`)
+and the elements of queues, dynamic and associative arrays
+(`LLG_PATTERN_AT_CONTAINED`); the module-record template applies the same
+rule. Left out: four selections llg does not print (a member array of a
+queue or associative element, `qr[0].e`), a static class property, a
+conditional of records (which the simulator prints as `x`), a null chandle
+member (printed as `0`, where the clause prints `null`, L36414) and
+multidimensional arrays of records in values of the second kind, which the
+simulator prints as one flat list (`'{e:'{'{k:0, v:0}, '{k:0, v:0},
+'{k:0, v:0}, '{k:0, v:0}}, s:""}` for `ii_t e[2][2]`); llg keeps their rows
+and gives them no space.
+
+21.2.1.7 (L36402-36404): "The use of white space is implementation
+dependent; however the output shall be a legal interpretation of the
+assignment pattern syntax (see 10.8)."

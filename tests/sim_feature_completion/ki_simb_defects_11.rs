@@ -88,3 +88,14 @@ fn deferred_reports_read_conditional_container_values_when_printing() {
     );
     sim_cli::run_case_backend_parity(SUITE, "pattern_conditional_deferred", expected, &[], &[]);
 }
+
+/// Fixed arrays of integral records space each innermost row in a bit-like
+/// printed value, and elsewhere only as an element of a queue, dynamic or
+/// associative array.
+#[test]
+fn integral_record_arrays_space_by_printed_value() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_11/pattern_record_arrays.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "pattern_record_arrays", expected, &[], &[]);
+}
