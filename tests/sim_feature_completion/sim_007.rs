@@ -609,7 +609,7 @@ fn container_elements_hold_records_with_container_members() {
     sim_cli::reject_case(
         SUITE,
         "bad_module_record_element_queue",
-        "bad_module_record_element_queue.sv:11:9 unsupported object method receiver",
+        "bad_module_record_element_queue.sv:13:13: [CODEGEN-009] a queue, dynamic or associative member of a member-array cell selected at run time in `tb` is supported in assignments without timing control, calls, system tasks and `return` statements, not in a condition, loop header, wait or timed assignment",
     );
 }
 
