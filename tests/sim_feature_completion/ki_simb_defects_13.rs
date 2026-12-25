@@ -38,3 +38,27 @@ fn record_array_elements_compare_pop_and_select_cells() {
     );
     sim_cli::run_case_backend_parity(SUITE, "record_array_elements", expected, &[], &[]);
 }
+
+/// A constant index outside a member array of a class property record
+/// selected through a handle, or of a subroutine record, reads the default
+/// and drops a write (SV 7.4.6), with the frontend's warning at the select.
+#[test]
+fn constant_out_of_range_member_selects_of_native_values() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/constant_index_oob.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "constant_index_oob", expected, &[], &[]);
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/constant_index_oob_dyn.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "constant_index_oob", expected, &["-D", "DYN"], &[]);
+    let output = sim_cli::invoke_with_env(SUITE, "constant_index_oob", false, &[], &[], &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    for warning in [
+        "constant_index_oob.sv:54:13: [SLANG-IndexOOB] cannot refer to element 25 of 'f_t$[20]'",
+        "constant_index_oob.sv:60:16: [SLANG-IndexOOB] cannot refer to element 9 of 'f_t$[5]'",
+    ] {
+        assert!(stderr.contains(warning), "missing `{warning}`: {stderr}");
+    }
+}

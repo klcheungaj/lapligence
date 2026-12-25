@@ -2172,7 +2172,9 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   blocking timing control
   ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)).
   Such a member array moves whole, and its cells whole, to and from records,
-  fixed, dynamic and queue arrays, blocking and nonblocking
+  fixed, dynamic and queue arrays, blocking and nonblocking, and a constant
+  index outside a member array of a native value reads the default and drops
+  a write, as a run-time one does (SV 7.4.6)
   ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
   Run-time elements of module records below 16 cells in calls inside
   conditions and loop headers, and reference-formal NBAs remain restricted. Fixed packed scanner destinations retain checked selected

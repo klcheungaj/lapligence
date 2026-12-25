@@ -100,3 +100,30 @@ expressions can also be compared with equality or inequality operators."
 
 7.10.2.5 (L9129): "The pop_back() method removes and returns the last
 element of the queue."
+
+## Constant indices outside member arrays of native values (`constant_index_oob`)
+
+A constant index outside a member array of a class property record selected
+through a handle (`h.k.big[25].v`, `h.k.sm[4].v`, `h.d.big[1][9].v` of
+`f_t big[4][5]`) or of a static or automatic subroutine record
+(`u.big[22].v`, `u.sm[-1].r`) rejected: a read with "hierarchical reference
+... is not supported" or "native record selection ... does not name a
+member", a write with "hierarchical assignment target". A module record
+already read the default. Such a select now takes the located form a
+run-time index takes, which reads the default of the element type and drops
+a write; an in-range constant still names its item directly. The frontend's
+`IndexOOB` warning stays at each select (the test checks two of them),
+along with the lint's `out-of-range-select`.
+
+The output without `-D DYN` agrees with the industry-standard simulator.
+`-D DYN` adds records with queue and string members (`dyn` and `dyn sub`):
+that simulator stops at the first such read ("Reference To Out Of Bound
+Array Word"), so those two lines follow the clauses.
+
+7.4.6 (L8235-8238): "If an index expression is out of the address bounds or
+if any bit in the address is X or Z, then the index shall be invalid. The
+result of reading from an array with an invalid index shall return the
+default uninitialized value for the array element type. Writing to an array
+with an invalid index shall perform no operation. Implementations may issue
+a warning if an invalid index occurs for a read or write operation of an
+array."

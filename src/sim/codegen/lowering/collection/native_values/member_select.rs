@@ -876,11 +876,12 @@ impl Codegen<'_> {
         let Some((root, steps)) = self.selected_steps(leaf_node) else {
             return Ok(None);
         };
-        // Below a container element a constant index outside its dimension
-        // also takes the located form, which reads the default and drops a
-        // write (SV 7.4.6); an in-range one is a constant item path.
+        // Below a container element or a native value a constant index
+        // outside its dimension also takes the located form, which reads the
+        // default and drops a write (SV 7.4.6); an in-range one is a constant
+        // item path (`located_levels`).
         if !steps.iter().any(|step| matches!(step, SelectStep::Run(_)))
-            && !matches!(root, SelectRoot::Element(_))
+            && matches!(root, SelectRoot::Module(_))
         {
             return Ok(None);
         }
