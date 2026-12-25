@@ -651,6 +651,7 @@ LLG_HOT void llg_rt_run(void) {
             g.now = t;
             g.nba_slot_sequence = llg_nba_order.sequence;
             g.region_passes = 0;
+            nba_pool_step();
         }
         llg_wait_t* wait = g.timed_head;
         while (wait && wait->payload.timer.time == g.now) {

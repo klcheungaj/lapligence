@@ -3102,7 +3102,8 @@ processes or clock edges, at the cost of a few bytes per object.
     it never returns records to the allocator: one burst of updates (an
     array cleared at time zero) would keep all its records for the whole
     run, and a bounded pool already cost peak RSS on the register corpus
-    (rejected below).
+    (rejected below). A pool of bare records trimmed by time window
+    followed (committed nonblocking records in a trimmed pool, below).
   - Not taken: out-of-line kernels for large word counts. The kernels are
     small loops, and executable text grew by at most 0.5% on the measured
     models (evidence below).
@@ -3464,6 +3465,71 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Left open:** the inlining budget above, the data layout (fields of `g`)
   and the function order inside the runtime units other than the scheduler.
 
+### Committed nonblocking records in a trimmed pool
+
+- **Trade-off:** an update without a static shadow (a variable or a cell of a
+  large array with several writers, a selected write of a shared vector, a
+  delayed update) took its record from `calloc` at issue and gave it to `free`
+  at commit. A pool that keeps the records it once needed avoids both, but
+  memory may stay allocated only while it is used: a pool that never returns
+  records keeps a burst's records (an array written at time zero) for the
+  whole run, and the allocator would otherwise reuse that memory. A burst of
+  100,000 updates followed by 100,000 class objects peaks 12.4 MB (25%) higher
+  when the records are kept than when they are freed. An earlier pool bounded
+  by a count (4,096 records of 264 bytes) cost peak RSS on the register corpus
+  (rejected below).
+- **Decision:** a committed record, its payload and value released, goes on
+  one free list (`nba_give`; `nba_take` serves the next update). The pool keeps
+  the fewest records it held since its trim window of `LLG_NBA_POOL_TRIM_STEPS`
+  (64) time steps began; when the window ends (`nba_pool_step`, at each time
+  advance) it frees that many, which stayed idle the whole window
+  (`nba_pool_trim`). So the records, open and pooled, never outnumber the most
+  open at once within the current and the previous window, a burst's records
+  go back to the allocator two windows after it, and a run whose demand
+  repeats allocates nothing after its first window. Records keep no value
+  words: the wide rows gained nothing from kept words when they were measured
+  (wide values by their words, above), and kept words would tie the pool's
+  memory to the widest value a record once held. Take and give are out of
+  line (`LLG_NOINLINE`, placed as hot functions) and the trim is cold and
+  outlying: inlined into every update entry point, the take changed the
+  inlining of 108 other runtime functions and the wide corpus row ran 3%
+  slower. The cost: one counter per
+  time step, one comparison per pooled take, and a record no longer needed is
+  freed when its window ends, cold (a burst of 100,000 records that is never
+  reused: +4% of a 23 ms run).
+- **Evidence:** CPU time of alternating base and tip runs on one CPU, ten
+  rounds per row, outputs identical, at load 7 to 11 from work outside the
+  runs; plain (with `-falign-functions=64`): `scheduler.sv` -5.7% (-5.8%), its
+  ten-times row -6.7% (-5.9%), the masked corpus row -5.0% (-1.0%), the
+  register corpus row -2.7% (-1.3%), 100,000 updated targets in every step
+  -28.6% (-28.8%), one burst of 100,000 never reused +4.1% (+3.6%). The
+  other rows open no record: -2.0% to +1.7% plain, -0.5% to +3.1% aligned
+  (`comb.sv` +1.7% plain; `rtl_datapath` narrow +1.6% and `gen64_proto`
+  +3.1% aligned, the latter's min-sample ratio -2.1%). `prio_mux` +11.5%
+  (-1.5%): it opens no record and its time-step
+  counter is not the cause (+11.9% without it); the same code before the
+  latest base merge measured +0.1%, and with only the pool's 32 bytes of
+  static data added to the base it measured +0.8%, so the plain build moves
+  with where the linked model's code lands. With the code placement of the
+  runtime (above) on both sides, ten rounds per row, plain, rows in
+  parallel at load 6 to 25: `scheduler.sv` -7.8% (10/10), its ten-times row
+  -11.0% (10/10), the masked corpus row -3.9% (9/10), `prio_mux` -0.1%
+  (5/10, min-sample ratio +3.2%); above +1.5% only rows that open no record
+  and have spreads of 5-17% (`testbench_tasks.sv` +3.6%, `fifo.sv` +3.1%,
+  `rtl_datapath` wide +2.1%, each 3/10), whose only changed hot code is the
+  time-step counter in `llg_rt_run` (the hot functions placed after the
+  take and give move by whole lines). Three clocked design
+  testbenches, ten alternating pairs (five for the third) at load 7 to 26,
+  same outputs: 0.989x, 0.993x and 1.029x paired (min-sample ratios 0.982x,
+  1.002x, 1.004x); their pools held at most 2, 16 and 8 records.
+  Peak RSS (maximum of the timed runs): every row and synthetic within one
+  256 kB step of the base; over the 33 design testbenches that run under a
+  minute, three runs each, every maximum within one step. Ten runs of the
+  five that moved by about a step: two maxima one step above the base, in one
+  and three runs of ten, with equal medians; the means moved by -26 to
+  +51 kB, the most on a testbench that opens no record, and the largest pool
+  among them held 340 records (43 kB).
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
@@ -3478,7 +3544,7 @@ processes or clock edges, at the cost of a few bytes per object.
 | Computed-goto resume dispatch (GNU C) | Dispatch lines take 0–0.05% of samples; adds a compiler-specific path | Rejected |
 | Split process identity from frames | Frees large finished frames early, but finished frames are 16 B each in the corpus (0.2% of peak RSS); costs an extra allocation per live process | Deferred |
 | Coroutine chain record 48 → 40 B | Saves 8 B per process, no speed gain; changes every runtime service signature and the coroutine ABI | Deferred until another ABI change |
-| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables and of the cells of small single-writer arrays now need no record and the record is 120 B (static nonblocking shadows, above); a pool for the remaining records was not measured again |
+| Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables and of the cells of small single-writer arrays now need no record and the record is 120 B (static nonblocking shadows, above). A pool trimmed by time window replaced it (committed nonblocking records in a trimmed pool, above) |
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
 | Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `attn_block` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `attn_block` within the A/A spread of the host (3 pairs), `seq_top` flat; peak RSS +768 kB (+4%) on `attn_block` and +512 kB on `seq_top` from a wait-source row and a fanout per shadow target | Rejected |

@@ -45,7 +45,7 @@ typedef struct {
     // Where the next opened pattern sits (LLG_PATTERN_AT_*).
     int32_t at;
     // LLG_PATTERN_BITS: the printed value is a bit-like value.
-    int32_t bits;
+    int32_t bit_like;
     size_t depth;
     const void* chain[LLG_PATTERN_MAX_DEPTH];
     // The companion containers of the class record property being printed:
@@ -125,7 +125,7 @@ static void llg_pattern_close_array(llg_pattern_out_t* out,
                               (nested && (spaced & LLG_PATTERN_SPACED_NESTED) != 0);
     if ((spaced & LLG_PATTERN_SPACED_RECORDS) != 0) {
         size_t dims = type->kind == LLG_PATTERN_FIXED_ARRAY ? type->count : 1u;
-        space |= out->bits ? dim + 1 == dims : dim == 0 && at == LLG_PATTERN_AT_CONTAINED;
+        space |= out->bit_like ? dim + 1 == dims : dim == 0 && at == LLG_PATTERN_AT_CONTAINED;
     }
     if (space) llg_pattern_put(out, " ", 1);
 }
@@ -754,7 +754,7 @@ llg_string_t llg_pattern_format(const llg_pattern_type_t* types,
     out.at = (flags & LLG_PATTERN_INNER_MEMBER) != 0 ? LLG_PATTERN_AT_INNER
              : (flags & LLG_PATTERN_NESTED) != 0     ? LLG_PATTERN_AT_ELEMENT
                                                      : LLG_PATTERN_AT_ROOT;
-    out.bits = (flags & LLG_PATTERN_BITS) != 0;
+    out.bit_like = (flags & LLG_PATTERN_BITS) != 0;
     llg_pattern_field_t root = {NULL, type, storage, 0};
     llg_pattern_field(&out, &root, source);
     if (out.truncated)
