@@ -152,31 +152,31 @@ A variable whose every write is an untimed nonblocking assignment of one
 module `always` procedure keeps a static shadow instead of queued records
 (`llg_nba_shadow_t`, decided by `codegen/lowering/statements/nba_shadows.rs`):
 `llg_nba_shadow`/`llg_nba_shadow_selected` apply each update to the shadow's
-value, and the first update of a batch takes the sequence number its record
-would have taken and links the shadow (`g.nba_shadow_head`). `commit_nbas`
-merges the shadows with the NBA queue by sequence and writes each shadow's
-value once, where the batch's first record of the variable would have been
-written, so storages are first written, and their changes settled, in the
-same order. A selected update copies the variable into the shadow when it
-opens it: the single writer leaves nothing else to change it before the
-commit. An update that leaves the variable as it is links nothing: the shadow
-keeps the sequence number (`nba_shadow_unchanged`; a whole update of at most
-64 bits does this in line, in `llg_nba_shadow` of `llg_rt.h`, which takes the
-value's address and compares through pointers (`llg_nv_same`), reads and takes
-the numbers of the exported `llg_nba_order` and calls `llg_nba_shadow_update`
-only for an update that holds a value or is wider), and a later update of the
-same batch that changes the variable links it at that number on the late
-list (`g.nba_late_head`), which the commit merges by sequence as well (sorted
-with `llg_sort` when late links came out of order). Each commit, and an NBA
-step with nothing to commit, moves `llg_nba_order.kept` past the numbers
-issued so far, so a kept number never outlives its batch. Shadows hold updates of the issuing slot only, so they follow the
-matured batch, and a run that ends with one held commits nothing
+value. An update that leaves the variable as it is while the shadow holds
+nothing is no update event (IEEE 1800-2009 4.3) and touches nothing: a whole
+update of at most 64 bits decides this in line (`llg_nba_shadow_v` and
+`llg_nba_shadow_idle` in `llg_rt.h`, which take the variable's address from the
+model, so the test reads the shadow's `next` and the variable's words, and no
+number), a wider one and a selected one in the runtime. The first update of a
+batch that changes the variable takes the sequence number its record would
+have taken and links the shadow at the tail of `g.nba_shadow_head`, whose
+numbers so rise with its order; later updates of the batch only replace the
+value. `commit_nbas` merges the shadows with the NBA queue by sequence and
+writes each shadow's value once, where the batch's first record to change the
+variable would have been written, so storages are first written, and their
+changes settled, in the same order as queued records give. A selected update
+copies the variable into the shadow when it opens it: the single writer leaves
+nothing else to change it before the commit. Shadows hold updates of the
+issuing slot only, so they follow the matured batch, and a run that ends with
+one held commits nothing
 (`free_all_nbas` unlinks it; the model releases the value). The cells of a
 small array whose every write is such an update of an element keep a table
-of shadows the model leaves zeroed: `llg_nba_element_shadow` and
+of shadows the model leaves zeroed: `llg_nba_element_shadow_v` (once its
+update may hold the entry), `llg_nba_element_shadow` and
 `llg_nba_element_shadow_selected` set the entry's target to its cell and
-continue as above, so a cell commits like a variable and an entry no update
-reached costs only its untouched bytes (`llg_nba_shadows_destroy` skips it).
+continue as above, so a cell commits like a variable and an entry no changing
+update reached costs only its untouched bytes (`llg_nba_shadows_destroy` skips
+it).
 A shadow whose target has no row commits as a plain store when the
 plain-store rule below holds for it with no reader to mark
 (`nba_shadow_plain`, `nba_shadow_store` in `nonblocking.c`): a value of the

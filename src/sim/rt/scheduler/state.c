@@ -1176,11 +1176,8 @@ typedef struct {
     // the last one's `next` is `&nba_shadow_end`.
     llg_nba_shadow_t* nba_shadow_head;
     llg_nba_shadow_t* nba_shadow_tail;
-    // Shadows held late (nba_shadow_hold), in hold order; out of sequence
-    // order once `nba_late_unsorted` is set.
-    llg_nba_shadow_t* nba_late_head;
-    llg_nba_shadow_t* nba_late_tail;
-    int32_t nba_late_unsorted;
+    // The sequence number the next nonblocking update takes (nonblocking.c).
+    uint64_t nba_sequence;
     llg_nba_bucket_t* delayed_nba_buckets;
     llg_nba_hold_t* nba_holds;     // every hold, for the GC and for cleanup
     llg_nba_hold_t* nba_hold_open; // takes new updates instead of the queues

@@ -2885,11 +2885,11 @@ LLG_SELFTEST_PROCESS(f_nba_writer, 1) {
     LLG_SELFTEST_FINISH();
 }
 
-// A shadow commits once, at the position of its target's first update among
-// the queued updates, with the value of the last: the waiters of four targets
-// updated in one batch wake in the order of those first updates, the order
-// that queueing each update as a record gives. A selected update copies the
-// target first; an out-of-range one writes nothing.
+// A shadow commits once, at the position of its target's first changing
+// update among the queued updates, with the value of the last: the waiters
+// of four targets updated in one batch wake in the order of those first
+// updates, the order that queueing each update as a record gives. A selected
+// update copies the target first; an out-of-range one writes nothing.
 static sv4_t sh_sig_a = SV4_EMPTY, sh_sig_b = SV4_EMPTY, sh_sig_c = SV4_EMPTY;
 static sv4_t sh_sig_m = SV4_EMPTY, sh_sig_p = SV4_EMPTY;
 static llg_nba_shadow_t sh_a = {.target = &sh_sig_a};
@@ -2916,10 +2916,10 @@ LLG_SELFTEST_PROCESS(sh_producer, 2) {
     LLG_SELFTEST_BEGIN(2);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
     llg_nba_after(&sh_sig_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow_v(&sh_a, 1, 0, 8, 0);
+    llg_nba_shadow_v(&sh_a, sh_a.target, 1, 0, 8, 0);
     llg_nba_after(&sh_sig_m, test_temp(SV4_C(2, 8)), 0);
-    llg_nba_shadow_v(&sh_b, 3, 0, 8, 0);
-    llg_nba_shadow_v(&sh_a, 4, 0, 8, 0);
+    llg_nba_shadow_v(&sh_b, sh_b.target, 3, 0, 8, 0);
+    llg_nba_shadow_v(&sh_a, sh_a.target, 4, 0, 8, 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 0)}, 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 1)}, 0);
     llg_nba_shadow_selected(&sh_c, test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 9)}, 0);
@@ -2936,7 +2936,7 @@ LLG_SELFTEST_PROCESS(sh_producer, 2) {
 LLG_SELFTEST_PROCESS(sh_finisher, 0) {
     LLG_SELFTEST_BEGIN(0);
     llg_nba_shadow(&sh_a, test_temp_at(SV4_C(9, 8)));
-    llg_nba_shadow_v(&sh_b, 9, 0, 8, 0);
+    llg_nba_shadow_v(&sh_b, sh_b.target, 9, 0, 8, 0);
     LLG_SELFTEST_FINISH();
 }
 
@@ -2990,10 +2990,11 @@ static void test_wait_source_rows(void) {
     for (int32_t i = 0; i < WS_SIGNALS; i++) sv4_destroy(&ws_sig[i]);
 }
 
-// Updates that leave their target as it is hold nothing; a later update of
-// the batch that changes it commits at the first update's position, also when
-// two such late holds come in reverse order. A position kept in a time step
-// whose NBA region had nothing to commit is not taken in the next one.
+// Updates that leave their target as it is hold nothing and take no
+// position; a later update of the batch that changes the target commits at
+// its own position, after the updates issued in between, also when two such
+// changes come in the reverse order of the unchanged first updates. A time
+// step whose updates change nothing has nothing to commit.
 static sv4_t un_sig[7] = {SV4_EMPTY, SV4_EMPTY, SV4_EMPTY, SV4_EMPTY,
                           SV4_EMPTY, SV4_EMPTY, SV4_EMPTY};
 static llg_nba_shadow_t un_sh[7] = {{.target = &un_sig[0]}, {.target = &un_sig[1]},
@@ -3028,19 +3029,21 @@ LLG_SELFTEST_PROCESS(un_producer, 4) {
     LLG_SELFTEST_BEGIN(4);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
     // Narrow updates by their words, X included; the wide one by descriptor.
-    llg_nba_shadow_v(&un_sh[0], 0, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[0], un_sh[0].target, 0, 0, 8, 0);
     llg_nba_after(&un_rec_p, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow_v(&un_sh[1], 3, 0, 8, 0);
-    llg_nba_shadow_v(&un_sh[3], 0, 0, 8, 0);
-    llg_nba_shadow_v(&un_sh[4], 0, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[1], un_sh[1].target, 3, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[3], un_sh[3].target, 0, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[4], un_sh[4].target, 0, 0, 8, 0);
     llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(0, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 0)}, 0);
-    llg_nba_shadow_v(&un_sh[5], 0xff, 0xff, 8, 0);
+    llg_nba_shadow_v(&un_sh[5], un_sh[5].target, 0xff, 0xff, 8, 0);
     llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(0x5a5a5a5a5aULL, 100)));
-    // Only `b` holds an update; the others keep their positions.
-    un_skip_ok = un_sh[1].next != NULL && u(un_sig[0]) == 0;
-    llg_nba_shadow_v(&un_sh[0], 4, 0, 8, 0);
-    llg_nba_shadow_v(&un_sh[4], 5, 0, 8, 0);
-    llg_nba_shadow_v(&un_sh[3], 6, 0, 8, 0);
+    // Only `b` holds an update.
+    un_skip_ok = un_sh[1].next != NULL && un_sh[0].next == NULL && un_sh[2].next == NULL &&
+                 un_sh[3].next == NULL && un_sh[4].next == NULL && un_sh[5].next == NULL &&
+                 un_sh[6].next == NULL && u(un_sig[0]) == 0;
+    llg_nba_shadow_v(&un_sh[0], un_sh[0].target, 4, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[4], un_sh[4].target, 5, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[3], un_sh[3].target, 6, 0, 8, 0);
     llg_nba_shadow_selected(&un_sh[2], test_temp(SV4_C(1, 1)), (sv4_select_plan_t[]){sv4_select_plan_bit(8, 1)}, 0);
     llg_nba_shadow(&un_sh[6], test_temp_at(SV4_C(1, 100)));
     un_issue_ok = u(un_sig[0]) == 0 && u(un_sig[3]) == 0;
@@ -3050,11 +3053,11 @@ LLG_SELFTEST_PROCESS(un_producer, 4) {
                    un_sh[0].next == NULL && un_sh[2].next == NULL;
     // Time 2: unchanged updates only, so the NBA region has nothing to
     // commit; at time 3 a record and then a change of `a`.
-    llg_nba_shadow_v(&un_sh[0], 4, 0, 8, 0);
-    llg_nba_shadow_v(&un_sh[5], 0xff, 0xff, 8, 0);
+    llg_nba_shadow_v(&un_sh[0], un_sh[0].target, 4, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[5], un_sh[5].target, 0xff, 0xff, 8, 0);
     LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
     llg_nba_after(&un_rec_q, test_temp(SV4_C(1, 8)), 0);
-    llg_nba_shadow_v(&un_sh[0], 7, 0, 8, 0);
+    llg_nba_shadow_v(&un_sh[0], un_sh[0].target, 7, 0, 8, 0);
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     LLG_SELFTEST_FINISH();
 }
@@ -3082,8 +3085,9 @@ static void test_nba_shadows_unchanged(void) {
     CHECK(un_skip_ok);
     CHECK(un_issue_ok);
     CHECK(un_commit_ok);
-    // Time 1 in first-update order: a, p, b, d, e, c, w; time 3: q, a.
-    CHECK(un_log_n == 9 && memcmp(un_log, "apbdecwqa", 9) == 0);
+    // Time 1 in the order of the changing updates: p, b, a, e, d, c, w;
+    // time 3: q, a.
+    CHECK(un_log_n == 9 && memcmp(un_log, "pbaedcwqa", 9) == 0);
     for (int32_t i = 0; i < 7; ++i) {
         llg_nba_shadow_destroy(&un_sh[i]);
         sv4_destroy(&un_sig[i]);
@@ -3155,9 +3159,10 @@ static void test_nba_shadow_rows(void) {
 }
 
 // The shadows of an array's cells are scalar shadows on the same list: each
-// cell is written once, at its first update's position among the queued
-// updates and the other shadows, with its last value; a selected update
-// copies the cell first; a cell no update reaches keeps an untouched entry.
+// cell is written once, at its first changing update's position among the
+// queued updates and the other shadows, with its last value; a selected
+// update copies the cell first; a cell no changing update reaches keeps an
+// untouched entry.
 static sv4_t es_cells[4] = {SV4_EMPTY, SV4_EMPTY, SV4_EMPTY, SV4_EMPTY};
 static llg_nba_shadow_t es_shadows[4];
 static sv4_t es_sig_a = SV4_EMPTY, es_sig_p = SV4_EMPTY;
@@ -3185,9 +3190,10 @@ LLG_SELFTEST_PROCESS(es_producer, 2) {
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
     llg_nba_after(&es_sig_p, test_temp(SV4_C(1, 8)), 0);
     llg_nba_element_shadow_v(&es_shadows[2], &es_cells[2], 5, 0, 8, 0);
-    llg_nba_shadow_v(&es_a, 1, 0, 8, 0);
+    llg_nba_shadow_v(&es_a, es_a.target, 1, 0, 8, 0);
     llg_nba_element_shadow(&es_shadows[0], &es_cells[0], test_temp_at(SV4_C(7, 8)));
     llg_nba_element_shadow_v(&es_shadows[2], &es_cells[2], 6, 0, 8, 0);
+    llg_nba_element_shadow_v(&es_shadows[3], &es_cells[3], 0, 0, 8, 0);
     llg_nba_element_shadow_selected(&es_shadows[1], &es_cells[1], test_temp(SV4_C(1, 1)),
                                     (sv4_select_plan_t[]){sv4_select_plan_bit(8, 3)}, 0);
     // Reads before the commit see the old values.

@@ -4236,20 +4236,20 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
 // nonblocking assignment of one module `always` procedure (codegen
 // `lowering/statements/nba_shadows.rs` decides which). The model owns one per
 // such variable and instance, zero-initialized apart from `target`, and
-// releases it with llg_nba_shadow_destroy after llg_rt_cleanup. The first
-// update of an NBA batch takes the sequence number a queued update would
-// take; every update applies to `value` (a selected one copies the target
-// into it first when it opens the shadow), and the NBA region writes `value`
-// to `target` once, at the position of that first update among the queued
-// updates, so the target is first written where its first update's record
-// would have been. Updates that leave the target as it is hold nothing: the
-// shadow keeps the position and links only when a later update of the batch
-// changes the target. `next` is NULL or a runtime sentinel while nothing is
-// held. Values and plans are borrowed as by llg_nba_after. `row` and
-// `row_epoch` are the runtime's: the wait-source row of `target`, or, with
-// the low bit set, none and the plain-store fact of `target`
-// (scheduler/nonblocking.c), and the runtime count it was found at, so that
-// a commit finds both without a lookup.
+// releases it with llg_nba_shadow_destroy after llg_rt_cleanup. An update
+// that leaves the target as it is, while the shadow holds nothing, is no
+// update event (IEEE 1800-2009 4.3) and touches nothing. The first update of
+// an NBA batch that changes the target takes the sequence number a queued
+// update would take there and holds the shadow; every later update of the
+// batch applies to `value` (a selected one copies the target into it first
+// when it opens the shadow), and the NBA region writes `value` to `target`
+// once, at that position among the queued updates, so the target is first
+// written where the record of its first changing update would have been.
+// `next` is NULL while nothing is held. Values and plans are borrowed as by
+// llg_nba_after. `row` and `row_epoch` are the runtime's: the wait-source row
+// of `target`, or, with the low bit set, none and the plain-store fact of
+// `target` (scheduler/nonblocking.c), and the runtime count it was found at,
+// so that a commit finds both without a lookup.
 typedef struct llg_nba_shadow {
     struct llg_nba_shadow* next;
     sv4_t* target;
@@ -4258,16 +4258,6 @@ typedef struct llg_nba_shadow {
     uint64_t row;
     uint64_t row_epoch;
 } llg_nba_shadow_t;
-// The runtime's numbering of nonblocking updates (scheduler/nonblocking.c):
-// `sequence` is the number the next update takes, and a shadow holding
-// nothing keeps the position of its batch's first update while its `sequence`
-// is at least `kept`; its `next` is then llg_nba_shadow_unheld.
-typedef struct llg_nba_order {
-    uint64_t sequence;
-    uint64_t kept;
-} llg_nba_order_t;
-LLG_INTERNAL extern llg_nba_order_t llg_nba_order;
-LLG_INTERNAL extern llg_nba_shadow_t llg_nba_shadow_unheld;
 // An update by descriptor: a value wider than 64 bits, or the exact result
 // of a narrow tree (a known narrow value takes llg_nba_shadow_v). `value` is
 // read during the call only: the model passes the address of the value it
@@ -4278,37 +4268,35 @@ LLG_INTERNAL void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value);
 LLG_INTERNAL void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b);
 // The update of a narrow value: the words `a`, `b` of a value of the
 // target's static shape (`width` bits, sign `is_signed`; value/class.h),
-// passed in registers. An update that leaves the target as it is costs the
-// compare and, as the batch's first update of the shadow, its position (IEEE
-// 1800-2009 4.3: no update event); the region checks of
-// llg_nba_shadow_update_v hold for every shadow site, an always procedure's
-// statement in its Active-region turn.
-static inline void llg_nba_shadow_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b,
-                                    uint32_t width, int8_t is_signed) {
-    llg_nba_shadow_t* next = shadow->next;
-    const sv4_t* target = shadow->target;
+// passed in registers. `target` is the shadow's target, which the model
+// passes as it names the variable, so the test does not load it from the
+// shadow. An update that leaves the target as it is costs the compare
+// (llg_nba_shadow_idle: the shadow holds nothing and the words are the
+// target's); the region checks of llg_nba_shadow_update_v hold for every
+// shadow site, an always procedure's statement in its Active-region turn.
+static inline int32_t llg_nba_shadow_idle(const llg_nba_shadow_t* shadow, const sv4_t* target,
+                                          uint64_t a, uint64_t b, uint32_t width,
+                                          int8_t is_signed) {
     // The shape is the target's; only LLG_CO_DEBUG checks it.
     (void)width;
     (void)is_signed;
-    if ((next == NULL || next == &llg_nba_shadow_unheld) &&
-        LLG_NV_A(target, width, is_signed) == a && LLG_NV_B(target, width, is_signed) == b) {
-        if (next != NULL && shadow->sequence >= llg_nba_order.kept) return;
-        if (llg_nba_order.sequence != UINT64_MAX) {
-            shadow->sequence = llg_nba_order.sequence++;
-            shadow->next = &llg_nba_shadow_unheld;
-            return;
-        }
-    }
-    llg_nba_shadow_update_v(shadow, a, b);
+    return shadow->next == NULL && LLG_NV_A(target, width, is_signed) == a &&
+           LLG_NV_B(target, width, is_signed) == b;
+}
+static inline void llg_nba_shadow_v(llg_nba_shadow_t* shadow, const sv4_t* target, uint64_t a,
+                                    uint64_t b, uint32_t width, int8_t is_signed) {
+    if (!llg_nba_shadow_idle(shadow, target, a, b, width, is_signed))
+        llg_nba_shadow_update_v(shadow, a, b);
 }
 void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
                              const sv4_select_plan_t* plan, int32_t reverse);
 void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow);
 // The same for a cell of an unpacked array whose every write is such an
 // update: the model owns one zero-initialized shadow per cell, `shadow` is
-// the one of `cell`, and the update sets its target, so a cell no update
-// reaches costs only its untouched table entry. llg_nba_shadows_destroy
-// releases `count` shadows of one table after llg_rt_cleanup.
+// the one of `cell`, and an update that may hold it sets its target, so a
+// cell no changing update reaches costs only its untouched table entry.
+// llg_nba_shadows_destroy releases `count` shadows of one table after
+// llg_rt_cleanup.
 static inline void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell,
                                           const sv4_t* value) {
     shadow->target = cell;
@@ -4316,8 +4304,9 @@ static inline void llg_nba_element_shadow(llg_nba_shadow_t* shadow, sv4_t* cell,
 }
 static inline void llg_nba_element_shadow_v(llg_nba_shadow_t* shadow, sv4_t* cell, uint64_t a,
                                             uint64_t b, uint32_t width, int8_t is_signed) {
+    if (llg_nba_shadow_idle(shadow, cell, a, b, width, is_signed)) return;
     shadow->target = cell;
-    llg_nba_shadow_v(shadow, a, b, width, is_signed);
+    llg_nba_shadow_update_v(shadow, a, b);
 }
 void llg_nba_element_shadow_selected(llg_nba_shadow_t* shadow, sv4_t* cell, sv4_t value,
                                      const sv4_select_plan_t* plan, int32_t reverse);

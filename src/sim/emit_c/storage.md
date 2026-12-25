@@ -20,8 +20,8 @@ declared with one `llg_nba_shadow_t` named after it
 (`model/storage.rs`, `nba_shadow_name`), released by
 `llg_model_storage_destroy` after the runtime cleanup unlinked it. Its
 untimed nonblocking updates are `llg_nba_shadow_v` (a value of 1 to 64 bits,
-by its words), `llg_nba_shadow` (a wider one, or the exact result of a narrow
-tree) and
+by its words, with the variable's address for the in-line compare),
+`llg_nba_shadow` (a wider one, or the exact result of a narrow tree) and
 `llg_nba_shadow_selected` (`owned/stores.rs`, `Target::shadow`); any other
 store into it fails generation, because lowering gives a variable a shadow
 only when every write of it is such an update. An array whose cells keep

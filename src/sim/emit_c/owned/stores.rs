@@ -1490,7 +1490,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
             (None, true, Some(ShadowTarget { address, cell })) => match cell {
                 None => (
-                    format!("llg_nba_shadow_v({address}, "),
+                    format!("llg_nba_shadow_v({address}, {}, ", binding.address),
                     format!("{shape};"),
                     (format!("llg_nba_shadow({address}, "), ");".to_owned()),
                 ),

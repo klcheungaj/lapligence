@@ -4,15 +4,16 @@
 //! variable whose every write is an untimed nonblocking assignment in one module
 //! `always` or `always_ff` procedure keeps one static shadow (`llg_nba_shadow_t`)
 //! instead: updates apply to the shadow, and the NBA region writes it once, at the
-//! batch's first update position, so the T1-D11 check settles its changes in the same
-//! order. The single writer makes a selected update exact: the batch's first update
-//! copies the variable, which nothing else changes before the commit. Excluded are
-//! variables a consumer of each write sees (`nba_merge::observed_storage`, as in
-//! `nba_merge.rs`) and models with a VPI catalog, whose applications may write or force
-//! any variable. Unpacked arrays of at most [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] packed
-//! cells get one shadow per cell by the same rules; the table costs 48 bytes per cell,
-//! which a memory written a few cells per clock does not repay. An unknown or
-//! out-of-range index writes nothing.
+//! position of the batch's first update that changes it (one that leaves it as it is
+//! is no update event), so the T1-D11 check settles its changes in the order queued
+//! records give. The single writer makes a selected update exact: the batch's first
+//! changing update copies the variable, which nothing else changes before the commit.
+//! Excluded are variables a consumer of each write sees (`nba_merge::observed_storage`,
+//! as in `nba_merge.rs`) and models with a VPI catalog, whose applications may write or
+//! force any variable. Unpacked arrays of at most
+//! [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] packed cells get one shadow per cell by the same
+//! rules; the table costs 48 bytes per cell, which a memory written a few cells per
+//! clock does not repay. An unknown or out-of-range index writes nothing.
 
 use super::nba_merge::{observed_storage, plain_variable, MonitorReads};
 use crate::sim::ir::{

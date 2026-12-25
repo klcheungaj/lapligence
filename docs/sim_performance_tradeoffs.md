@@ -792,16 +792,18 @@ processes or clock edges, at the cost of a few bytes per object.
   ([`nba_shadows.rs`](../src/sim/codegen/lowering/statements/nba_shadows.rs),
   which finds every write with the storage reference walk of
   `opt/passes/storage.rs`). An update applies to the shadow
-  (`llg_nba_shadow`, `llg_nba_shadow_selected`); the first of a batch takes
-  the sequence number its record would have taken, and `commit_nbas` writes
-  the shadow once at that position among the remaining records, so
-  storages are first written, and their changes settled, in the same order
-  (T1-D11). A whole update passes the address of its value, so no
-  descriptor is copied, and one of at most 64 bits that leaves the target
-  of a shadow holding nothing as it is costs a compare in the model and
-  takes its number there (`llg_nba_shadow` in `llg_rt.h`, `llg_nv_same`;
-  simb-clocked); other updates call the runtime, which compares only wider
-  values. A commit step per clock domain was rejected: it would move a
+  (`llg_nba_shadow`, `llg_nba_shadow_selected`); the first of a batch that
+  changes the target takes the sequence number its record would have taken,
+  and `commit_nbas` writes the shadow once at that position among the
+  remaining records, so storages are first written, and their changes
+  settled, in the same order (T1-D11, T1-D18). An update that leaves the
+  target of a shadow holding nothing as it is touches nothing (T1-D18): one
+  of at most 64 bits costs, in the model, a test of the shadow's link and a
+  compare of the target's words, whose address the model passes
+  (`llg_nba_shadow_v`, `llg_nba_shadow_idle` in `llg_rt.h`; simb-clocked,
+  simb-nba-issue); other updates call the runtime, which compares only wider
+  values. A whole update passes the address of its value, so no descriptor
+  is copied. A commit step per clock domain was rejected: it would move a
   shadow's write past a record issued between two of its updates and so
   reorder wake-ups. The updates that keep a record (array elements other
   than the cells of small arrays, below, nets, reals, native values,

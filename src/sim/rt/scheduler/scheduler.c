@@ -259,8 +259,6 @@ static LLG_HOT int32_t run_design_set(void) {
                 return 0;
             }
             commit_nbas(LLG_REGION_NBA);
-        } else {
-            nba_shadow_batch_end();
         }
         if (g.finish) return 0;
         if (design_pending_before(LLG_REGION_NBA)) continue;
@@ -649,7 +647,7 @@ LLG_HOT void llg_rt_run(void) {
             llg_wave_slot_end(g.now);
 #endif
             g.now = t;
-            g.nba_slot_sequence = llg_nba_order.sequence;
+            g.nba_slot_sequence = g.nba_sequence;
             g.region_passes = 0;
             nba_pool_step();
         }

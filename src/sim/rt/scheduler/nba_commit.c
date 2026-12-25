@@ -2,7 +2,7 @@
 static int32_t nba_due(llg_region_t region) {
     promote_delayed_nbas();
     return g.nba_queues[region].head != NULL ||
-           (region == LLG_REGION_NBA && (g.nba_shadow_head != NULL || g.nba_late_head != NULL));
+           (region == LLG_REGION_NBA && g.nba_shadow_head != NULL);
 }
 
 // SV 11.9 checks a member assignment against the tag current when it is
@@ -193,21 +193,18 @@ static LLG_WARM LLG_NOINLINE int32_t nba_comb_marks_pending(size_t* seen) {
 }
 
 // Queued updates and held shadows commit in issue order: a shadow at the
-// sequence of the batch's first update of its target, with the value of the
-// last. So every storage is first written where the first record of the
-// batch to write it would have been, and the change records open, and the
-// check settles them, in the same order. Each commit moves the base of kept
-// positions past its own, so that an update of a shadow holding nothing that
-// a callback of this commit issues is held as a new one, as it would have
-// been after the held shadow's commit. A shadow whose target nothing
-// observes but the consumers of every write opens no record: its commit is a
-// plain store (nba_shadow_plain). One whose target only members read is a
-// member's store, which marks them (comb_commit_store). The members one level
-// of the logic queues run in the order of their marks (T1-D15, T1-D17), which
-// the check gives in the order of the records: so a commit marks readers
-// itself only until the batch opens a record whose check marks members
-// (`pending`), and the members are marked in the order of the first writes
-// either way.
+// sequence of the batch's first update that changes its target, with the
+// value of the last update. So every storage is first written where the
+// first record of the batch to change it would have been, and the change
+// records open, and the check settles them, in the same order. A shadow
+// whose target nothing observes but the consumers of every write opens no
+// record: its commit is a plain store (nba_shadow_plain). One whose target
+// only members read is a member's store, which marks them
+// (comb_commit_store). The members one level of the logic queues run in the
+// order of their marks (T1-D15, T1-D17), which the check gives in the order
+// of the records: so a commit marks readers itself only until the batch
+// opens a record whose check marks members (`pending`), and the members are
+// marked in the order of the first writes either way.
 static LLG_HOT void commit_nbas(llg_region_t region) {
     promote_delayed_nbas();
     llg_nba_queue_t* queue = &g.nba_queues[region];
@@ -225,7 +222,7 @@ static LLG_HOT void commit_nbas(llg_region_t region) {
 #endif
     for (;;) {
         llg_nba_t* next = queue->head;
-        llg_nba_shadow_t* shadow = shadows ? nba_shadow_first() : NULL;
+        llg_nba_shadow_t* shadow = shadows ? g.nba_shadow_head : NULL;
         if (shadow && (!next || shadow->sequence < next->sequence)) {
             if (matured) {
                 matured = 0;
@@ -234,7 +231,6 @@ static LLG_HOT void commit_nbas(llg_region_t region) {
                 pending = 0;
             }
             nba_shadow_take(shadow);
-            if (shadow->sequence >= llg_nba_order.kept) llg_nba_order.kept = shadow->sequence + 1u;
             llg_wait_source_t* row = nba_shadow_row(shadow);
             if (!row) {
                 if (nba_shadow_plain(shadow)) {
@@ -259,8 +255,6 @@ static LLG_HOT void commit_nbas(llg_region_t region) {
             pending = 0;
         }
         nba_queue_remove(queue, next);
-        if (shadows && next->sequence >= llg_nba_order.kept)
-            llg_nba_order.kept = next->sequence + 1u;
         apply_nba(next);
         nba_destroy(next);
         pending = pending || nba_comb_marks_pending(&seen);
@@ -276,7 +270,6 @@ static LLG_HOT void commit_nbas(llg_region_t region) {
         }
     }
 #endif
-    if (shadows) nba_shadow_batch_end();
     change_defer_active = 0;
     change_check();
 }

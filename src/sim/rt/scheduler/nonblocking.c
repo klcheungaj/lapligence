@@ -1,14 +1,10 @@
 
-// Outside the runtime state `g`: whole shadow updates read and take numbers
-// in line (llg_nba_shadow, llg_rt.h). llg_rt_cleanup resets it with `g`.
-LLG_INTERNAL llg_nba_order_t llg_nba_order;
-
 static uint64_t nba_next_sequence(void) {
-    if (llg_nba_order.sequence == UINT64_MAX) {
+    if (g.nba_sequence == UINT64_MAX) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "nonblocking assignment sequence overflow");
         abort();
     }
-    return llg_nba_order.sequence++;
+    return g.nba_sequence++;
 }
 
 static LLG_HOT llg_nba_t* new_nba_in_region(uint64_t ticks, llg_region_t region) {
@@ -59,64 +55,13 @@ static void nba_queue_remove(llg_nba_queue_t* queue, llg_nba_t* n) {
 
 // The `next` of the last held shadow, so that a held shadow never has NULL.
 static llg_nba_shadow_t nba_shadow_end;
-// The `next` of a shadow that holds nothing but keeps the position of this
-// batch's first update of it (llg_nba_shadow, nba_shadow_unchanged).
-LLG_INTERNAL llg_nba_shadow_t llg_nba_shadow_unheld;
 
-static int32_t nba_shadow_sequence_order(const void* left, const void* right) {
-    uint64_t first = (*(const llg_nba_shadow_t* const*)left)->sequence;
-    uint64_t second = (*(const llg_nba_shadow_t* const*)right)->sequence;
-    return first < second ? -1 : first > second ? 1 : 0;
-}
-
-// Late holds normally come in the order of their positions; this sorts the
-// late list when they did not. Sequence numbers are unique.
-static LLG_OUTLYING void nba_shadows_sort_late(void) {
-    size_t count = 0;
-    for (llg_nba_shadow_t* shadow = g.nba_late_head; shadow != &nba_shadow_end;
-         shadow = shadow->next)
-        ++count;
-    llg_nba_shadow_t** order = (llg_nba_shadow_t**)llg_checked_malloc(
-        count, sizeof(*order), "nonblocking shadow order");
-    size_t at = 0;
-    for (llg_nba_shadow_t* shadow = g.nba_late_head; shadow != &nba_shadow_end;
-         shadow = shadow->next)
-        order[at++] = shadow;
-    llg_sort(order, count, sizeof(*order), nba_shadow_sequence_order);
-    for (size_t i = 0; i + 1 < count; ++i) order[i]->next = order[i + 1];
-    order[count - 1]->next = &nba_shadow_end;
-    g.nba_late_head = order[0];
-    g.nba_late_tail = order[count - 1];
-    g.nba_late_unsorted = 0;
-    free(order);
-}
-
-// The held shadow with the lowest sequence number of both lists, or NULL.
-static llg_nba_shadow_t* nba_shadow_first(void) {
-    llg_nba_shadow_t* shadow = g.nba_shadow_head;
-    if (LLG_CO_UNLIKELY(g.nba_late_head != NULL)) {
-        if (g.nba_late_unsorted) nba_shadows_sort_late();
-        if (!shadow || g.nba_late_head->sequence < shadow->sequence) shadow = g.nba_late_head;
-    }
-    return shadow;
-}
-
-// `shadow`, the head of its list, leaves it; the commit writes it.
+// `shadow`, the head of the held list, leaves it; the commit writes it.
 static void nba_shadow_take(llg_nba_shadow_t* shadow) {
     llg_nba_shadow_t* next = shadow->next == &nba_shadow_end ? NULL : shadow->next;
-    if (shadow == g.nba_shadow_head) {
-        g.nba_shadow_head = next;
-        if (!next) g.nba_shadow_tail = NULL;
-    } else {
-        g.nba_late_head = next;
-        if (!next) g.nba_late_tail = NULL;
-    }
+    g.nba_shadow_head = next;
+    if (!next) g.nba_shadow_tail = NULL;
     shadow->next = NULL;
-}
-
-// The batch is committed, or held nothing: kept positions are older ones.
-static LLG_HOT void nba_shadow_batch_end(void) {
-    llg_nba_order.kept = llg_nba_order.sequence;
 }
 
 static llg_nba_bucket_t* delayed_nba_bucket(uint64_t time) {
@@ -289,7 +234,7 @@ void llg_nba_hold_release(void* held, uint64_t ticks) {
 
 static void free_all_nbas(void) {
     // Held shadows commit nothing after the run; the model releases them.
-    for (llg_nba_shadow_t* shadow; (shadow = nba_shadow_first()) != NULL;)
+    for (llg_nba_shadow_t* shadow; (shadow = g.nba_shadow_head) != NULL;)
         nba_shadow_take(shadow);
     for (int32_t region = 0; region < LLG_REGION_COUNT; ++region) {
         llg_nba_queue_t* queue = &g.nba_queues[region];
@@ -551,40 +496,15 @@ static uint64_t nba_shadow_sequence(void) {
 }
 
 static int32_t nba_shadow_held(const llg_nba_shadow_t* shadow) {
-    return shadow->next != NULL && shadow->next != &llg_nba_shadow_unheld;
+    return shadow->next != NULL;
 }
 
-// Whether `shadow`, holding nothing, keeps the position of this batch's
-// first update of it.
-static int32_t nba_shadow_placed(const llg_nba_shadow_t* shadow) {
-    return shadow->next == &llg_nba_shadow_unheld && shadow->sequence >= llg_nba_order.kept;
-}
-
-// An update leaving the target as it is holds nothing: nothing else writes
-// the target before the commit, which would be no update event (IEEE
-// 1800-2009 4.3). The shadow keeps the position of the batch's first update
-// for a later update that changes the target.
-static void nba_shadow_unchanged(llg_nba_shadow_t* shadow) {
-    if (nba_shadow_placed(shadow)) return;
-    shadow->sequence = nba_shadow_sequence();
-    shadow->next = &llg_nba_shadow_unheld;
-}
-
-// Holds `shadow` at the position of the batch's first update of it. A kept
-// position lies before the shadows held since, so such a shadow joins the
-// late list, which the commit merges by sequence (nba_shadow_first).
+// Holds `shadow` at the position of the update that changes its target, the
+// batch's first such update: an update that leaves the target as it is would
+// commit no update event (IEEE 1800-2009 4.3) and holds nothing, as nothing
+// but the shadow's commit writes the target. The positions of the held list
+// rise with its order.
 static LLG_HOT void nba_shadow_hold(llg_nba_shadow_t* shadow) {
-    if (LLG_CO_UNLIKELY(nba_shadow_placed(shadow))) {
-        shadow->next = &nba_shadow_end;
-        if (g.nba_late_tail) {
-            if (g.nba_late_tail->sequence > shadow->sequence) g.nba_late_unsorted = 1;
-            g.nba_late_tail->next = shadow;
-        } else {
-            g.nba_late_head = shadow;
-        }
-        g.nba_late_tail = shadow;
-        return;
-    }
     shadow->sequence = nba_shadow_sequence();
     shadow->next = &nba_shadow_end;
     if (g.nba_shadow_tail) g.nba_shadow_tail->next = shadow;
@@ -599,17 +519,14 @@ LLG_HOT void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) {
     if (!region_can_mutate("nonblocking scheduling")) return;
     if (!nba_shadow_held(shadow)) {
         uint32_t width = llg_sv4_width(*value);
-        if (llg_sv4_width(*shadow->target) == width && sv4_same(*shadow->target, *value)) {
-            nba_shadow_unchanged(shadow);
-            return;
-        }
+        if (llg_sv4_width(*shadow->target) == width && sv4_same(*shadow->target, *value)) return;
         nba_shadow_hold(shadow);
     }
     sv4_copy(&shadow->value, value);
 }
 
-// llg_nba_shadow_v has kept the narrow updates that leave the target as it
-// is, except at the last sequence number, whose hold reports the overflow.
+// llg_nba_shadow_v has returned for the narrow updates that leave the target
+// of a shadow holding nothing as it is.
 LLG_HOT void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b) {
     if (!region_can_mutate("nonblocking scheduling")) return;
     if (!nba_shadow_held(shadow)) nba_shadow_hold(shadow);
@@ -626,7 +543,6 @@ LLG_HOT void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
                                   &offset, &width);
     if (!nba_shadow_held(shadow)) {
         if (!width || llg_sv4_range_same(*shadow->target, offset, slice)) {
-            nba_shadow_unchanged(shadow);
             sv4_destroy(&slice);
             return;
         }
