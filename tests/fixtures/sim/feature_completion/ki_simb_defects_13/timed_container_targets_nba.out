@@ -1,0 +1,15 @@
+delay '{1, 2}  1
+issue '{1}  x=5 3
+dyn '{2, 3}  assoc '{"x":4}  5
+copy '{9}  '{10}  7
+event '{6}  8
+repeat '{7, 8}  10
+automatic '{5, 2}  '{5, 5}  12
+static '{10, 5}  13
+member '{5, 3}  14
+handle '{9}  '{8}  '{1:"one"}  18
+interface '{11, 5}  20
+nba event '{5, 12}  23
+nba repeat before '{5, 12} 
+nba repeat '{6}  27
+nba assoc '{"z":13}  member '{14}  29

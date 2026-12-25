@@ -127,3 +127,50 @@ default uninitialized value for the array element type. Writing to an array
 with an invalid index shall perform no operation. Implementations may issue
 a warning if an invalid index occurs for a read or write operation of an
 array."
+
+## Timing-controlled whole-array targets (`timed_container_targets`, `neg_timed_element_member`)
+
+A whole queue, dynamic or associative array as the target of a blocking
+assignment with an intra-assignment delay or event control rejected: a
+module array with "cannot resolve assignment target", a module record member
+with "unpacked member ... has unresolved width", a subroutine record member
+with "blocking delayed assignment of this native record shape", a member
+below a member-array cell of a record element of an array with the
+misleading "hierarchical assignment target". An event-controlled
+nonblocking write of a whole module array rejected the same way. The value
+is now evaluated into a lexical copy when the statement runs and replaces
+the array when the control has passed, wherever the array is resolved then:
+module, automatic and static subroutine arrays and record members, class
+properties through a handle (`h.cq = #2 '{9}` writes the object `h` names
+after the delay, not `h2`, which `h` named at issue), interface arrays
+directly and through a virtual interface. An event-controlled nonblocking
+write of a module array or a module record member queues the value taken at
+issue (`-D NBA`, in a process of its own). A timed nonblocking write of an
+automatic or class-property array is illegal, as untimed (6.21); one through
+a virtual interface, which has no queued form, now says so.
+
+A queue member of a record element of an array (`arr[1].q2`, `arr[1].big[4].q`
+of a member array of 20 cells, and elements of them) is bound only around
+statements without timing control, so as such a target it still rejects,
+now at its location with a message naming the form; so does a nonblocking
+write with a delay of a queue below a member-array cell of such an element
+(`-D NBA`).
+
+The industry-standard simulator rejects every timing-controlled assignment
+of these arrays ("Variable sized array not supported on the right-hand side
+of this statement", and "Dynamic type in non-blocking assignment"), so the
+expected output follows the clauses; each line was checked by hand against
+the timeline in the fixture.
+
+9.4.5 (L12123-12124): "An intra-assignment delay or event control shall
+delay the assignment of the new value to the left-hand side, but the
+right-hand expression shall be evaluated before the delay, instead of after
+the delay."
+
+9.4.5 Table 9-3 (L12175-12177): "a = #5 b; [...] begin temp = b; #5 a =
+temp; end"
+
+6.21 (L7006-7007): "Automatic variables and members or elements of dynamic
+variables—class properties and dynamically sized variables—shall not be
+written with nonblocking, continuous, or procedural continuous
+assignments."

@@ -28,6 +28,10 @@ impl EmitCtx<'_, '_> {
             || self.whole_unpacked_record(member)
             || self.fixed_view_target(member)
             || self.cg.real_array_shape(member).is_some()
+            || self
+                .cg
+                .timed_container_target(member)
+                .is_some_and(|container| self.cg.model.containers[container].is_global_storage())
     }
 
     /// An element of a fixed array of strings or handles, a slice of one or

@@ -762,6 +762,35 @@ impl EmitCtx<'_, '_> {
         Err(self.cg.class_property_nba_error(&self.path, lhs, field))
     }
 
+    /// A timing-controlled nonblocking write of a whole queue, dynamic or
+    /// associative array: one of automatic or class-property storage is
+    /// illegal (SV 6.21), as its untimed form is, and one bound through a
+    /// virtual interface or a member below a member-array cell of a record
+    /// element of an array has no queued form.
+    fn reject_timed_container_nba(&self, lhs: NodeId) -> Result<(), String> {
+        if let Some(container) = self.cg.timed_container_target(lhs) {
+            if self.cg.names_interface_view(lhs) {
+                return Err(format!(
+                    "nonblocking assignment to a whole queue, dynamic or associative array through a virtual interface in `{}` is not supported",
+                    self.path
+                ));
+            }
+            if !self.cg.model.containers[container].is_global_storage() {
+                return Err(format!(
+                    "nonblocking assignment to resizable container in `{}` is illegal",
+                    self.path
+                ));
+            }
+        }
+        if self.cg.element_container_target(lhs) == Some(true) {
+            return Err(format!(
+                "nonblocking assignment to a queue or dynamic-array member of a member-array cell of a record element of an array in `{}` is not supported",
+                self.path
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_delayed_assignment(
         &mut self,
         h: NodeId,
@@ -800,6 +829,7 @@ impl EmitCtx<'_, '_> {
             );
         }
         self.reject_class_property_nba(lhs)?;
+        self.reject_timed_container_nba(lhs)?;
         let mut timed = Vec::new();
         let ticks = super::native_delays::capture_delay(
             scaled_ticks.clone(),
@@ -872,7 +902,14 @@ impl EmitCtx<'_, '_> {
             NodeKind::Stmt(StmtKind::Assign { op, .. }) => *op,
             _ => unreachable!("non-assignment passed to lower_blocking_timed_assignment"),
         };
-        if self.cg.native_record_target(lhs) {
+        let container = self.cg.timed_container_target(lhs);
+        if container.is_none() && self.cg.element_container_target(lhs).is_some() {
+            return Err(format!(
+                "a queue or dynamic-array member of a record element of an array, or an element of one, as the target of a blocking timing-controlled assignment in `{}` is not supported",
+                self.path
+            ));
+        }
+        if self.cg.native_record_target(lhs) && container.is_none() {
             wait.extend(placed);
             return self.lower_blocking_native_record(h, lhs, rhs, op, wait);
         }
@@ -881,6 +918,20 @@ impl EmitCtx<'_, '_> {
         } else {
             std::iter::once(IrStmt::Block(wait)).chain(placed).collect()
         };
+        if let Some(target) = container {
+            if op != Operation::Assignment {
+                return Err(format!(
+                    "compound assignment of a whole queue, dynamic or associative array in `{}` is illegal",
+                    self.path
+                ));
+            }
+            let path = self.path.clone();
+            let statement = self
+                .cg
+                .lower_container_timed_assignment(&path, lhs, target, rhs, wait)?;
+            self.saw_wait = true;
+            return Ok(vec![statement]);
+        }
         if op == Operation::Assignment {
             let path = self.path.clone();
             if let Some(statement) = self
@@ -1293,6 +1344,7 @@ impl EmitCtx<'_, '_> {
         };
         if !blocking {
             self.reject_class_property_nba(lhs)?;
+            self.reject_timed_container_nba(lhs)?;
         }
         if op != Operation::Assignment {
             return Err(format!(

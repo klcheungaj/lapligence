@@ -134,6 +134,51 @@ impl ExpandedConditional for ContainerConditional {
 }
 
 impl<'a> Codegen<'a> {
+    /// The whole queue, dynamic or associative array that `lhs` names, as
+    /// the target of a blocking timing-controlled assignment; `None` for a
+    /// fixed-array view, an element and an array no node resolves.
+    pub(in super::super) fn timed_container_target(&self, lhs: NodeId) -> Option<usize> {
+        self.container_of(self.p30_unwrap_cast(lhs))
+            .map(|container| container.ir)
+            .filter(|container| !self.is_fixed_view(*container))
+    }
+
+    /// `q = #d v` or `q = @(e) v` of the whole array `target`
+    /// ([`Self::timed_container_target`]): the value is evaluated into a
+    /// lexical copy before `wait` and replaces the array after it (SV 9.4.5).
+    pub(in super::super) fn lower_container_timed_assignment(
+        &mut self,
+        path: &str,
+        lhs: NodeId,
+        target: usize,
+        rhs: NodeId,
+        wait: Vec<IrStmt>,
+    ) -> Result<IrStmt, String> {
+        let temporary = self.container_temporary_like(target);
+        self.model.containers[temporary].initial_size = None;
+        let mut statements = vec![IrStmt::Container(Box::new(IrContainerStmt::Declare(
+            temporary,
+        )))];
+        // A pattern without `default:` keeps the array's default (SV
+        // 7.9.11), as an untimed assignment does.
+        if matches!(
+            self.model.containers[target].kind,
+            IrContainerKind::Associative { .. }
+        ) {
+            statements.push(IrStmt::Container(Box::new(IrContainerStmt::CopyDefault {
+                dst: temporary,
+                src: target,
+            })));
+        }
+        statements.push(self.lower_container_into(path, lhs, temporary, rhs)?);
+        statements.extend(wait);
+        statements.push(IrStmt::Container(Box::new(IrContainerStmt::Copy {
+            dst: target,
+            src: temporary,
+        })));
+        Ok(IrStmt::Block(statements))
+    }
+
     pub(in super::super) fn lower_container_assignment(
         &mut self,
         path: &str,

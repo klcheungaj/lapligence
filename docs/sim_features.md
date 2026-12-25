@@ -1309,7 +1309,12 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   object a class handle names, and whole elements of queues, dynamic,
   associative and string arrays; NBAs resolve destinations at issue and do not
   suspend. String and handle targets, records, real values, automatic and
-  recursive task bodies and static-task NBAs are covered. Repeat counts are
+  recursive task bodies and static-task NBAs are covered, as are whole
+  queue, dynamic and associative array targets of blocking controls and of
+  event-controlled NBAs; a queue member of a record element of an array
+  rejects as such a target with a message naming the form
+  ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
+  Repeat counts are
   evaluated once after the RHS: X/Z and nonpositive signed counts do not wait,
   real counts round (SV 6.12.2)
   ([sim_014](../tests/fixtures/sim/feature_completion/sim_014/readme.md)).

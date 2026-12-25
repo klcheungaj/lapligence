@@ -1652,6 +1652,42 @@ impl Codegen<'_> {
         }
     }
 
+    /// A queue, dynamic or associative array member of a record element of
+    /// container or fixed-array storage (`q[i].m`, `a[1].e[2].q`), or an
+    /// element of one (`a[1].m[0]`): only a statement without timing control
+    /// binds it (`stage_element_members`). `Some(true)` when the member lies
+    /// below a member-array cell of the element; `None` for other nodes.
+    pub(in crate::sim::codegen) fn element_container_target(&self, node: NodeId) -> Option<bool> {
+        let container_typed = |node: NodeId| {
+            matches!(
+                self.query_descriptor(node)
+                    .map(|descriptor| &descriptor.shape),
+                Some(TypeShape::Container { .. })
+            )
+        };
+        let member = |array: NodeId| {
+            if !container_typed(array) {
+                return None;
+            }
+            match self.element_member_parts(array) {
+                Some((_, _, path)) => Some(
+                    path.iter()
+                        .any(|part| matches!(part, AggregatePathPart::Index(_))),
+                ),
+                None => self.names_element_member(array).then_some(false),
+            }
+        };
+        let node = self.p30_unwrap_cast(node);
+        match self.kind(node) {
+            // The frontend base of an element select may name only the
+            // member's declaration; its path child names the member.
+            NodeKind::Expr(
+                ExprKind::ArraySelect { base, .. } | ExprKind::BitSelect { base, .. },
+            ) => member(*base).or_else(|| member(*self.node(node).children.first()?)),
+            _ => member(node),
+        }
+    }
+
     /// Whether `node` is a member path rooted at a selected array element
     /// (`recs[i].n`), which names no signal of its own.
     pub(in crate::sim::codegen) fn selected_member_path(&self, node: NodeId) -> bool {

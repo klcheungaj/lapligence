@@ -62,3 +62,49 @@ fn constant_out_of_range_member_selects_of_native_values() {
         assert!(stderr.contains(warning), "missing `{warning}`: {stderr}");
     }
 }
+
+/// A whole queue, dynamic or associative array as the target of a blocking
+/// assignment with an intra-assignment delay or event control, and of an
+/// event-controlled nonblocking one: the value is taken at issue and
+/// replaces the array when the control has passed.
+#[test]
+fn timing_controlled_whole_array_targets() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/timed_container_targets.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "timed_container_targets", expected, &[], &[]);
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/timed_container_targets_nba.out"
+    );
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "timed_container_targets",
+        expected,
+        &["-D", "NBA"],
+        &[],
+    );
+}
+
+/// A timing-controlled target that is a queue member of a record element of
+/// an array rejects with a located message naming the form.
+#[test]
+fn timing_controlled_element_member_targets_reject_located() {
+    let blocking = "a queue or dynamic-array member of a record element of an array, or an element of one, as the target of a blocking timing-controlled assignment in `tb` is not supported";
+    sim_cli::reject_case(
+        SUITE,
+        "neg_timed_element_member",
+        &format!("neg_timed_element_member.sv:17:5: [CODEGEN-001] {blocking}"),
+    );
+    sim_cli::reject_case_with_args(
+        SUITE,
+        "neg_timed_element_member",
+        &format!("neg_timed_element_member.sv:15:5: [CODEGEN-001] {blocking}"),
+        &["-D", "CELL"],
+    );
+    sim_cli::reject_case_with_args(
+        SUITE,
+        "neg_timed_element_member",
+        "neg_timed_element_member.sv:13:5: [CODEGEN-001] nonblocking assignment to a queue or dynamic-array member of a member-array cell of a record element of an array in `tb` is not supported",
+        &["-D", "NBA"],
+    );
+}
