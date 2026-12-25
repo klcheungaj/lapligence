@@ -68,3 +68,23 @@ fn slot_members_outside_a_statement_alias_reject_located() {
         &message("as the `ref` actual of a task"),
     );
 }
+
+/// `%p` of a conditional operator of queue, dynamic or associative type
+/// prints the selected arm, or both merged for an ambiguous condition.
+#[test]
+fn conditional_container_values_print_as_patterns() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_11/pattern_conditional_containers.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "pattern_conditional_containers", expected, &[], &[]);
+}
+
+/// `$strobe` and `$monitor` read a conditional container argument when they
+/// print.
+#[test]
+fn deferred_reports_read_conditional_container_values_when_printing() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_11/pattern_conditional_deferred.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "pattern_conditional_deferred", expected, &[], &[]);
+}

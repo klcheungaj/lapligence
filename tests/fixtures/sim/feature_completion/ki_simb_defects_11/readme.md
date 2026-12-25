@@ -90,3 +90,45 @@ value (`neg_slot_member_returned`) and as the `ref` actual of a task
 (`neg_slot_member_task_ref`), which may wait while it changes the array and
 whose changes the alias would publish only when it returns. The
 industry-standard simulator rejects the last form too.
+
+## `%p` of a conditional container value (`pattern_conditional_*`)
+
+`$display("%p", c ? qq[5] : t)` rejected ("only a whole queue, dynamic or
+associative array, a queue slice or a call result can be printed"), also
+with plain variables. The value is now built in a temporary of the
+conditional's type as a conditional assignment builds it: the selected arm,
+or both arms merged element by element for an ambiguous condition
+(R05-D2), and printed from it.
+
+- `pattern_conditional_containers`: plain queues, dynamic and associative
+  arrays, a queue nested in an associative array (also at a run-time key),
+  string, record and handle elements, a nested conditional, class
+  properties through `this` and a handle, a call result, a row of a fixed
+  array of queues, `$sformatf` and ambiguous conditions. The arms of the
+  ambiguous lines differ in every bit where they differ: the
+  industry-standard simulator combines differing integral elements bit by
+  bit, while llg returns the default as the clause says (R05-D2). Left out:
+  a one-element queue slice as an arm, which that simulator prints as a
+  singular value although the conditional is a queue, and `%0p`, llg's
+  shorter form (S24-D2).
+- `pattern_conditional_deferred`: `$strobe` and `$monitor` evaluate the
+  argument when they print. The expected output follows the clauses: the
+  industry-standard simulator rejects such an argument of `$strobe`
+  ("Illegal argument ... is passed to system task $strobe").
+
+11.4.11 (L15213-15215): "Otherwise, both first expression and second
+expression shall be evaluated, and their results shall be combined element
+by element. If the elements match, the element is returned. If they do not
+match, then the default-uninitialized value for that element’s type shall be
+returned."
+
+21.2.2 (L36481-36483): "The system task $strobe provides the ability to
+display simulation data at a selected time. That time is the end of the
+current simulation time, when all the simulation events have occurred for
+that simulation time, just before simulation time is advanced."
+
+21.2.3 (L36516-36518): "When a $monitor task is invoked with one or more
+arguments, the simulator sets up a mechanism whereby each time a variable or
+an expression in the argument list changes value—with the exception of the
+$time, $stime, or $realtime system functions—the entire argument list is
+displayed at the end of the time step ..."

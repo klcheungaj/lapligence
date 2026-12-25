@@ -172,7 +172,8 @@ impl Codegen<'_> {
     }
 
     /// The temporary holding a queue, dynamic or associative array value
-    /// that names no container (a queue slice, a call result), and what
+    /// that names no container (a queue slice, a call result, a conditional
+    /// operator), and what
     /// builds it where the argument is read: nothing when a statement or a
     /// report evaluator builds it first, which a value without side effects
     /// allows. `None` for any other value.
@@ -195,6 +196,12 @@ impl Codegen<'_> {
                     None => return Ok(None),
                 }
             }
+            // The selected alternative, or both merged (SV 11.4.11), copied
+            // as a conditional assignment copies it.
+            _ if self.is_conditional(source) => match self.container_valued_temporary(node)? {
+                Some(temporary) => temporary,
+                None => return Ok(None),
+            },
             _ => return Ok(None),
         };
         let build = vec![
