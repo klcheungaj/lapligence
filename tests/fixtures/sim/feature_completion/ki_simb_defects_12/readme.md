@@ -188,3 +188,46 @@ reference."
 
 9.4.2 (L11807): "An implicit event shall be detected on any change in the
 value of the expression."
+
+## Queues in member-array cells of container elements (`record_array_slot_member*`)
+
+A queue in a cell of a record member array of 16 or more cells, below an
+element of an array of such records (`arr[1].big[4].q` of `m_t arr[2]`),
+rejected: a method call with "unsupported object method receiver", a
+run-time cell index with "staged element member has no container". The
+element holds that member array in one item, so the queue has no container
+leaf of its own; a statement stages it only when a run-time index selects
+it, and then looked for such a leaf. Such a queue is now always staged
+through its selection's locator, with its type taken from the element type,
+and a select of an element of it (`arr[1].big[4].q[0]`, also
+`qs[0].sm[1].q[0]` below a smaller member array, which rejected too) finds
+the staged queue through the select's path child.
+
+- `record_array_slot_members`: module fixed, queue, associative and dynamic
+  arrays of records and a class property array, constant and run-time
+  element and cell indices, a 4x5 member array, methods, element selects,
+  whole-queue copies in and out, `foreach`, a `wait` on the size, and whole
+  element copies after changes through the alias.
+- `record_array_slot_member_refs`: such queues as the `ref` actuals of a
+  function and of a task that waits, and at invalid cell and element indices.
+  The expected output follows the clauses, checked by hand line by line:
+  the industry-standard simulator rejects such `ref` actuals ("not yet
+  supported").
+
+7.4 (L8053-8054): "Unpacked arrays can be made of any data type. Arrays
+whose elements are themselves arrays are declared as multidimensional arrays
+(see 7.4.5)."
+
+7.10.2.7 (L9145): "The push_back() method inserts the given element at the
+end of the queue."
+
+13.5.2 (L19103-19104): "Arguments passed by reference are not copied into the
+subroutine area, rather, a reference to the original argument is passed to
+the subroutine. The subroutine can then access the argument data via the
+reference."
+
+7.4.6 (L8235-8237): "If an index expression is out of the address bounds or
+if any bit in the address is X or Z, then the index shall be invalid. The
+result of reading from an array with an invalid index shall return the
+default uninitialized value for the array element type. Writing to an array
+with an invalid index shall perform no operation."

@@ -110,3 +110,22 @@ fn class_property_multidimensional_member_array_waits() {
     );
     sim_cli::run_case_backend_parity(SUITE, "class_member_arrays_2d_waits", expected, &[], &[]);
 }
+
+/// Queues in cells of record member arrays of 16 or more cells below
+/// elements of arrays of such records.
+#[test]
+fn queues_in_member_array_cells_of_record_elements() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_12/record_array_slot_members.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "record_array_slot_members", expected, &[], &[]);
+}
+
+/// Such queues as `ref` actuals and at invalid indices.
+#[test]
+fn queues_in_member_array_cells_of_record_elements_by_reference() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_12/record_array_slot_member_refs.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "record_array_slot_member_refs", expected, &[], &[]);
+}

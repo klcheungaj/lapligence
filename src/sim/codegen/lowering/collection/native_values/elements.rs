@@ -150,8 +150,10 @@ struct StagedMember {
     mutated: bool,
     /// The first node naming the member.
     node: NodeId,
-    /// A member a run-time index selects is its select's own: `path` holds
-    /// the lowest index of each run-time dimension.
+    /// A member a run-time index selects, or one nested in a member-array
+    /// cell the element holds in one item (`element_member_run_select`), is
+    /// its select's own: `path` holds the lowest index of each run-time
+    /// dimension.
     run_time: bool,
     /// An array nested in a member-array cell of a native value
     /// (`value_slot_member`), named by `node` (also `element`); `path` is
@@ -370,7 +372,7 @@ impl Codegen<'_> {
 
     /// Element shape, type descriptor and declaration-order leaves of a
     /// container's record element; container members are listed apart.
-    fn element_leaves(
+    pub(super) fn element_leaves(
         &self,
         container: usize,
         depth: usize,
@@ -2260,7 +2262,7 @@ impl Codegen<'_> {
             .map(|(_, path)| path)
             .or_else(|| {
                 self.element_member_run_select(node)
-                    .map(|(_, path, _)| path)
+                    .map(|(_, path, ..)| path)
             })
             .map(|path| unstaged_member_error(&path))
     }
@@ -2355,7 +2357,7 @@ impl Codegen<'_> {
         }
         // `afq[k][i]`: a run-time index selects the member; the element's
         // selector and the indices are read before it is bound.
-        if let Some((element, path, indices)) = self.element_member_run_select(node) {
+        if let Some((element, path, indices, _)) = self.element_member_run_select(node) {
             if let Some(member) = out
                 .iter_mut()
                 .find(|member| member.run_time && member.node == node)
@@ -3294,14 +3296,32 @@ impl Codegen<'_> {
             let leaf = leaves
                 .containers
                 .into_iter()
-                .find(|leaf| leaf.path == member.path)
-                .ok_or("staged element member has no container")?;
+                .find(|leaf| leaf.path == member.path);
+            // A member nested in a member-array slot has no leaf of its own.
+            let (element, kind, items) = match leaf {
+                Some(leaf) => (leaf.element, leaf.kind, leaf.items),
+                None => {
+                    let nested = member
+                        .run_time
+                        .then(|| self.element_member_run_select(member.node))
+                        .flatten()
+                        .map(|(.., nested)| nested);
+                    let Some(IrContainerElement::Container { element, .. }) = &nested else {
+                        return Err("staged element member has no container".to_owned());
+                    };
+                    let kind = nested
+                        .as_ref()
+                        .and_then(IrContainerElement::nested_kind)
+                        .ok_or("staged element member has no container")?;
+                    ((**element).clone(), kind, Vec::new())
+                }
+            };
             let typed = Self::descriptor_at_path(&record, &member.path);
             let ir = self.model.containers.len();
             self.model.containers.push(IrContainer {
                 c_name: format!("S_llg_container_{ir}"),
-                element: leaf.element.clone(),
-                kind: leaf.kind.clone(),
+                element,
+                kind,
                 initial_size: None,
                 activation: true,
                 class_field: None,
@@ -3337,7 +3357,7 @@ impl Codegen<'_> {
                         self.element_member_run_locator(path, member.node, member.mutated)?;
                     (IrValueItemRoot::Element(locator), items)
                 }
-                false => (locator(self, member.mutated)?, leaf.items.clone()),
+                false => (locator(self, member.mutated)?, items),
             };
             let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root,

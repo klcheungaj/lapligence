@@ -709,6 +709,15 @@ impl<'a> Codegen<'a> {
         if let Some(ir) = self.staged_path_child(select) {
             return Some(ContainerInfo { ir });
         }
+        // An element of a container member of a member-array cell of a
+        // container element (`q[0].m[1].q[2]`): the select's owner is the
+        // cell, its path child names the member a staging bound.
+        if let Some(ir) = self
+            .select_path_child(select, |child| self.staged_element_member(child).is_some())
+            .and_then(|child| self.staged_element_member(child))
+        {
+            return Some(ContainerInfo { ir });
+        }
         let (owner, members) = self.db.array_select_path(select)?;
         if let Some(ir) = self.staged_owner_member(owner, members) {
             return Some(ContainerInfo { ir });
