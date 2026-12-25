@@ -209,3 +209,19 @@ assignment scheduling without blocking the procedural flow. The nonblocking
 procedural assignment statement can be used whenever several variable
 assignments within the same time step can be made without regard to order
 or dependence upon each other."
+
+## Arrays of 2049 to 4096 records as container elements (`record_array_leaf_limit`)
+
+A native value keeps the cells of a fixed array up to 4096 cells one leaf
+per scalar member, and at most 4096 leaves in all, so a queue, dynamic or
+associative array whose elements are fixed arrays of 2049 to 4096
+two-member records rejected ("native record has more than 4096 leaves");
+above 4096 cells the array was already one item. An element whose cells
+would pass the limit is now held as one item at any size. The test runs
+`-D N=2049` and `-D N=4096` and prints the same.
+
+The expected output agrees with the industry-standard simulator except for
+the last value of `cell`: after `qa[0][7].k = 9` the element differs from
+`fa` in cell 7, so `qa[0] == fa` is 0; that simulator prints 1, the
+first-cell comparison described for `record_array_elements` (7.4.3, quoted
+there).

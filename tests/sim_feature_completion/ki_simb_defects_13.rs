@@ -147,3 +147,22 @@ fn run_time_member_cell_containers_in_conditions_reject_located() {
         &["-D", "WAIT"],
     );
 }
+
+/// Elements of queue, dynamic and associative arrays that are fixed arrays
+/// of 2049 to 4096 two-member records are held as one item, as larger ones
+/// are, instead of passing the native leaf limit.
+#[test]
+fn record_array_elements_past_the_leaf_limit() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/record_array_leaf_limit.out"
+    );
+    for size in ["N=2049", "N=4096"] {
+        sim_cli::run_case_backend_parity(
+            SUITE,
+            "record_array_leaf_limit",
+            expected,
+            &["-D", size],
+            &[],
+        );
+    }
+}

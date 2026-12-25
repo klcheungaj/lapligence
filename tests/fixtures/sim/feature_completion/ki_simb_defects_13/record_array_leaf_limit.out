@@ -1,0 +1,5 @@
+copy 5 2 -1
+eq 1 0
+cell 9 5 5 0
+dyn 9 assoc 5 1
+pop 9 5 0

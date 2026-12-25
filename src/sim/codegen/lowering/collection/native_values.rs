@@ -234,7 +234,8 @@ fn collect_native_leaves(
         // A member array of the minimum size that a record keeps in a
         // container moves as one; so does every such member array of a
         // record of the column form whose cells, one leaf each, would exceed
-        // the leaf limit.
+        // the leaf limit, and a whole value that is an array whose cells
+        // would.
         (
             IrContainerElement::FixedArray {
                 dimensions,
@@ -247,6 +248,7 @@ fn collect_native_leaves(
                 && (output.whole_members
                     || (!output.columns && !super::record_columns::member_column(descriptor))))
                 || crate::sim::ir::fixed_cells_count(count)
+                || (path.is_empty() && column_cell_leaves(element) > NATIVE_VALUE_MAX_LEAVES as u64)
         }) =>
         {
             output.fixed.push(NativeFixedLeaf {
