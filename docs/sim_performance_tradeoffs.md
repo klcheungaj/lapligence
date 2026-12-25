@@ -1815,13 +1815,16 @@ processes or clock edges, at the cost of a few bytes per object.
   changes. Release builds, 5 alternating rounds on one CPU each: the core
   testbench whose random case builder writes `int` locals and parts of a
   wide local runs 1.19x (5 of 5), a second 1.04x (5 of 5) and a third 1.05x
-  by its fastest round. Of the perf rows, `prio_mux.sv`, whose generated C
-  and called entries do not change, runs 7% to 15% slower in every batch:
-  the new runtime functions move the hot functions after them (by 2.8 kB;
-  unmarked, they still moved by the inliner's changes, and with
-  `-falign-functions=64` it stays 4% to 6% slower). Out of line, the two
-  word entries the part stores call keep `enqueue_region` inlined in
-  `wake_proc_at`.
+  by its fastest round. The new entries are `LLG_WARM`: 5 of the 19 perf
+  rows store parts of variables at all. Marked hot, they moved the hot
+  functions after them by 2.8 kB and `prio_mux.sv`, whose generated C and
+  called entries do not change, ran 7% to 15% slower in every batch; warm,
+  it runs 4.6% slower (median of 10 rounds; 1 of 10 faster). What still
+  moves the hot block by 0.6 kB is the inliner: with a second caller,
+  `sig_write_selected` and `comb_store_changed` stay out of line, so
+  `llg_ba_selected` and its callers shrink, and `sig_write_at` inlines one
+  more copy. Out of line, the two word entries the part stores call keep
+  `enqueue_region` inlined in `wake_proc_at`.
 
 ### Released heap value scopes kept for reuse
 

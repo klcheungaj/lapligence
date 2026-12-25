@@ -590,8 +590,8 @@ LLG_INTERNAL LLG_HOT LLG_NOINLINE void llg_comb_store_v(sv4_t* target, uint64_t 
     llg_nv_descriptor_end(&value);
 }
 
-LLG_INTERNAL LLG_HOT void llg_comb_store_bits_v(sv4_t* target, int64_t low, uint32_t count,
-                                                uint64_t a, uint64_t b, uint32_t output) {
+LLG_INTERNAL LLG_WARM void llg_comb_store_bits_v(sv4_t* target, int64_t low, uint32_t count,
+                                                 uint64_t a, uint64_t b, uint32_t output) {
     uint32_t width = llg_sv4_width(*target);
     if (width <= 64u) {
         bits_merged(target, low, count, &a, &b);

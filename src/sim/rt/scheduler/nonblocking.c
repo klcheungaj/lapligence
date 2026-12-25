@@ -1009,7 +1009,7 @@ static inline void bits_put(sv4_t* target, uint32_t lsb, uint32_t count, uint64_
     llg_nv_descriptor_end(&slice);
 }
 
-LLG_HOT void llg_ba_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a, uint64_t b) {
+LLG_WARM void llg_ba_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a, uint64_t b) {
     uint32_t width = llg_sv4_width(*target);
     if (width <= 64u) {
         int8_t is_signed = llg_sv4_signed(*target);
@@ -1039,8 +1039,8 @@ LLG_HOT void llg_ba_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t 
     llg_value_scope_end(whole);
 }
 
-LLG_HOT void llg_ba_local_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a,
-                                 uint64_t b) {
+LLG_WARM void llg_ba_local_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a,
+                                  uint64_t b) {
     uint32_t width = llg_sv4_width(*target);
     if (width <= 64u) {
         bits_merged(target, low, count, &a, &b);
