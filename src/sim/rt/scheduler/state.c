@@ -399,7 +399,8 @@ struct llg_sampled_domain;
  * each Preponed sample compares before it copies, and a change clears the
  * settled outcomes of the `reader_count` member positions at `readers` and
  * makes the `domain_count` domains at `domains` evaluate at their next
- * tick. */
+ * tick. The compare reads the watch's pair at the same index of
+ * g.sampled_watch_pairs. */
 typedef struct {
     llg_sampled_value_t* record;
     uint32_t* readers;
@@ -407,6 +408,14 @@ typedef struct {
     uint32_t domain_count;
     struct llg_sampled_domain** domains;
 } llg_sampled_watch_t;
+
+/* What each Preponed sample compares for a watch, kept apart so the compare
+ * loop reads one dense array: the image (the record's value) and its
+ * signal. */
+typedef struct {
+    sv4_t* image;
+    const sv4_t* signal;
+} llg_sampled_watch_pair_t;
 
 /* Preponed snapshot of one real variable; the value is numeric, never a
  * packed bit image. */
@@ -1431,6 +1440,7 @@ typedef struct {
     // Signal images settling batch members read, and the member positions
     // of every input (owned; llg_assertion_register_inputs).
     llg_sampled_watch_t* sampled_watches;
+    llg_sampled_watch_pair_t* sampled_watch_pairs;
     size_t sampled_watch_count;
     uint32_t* assertion_input_readers;
     // The followed domains of every watched image and cell image (owned;

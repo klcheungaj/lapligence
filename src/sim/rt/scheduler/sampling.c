@@ -607,13 +607,23 @@ static LLG_OUTLYING llg_sampled_watch_t* sampled_watch_of(llg_sampled_value_t* i
     size_t at = g.sampled_watch_count;
     if (at >= UINT32_MAX) return NULL;
     if ((at & (at - 1u)) == 0) {
+        const size_t capacity = at ? at * 2u : 1u;
         llg_sampled_watch_t* grown = (llg_sampled_watch_t*)llg_checked_malloc(
-            at ? at * 2u : 1u, sizeof(*grown), "sampled image watches");
-        if (at) memcpy(grown, g.sampled_watches, at * sizeof(*grown));
+            capacity, sizeof(*grown), "sampled image watches");
+        llg_sampled_watch_pair_t* pairs = (llg_sampled_watch_pair_t*)llg_checked_malloc(
+            capacity, sizeof(*pairs), "sampled image watches");
+        if (at) {
+            memcpy(grown, g.sampled_watches, at * sizeof(*grown));
+            memcpy(pairs, g.sampled_watch_pairs, at * sizeof(*pairs));
+        }
         free(g.sampled_watches);
+        free(g.sampled_watch_pairs);
         g.sampled_watches = grown;
+        g.sampled_watch_pairs = pairs;
     }
     g.sampled_watches[at] = (llg_sampled_watch_t){.record = item};
+    g.sampled_watch_pairs[at] = (llg_sampled_watch_pair_t){.image = &item->value,
+                                                           .signal = item->signal};
     g.sampled_watch_count = at + 1u;
     item->watch = (uint32_t)(at + 1u);
     return &g.sampled_watches[at];
@@ -930,15 +940,28 @@ LLG_WARM int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
     }
 }
 
-/* The images settling batch members read: one that changes clears their
- * settled outcomes. A historied one copies again with its history below. */
+// Whether a narrow image already holds `value`: 0 for a wide one.
+static inline int32_t sampled_narrow_same(const sv4_t* image, const sv4_t* value) {
+    return llg_nv_same(image, value) && llg_sv4_signed(*image) == llg_sv4_signed(*value);
+}
+
+// The watched image at `index` that the narrow compare did not find equal.
+static LLG_OUTLYING void sample_watched_image(size_t index) {
+    const llg_sampled_watch_pair_t* pair = &g.sampled_watch_pairs[index];
+    if (sampled_same(pair->image, pair->signal)) return;
+    sv4_copy(pair->image, pair->signal);
+    sampled_watch_changed(&g.sampled_watches[index]);
+}
+
+/* The images settling batch members and followed domains read: one that
+ * changes notifies them. A historied one copies again with its history
+ * below. */
 static LLG_OUTLYING void sample_preponed_watched(void) {
-    for (size_t index = 0; index < g.sampled_watch_count; index++) {
-        const llg_sampled_watch_t* watch = &g.sampled_watches[index];
-        llg_sampled_value_t* item = watch->record;
-        if (sampled_same(&item->value, item->signal)) continue;
-        sv4_copy(&item->value, item->signal);
-        sampled_watch_changed(watch);
+    const llg_sampled_watch_pair_t* pairs = g.sampled_watch_pairs;
+    const size_t count = g.sampled_watch_count;
+    for (size_t index = 0; index < count; index++) {
+        if (LLG_CO_LIKELY(sampled_narrow_same(pairs[index].image, pairs[index].signal))) continue;
+        sample_watched_image(index);
     }
 }
 

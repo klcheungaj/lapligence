@@ -880,13 +880,22 @@ static void exercise_settled_members(void) {
 }
 
 static unsigned follow_calls;
+static unsigned follow_wide_calls;
 static sv4_t follow_input;
+static sv4_t follow_wide;
 static const sv4_t* follow_image;
+static const sv4_t* follow_wide_image;
 
 static void follow_value(void* data, sv4_t* out) {
     (void)data;
     follow_calls++;
     sv4_copy(out, follow_image);
+}
+
+static void follow_wide_value(void* data, sv4_t* out) {
+    (void)data;
+    follow_wide_calls++;
+    sv4_copy(out, follow_wide_image);
 }
 
 static void follow_sample(uint64_t value) {
@@ -912,20 +921,30 @@ static void exercise_followed_domains(void) {
     probe_ref_count = 0;
     sv4_t clock = sv4_zero(1, 0);
     follow_input = sv4_from_u64(3, 8, 0);
+    follow_wide = sv4_zero(100, 0);
     follow_image = llg_sampled_register_value(&follow_input);
+    follow_wide_image = llg_sampled_register_value(&follow_wide);
     CHECK(llg_sampled_clock_register_edge(0, &clock, LLG_EV_POSEDGE, NULL, NULL) == 1);
     follow_calls = 0;
+    follow_wide_calls = 0;
     CHECK(llg_sampled_domain_register(0, 0, follow_value, NULL, 3) == 1);
-    CHECK(follow_calls == 1);
-    static llg_sampled_domain_input_row_t rows[1];
+    CHECK(llg_sampled_domain_register(1, 0, follow_wide_value, NULL, 1) == 1);
+    CHECK(follow_calls == 1 && follow_wide_calls == 1);
+    static llg_sampled_domain_input_row_t rows[2];
     rows[0] = (llg_sampled_domain_input_row_t){.domain = 0, .signal = probe_object(&follow_input)};
-    const llg_reg_table_t table = probe_table(rows, 1);
+    rows[1] = (llg_sampled_domain_input_row_t){.domain = 1, .signal = probe_object(&follow_wide)};
+    const llg_reg_table_t table = probe_table(rows, 2);
     CHECK(llg_sampled_register_domain_inputs(&table, 1) == 1);
     llg_sampled_domain_t* domain = find_sampled_domain(0);
     CHECK(domain->followed && domain->stale);
-    CHECK(g.sampled_watch_count == 1 && g.sampled_values == NULL);
+    CHECK(g.sampled_watch_count == 2 && g.sampled_values == NULL);
     CHECK(g.sampled_watches[0].domain_count == 1 && g.sampled_watches[0].domains[0] == domain);
     CHECK(g.sampled_watches[0].reader_count == 0);
+    /* The compare reads each image and its signal from one dense pair. */
+    CHECK(g.sampled_watch_pairs[0].image == follow_image &&
+          g.sampled_watch_pairs[0].signal == &follow_input);
+    CHECK(g.sampled_watch_pairs[1].image == follow_wide_image &&
+          g.sampled_watch_pairs[1].signal == &follow_wide);
     CHECK(llg_sampled_register_domain_inputs(&table, 1) == 0);
     llg_last_failure = 0;
     g.finish = 0;
@@ -951,13 +970,26 @@ static void exercise_followed_domains(void) {
     follow_sample(9);
     sampled_clock_record(sampled);
     CHECK(follow_calls == 3 + 3 * checks);
+    /* The wide image: every bit changes, then none. */
+    CHECK(follow_wide_calls == 2 + 4 * checks);
+    sv4_replace(&follow_wide, sv4_fill(1, 100, 0));
+    follow_sample(9);
+    CHECK(follow_calls == 3 + 3 * checks && find_sampled_domain(1)->stale);
+    CHECK(sv4_same(*follow_wide_image, follow_wide));
+    sampled_clock_record(sampled);
+    CHECK(follow_calls == 3 + 4 * checks && follow_wide_calls == 3 + 4 * checks);
+    follow_sample(9);
+    sampled_clock_record(sampled);
+    CHECK(follow_wide_calls == 3 + 5 * checks);
     /* The history holds every tick's sample, newest last. */
     g.now++;
-    CHECK(follow_past(1) == 9 && follow_past(2) == 9 && follow_past(3) == 3);
+    CHECK(follow_past(1) == 9 && follow_past(2) == 9 && follow_past(3) == 9);
     llg_rt_cleanup();
     CHECK(g.sampled_domain_readers == NULL && g.sampled_watches == NULL);
+    CHECK(g.sampled_watch_pairs == NULL);
     sv4_destroy(&clock);
     sv4_destroy(&follow_input);
+    sv4_destroy(&follow_wide);
 }
 
 static void exercise_shared_actions(void) {

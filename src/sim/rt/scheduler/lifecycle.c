@@ -98,6 +98,8 @@ static void free_sampled_values(void) {
     }
     free(g.sampled_watches);
     g.sampled_watches = NULL;
+    free(g.sampled_watch_pairs);
+    g.sampled_watch_pairs = NULL;
     g.sampled_watch_count = 0;
     free(g.assertion_input_readers);
     g.assertion_input_readers = NULL;
