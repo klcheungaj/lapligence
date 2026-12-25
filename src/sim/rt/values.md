@@ -11,8 +11,13 @@ as long as queued/ref users require them.
 Value classes (`value/class.h`, chosen by `emit_c::owned::value_class`):
 a packed value of 1 to 64 bits moves through the hot stores as its two VPI
 words (`llg_nba_shadow_v`, `llg_nba_element_shadow_v`, `llg_ba_local_v`,
-`llg_comb_store_v`, `llg_net_store_v`); wider values, and a narrow tree's
-exact result (X or Z possible), take the descriptor entries.
+`llg_comb_store_v`, `llg_net_store_bits_v`); wider values, and a narrow tree's
+exact result (X or Z possible), take the descriptor entries. A plain net
+group's driver store takes one entry per site (`emit_c/owned/stores.rs`,
+`assign_net_bits`): the words where its value is known to be exact, else the
+descriptor (`llg_net_store_bits`), which a narrow tree's two renderings both
+write; the runtime compares, marks and sets the stored range on the words of
+the net (`llg_nv_range_a`, `llg_nv_range_b`, `llg_nv_range_put`).
 A wide value (65 to `LLG_CLASS_WIDE_MAX_BITS` bits) stays a descriptor in
 storage: the A plane out of line, the B plane only while it holds X or Z.
 Generated code computes a wide tree on the A words with the kernels of

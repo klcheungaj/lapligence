@@ -148,8 +148,8 @@ nothing), the exact branch converts as a store does, and the value is marked
 so that `convert` adds no second conversion. Where the store takes a narrow
 value by its words (`Frame::words_consumer`: a shadow's or an array cell
 shadow's update, a combinational member's store, an unobserved local's
-store, a plain net's store; `Frame::assign_words` finds a whole target, or a
-cell from pure indices, first), each branch calls the store instead
+store; `Frame::assign_words` finds a whole target, or a cell from pure
+indices, first), each branch calls the store instead
 (`narrow_consume_assigned`): the native one by words with the native
 expression and no unknown bits, the exact one through the store's descriptor
 entry with its result (one call, not a second in-line copy of the word

@@ -158,11 +158,12 @@ parameter payloads remain structural; ULL payloads and selected wait-dependency
 whose selections are the instance's connection) may become record fields, and
 in generate-instance bodies so may the constant bounds of `sv4_part_select` and
 `sv4_part_select_to` (a genvar-dependent part-select actual folded per
-iteration) and the same bound in the select's native form (`LLG_NV_PART`,
-`LLG_NV_SLICE_A`, `LLG_NV_SLICE_B`), as `int64_t` operands, and so may a
-decimal cell subscript of a model array operand (`array[3]`) or the cell
-argument of `llg_fixed_array_cell(&array, 3)` (an iteration's own cells, in
-its wait dependencies and outputs), as `size_t` operands. Operands of one
+iteration), the same bound in the select's native form (`LLG_NV_PART`,
+`LLG_NV_SLICE_A`, `LLG_NV_SLICE_B`) and the low bit of a plain net group's
+store (`llg_net_store_bits`, `llg_net_store_bits_v`), as `int64_t` operands,
+and so may a decimal cell subscript of a model array operand (`array[3]`) or
+the cell argument of `llg_fixed_array_cell(&array, 3)` (an iteration's own
+cells, in its wait dependencies and outputs), as `size_t` operands. Operands of one
 kind whose values are equal in every member of a class read one record field:
 a payload a body spells more than once (a literal in both renderings of a
 narrow tree, a select bound in a test and in the value) costs each instance

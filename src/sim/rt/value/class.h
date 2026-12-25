@@ -239,6 +239,52 @@ static inline const uint64_t* llg_wv_plane_b(const sv4_t* value) {
 }
 #endif
 
+/* Bits [low, low + count) of `value`, a range of 1 to 64 bits inside its
+ * width: their A and B words, read in place, and their store from words.
+ * llg_nv_range_put stores in place where no B plane appears or goes (a value
+ * of at most 64 bits, or known bits into a wide value without X or Z) and
+ * otherwise returns 0 and stores nothing: the caller then stores the bits
+ * with llg_sv4_range_copy, which adds or drops the plane. */
+#if LLG_SV4_USE_GMP
+static inline uint64_t llg_nv_range_a(const sv4_t* value, uint32_t low, uint32_t count) {
+    return llg_cw_bits(llg_wv_plane_a(value), low, count);
+}
+static inline uint64_t llg_nv_range_b(const sv4_t* value, uint32_t low, uint32_t count) {
+    const uint64_t* b = llg_wv_plane_b(value);
+    return b ? llg_cw_bits(b, low, count) : 0;
+}
+static inline int32_t llg_nv_range_put(sv4_t* value, uint32_t low, uint32_t count, uint64_t a,
+                                       uint64_t b) {
+    if (value->width <= 64u) {
+        llg_cw_set_bits(&value->data.small.a, low, count, a);
+        llg_cw_set_bits(&value->data.small.b, low, count, b);
+        return 1;
+    }
+    if (value->data.wide.b || b)
+        return 0;
+    llg_cw_set_bits(value->data.wide.a, low, count, a);
+    return 1;
+}
+#else
+static inline uint64_t llg_nv_range_a(const sv4_t* value, uint32_t low, uint32_t count) {
+    return llg_sv4_plane_slice(*value, low, count, LLG_SV4_BITS) |
+           llg_sv4_plane_slice(*value, low, count, LLG_SV4_X);
+}
+static inline uint64_t llg_nv_range_b(const sv4_t* value, uint32_t low, uint32_t count) {
+    return llg_sv4_plane_slice(*value, low, count, LLG_SV4_X) |
+           llg_sv4_plane_slice(*value, low, count, LLG_SV4_Z);
+}
+static inline int32_t llg_nv_range_put(sv4_t* value, uint32_t low, uint32_t count, uint64_t a,
+                                       uint64_t b) {
+    (void)value;
+    (void)low;
+    (void)count;
+    (void)a;
+    (void)b;
+    return 0;
+}
+#endif
+
 /* Bind `view`, a descriptor the emitter declares, to the known wide value
  * whose A plane is `a` for a store that reads a descriptor: on the compact
  * backend it borrows `a`; the legacy one copies it into `slot`, a temporary

@@ -917,7 +917,7 @@ fn generated_net_contribution_slots_are_instance_record_fields() {
     // each driver's bit, and the store names no slot.
     let source = render_source_with_execution_options("net_slots.sv", "module tb; wire [3:0] d; for (genvar i=0; i<4; i++) begin : g assign d[i] = i[0]; end initial #1 $finish; endmodule", ExecutionAnalysisOptions::default());
     assert!(
-        source.contains("llg_net_store_selected(&g_net_0, "),
+        source.contains("llg_net_store_bits_v(&g_net_0, (int64_t)I->"),
         "{source}"
     );
     assert!(!source.contains("llg_net_write_selected"), "{source}");

@@ -73,13 +73,24 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
 (`owned.rs`, `owned/stores.rs`, `owned/narrow.rs`):
 
 - Whole stores of 1 to 64 bits into a shadowed variable or cell, a
-  combinational member's output, a proven local or a plain net take the value
+  combinational member's output or a proven local take the value
   by its two words (`Frame::words_consumer`, `rt/value/class.h`): the
   shadow, member and local entries compare the words with the target's and
   store them without touching its width and sign, which stay those of the
   type (the static shape). A narrow tree calls the word entry from its
   native branch and the descriptor entry from its exact one (evaluation.md,
   "Narrow trees").
+- A driver's store into a plain net group (the whole net, a bit, a part or
+  an indexed part, `Frame::assign_net_bits`) names the select's low bit, a
+  literal where the position is a known constant (else the plan's,
+  `llg_net_plan_low`), and the part's width, so no select plan is built.
+  Each site holds one call of one form, chosen by a static fact of its
+  value: `llg_net_store_bits_v` with the words of a known constant or of a
+  narrow tree whose native rendering needs no test, otherwise
+  `llg_net_store_bits` with a descriptor, which a narrow tree fills from both
+  its branches (`narrow_consume_assigned_once`), a wide tree binds
+  (`llg_class_view`) and storage is read through in place. Instance bodies
+  share with the low bit as a record field (`model/sharing.rs`).
 - A selected blocking store into a variable wider than 64 bits that is not
   a combinational output calls `llg_ba_selected` (or `llg_ba_local_selected`
   for a proven local) with the selection plan: the runtime writes the bits in

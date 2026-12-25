@@ -1625,7 +1625,8 @@ processes or clock edges, at the cost of a few bytes per object.
   [`plain_groups.rs`](../src/sim/codegen/lowering/plain_groups.rs), decision
   SB-D6). It keeps its `llg_net_t`, alias views, readers and every table, but
   has no driver slot: each driver stores its bits into the resolved value
-  (`llg_net_store`, `llg_net_store_selected`), which takes the members'
+  (`llg_net_store_bits`, `llg_net_store_bits_v`; [by their
+  words](#plain-net-stores-by-their-words)), which takes the members'
   plain-store rule for a part (`comb_plain_part`: mark the readers of the
   changed bits, or publish the part) and refreshes the views that read them.
   Whatever needs the drivers keeps the slots (`Kept`): the VPI catalog,
@@ -1704,6 +1705,47 @@ processes or clock edges, at the cost of a few bytes per object.
   their spreads, and is not kept. The perf rows are unchanged: only
   `gen16_proto.sv` generates different C (0.6% faster, inside its spread), the
   other executables are identical.
+
+### Plain net stores by their words
+
+- **Trade-off:** a driver's store into a plain group built a select plan
+  (`sv4_select_plan_*`) or a temporary descriptor for every bit and part,
+  and the runtime compared, marked and copied the part as a descriptor
+  (`llg_net_store_selected`); the descriptor operations under net stores
+  took 11.7% of the samples of `tmac_slice` and 8.7% of `tmac_engine`'s.
+  Storing a narrow value by its words from a tree's native branch and the
+  descriptor from its exact one, as other word stores do, adds the second
+  call at every site: 2% to 21% more generated `.text` in the converted
+  testbenches. One form per site instead keeps the descriptor wherever the
+  value can hold X or Z, so a store of a signal still writes a temporary.
+- **Decision:** the store names the select's low bit (a literal for a
+  known constant position, spelled as the index's payload where the low
+  bit is the index, so a shared body keeps one record field; else the
+  plan's, `llg_net_plan_low`) and its width. It takes one entry by a static
+  fact of its value: `llg_net_store_bits_v` with the words of a known
+  constant or of a narrow tree that needs no test, else
+  `llg_net_store_bits` with a descriptor, which both branches of a tree
+  write ([storage](../src/sim/emit_c/storage.md#narrow-owners)). The
+  runtime clips the bits to the net (11.5.1), compares and marks the
+  readers of the changed bits on the net's words, and sets them in place
+  where no unknown plane appears or goes; the entries are `LLG_WARM`.
+- **Evidence:** CPU seconds of alternating base and tip runs, five pairs on
+  one core each: `tmac_slice` 1.20 times as fast (paired median; 4.74 to
+  3.81 s), `tmac_tile` 1.21 (1.71 to 1.42 s), `tmac_engine` 1.17 (33.3 to
+  27.8 s), `tmac_engine_real` 1.39 (302.7 to 214.6 s), `seq_top` 1.02 and
+  `tmac_acc` within its spread, with identical output. Generated `.text`
+  0.01% to 1.26% smaller, instance records as small as before or smaller;
+  peak RSS equal (the peak live heap of `seq_top` within 224 bytes). The
+  perf rows' generated C is
+  identical except the two `many_processes` rows (one record field per
+  instance, as before); their runtime's hot and warm functions take one
+  page more and move by whole lines. Two rows are slower beyond 1.5%:
+  `v_containers` (+3.3% median, +5.6% minimum, 3 of 10 rounds) and
+  `v_scheduler` (+3.7% and +2.5% in two passes of five rounds), while
+  `v_scheduler_x10`, the same design at ten times the rounds, is 6.3%
+  faster: a cost per run, not per event. The rest are within 1.5% or
+  faster; three of them only when rerun (`c_tasks` +4.9% then +0.7%,
+  `v_assertions` +2.1% then +0.1%, `c_wide_values` +1.7% then +0.2%).
 
 ### Selected readers outside the changed bits (not kept)
 
@@ -2935,10 +2977,12 @@ processes or clock edges, at the cost of a few bytes per object.
   (`LLG_NV_B`); a temporary keeps the shape compare (`LLG_NV_TB`). A build
   with `LLG_CO_DEBUG` checks the shape at every storage store and every
   read by words. A whole store of 1 to 64 bits into a shadowed variable or
-  cell, a member's output, an unobserved frame cell or a plain net takes the
+  cell, a member's output or an unobserved frame cell takes the
   value's two VPI words from the tree's native branch (`llg_nba_shadow_v`,
-  `llg_nba_element_shadow_v`, `llg_comb_store_v`, `llg_ba_local_v`,
-  `llg_net_store_v`; [storage](../src/sim/emit_c/storage.md#narrow-owners),
+  `llg_nba_element_shadow_v`, `llg_comb_store_v`, `llg_ba_local_v`; a plain
+  net's store takes one entry per site, [by its
+  words](#plain-net-stores-by-their-words);
+  [storage](../src/sim/emit_c/storage.md#narrow-owners),
   [evaluation](../src/sim/emit_c/evaluation.md)); the exact branch, which
   runs only for X or Z, keeps the descriptor entry with its result, and a
   narrow run-time index converts from the words on the native path
