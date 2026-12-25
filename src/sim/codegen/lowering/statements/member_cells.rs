@@ -35,7 +35,7 @@ impl EmitCtx<'_, '_> {
     /// statement `h` names, when `h` evaluates its operands once, at its
     /// start: an assignment without timing control, a call, a system task or
     /// a `return`. Conditions, loop headers and waits keep their rejection.
-    pub(super) fn statement_member_cell(&self, h: NodeId) -> Option<MemberCell> {
+    pub(super) fn statement_member_cell(&mut self, h: NodeId) -> Option<MemberCell> {
         if !matches!(
             self.cg.kind(h),
             NodeKind::Stmt(StmtKind::Assign { delay: None, .. })
@@ -52,7 +52,9 @@ impl EmitCtx<'_, '_> {
                 continue;
             }
             if let Some(cell) = self.member_cell(node) {
-                return Some(cell);
+                if self.member_cell_resolves(&cell) {
+                    return Some(cell);
+                }
             }
             pending.extend(self.cg.node(node).children.iter().rev().copied());
         }
@@ -63,7 +65,7 @@ impl EmitCtx<'_, '_> {
     /// loop header, wait or timed assignment of statement `h`, which
     /// evaluates it again or after the statement starts: it rejects at the
     /// member. Nested statements check their own expressions.
-    pub(super) fn reject_member_cells(&self, h: NodeId) -> Result<(), String> {
+    pub(super) fn reject_member_cells(&mut self, h: NodeId) -> Result<(), String> {
         let mut pending = match self.cg.kind(h) {
             NodeKind::Stmt(
                 StmtKind::While { cond, .. }
@@ -89,7 +91,10 @@ impl EmitCtx<'_, '_> {
             if matches!(self.cg.kind(node), NodeKind::Stmt(_)) {
                 continue;
             }
-            if let Some(cell) = self.member_cell(node) {
+            if let Some(cell) = self
+                .member_cell(node)
+                .filter(|cell| self.member_cell_resolves(cell))
+            {
                 return Err(self.cg.locate_error(
                     cell.member,
                     format!(
@@ -126,6 +131,9 @@ impl EmitCtx<'_, '_> {
         let NodeKind::Expr(ExprKind::ArraySelect { base, indices }) = self.cg.kind(select) else {
             return None;
         };
+        if self.cg.names_element_member(select) {
+            return None;
+        }
         let [index] = indices[..] else {
             return None;
         };
@@ -156,6 +164,23 @@ impl EmitCtx<'_, '_> {
                 bounds: (left, right),
                 unselected: constant.is_some(),
             })
+    }
+
+    /// Whether the member `cell` names is an array once its index is a
+    /// declared one, as with a constant index: only such members lower per
+    /// cell.
+    fn member_cell_resolves(&mut self, cell: &MemberCell) -> bool {
+        let (left, right) = cell.bounds;
+        let previous = self
+            .cg
+            .index_pins
+            .insert(cell.index, i128::from(left.min(right)));
+        let resolves = self.cg.container_of(cell.member).is_some();
+        match previous {
+            Some(value) => self.cg.index_pins.insert(cell.index, value),
+            None => self.cg.index_pins.remove(&cell.index),
+        };
+        resolves
     }
 
     /// Lower statement `h` once per cell of `cell`'s member array, and once
