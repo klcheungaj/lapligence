@@ -797,9 +797,10 @@ fn render_coroutine_branches(
 /// Descriptors nothing may reference: callback hosts
 /// ([`crate::sim::ir::IrProcess::callback_host`]), coroutine subroutines
 /// no call reaches (SIM-008) and the actions of concurrent assertions that
-/// are not registered ([`crate::sim::ir::IrModel::assertion_evaluated`]).
+/// are not registered ([`crate::sim::ir::IrModel::evaluated_assertions`]).
 fn unreferenced_descs(execution: &ExecutionModel) -> BTreeSet<String> {
     let model = execution.ir();
+    let evaluated = model.evaluated_assertions();
     model
         .processes
         .iter()
@@ -817,7 +818,7 @@ fn unreferenced_descs(execution: &ExecutionModel) -> BTreeSet<String> {
                 .assertions()
                 .iter()
                 .enumerate()
-                .filter(|&(index, _)| !model.assertion_evaluated(index))
+                .filter(|&(index, _)| !evaluated[index])
                 .flat_map(|(_, assertion)| {
                     assertion
                         .pass_action()

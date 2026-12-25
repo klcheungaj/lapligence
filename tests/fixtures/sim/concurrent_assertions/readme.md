@@ -130,7 +130,7 @@ pass visits only the assertions an edge reached (marked per clock edge).
 `constant_properties.sv` (expected output: the reference run of the same
 file) holds parameter checks written as concurrent assertions: an `assert`
 or `assume` of a constant that holds, with no pass action, is not evaluated
-(`IrModel::assertion_evaluated`), and every other constant keeps its
+(`IrModel::evaluated_assertions`), and every other constant keeps its
 results. Lines of `SystemVerilog-1800-2009.txt`:
 - 16.15.5 L26683-26684: "a new evaluation attempt of the underlying
   property_spec begins at every occurrence of its leading clock event." Six

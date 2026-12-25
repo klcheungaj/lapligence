@@ -210,7 +210,7 @@ pub(in crate::sim::emit_c) fn callbacks(
         )?);
     }
     for (index, assertion) in model.assertions().iter().enumerate() {
-        if !model.assertion_evaluated(index) || batches.member(index).is_some() {
+        if !batches.evaluated(index) || batches.member(index).is_some() {
             continue;
         }
         assertion_callbacks(base, index, assertion, &mut out)

@@ -507,7 +507,7 @@ fn assertion_tables(
             .assertions()
             .iter()
             .enumerate()
-            .filter(|(index, _)| model.assertion_evaluated(*index))
+            .filter(|(index, _)| batches.evaluated(*index))
     };
     let mut extras = HashMap::new();
     // A batch member has none of the rarer roles (`IrAssertion::batchable`).

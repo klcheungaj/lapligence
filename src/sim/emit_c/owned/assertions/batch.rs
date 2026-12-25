@@ -17,6 +17,8 @@ pub(in crate::sim::emit_c) const ASSERTION_BATCH_CHUNK: usize = 8;
 /// model keeps assertion coverage tables (whose items count and call back
 /// every attempt) or a free checker variable set names the assume.
 pub(in crate::sim::emit_c) struct AssertionBatches {
+    /// Whether each assertion is registered, by IR index.
+    evaluated: Vec<bool>,
     /// The batch of each assertion, by IR index.
     member_of: Vec<Option<u32>>,
     batches: Vec<Batch>,
@@ -31,17 +33,14 @@ struct Batch {
 
 impl AssertionBatches {
     pub(in crate::sim::emit_c) fn plan(model: &IrModel) -> Result<Self, String> {
-        let free_assumes = model
-            .free_sets()
-            .iter()
-            .flat_map(|set| set.assumes().iter().copied())
-            .collect::<std::collections::HashSet<_>>();
+        let free_assumes = model.free_set_assumes();
+        let evaluated = model.evaluated_assertions();
         let mut keys = std::collections::HashMap::new();
         let mut batches: Vec<Batch> = Vec::new();
         let mut member_of = Vec::with_capacity(model.assertions().len());
         let mut position = 0u32;
         for (index, assertion) in model.assertions().iter().enumerate() {
-            if !model.assertion_evaluated(index) {
+            if !evaluated[index] {
                 member_of.push(None);
                 continue;
             }
@@ -73,7 +72,17 @@ impl AssertionBatches {
                 .checked_add(1)
                 .ok_or_else(|| "too many concurrent assertions".to_owned())?;
         }
-        Ok(Self { member_of, batches })
+        Ok(Self {
+            evaluated,
+            member_of,
+            batches,
+        })
+    }
+
+    /// Whether assertion `index` is registered
+    /// ([`IrModel::evaluated_assertions`]).
+    pub(in crate::sim::emit_c) fn evaluated(&self, index: usize) -> bool {
+        self.evaluated[index]
     }
 
     /// The batch of assertion `index`, if a batch evaluates it.

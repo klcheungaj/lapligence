@@ -1,5 +1,5 @@
 //! An assert or assume of a constant property that holds, with no pass
-//! action, is neither registered nor rendered (`IrModel::assertion_evaluated`),
+//! action, is neither registered nor rendered (`IrModel::evaluated_assertions`),
 //! and its fail action's descriptor, which nothing references, may go unused;
 //! every other constant property keeps its registration and actions.
 use super::*;

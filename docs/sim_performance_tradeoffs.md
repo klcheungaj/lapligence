@@ -3006,7 +3006,7 @@ processes or clock edges, at the cost of a few bytes per object.
     bit, a nonzero real) after optimization and that has no pass action,
     antecedent, sequence or property form, accept/reject control or
     procedural, single-attempt, future or end-point role
-    (`IrModel::assertion_evaluated`); its fail action's descriptor, which
+    (`IrModel::evaluated_assertions`); its fail action's descriptor, which
     nothing references, is marked maybe-unused. Every attempt of it
     passes nonvacuously at its first tick: no vacuity is counted, no fail
     action can run and a disabled attempt runs no action (IEEE 1800-2009
