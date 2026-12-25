@@ -53,12 +53,13 @@ fn fixed_record_array_size_mismatch_stops() {
     );
 }
 
-/// The reverse element copy is rejected as such, not as a bit-stream cast.
+/// The reverse element copy from a subroutine's fixed array of records is
+/// rejected as such, not as a bit-stream cast.
 #[test]
 fn dynamic_record_array_from_fixed_rejects() {
     sim_cli::reject_case(
         SUITE,
         "neg_dynamic_from_record_array",
-        "neg_dynamic_from_record_array.sv:11:9: [CODEGEN-001] element copy of this unpacked array into a dynamic array or queue in `tb` is not supported",
+        "neg_dynamic_from_record_array.sv:12:9: [CODEGEN-001] element copy of this unpacked array into a dynamic array or queue in `tb` is not supported",
     );
 }

@@ -452,6 +452,11 @@ Macros, includes and their edition-specific behavior are counted in §11.
   members and records with queue members, and a record element of a
   container compares with a cell of such an array
   ([ki_simb_defects_14](../tests/fixtures/sim/feature_completion/ki_simb_defects_14/readme.md)).
+  A dynamic array or queue takes a whole module or class-property fixed array
+  of records of integral members or of reals (`d = arr`, `rq = r2`) in three
+  statements for any size, pairing elements from the left bound (decision
+  S07-D21,
+  [ki_simb_defects_15](../tests/fixtures/sim/feature_completion/ki_simb_defects_15/readme.md)).
   Scalar members of a native record
   call result (`f(x).s`, `f(x).n + 1`) and nested record pattern items from
   calls (`'{inner: f()}`) are evaluated through a temporary. Multidimensional

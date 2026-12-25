@@ -7146,6 +7146,14 @@ fn s07_d20_nested_queue_end_selection() {
 }
 
 #[test]
+fn s07_d21_record_array_left_to_right() {
+    run_decision(
+        "S07-D21_record_array_left_to_right",
+        include_str!("fixtures/sim/lrm_decisions/S07-D21_record_array_left_to_right.out"),
+    );
+}
+
+#[test]
 fn s07_d18_record_member_waits() {
     run_decision(
         "S07-D18_record_member_waits",

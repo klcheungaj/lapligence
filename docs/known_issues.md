@@ -733,10 +733,12 @@ lowers once per cell, [ki_simb_defects_13](../tests/fixtures/sim/feature_complet
 an unpacked array of integral records as a whole
 value into a container element from anything but an array variable (a conditional operator
 or a function result, "assign it to an array variable first": only the variable holds the records'
-images); a dynamic array or queue of records or reals from a whole fixed array
-whose cells are packed record images or reals (`d = arr`, `rq = r2`: an element
-copy, rejected as not supported,
-[ki_simb_defects_14](../tests/fixtures/sim/feature_completion/ki_simb_defects_14/readme.md));
+images); a dynamic array or queue of integral records from a fixed array of them
+local to a procedural block or subroutine, or from a row or slice of a fixed
+array whose cells are packed record images or reals (`d = la`, `q = arr[1:2]`:
+an element copy, rejected as not supported; a whole module array copies,
+`d = arr`, `rq = r2`,
+[ki_simb_defects_15](../tests/fixtures/sim/feature_completion/ki_simb_defects_15/readme.md));
 sub-record, member-array or handle selects of a native call
 result (`f(...).inner`; scalar members such as `f(...).s` work); native outputs
 bound inside an expression (call them as a statement instead); record ports
@@ -2884,8 +2886,9 @@ of reals, events or rows (an item of a queue of fixed arrays); an array of
 rows into a queue of queues (`qq = {m, q}` with `int m[2][2]`); an item of a
 run-time size into a fixed target of two dimensions (`m = {rows, r2}` with
 `int rows[$][2]`) or a real fixed target, also when the target is a
-fixed-array element of a container. A whole assignment of such an array to a
-queue (`rq = r2`) rejects too. A queue or dynamic array that is an element of
+fixed-array element of a container. A whole fixed array of reals assigned to
+a queue or dynamic array works (`rq = r2`, `ki_simb_defects_15`); a slice of
+it rejects (`rq = r3[0:1]`). A queue or dynamic array that is an element of
 a container is an item that works (`{qq[1], 0}`, also into a queue of
 queues), and so is an item of a run-time size into a fixed-array element of
 packed cells (`fa[1] = {q, 0}` with `int fa[int][3]`).

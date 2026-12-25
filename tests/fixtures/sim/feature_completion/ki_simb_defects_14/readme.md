@@ -72,10 +72,12 @@ packed path does. The fixture covers module variables, class properties and
 automatic variables, X and Z bits, a nested record member and a run-time
 index.
 
-The reverse direction (`d = arr`, `neg_dynamic_from_record_array`) is still
-not supported; it is now rejected as an element copy instead of as a
+The reverse direction is rejected as an element copy instead of as a
 bit-stream cast ("bit-stream cast destination requires a packed container
-element").
+element"); since simb-defects-15 a whole module array copies (`d = arr`,
+`ki_simb_defects_15`), and `neg_dynamic_from_record_array` keeps the
+rejection of the form still not supported, a fixed array of records local
+to a subroutine (`d = la`).
 
 7.6 (L8421-8425): "A fixed-size unpacked array, dynamic array or queue, or a
 slice of such an array, shall be assignment compatible with any other such

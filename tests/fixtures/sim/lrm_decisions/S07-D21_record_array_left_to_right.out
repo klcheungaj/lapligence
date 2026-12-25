@@ -1,0 +1,5 @@
+int 2 0 10 real 2.5 10.5
+record to dynamic 2 1 10 queue 2 10
+dynamic to record rev[2] 2 7 rev[0] 10 9
+string record to dynamic left right
+dynamic to string record srev[1] 5 left srev[0] 0 right

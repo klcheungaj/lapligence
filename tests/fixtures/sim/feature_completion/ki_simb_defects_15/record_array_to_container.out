@@ -1,0 +1,14 @@
+d 3 1,-2,10x1z0,5a -7,0,xxxxxx,fx 0,100,111111,xx
+q 3 1,-2,10x1z0,5a -7,0,xxxxxx,fx 0,100,111111,xx
+bq 3 1,-2,10x1z0,5a -7,0,xxxxxx,fx 0,100,111111,xx
+independent 1 1 99
+one 1 5
+big 1000 1 1 500 x 1
+class 3 -7,0,xxxxxx,fx 1000 3
+class source 2 4,0,xxxxxx,xx '{0, 2.5} 
+argument 92 -0.75
+nested 3 -7 2 1 100
+local 3 0,100,111111,xx | 1000 1 | 3 99,-2,10x1z0,5a
+back 99,-2,10x1z0,5a -7,3,xxxxxx,fx 0,100,111111,xx
+real '{1.5, -2.25}  '{1.5, -2.25}  2 '{0.5, 1, 2} 
+real independent 1.50 1.50
