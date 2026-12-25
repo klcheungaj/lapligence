@@ -1559,6 +1559,24 @@ impl Codegen<'_> {
                     },
                 )));
             }
+            (LeafValue::Container(source), NativeEndpointLeaf::Slot(target, slot)) if nba => {
+                // The member array is an item of the value tree: the copy is
+                // taken now and finds the item again when it commits.
+                self.require_persistent_native(path, *target)?;
+                return Ok(IrStmt::Block(vec![
+                    IrStmt::Container(Box::new(IrContainerStmt::NbaLocate {
+                        root: IrValueItemRoot::Value(*target),
+                        items: slot.items.clone(),
+                        selects: Vec::new(),
+                    })),
+                    IrStmt::Container(Box::new(IrContainerStmt::ContainerNonblocking {
+                        target: None,
+                        src: *source,
+                        delay: None,
+                    })),
+                    IrStmt::Container(Box::new(IrContainerStmt::NbaLocateEnd)),
+                ]));
+            }
             (LeafValue::Container(source), NativeEndpointLeaf::Slot(target, slot)) => {
                 return Ok(IrStmt::Container(Box::new(
                     IrContainerStmt::ContainerToValueItem {
