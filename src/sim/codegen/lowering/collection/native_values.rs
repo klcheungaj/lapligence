@@ -194,6 +194,28 @@ fn column_cell_leaves(element: &IrContainerElement) -> u64 {
     }
 }
 
+/// Whether `count` cells of `item`, each with one leaf per scalar as the
+/// cells of a whole value that is a fixed array have, pass the leaf limit.
+/// A cell that does not collect is left to the per-cell layout to report.
+fn cells_pass_leaf_limit(
+    descriptor: &TypeDescriptor,
+    item: &IrContainerElement,
+    count: u64,
+    columns: bool,
+    whole_members: bool,
+) -> bool {
+    let mut cell = NativeLeaves {
+        columns,
+        whole_members,
+        ..NativeLeaves::default()
+    };
+    // Below an index, as each cell of the array is collected.
+    let mut path = vec![AggregatePathPart::Index(0)];
+    collect_native_leaves(descriptor, item, &mut path, &mut vec![0], &mut cell).is_ok_and(|()| {
+        count.saturating_mul(cell.scalars.len() as u64) > NATIVE_VALUE_MAX_LEAVES as u64
+    })
+}
+
 fn collect_native_leaves(
     descriptor: &TypeDescriptor,
     element: &IrContainerElement,
@@ -241,14 +263,24 @@ fn collect_native_leaves(
                 dimensions,
                 element: item,
             },
-            TypeShape::FixedArray { .. },
+            TypeShape::FixedArray {
+                element: item_descriptor,
+                ..
+            },
         ) if native_item_count(element).is_some_and(|count| {
             (!path.is_empty()
                 && count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS
                 && (output.whole_members
                     || (!output.columns && !super::record_columns::member_column(descriptor))))
                 || crate::sim::ir::fixed_cells_count(count)
-                || (path.is_empty() && column_cell_leaves(element) > NATIVE_VALUE_MAX_LEAVES as u64)
+                || (path.is_empty()
+                    && cells_pass_leaf_limit(
+                        item_descriptor,
+                        item,
+                        count,
+                        output.columns,
+                        output.whole_members,
+                    ))
         }) =>
         {
             output.fixed.push(NativeFixedLeaf {
