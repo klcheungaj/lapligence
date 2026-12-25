@@ -956,9 +956,6 @@ impl<'a> Codegen<'a> {
                 "class container property `{property}` in `{scope_path}` selected through a handle is supported only in procedural statements (SIM-011)"
             ));
         }
-        if let Some(error) = self.record_result_member_error(base, scope_path) {
-            return Err(error);
-        }
         let ai = self
             .record_column_select(h)
             .map(|(column, _)| column)
@@ -966,6 +963,7 @@ impl<'a> Codegen<'a> {
             .cloned()
             .ok_or_else(|| {
                 self.nested_associative_select_error(base, scope_path)
+                    .or_else(|| self.record_result_member_error(base, scope_path))
                     .unwrap_or_else(|| {
                         self.locate_error(
                             h,

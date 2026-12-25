@@ -281,7 +281,7 @@ fn dense_member_record_forms_are_located_limits() {
         "neg_record_call_member_select",
         "CODEGEN-001",
         Some("12:9"),
-        "select `f().a[1]` in `tb` is not supported: llg cannot resolve its array base",
+        "member `a` of the record that `f` returns in `tb` is an unpacked array, which is not supported in a call result; assign the result to a variable first",
     );
     sim_cli::reject_case_with_id(
         SUITE,

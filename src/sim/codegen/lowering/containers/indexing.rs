@@ -830,6 +830,16 @@ impl<'a> Codegen<'a> {
         else {
             return None;
         };
+        // A class handle result selects a property, not a record member.
+        if !matches!(
+            self.query_descriptor(base).map(|descriptor| &descriptor.shape),
+            Some(TypeShape::Aggregate(layout)) if matches!(
+                layout.kind,
+                AggregateKind::UnpackedStruct | AggregateKind::UnpackedUnion
+            )
+        ) {
+            return None;
+        }
         Some(self.locate_error(
             node,
             format!(
