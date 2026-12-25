@@ -1463,6 +1463,9 @@ typedef struct {
     llg_assertion_disable_t** assertion_disables;
     size_t assertion_disable_count;
     llg_address_index_t assertion_disable_index;
+    // The time step after an antecedent's tick that a nonoverlapped
+    // asynchronous abort has scheduled to exist (properties.c), or 0.
+    uint64_t property_abort_window;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

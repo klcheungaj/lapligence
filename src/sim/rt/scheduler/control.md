@@ -289,7 +289,11 @@ Asynchronous `accept_on`/`reject_on` are also checked with current values
 `run_concurrent_assertions`, after the ticks: in the first Observed pass of
 each time step and in every pass after a signal write, which the write hook
 records in `property_async_pending` while such an assertion is registered
-(S38-D13). At the end of simulation
+(S38-D13). One that starts strictly after its launch tick (`|=>`, `#=#`)
+schedules a no-op Observed callback one design tick later
+(`property_abort_window`, one per time step through
+`g.property_abort_window`), so that step exists, and checks its sampled
+`first` atom there as well (A13-D4). At the end of simulation
 (`run_end_of_simulation_assertions`, after deferred reports) a pending attempt
 fails (fail action in an isolated Reactive pass) only if it waits on an
 `s_eventually` obligation, begun or due to begin through a started operator

@@ -1,0 +1,11 @@
+5.001 q1 pass
+105.001 q2 pass
+225.000 q3 fail
+305.001 q4 pass
+405.001 q5 fail
+505.001 q6 pass
+625.000 q7 fail
+705.001 q8 pass
+825.000 q9 fail
+925.000 q10 pass
+1005.001 q11 fail

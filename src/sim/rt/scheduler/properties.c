@@ -313,6 +313,26 @@ static int32_t property_abort_due(const llg_property_ctx_t* ctx, const llg_prope
     return !inst->strict || g.now > inst->launch.time;
 }
 
+static void property_abort_window_step(void* data) { (void)data; }
+
+/* An asynchronous abort that starts strictly after its launch (|=>, #=#)
+ * starts in the next time step, one design tick later, which exists even
+ * when nothing else happens then (decision A13-D4). The callback only makes
+ * that step exist; one per step serves every such abort. */
+static void property_abort_window(const llg_property_inst_t* inst) {
+    if (inst->launch.time != g.now || g.now == UINT64_MAX || g.property_abort_window == g.now + 1)
+        return;
+    if (llg_schedule_region_callback_after(LLG_REGION_OBSERVED, property_abort_window_step, NULL,
+                                           1))
+        g.property_abort_window = g.now + 1;
+}
+
+/* That first time step also reads the condition's sampled value, the value
+ * it had when the launch step ended (16.13.14 "using sampled value"). */
+static int32_t property_abort_window_opens(const llg_property_inst_t* inst) {
+    return inst->strict && g.now - inst->launch.time == 1;
+}
+
 /* Step an implication or followed-by antecedent and start one consequent per
  * nonempty match, at the match (|->, #-#) or strictly after it (|=>, #=#).
  * An empty match lies before the start point, so the nonoverlapped forms
@@ -488,8 +508,12 @@ static void property_tick(llg_property_ctx_t* ctx, llg_property_inst_t* inst) {
         // an abort takes precedence over an evaluation ending in the same
         // step and the outermost of nested aborts wins (16.13.14).
         if (property_abort_due(ctx, inst) && property_abort_fires(ctx, inst, node->first)) return;
-        if (start) property_spawn(ctx, inst, node->second, inst->launch, inst->strict, inst->locals);
-        else property_tick_children(ctx, inst);
+        if (start) {
+            if (inst->strict && !(node->flags & LLG_PROPERTY_SYNC)) property_abort_window(inst);
+            property_spawn(ctx, inst, node->second, inst->launch, inst->strict, inst->locals);
+        } else {
+            property_tick_children(ctx, inst);
+        }
         break;
     case LLG_PROPERTY_IMPLICATION:
     case LLG_PROPERTY_FOLLOWED_BY:
@@ -694,12 +718,15 @@ static void property_settle(llg_property_inst_t* inst) {
 }
 
 /* Between ticks only asynchronous abort conditions can change a result;
- * they read current values (field `third`). */
+ * they read current values (field `third`), and sampled ones (`first`) in
+ * the step a nonoverlapped abort starts in. */
 static void property_async(llg_property_ctx_t* ctx, llg_property_inst_t* inst) {
     if (inst->status || inst->ticks == 0 || g.finish) return;
     const llg_property_node_t* node = inst->node;
     if (node->kind == LLG_PROPERTY_ABORT && !(node->flags & LLG_PROPERTY_SYNC) &&
-        property_abort_due(ctx, inst) && property_abort_fires(ctx, inst, node->third))
+        property_abort_due(ctx, inst) &&
+        ((property_abort_window_opens(inst) && property_abort_fires(ctx, inst, node->first)) ||
+         property_abort_fires(ctx, inst, node->third)))
         return;
     for (llg_property_inst_t* child = inst->children; child && !g.finish; child = child->next)
         property_async(ctx, child);

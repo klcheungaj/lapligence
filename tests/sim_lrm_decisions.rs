@@ -6440,6 +6440,14 @@ fn a13_d4_async_abort_after_nonoverlap() {
 }
 
 #[test]
+fn a13_d4_async_abort_window_step() {
+    run_decision(
+        "A13-D4_async_abort_window_step",
+        include_str!("fixtures/sim/lrm_decisions/A13-D4_async_abort_window_step.out"),
+    );
+}
+
+#[test]
 fn a13_d5_event_list_clock_once() {
     run_decision(
         "A13-D5_event_list_clock_once",
