@@ -1,0 +1,4 @@
+phase 1: imp 2 if 2 nv 2 acc 1 dis 1 fail 0
+phase 2: imp 0 if 0 nv 2 acc 1 dis 2 fail 0
+phase 3: imp 0 if 0 nv 2 acc 1 dis 2 fail 0
+phase 4: imp 2 if 2 nv 2 acc 3 dis 2 fail 0

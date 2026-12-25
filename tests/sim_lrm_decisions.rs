@@ -1816,6 +1816,14 @@ fn s38_d11_assert_vacuous_pass_action() {
 }
 
 #[test]
+fn s38_d11_vacuous_pass_actions_always() {
+    run_decision(
+        "S38-D11_vacuous_pass_actions_always",
+        include_str!("fixtures/sim/lrm_decisions/S38-D11_vacuous_pass_actions_always.out"),
+    );
+}
+
+#[test]
 fn s38_d12_end_of_simulation_fail_before_final() {
     run_decision(
         "S38-D12_end_of_simulation_fail_before_final",
