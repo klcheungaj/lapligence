@@ -8,7 +8,7 @@ variable whose every write is an untimed nonblocking assignment of one module
 `always` procedure updates its shadow, and so does each cell of an array of
 at most 256 cells whose every write is such an assignment of an element; the
 NBA region writes the shadow's value to the variable or cell once, where the
-batch's first queued update of it would have been written
+batch's first queued update that changes it would have been written
 (`src/sim/codegen/lowering/statements/nba_shadows.rs`,
 `src/sim/rt/scheduler/nba_commit.c`). Every output is that of the queued
 updates: each fixture prints the same with the base llg, whose every
@@ -63,6 +63,26 @@ waiters wake in the order `b`, `a`, `late`, `c`, as the reference simulator
 orders them. 4.7 L3465-3466: "One source of nondeterminism is the fact that
 active events can be taken off the Active or Reactive event region and
 processed in any order."
+
+`unchanged.sv`: for every kind of shadowed update (a whole variable of at most
+64 bits, a 72-bit one, a part select, a cell of an array with another cell
+updated between, a part of a cell, a 72-bit cell), for a variable updated in
+two turns of its procedure before the NBA region, for two such changes in the
+reverse order of their unchanged first updates and for a variable holding x,
+the first update of the batch leaves the target as it is and a later one
+changes it, with other updates issued between. The unchanged update is no
+update event and takes no place in the batch: the target is first written at
+the update that changes it, so the waiters of the targets updated between run
+first (decision T1-D18). The enable of the later updates is set at run time.
+The model with the VPI catalog, which queues a record per update, prints the
+same. The reference simulator prints the same values; lines 1-4 and 15-19 of
+`unchanged.out` are llg's order: that simulator commits a whole variable that
+one process turn updates twice where the turn first updated it (4.7
+L3465-3466 above), and a part select or a turn of its own at its own update. 4.3
+L3039-3040: "Every change in state of a net or variable in the system
+description being simulated is considered an update event."; 4.9.4
+L3536-3537: "A nonblocking assignment statement (see 10.4.2) always computes
+the updated value and schedules the update as an NBA update event".
 
 `readers.sv`: two procedures swap `x` and `y` through nonblocking updates, a
 third shifts `x ^ y` through `p0`, `p1` and `p2`, and a fourth accumulates

@@ -6,9 +6,10 @@ use super::sim_cli;
 const SUITE: &str = "feature_completion/ki_simb_store";
 
 /// Shadowed nonblocking updates whose first update in a time step leaves
-/// the target as it is commit a later change at that first position.
+/// the target as it is take no place: a later change commits where it is
+/// issued (T1-D18).
 #[test]
-fn nba_unchanged_first_update_keeps_its_position() {
+fn nba_unchanged_first_update_takes_no_place() {
     sim_cli::run_case(
         SUITE,
         "nba_unchanged_first",

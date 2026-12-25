@@ -150,6 +150,30 @@ fn waiters_wake_in_the_order_of_the_first_updates() {
     assert_eq!(census("order", false), Census::variables(3, 3, 4));
 }
 
+/// An update that leaves its target as it is takes no place in its batch
+/// (T1-D18): a later update of the batch that changes the target commits it
+/// there, after the updates issued between, for every kind of shadowed
+/// update. The model with the VPI catalog queues a record per update and
+/// prints the same.
+#[test]
+fn an_unchanged_update_takes_no_place_in_its_batch() {
+    let expected = include_str!("fixtures/sim/nba_shadows/unchanged.out");
+    let finish = "INFO: unchanged.sv:75:9: [SIM-001] (tb @ 100 ns) $finish called\n";
+    run("unchanged", expected, finish);
+    sim_cli::run_case_with_args(SUITE, "unchanged", expected, finish, &[], &["--vpi"]);
+    assert_eq!(
+        census("unchanged", false),
+        Census {
+            shadows: 13,
+            shadow_sites: 19,
+            element_tables: 3,
+            element_sites: 9,
+            record_sites: 0,
+        }
+    );
+    assert_eq!(census("unchanged", true), Census::variables(0, 0, 28));
+}
+
 #[test]
 fn procedures_read_each_others_targets_before_the_commit() {
     run(
