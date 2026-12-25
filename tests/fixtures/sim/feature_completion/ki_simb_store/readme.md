@@ -18,11 +18,12 @@ first updates, and a process that runs twice in one time step with an NBA
 region in between.
 
 `nba_unchanged_first.out` is llg's output, the same in both optimizer modes.
-A trusted commercial simulator prints the same lines at each time; it orders
-some of them differently within a time step, which the standard leaves open
-(the order in which processes sensitive to the updates run): among others it
-commits a whole variable or an array cell that one process turn updates
-twice where that turn first updated it.
+A trusted commercial simulator prints the same lines at each time after time
+0, where it also prints the initial values; it orders some of them
+differently within a time step, which the standard leaves open (the order in
+which processes sensitive to the updates run): it commits a whole variable,
+or an array cell with another variable updated between, that one process
+turn updates twice where that turn first updated it (decision T1-D18).
 
 - 4.3 L3039-3040: "Every change in state of a net or variable in the system
   description being simulated is considered an update event."

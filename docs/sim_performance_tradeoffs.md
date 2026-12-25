@@ -860,9 +860,9 @@ processes or clock edges, at the cost of a few bytes per object.
   the storage walk reports every store into a fixed array). An update sets
   its entry's target to the cell and continues as a variable's shadow
   (`llg_nba_element_shadow`, `llg_nba_element_shadow_selected`), so a cell is
-  committed once per batch with its last value where its first record would
-  have been written, by the same merge in `commit_nbas` (T1-D11 order
-  unchanged); an unknown or out-of-range index writes nothing, as before. A
+  committed once per batch with its last value where its first record that
+  changes it would have been written, by the same merge in `commit_nbas`
+  (T1-D11, T1-D18); an unknown or out-of-range index writes nothing, as before. A
   larger array keeps a record per update. The threshold comes from the
   census of the testbenches: arrays of at most 35 cells carry 99.7% of
   `attn_block`'s element records, arrays of at most 256 cells 99.5% of
@@ -2474,12 +2474,11 @@ processes or clock edges, at the cost of a few bytes per object.
   - A shadowed nonblocking update that leaves its target as it is holds
     nothing (`nonblocking.c`): no other process writes a shadow's target, so
     the commit would find it unchanged, which is no update event (IEEE
-    1800-2009 4.3). The shadow keeps the sequence number of the batch's
-    first update, and a later update of the batch that changes the target
-    joins a late list at that number, which the commit merges by sequence;
-    targets are first written, and their waiters woken, in the same order as
-    before. Holding a changing update at its own position instead was
-    simpler but reordered wakes, and was dropped.
+    1800-2009 4.3). The shadow kept the sequence number of the batch's
+    first update, and a later update of the batch that changed the target
+    joined a late list at that number, so wakes kept their order; that
+    bookkeeping was later replaced by a changing update's own position
+    (unchanged updates take no place, below).
   - A member's plain-store test reads its subscription's back-link
     (`combinational.c`): every other subscriber of a row stands in front of
     the members' subscription, so it is alone exactly when the back-link is
@@ -3705,6 +3704,52 @@ processes or clock edges, at the cost of a few bytes per object.
   and three runs of ten, with equal medians; the means moved by -26 to
   +51 kB, the most on a testbench that opens no record, and the largest pool
   among them held 340 records (43 kB).
+
+### Unchanged nonblocking updates take no place
+
+- **Trade-off:** a shadowed update that left its target as it was held
+  nothing (cheaper stores, above) but still took a sequence number, which
+  the shadow kept so that a later update of the batch that changed the
+  target was written where that first update would have been: a static
+  batch-order record, a late list that the commit sorted, and a batch end
+  in every time slot. Counted over the 38 design testbenches, 49.3 G
+  updates of `attn_units` and 4.49 G of `sfu` took such a number (more than
+  1 G in 8 of them); the late list held 2,173,499 and 218,519 of their
+  updates, and 19 testbenches never used it. IEEE 1800-2009 makes an update
+  that changes nothing no update event (4.3) and leaves the order of the
+  events of one time slot open (4.7, 4.9.4), so the number served only the
+  previous order of wakes.
+- **Decision:** user decision G1: an update that changes nothing takes no
+  place, and the first update of a batch that changes the target takes its
+  own sequence number, as its queued record would (T1-D18; the rule is
+  stated with the static shadows, above). A held shadow is one with a link
+  (`next`), the held shadows form one list in issue order, which the commit
+  merges with the records, and the sequence counter is the scheduler's.
+  The model passes the target's address with the shadow
+  (`llg_nba_shadow_v`, `llg_nba_element_shadow_v`), so the unchanged test
+  loads no address from the shadow. Models with per-write observers have
+  no shadows and their records already took their own numbers; they do not
+  change. No per-target tunable.
+- **Evidence:** generated C changes only where a model has a narrow
+  shadowed update (104 of 3,406 fixtures that build), and over the fixtures
+  that use shadows (139, with the order cases) in the default, `--no-opt`,
+  `--vpi`, `--wave` and `--wave-deltas` modes only the three order cases of
+  T1-D18 print differently; a width sweep (1 to 300 bits) gives the same
+  output with and without shadows. The design testbenches and the perf rows
+  print the same. CPU time of alternating base and tip runs (5 rounds, 3
+  for `attn_units`), each testbench on its own CPU, rows in parallel on
+  others, load 4 to 16: `sfu` 47.7 -> 40.3 s (1.18x, 5/5), `attn_units`
+  1.15x (paired 1.19x, 3/3), `attn_engine` 1.12x, the three
+  core testbenches 1.08x to 1.12x (paired 1.11x to 1.14x), `attn_engine_real`
+  1.10x, all 5/5, and `seq_top` 0.98x on medians, 1.03x paired
+  (4/5). Perf rows (12 of the 19 have shadows), beside the eight testbench
+  runs: -6.2% to +7.8% (spreads up to 44%), `rtl_datapath.sv` (narrow)
+  -5.8% (5/5), `prio_mux.sv` -6.2% and the 2,000-register corpus row -4.8%;
+  the nine above +1.5% (`comb.sv`, `cpu.sv`, `fifo.sv`, `uart.sv`,
+  `gen16_proto.sv`, `assertions.sv` and the wide, task and masked corpus
+  rows, four of them without a shadow), five more rounds each on separate
+  physical cores: -3.5% to +0.4%. Peak RSS: the median of every testbench
+  within 64 kB of the base, every row within one 256 kB step.
 
 ## Rejected or deferred
 
