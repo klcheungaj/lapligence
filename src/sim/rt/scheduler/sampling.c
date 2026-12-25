@@ -65,15 +65,22 @@ static void sampled_register(sv4_t* signal, uint64_t history_ticks) {
     }
     if (item) {
         // A value-only registration is promoted, so each signal is sampled
-        // once; its record keeps its index entry.
-        llg_sampled_value_t** link = &g.sampled_values;
-        while (*link != item) link = &(*link)->next;
-        *link = item->next;
+        // once; its record keeps its index entry and its watch, whose
+        // readers see the image start again from the current value.
+        if (item->watch) {
+            const llg_sampled_watch_t* watch = &g.sampled_watches[item->watch - 1u];
+            assertion_inputs_changed(watch->readers, watch->reader_count);
+        } else {
+            llg_sampled_value_t** link = &g.sampled_values;
+            while (*link != item) link = &(*link)->next;
+            *link = item->next;
+        }
         sv4_destroy(&item->value);
     } else {
         item = (llg_sampled_value_t*)llg_checked_malloc(1, sizeof(*item),
                                                         "sampled value");
         item->signal = signal;
+        item->watch = 0;
         address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
     }
     item->signal = signal;
@@ -115,6 +122,7 @@ const sv4_t* llg_sampled_register_value(sv4_t* signal) {
     item->history_tail = NULL;
     item->history_ticks = 0;
     item->historied = 0;
+    item->watch = 0;
     address_index_insert(&g.sampled_index, item, offsetof(llg_sampled_value_t, signal));
     item->next = g.sampled_values;
     g.sampled_values = item;
@@ -332,6 +340,8 @@ static LLG_OUTLYING void sample_preponed_cells(void) {
             if (item->real_image) item->real_image[index] = item->real_cells[index];
             else sv4_copy(&item->image[index], &item->cells[index]);
         }
+        if (item->reader_count && (item->changed_count || item->whole))
+            assertion_inputs_changed(item->readers, item->reader_count);
         item->changed_count = 0;
         if (!item->whole) continue;
         item->whole = 0;
@@ -464,6 +474,7 @@ int32_t llg_sampled_domain_register(uint64_t identity, uint64_t clock_identity,
     domain->initial = empty;
     value(data, &domain->initial);
     domain->current = empty;
+    domain->quiet = UINT32_MAX;
     // `$past(e, n)` may skip the current time step and then n - 1 earlier
     // ones; a ring larger than memory can hold is never reached in practice
     // because it grows only as ticks occur.
@@ -603,20 +614,51 @@ static void sampled_domain_grow(llg_sampled_domain_t* domain) {
     domain->newest = domain->count ? domain->count - 1 : 0;
 }
 
+// Whether `image` already holds `value`: its width, sign and bits.
+static int32_t sampled_same(const sv4_t* image, const sv4_t* value) {
+    if (llg_sv4_signed(*image) != llg_sv4_signed(*value)) return 0;
+    if (llg_nv_same(image, value)) return 1;
+    const uint32_t width = llg_sv4_width(*image);
+    return width == llg_sv4_width(*value) && width > 64 && sv4_same(*image, *value);
+}
+
+/* The readers of a domain whose tick `fresh` (else one that overwrote this
+ * step's sample) took the newest sample. A read of the latest `window`
+ * samples ($past(e, window - 1), or a value change function's two) can
+ * differ from the last one only while fewer than `window` ticks in a row
+ * sampled what the tick before them did. */
+static LLG_OUTLYING void sampled_domain_ticked(llg_sampled_domain_t* domain, int32_t fresh) {
+    const sv4_t* newest = &domain->samples[domain->newest];
+    const sv4_t* previous =
+        domain->count > 1
+            ? &domain->samples[(domain->newest + domain->capacity - 1u) % domain->capacity]
+            : &domain->initial;
+    if (fresh && sampled_same(previous, newest)) {
+        if (domain->quiet != UINT32_MAX) domain->quiet++;
+    } else {
+        domain->quiet = 0;
+    }
+    if (domain->quiet < domain->window)
+        assertion_inputs_changed(domain->readers, domain->reader_count);
+}
+
 // Record the clock's tick in every domain on it. A tick repeated within a
 // time step overwrites that step's sample, so each step counts once.
 static LLG_WARM void sampled_clock_record(llg_sampled_clock_t* clock) {
     clock->tick_time1 = g.now + 1;
     for (size_t index = 0; index < clock->n_domains; index++) {
         llg_sampled_domain_t* domain = clock->domains[index];
+        int32_t fresh = 0;
         if (domain->count == 0 || domain->times[domain->newest] != g.now) {
             if (domain->count == domain->capacity && domain->capacity < domain->limit)
                 sampled_domain_grow(domain);
             domain->newest = domain->count ? (domain->newest + 1) % domain->capacity : 0;
             if (domain->count < domain->capacity) domain->count++;
             domain->times[domain->newest] = g.now;
+            fresh = 1;
         }
         domain->value(domain->data, &domain->samples[domain->newest]);
+        if (LLG_CO_UNLIKELY(domain->reader_count != 0)) sampled_domain_ticked(domain, fresh);
     }
 }
 
@@ -736,6 +778,18 @@ LLG_WARM int32_t llg_sampled_domain_status(uint64_t identity, int32_t kind) {
     }
 }
 
+/* The images settling batch members read: one that changes clears their
+ * settled outcomes. A historied one copies again with its history below. */
+static LLG_OUTLYING void sample_preponed_watched(void) {
+    for (size_t index = 0; index < g.sampled_watch_count; index++) {
+        const llg_sampled_watch_t* watch = &g.sampled_watches[index];
+        llg_sampled_value_t* item = watch->record;
+        if (sampled_same(&item->value, item->signal)) continue;
+        sv4_copy(&item->value, item->signal);
+        assertion_inputs_changed(watch->readers, watch->reader_count);
+    }
+}
+
 // Runs once per time step; each list is predicted empty so that a model
 // without assertions or sampled values runs a few straight lines here.
 static void sample_preponed_values(void) {
@@ -748,9 +802,10 @@ static void sample_preponed_values(void) {
     g.sampled_time = g.now;
     g.sampled_time_valid = 1;
     if (LLG_CO_LIKELY(!g.sampled_reals && !g.sampled_values && !g.sampled &&
-                      !g.sampled_cells))
+                      !g.sampled_cells && !g.sampled_watch_count))
         return;
     if (LLG_CO_UNLIKELY(g.sampled_cells != NULL)) sample_preponed_cells();
+    if (LLG_CO_UNLIKELY(g.sampled_watch_count != 0)) sample_preponed_watched();
     for (llg_sampled_real_t* item = g.sampled_reals; item; item = item->next)
         item->value = *item->signal;
     for (llg_sampled_value_t* item = g.sampled_values; item; item = item->next)

@@ -37,7 +37,7 @@ fn call(function: usize, width: u32) -> IrExpr {
     )
 }
 
-fn sampled(kind: IrSampledFunc, argument: IrExpr, domain: Option<usize>) -> IrExpr {
+pub(super) fn sampled(kind: IrSampledFunc, argument: IrExpr, domain: Option<usize>) -> IrExpr {
     let width = argument.width;
     IrExpr::new(
         IrExprKind::SysFunc(Box::new(IrSysFunc::Sampled(IrSampledCall::new(

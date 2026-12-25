@@ -345,6 +345,10 @@ impl Frame<'_, '_> {
         // current values unless it runs in a sampled value function argument
         // or a history sample (decision AC-D1).
         let sampled_reads = self.sampled_reads;
+        if sampled_reads {
+            // A body's locals and current-value reads follow no sampled image.
+            self.ctx.sampled_reads.input_opaque();
+        }
         self.sampled_reads = sampled_reads && self.sampled_call_bodies;
         let mut outcome = Ok(());
         for statement in &body {

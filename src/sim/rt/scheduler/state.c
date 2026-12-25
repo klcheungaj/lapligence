@@ -386,7 +386,20 @@ typedef struct llg_sampled_value {
     struct llg_sampled_history* history_tail;
     uint64_t history_ticks; // deepest clocking skew read from this history
     uint8_t historied;      // on g.sampled (keeps history), else g.sampled_values
+    // 1 + its index in g.sampled_watches for an input of settling batch
+    // members, which is on no list unless historied; else 0.
+    uint32_t watch;
 } llg_sampled_value_t;
+
+/* A signal image that settling batch members read
+ * (llg_assertion_register_inputs): each Preponed sample compares before it
+ * copies, and a change clears the settled outcomes of the `reader_count`
+ * member positions at `readers`. */
+typedef struct {
+    llg_sampled_value_t* record;
+    uint32_t* readers;
+    uint32_t reader_count;
+} llg_sampled_watch_t;
 
 /* Preponed snapshot of one real variable; the value is numeric, never a
  * packed bit image. */
@@ -414,6 +427,9 @@ typedef struct llg_sampled_cells {
     size_t* changed;       // cells written since the last sample, at most `count`
     size_t changed_count;
     int32_t whole;             // the next sample copies every cell
+    // Settling batch members that read the image (llg_sampled_watch_t).
+    uint32_t* readers;
+    uint32_t reader_count;
 } llg_sampled_cells_t;
 
 typedef struct llg_sampled_history {
@@ -443,6 +459,14 @@ typedef struct llg_sampled_domain {
     sv4_t current;
     uint64_t current_time;
     int32_t current_valid;
+    // Settling batch members that read the domain (llg_sampled_watch_t),
+    // their deepest `window` of latest samples, and how many ticks in a row
+    // sampled the value before them (saturating; the initial value counts
+    // as every tick before the first).
+    uint32_t* readers;
+    uint32_t reader_count;
+    uint32_t window;
+    uint32_t quiet;
 } llg_sampled_domain_t;
 
 /* Ticks shared by every domain sampled on one clocking event and gate. Edge
@@ -505,9 +529,14 @@ struct llg_assertion_batch {
     uint32_t members;
     uint32_t registered;
     uint32_t chunk_count;
+    uint32_t chunk_members;
     uint32_t chunks_registered;
     uint8_t edge;
     uint8_t pending;
+#ifdef LLG_CO_DEBUG
+    /* The state bytes of a chunk's members before its call (chunk_members). */
+    uint8_t* verify;
+#endif
 };
 
 static llg_sampled_value_t* find_sampled_value(const sv4_t* signal);
@@ -515,6 +544,7 @@ static void sampled_record_write(sv4_t* signal);
 static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users, sv4_t old,
                                                 sv4_t value, int32_t deferred);
 static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value);
+static void assertion_inputs_changed(const uint32_t* positions, uint32_t count);
 
 typedef struct llg_assertion_attempt {
     struct llg_assertion_attempt* next;
@@ -1140,7 +1170,8 @@ typedef struct {
     llg_sampled_value_t* sampled;
     llg_sampled_value_t* sampled_values; // Preponed value only, no history
     llg_sampled_real_t* sampled_reals;
-    // Every record of the three lists above by its signal's address.
+    // Every record of the three lists above and of g.sampled_watches by its
+    // signal's address.
     llg_address_index_t sampled_index;
     llg_address_index_t sampled_real_index;
     // Dense identity tables owned by the runtime; entries are owners.
@@ -1382,6 +1413,11 @@ typedef struct {
     // llg_rt_cleanup (dependencies.c, words_take).
     struct llg_words_buffer* words_free[64];
     struct llg_words_buffer* words_all;
+    // Signal images settling batch members read, and the member positions
+    // of every input (owned; llg_assertion_register_inputs).
+    llg_sampled_watch_t* sampled_watches;
+    size_t sampled_watch_count;
+    uint32_t* assertion_input_readers;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

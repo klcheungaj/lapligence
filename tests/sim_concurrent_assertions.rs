@@ -449,6 +449,34 @@ fn concurrent_assertions_batch_predicates_per_clock_edge() {
     );
 }
 
+/// Predicate assertions whose inputs hold for many ticks report the
+/// reference's failures when sampled signals, an NBA register, a wide vector,
+/// an indexed cell, `$past` and value change histories, x and z values, a
+/// disable condition or a control task change them, with the vacuity count
+/// of evaluating every tick, and the same with VPI, where none is batched.
+#[test]
+fn concurrent_assertions_follow_every_input_of_settled_predicates() {
+    let expected = "105 a_vac\n115 a_vac\n125 a_not\n135 a_not\n155 a_past2\n205 a_rose\n\
+                    225 a_pastc\n225 a_q\n235 a_pastc\n235 a_fell\n245 a_pastc\n305 a_stable\n\
+                    305 a_wide\n315 a_wide\n325 a_stable\n425 a_mem\n435 a_mem\n465 a_mem\n\
+                    545 a_dis\n555 a_dis\n605 a_dis\n625 a_ctl\n655 a_ctl\n725 a_x\n\
+                    775 a_next\n825 a_gate\n835 a_gate\n845 a_gate\n875 a_clk2\n885 a_clk2\n\
+                    895 gen 7\n";
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            "concurrent_assertions",
+            "settled_predicates",
+            expected,
+            "INFO: settled_predicates.sv:113:13: [SIM-001] (tb @ 930 ns) $finish called\n\
+             INFO: [SIM-008] simulation statistics: processes=6\n\
+             INFO: [SIM-008] assertion counts: assert_failed=31 assume_failed=0 cover=0\n\
+             INFO: [SIM-008] assertion vacuous=3172\n",
+            &[],
+            args,
+        );
+    }
+}
+
 /// More assertions and sampled signals than one registration table holds:
 /// each of 1100 generate blocks reports its own index, from the first table,
 /// its end and the second, in each optimizer mode, and with VPI, where no

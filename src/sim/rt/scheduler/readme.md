@@ -503,6 +503,10 @@ predicate values of every other result to the member's record
 (`llg_assertion_batch_values`), which marks it, and the visit reads them.
 `assertion_batches_check` verifies the state bytes under `LLG_CO_DEBUG`
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#predicate-assertions-evaluated-per-clock-edge)).
+A member whose quiet outcome its chunk settles keeps it until an input it
+reads changes (`llg_assertion_register_inputs`; [contract](control.md)), and
+a chunk with no unsettled member that has an edge is not called
+([trade-offs](../../../../docs/sim_performance_tradeoffs.md#settled-batch-members)).
 A write evaluates asynchronous `accept_on`/`reject_on` controls
 (`assertion_abort_condition_changed`) only of the assertions linked into
 `g.async_aborts` at registration, and the Observed set enters the assertion
