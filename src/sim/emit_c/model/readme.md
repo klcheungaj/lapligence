@@ -199,8 +199,17 @@ statics. Event-expression evaluators (`IrPreFn::MonEval`/`RealEval`) stay one
 per process: their `eval_context` is an owned frame reference, so a process
 whose wait names one keeps its own body.
 Only known activation/net-contribution identities become scalar operands.
-Bodies with local static storage stay separate. Startup-external roots (assertion
-actions) stay separate because they do not receive the startup record initialization.
+Bodies with local static storage stay separate. The action processes of
+registered concurrent assertions (`IrModel::evaluated_assertions`) share like
+startup roots, but their class key also holds their resume-site rows and host
+flags, so every action class has one descriptor. Its
+`llg_assertion_action_class_t` (`llg_action_class_<class>`: descriptor,
+record array, stride, count) is the one reference the registration rows of
+its members name, each with its member record (`pass_member`, `fail_member`,
+`LLG_ASSERTION_ROW_PASS_SHARED`/`_FAIL_SHARED`); the runtime spawns the
+action with that record (`llg_instance_root_t`). Other roots spawned outside
+the startup tables (callback hosts) stay separate: nothing would pass them a
+record.
 
 Only a body that as many others as a group needs agree with in source location
 and number of lines is normalized; a design without repeated bodies pays for the

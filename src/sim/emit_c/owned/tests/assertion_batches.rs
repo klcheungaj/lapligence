@@ -65,6 +65,10 @@ fn assertion(identity: u64, shape: Shape) -> IrAssertion {
 /// assertions the predicate engine keeps and with a batch on the negedge of
 /// OTHER_CLOCK.
 fn model(members: usize, coverage: bool) -> ExecutionModel {
+    ExecutionModel::lower(ir_model(members, coverage)).unwrap()
+}
+
+fn ir_model(members: usize, coverage: bool) -> IrModel {
     let mut model = IrModel::new("assertion_batches".to_owned(), 1).unwrap();
     for name in ["G_clk", "G_clk2", "G_a", "G_b", "G_dis"] {
         model.signals.push(
@@ -143,7 +147,7 @@ fn model(members: usize, coverage: bool) -> ExecutionModel {
     if coverage {
         model.assertion_coverage = Some(IrAssertionCoverage::default());
     }
-    ExecutionModel::lower(model).unwrap()
+    model
 }
 
 /// The identities of the plain and of the batched registrations, in order,
@@ -327,4 +331,72 @@ fn registration_text_follows_every_row() {
         at("llg_reg_assertion_tables"),
     ];
     assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
+}
+
+/// The fail actions of assertions that differ only in their instance share
+/// one body (`model/sharing.rs`): each registration row names the class of
+/// that body and its own member record, so no action keeps a descriptor or
+/// a reference of its own. Without sharing every row names its action's
+/// descriptor.
+#[test]
+fn assertion_actions_share_one_body_per_shape() {
+    let mut model = ir_model(ASSERTION_BATCH_CHUNK + 3, false);
+    // The fail actions of one source line.
+    for process in &mut model.processes {
+        if process.label().ends_with(".fail") {
+            process.origin = crate::sim::semantic::Origin::Source {
+                path: "t.sv".into(),
+                line: 7,
+                column: 3,
+                end_line: 7,
+                end_column: 9,
+                logical: None,
+            };
+        }
+    }
+    let execution = ExecutionModel::lower(model).unwrap();
+    let shared = render_with_sharing_threshold(&execution, 4).unwrap();
+    let rows = registration_rows(&shared, "llg_reg_assertion");
+    assert_eq!(rows.len(), execution.ir().assertions().len());
+    let mut classes = std::collections::BTreeMap::<&str, Vec<u32>>::new();
+    for row in &rows {
+        let class = row_field(row, "fail_desc").unwrap();
+        assert!(class.starts_with("&llg_action_class_"), "{row}");
+        assert!(
+            row_field(row, "flags")
+                .unwrap()
+                .contains("LLG_ASSERTION_ROW_FAIL_SHARED"),
+            "{row}"
+        );
+        let member = row_field(row, "fail_member").unwrap();
+        classes
+            .entry(class)
+            .or_default()
+            .push(member.trim_end_matches('u').parse().unwrap());
+    }
+    for (class, members) in &classes {
+        let mut sorted = members.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            (0..members.len() as u32).collect::<Vec<_>>(),
+            "{class}"
+        );
+        let object = format!(
+            "static const llg_assertion_action_class_t {} = {{",
+            class.trim_start_matches('&')
+        );
+        assert!(shared.contains(&object), "{shared}");
+    }
+    assert!(!shared.contains("p_fail_0_desc"), "{shared}");
+    let unshared = render_with_sharing_threshold(&execution, usize::MAX).unwrap();
+    for (row, assertion) in registration_rows(&unshared, "llg_reg_assertion")
+        .iter()
+        .zip(execution.ir().assertions())
+    {
+        let action = format!("&{}_desc", assertion.fail_action().unwrap());
+        assert_eq!(row_field(row, "fail_desc"), Some(action.as_str()), "{row}");
+        assert_eq!(row_field(row, "fail_member"), None, "{row}");
+    }
+    assert!(!unshared.contains("llg_assertion_action_class_t llg_"));
 }

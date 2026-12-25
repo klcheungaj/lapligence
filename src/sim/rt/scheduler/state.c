@@ -895,9 +895,9 @@ typedef struct llg_concurrent_assertion {
     uint64_t procedural_disabled_tick;
     /* Result of the last expect evaluation for its caller's inline action
      * block: 0 none, 1 success, 2 failure. */
-    int32_t expect_outcome;
+    uint8_t expect_outcome;
     /* The caller's expect has an else arm, so no default failure report. */
-    int32_t expect_has_fail;
+    uint8_t expect_has_fail;
     /* A sequence endpoint (SV 16.9.11, 16.14.5-16.14.6, 9.4.2.4) is a hidden
      * cover of every match of a sequence instance. It is no assertion: it
      * has no counters or actions and assertion controls skip it. Each match
@@ -907,6 +907,10 @@ typedef struct llg_concurrent_assertion {
     llg_matched_slot_t* endpoint_slots;
     uint64_t identity;
     const char* label;
+    /* Instance records of the actions whose body is shared
+     * (llg_assertion_action_class_t), else NULL; read only to spawn one. */
+    const void* pass_record;
+    const void* fail_record;
     const char* location;
     const char* scope;
     const llg_sequence_graph_t* antecedent_sequence;
@@ -931,11 +935,11 @@ typedef struct llg_concurrent_assertion {
     /* The program has an asynchronous accept_on/reject_on. */
     int32_t property_async;
     /* Global clocking future sampled value functions (16.9.4): besides the
-     * global clock (`future_clock`), the capture callback and slot count, the
+     * global clock (`future_clock`), the slot count and capture callback, the
      * deferred evaluation queue with its recycled entries, and the replay
      * state (the entry's attempt starts while its events are evaluated). */
-    llg_assertion_capture_fn future_capture;
     uint32_t future_slots;
+    llg_assertion_capture_fn future_capture;
     uint64_t lag_starts;
     llg_assertion_lag_t* lag_head;
     llg_assertion_lag_t* lag_tail;

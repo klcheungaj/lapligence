@@ -338,10 +338,25 @@ fn flags(names: impl IntoIterator<Item = Option<&'static str>>) -> String {
     }
 }
 
+/// Actions whose body many assertions share (`model/sharing.rs`): by
+/// action process name, the `llg_assertion_action_class_t` of the body and
+/// the action's member record in it.
+#[derive(Default)]
+pub(in crate::sim::emit_c) struct SharedActions {
+    members: HashMap<String, (String, u32)>,
+}
+
+impl SharedActions {
+    pub(in crate::sim::emit_c) fn insert(&mut self, action: String, class: String, member: u32) {
+        self.members.insert(action, (class, member));
+    }
+}
+
 pub(in crate::sim::emit_c) fn render(
     model: &IrModel,
     sampled_reads: &SampledReads,
     batches: &super::AssertionBatches,
+    actions: &SharedActions,
 ) -> Result<String, String> {
     use Field::{Function, Object, Text, Value};
     let mut out = String::new();
@@ -446,7 +461,7 @@ pub(in crate::sim::emit_c) fn render(
     calls.push_str(&domains.finish_call("llg_sampled_register_domains")?);
     // Batches precede their members, whose rows keep their place.
     calls.push_str(&batches.registrations(model, &mut out)?);
-    calls.push_str(&assertion_tables(model, batches, &mut out)?);
+    calls.push_str(&assertion_tables(model, batches, actions, &mut out)?);
     // Free checker variable sets name assumes registered above.
     for (index, set) in model.free_sets().iter().enumerate() {
         if !set.assumes().is_empty() {
@@ -500,6 +515,7 @@ fn assertion_extra_name(index: usize) -> String {
 fn assertion_tables(
     model: &IrModel,
     batches: &super::AssertionBatches,
+    actions: &SharedActions,
     out: &mut String,
 ) -> Result<String, String> {
     let evaluated = || {
@@ -526,8 +542,8 @@ fn assertion_tables(
     );
     for (index, assertion) in evaluated() {
         let row = match batches.member(index) {
-            Some(batch) => batched(model, assertion, batch),
-            None => assertion_row(model, index, assertion, extras.remove(&index))
+            Some(batch) => batched(model, assertion, batch, actions),
+            None => assertion_row(model, index, assertion, extras.remove(&index), actions)
                 .map_err(|error| crate::sim::located::locate_at(assertion.location(), error))?,
         };
         rows.row(row)?;
@@ -607,17 +623,44 @@ fn extra(
     Some(fields)
 }
 
-/// The fields every row ends with: actions and names.
-fn common_fields(assertion: &IrAssertion, fields: &mut Fields) {
-    if let Some(action) = assertion.pass_action() {
-        fields.push(("pass_desc", Field::Object(format!("&{action}_desc"))));
-    }
-    if let Some(action) = assertion.fail_action() {
-        fields.push(("fail_desc", Field::Object(format!("&{action}_desc"))));
-    }
+/// The fields every row ends with: actions and names. Returns the row
+/// flags of the actions whose body is shared.
+fn common_fields(
+    assertion: &IrAssertion,
+    actions: &SharedActions,
+    fields: &mut Fields,
+) -> [Option<&'static str>; 2] {
+    let mut action =
+        |name: Option<&str>, desc: &'static str, member: &'static str, flag: &'static str| {
+            let name = name?;
+            match actions.members.get(name) {
+                Some((class, index)) => {
+                    fields.push((desc, Field::Object(format!("&{class}"))));
+                    fields.push((member, Field::Value(format!("{index}u"))));
+                    Some(flag)
+                }
+                None => {
+                    fields.push((desc, Field::Object(format!("&{name}_desc"))));
+                    None
+                }
+            }
+        };
+    let pass = action(
+        assertion.pass_action(),
+        "pass_desc",
+        "pass_member",
+        "LLG_ASSERTION_ROW_PASS_SHARED",
+    );
+    let fail = action(
+        assertion.fail_action(),
+        "fail_desc",
+        "fail_member",
+        "LLG_ASSERTION_ROW_FAIL_SHARED",
+    );
     fields.push(("label", Field::Text(assertion.label().to_owned())));
     fields.push(("location", Field::Text(assertion.location().to_owned())));
     fields.push(("scope", Field::Text(assertion.scope().to_owned())));
+    [pass, fail]
 }
 
 fn disable_field(model: &IrModel, assertion: &IrAssertion, fields: &mut Fields) {
@@ -635,6 +678,7 @@ fn assertion_row(
     index: usize,
     assertion: &IrAssertion,
     extra: Option<Fields>,
+    actions: &SharedActions,
 ) -> Result<Fields, String> {
     use Field::{Function, Object, Value};
     let mut fields = vec![(
@@ -684,7 +728,7 @@ fn assertion_row(
             Function(assertion_predicate_name(index, "abort")),
         ));
     }
-    common_fields(assertion, &mut fields);
+    let [pass_shared, fail_shared] = common_fields(assertion, actions, &mut fields);
     if let Some(extra) = extra {
         fields.push((
             "extra",
@@ -701,15 +745,18 @@ fn assertion_row(
     fields.push(("edge", Value(edge_name(assertion.posedge()).to_owned())));
     // A property program has its own operators; the others take `|->` and
     // the kind and domain of an accept_on/reject_on.
-    if !property {
+    let operators = !property;
+    if operators || pass_shared.is_some() || fail_shared.is_some() {
         fields.push((
             "flags",
             Value(flags([
-                assertion
-                    .overlapped()
-                    .then_some("LLG_ASSERTION_ROW_OVERLAPPED"),
-                (abort && assertion.abort_reject()).then_some("LLG_ASSERTION_ROW_ABORT_REJECT"),
-                (abort && assertion.abort_sync()).then_some("LLG_ASSERTION_ROW_ABORT_SYNC"),
+                (operators && assertion.overlapped()).then_some("LLG_ASSERTION_ROW_OVERLAPPED"),
+                (operators && abort && assertion.abort_reject())
+                    .then_some("LLG_ASSERTION_ROW_ABORT_REJECT"),
+                (operators && abort && assertion.abort_sync())
+                    .then_some("LLG_ASSERTION_ROW_ABORT_SYNC"),
+                pass_shared,
+                fail_shared,
             ])),
         ));
     }
@@ -732,11 +779,16 @@ fn kind_name(assertion: &IrAssertion) -> &'static str {
 }
 
 /// The row of a batch member: its clock is its batch's.
-fn batched(model: &IrModel, assertion: &IrAssertion, batch: u32) -> Fields {
+fn batched(
+    model: &IrModel,
+    assertion: &IrAssertion,
+    batch: u32,
+    actions: &SharedActions,
+) -> Fields {
     use Field::Value;
     let mut fields = Vec::new();
     disable_field(model, assertion, &mut fields);
-    common_fields(assertion, &mut fields);
+    let [pass_shared, fail_shared] = common_fields(assertion, actions, &mut fields);
     fields.push(("identity", Value(format!("{}ULL", assertion.identity()))));
     fields.push(("batch", Value(format!("{batch}u"))));
     fields.push(("form", Value("LLG_ASSERTION_FORM_BATCHED".to_owned())));
@@ -750,6 +802,8 @@ fn batched(model: &IrModel, assertion: &IrAssertion, batch: u32) -> Fields {
             assertion
                 .antecedent()
                 .map(|_| "LLG_ASSERTION_ROW_ANTECEDENT"),
+            pass_shared,
+            fail_shared,
         ])),
     ));
     fields

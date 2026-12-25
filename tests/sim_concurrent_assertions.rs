@@ -469,6 +469,28 @@ fn concurrent_assertions_register_from_several_tables() {
     }
 }
 
+/// The actions of six generate blocks' assertions, which differ only in the
+/// block's own values, share one body per action: each pass and fail
+/// action, one that waits before it reports, a negated sequence's and a
+/// procedural assertion's report their own block, in each optimizer mode
+/// and with VPI.
+#[test]
+fn concurrent_assertion_actions_share_one_body_per_shape() {
+    let expected = "15 a 2 K=23 mine=14\n45 a 4 K=43 mine=28\n55 a 4 K=43 mine=28\n55 p 4\n\
+                    87 d 3 K=33\n115 q 5 mine=35\n145 a 0 K=3 mine=0\npasses 0 17\n\
+                    passes 1 18\npasses 2 17\npasses 3 18\npasses 4 16\npasses 5 18\n";
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            "concurrent_assertions",
+            "shared_actions",
+            expected,
+            "INFO: shared_actions.sv:43:9: [SIM-001] (tb @ 180 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
 /// Registration rows hold no address (`llg_rt.h`, registration tables): on
 /// Linux hosts with binutils, the model of 1100 assertions over sampled
 /// values has no load-time relocation in a registration table, and, unless

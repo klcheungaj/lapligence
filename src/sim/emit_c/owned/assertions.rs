@@ -8,6 +8,7 @@ pub(in crate::sim::emit_c) use batch::AssertionBatches;
 #[cfg(test)]
 pub(in crate::sim::emit_c) use batch::ASSERTION_BATCH_CHUNK;
 pub(in crate::sim::emit_c) use registration::render as registrations;
+pub(in crate::sim::emit_c) use registration::SharedActions;
 #[cfg(test)]
 pub(in crate::sim::emit_c) use registration::REGISTRATION_TABLE_ROWS;
 

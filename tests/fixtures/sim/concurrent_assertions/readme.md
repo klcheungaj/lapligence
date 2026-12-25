@@ -260,6 +260,33 @@ of a batch takes the position of its row. Lines of
   blocks 1024 and 1025, turned off by name, report again only after
   `$asserton`.
 
+`shared_actions.sv` (expected output: the reference run of the same file)
+declares six loop generate blocks, each with a plain assert with a pass and
+a fail action, an assert whose fail action waits before it reports, a
+negated sequence and an assert in an `always` procedure; the actions of the
+six blocks differ only in the block's own index, parameter and variable, so
+the model runs one shared body per action with the block's record. Lines of
+`SystemVerilog-1800-2009.txt`:
+- 27.4 L46110: "A loop generate construct permits a generate block to be
+  instantiated multiple times". Every report names its own block's `i`, `K`
+  and `mine`.
+- 16.15.1 L26430-26432: "When the property for the assert statement is
+  evaluated to be true, the pass statements of the action block are
+  executed. When the property for the assert statement is evaluated to be
+  false, the fail statements of the action_block are executed." Each block
+  counts its own passes; blocks 2, 4 (twice) and 0 fail.
+- 4.4.2.6 L3187-3188: "the code in action blocks of concurrent assertions are
+  scheduled in the Reactive region". The delayed fail action of block 3
+  reports 2 ns after its failure.
+- 16.13.2 L24535 and L24537-24538: "A property is a negation if it has the
+  form not property_expr", "if property_expr evaluates to true, then not
+  property_expr evaluates to false". Block 4's signal holds for two cycles.
+- 16.15.6 L26748-26751 and L26758-26759: "a procedural concurrent assertion
+  is not immediately evaluated when reached in procedural code. Instead, the
+  assertion ... [is] placed in a procedural assertion queue", "each pending
+  procedural assertion instance ... shall mature". Block 5's assert is
+  reached once and fails.
+
 `registration_relocations.sv` (expected output: the reference run of the
 same file) declares 1100 loop generate blocks, each with an assert or a
 cover without an action block over sampled values of its own signal; no
