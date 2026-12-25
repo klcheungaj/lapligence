@@ -461,6 +461,7 @@ fn render_coroutine_processes(
                 .map(|process| origin_location(process.origin())),
         )
     };
+    let asynchronous_aborts = asynchronous_aborts(execution.ir());
     match execution {
         Cow::Borrowed(execution) => {
             let model = execution.ir();
@@ -471,6 +472,7 @@ fn render_coroutine_processes(
                 sampled_reads,
                 names: &names,
                 policy: &policy,
+                asynchronous_aborts,
             };
             for (index, executable) in execution.processes().iter().enumerate() {
                 if let Some(evaluation) = execution.combinational().evaluation(model, executable) {
@@ -506,6 +508,7 @@ fn render_coroutine_processes(
                 sampled_reads,
                 names: &names,
                 policy: &policy,
+                asynchronous_aborts,
             };
             for (index, executable) in processes.iter_mut().enumerate() {
                 if let Some(evaluation) = combinational.evaluation(model, executable) {
@@ -540,6 +543,16 @@ fn render_coroutine_processes(
         }
     }
     Ok((artifacts, members))
+}
+
+/// Whether an assertion of `model` has an asynchronous abort
+/// (`IrAssertion::asynchronous_abort`), which every changing store to a
+/// local re-evaluates (`Frame::active_locals`).
+fn asynchronous_aborts(model: &IrModel) -> bool {
+    model
+        .assertions()
+        .iter()
+        .any(|assertion| assertion.asynchronous_abort())
 }
 
 /// A combinational member rendered as a plain function
@@ -577,8 +590,14 @@ fn render_member_function(
         sampled_reads: tables.sampled_reads,
     };
     let process = &model.processes[executable.semantic_process];
-    let (source, net_tables) =
-        super::owned::model::member_function(&ctx, process, evaluation, fused, tables.names)?;
+    let (source, net_tables) = super::owned::model::member_function(
+        &ctx,
+        process,
+        evaluation,
+        fused,
+        tables.names,
+        !tables.asynchronous_aborts,
+    )?;
     Ok(MemberFunction {
         process: index,
         name: process.c_name.clone(),
@@ -596,6 +615,10 @@ struct RenderTables<'r, 'm> {
     sampled_reads: &'r super::context::SampledReads,
     names: &'r super::owned::StorageNames<'m>,
     policy: &'r OutlinePolicy,
+    /// An assertion of the model has an asynchronous abort
+    /// (`IrAssertion::asynchronous_abort`), which changing local stores
+    /// re-evaluate (`Frame::active_locals`).
+    asynchronous_aborts: bool,
 }
 
 fn render_coroutine_process(
@@ -632,6 +655,7 @@ fn render_coroutine_process(
         tables.names,
         tables.policy.outlines(&location),
         domain_member,
+        domain_member && !tables.asynchronous_aborts,
     )?;
     Ok(Some(CoroutineArtifact {
         source: retained(source),
@@ -1509,6 +1533,7 @@ fn render_model(
         &mut coroutine_processes,
         &mut coroutine_branches,
     )?;
+    let asynchronous_aborts = asynchronous_aborts(model);
     let mut plain_functions = BTreeMap::new();
     // Caller temporaries each plain-form randomize feed uses.
     let mut feed_temps = BTreeMap::new();
@@ -1533,6 +1558,7 @@ fn render_model(
                 function,
                 &names,
                 function_policy.outlines(&origin_location(function.origin())),
+                !asynchronous_aborts && execution.member_functions().contains(index),
             )?;
             if function.rand_feed.is_some() {
                 feed_temps.insert(index, temps);

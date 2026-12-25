@@ -412,6 +412,13 @@ pub(super) struct Frame<'a, 'm> {
     /// point, `domain_resume` once the control is rendered.
     pub(super) domain_member: bool,
     pub(super) domain_resume: Option<u32>,
+    /// The body runs only in the Active region, as a clock domain member's
+    /// turn or a combinational member's settle pass (or a run outlined from
+    /// one), in a model without an asynchronous abort
+    /// (`IrAssertion::asynchronous_abort`): the region rules and the abort
+    /// re-evaluation of `llg_ba_local` do nothing there, so a blocking store
+    /// to an unobserved local cell is a plain store in line.
+    pub(super) active_locals: bool,
     /// Rendering the exact branch of a narrow tree (`narrow.rs`): nothing
     /// inside it is lowered again.
     narrow_exact: u32,
@@ -689,6 +696,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             comb_outputs: None,
             domain_member: false,
             domain_resume: None,
+            active_locals: false,
             narrow_exact: 0,
             narrow_leaves: Vec::new(),
             postponed_reader: false,

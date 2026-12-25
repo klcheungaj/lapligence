@@ -56,3 +56,21 @@ index shall return the default uninitialized value for the array element
 type."; 11.5.1 L15738-15740: "If the bit-select is out of the address bounds
 or the bit-select is x or z, then the value returned by the reference shall be
 x."
+
+`active_locals.sv` checks the locals of bodies that run only in the Active
+region, which take their blocking stores in line (`Frame::active_locals`):
+a clock domain member's loop counter, a combinational member's accumulator,
+a function only the combinational member calls and a function nothing calls.
+Functions that the initial process, a `$strobe` argument or a task also
+calls keep `llg_ba_local`. In
+`active_locals_abort.sv` an asynchronous `accept_on` makes every changing
+local store re-evaluate its condition, so a function only a clock domain
+member calls keeps `llg_ba_local` too. The expected outputs are those of a
+trusted commercial simulator (the second with its SystemVerilog 2009
+assertion extensions enabled).
+`SystemVerilog-1800-2009.txt` 4.4.2.2 L3147-3148: "The Active region holds the
+current active region set events being evaluated and can be processed in any
+order."; 16.13.14 L25249-25250: "The properties accept_on and reject_on are
+called asynchronous abort properties"; 12.7.1 L18082-18083: "This creates an
+implicit begin-end block around the loop, containing declarations of the loop
+variables with automatic lifetime."

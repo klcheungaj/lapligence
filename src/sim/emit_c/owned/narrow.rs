@@ -264,7 +264,17 @@ pub(super) struct NarrowLeaf {
 pub(super) struct WordsConsumer {
     prefix: String,
     suffix: String,
-    descriptor: (String, String),
+    descriptor: DescriptorEntry,
+}
+
+/// How a [`WordsConsumer`] takes a value that is a descriptor.
+#[derive(Clone)]
+enum DescriptorEntry {
+    /// An entry of its own, around the descriptor's address.
+    Call(String, String),
+    /// The words entry, with the words of a descriptor of the consumer's
+    /// static shape read in place.
+    Words(String),
 }
 
 impl WordsConsumer {
@@ -272,14 +282,29 @@ impl WordsConsumer {
         Self {
             prefix,
             suffix,
-            descriptor,
+            descriptor: DescriptorEntry::Call(descriptor.0, descriptor.1),
+        }
+    }
+    /// A consumer without a descriptor entry: a descriptor's value, which has
+    /// the shape `width`, `signed`, is handed over by its words.
+    pub(super) fn words_only(prefix: String, suffix: String, width: u32, signed: bool) -> Self {
+        Self {
+            prefix,
+            suffix,
+            descriptor: DescriptorEntry::Words(format!("{width}, {}", u8::from(signed))),
         }
     }
     pub(super) fn call(&self, a: &str, b: &str) -> String {
         format!("{}{a}, {b}{}", self.prefix, self.suffix)
     }
     pub(super) fn descriptor_call(&self, address: &str) -> String {
-        format!("{}{address}{}", self.descriptor.0, self.descriptor.1)
+        match &self.descriptor {
+            DescriptorEntry::Call(prefix, suffix) => format!("{prefix}{address}{suffix}"),
+            DescriptorEntry::Words(shape) => self.call(
+                &format!("LLG_NV_A({address}, {shape})"),
+                &format!("LLG_NV_B({address}, {shape})"),
+            ),
+        }
     }
 }
 

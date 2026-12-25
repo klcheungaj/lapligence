@@ -1395,7 +1395,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                         binding.signed,
                     );
                     self.set_selected(selection, &updated.code, &value.code);
-                    let store = self.blocking_store(&binding.address, &updated.address());
+                    let store = self.blocking_store(&binding, &updated.address());
                     self.line(store);
                     self.discard(updated);
                 }
@@ -1419,7 +1419,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     "llg_nba_net_after(&{name}, {slot}, {}, {ticks});",
                     value.code
                 ),
-                (None, false) => self.blocking_store(&binding.address, &value.address()),
+                (None, false) => self.blocking_store(&binding, &value.address()),
                 (None, true) => match &target.shadow {
                     Some(ShadowTarget {
                         address,
@@ -1450,8 +1450,9 @@ impl<'a, 'm> Frame<'a, 'm> {
 
     /// The entry of a whole store into `target` that takes a narrow value by
     /// its words (`rt/value/class.h`): a nonblocking shadow's update, or a
-    /// member's or an unobserved local's blocking store (a plain net's store
-    /// is `assign_net_bits`). `None` for every other store, which takes a
+    /// member's or an unobserved local's blocking store, the latter a store
+    /// in line where `Frame::active_locals` holds (a plain net's store is
+    /// `assign_net_bits`). `None` for every other store, which takes a
     /// descriptor: wider values, selections, references, publishing and
     /// queued writes.
     pub(super) fn words_consumer(&mut self, target: &Target, nba: bool) -> Option<WordsConsumer> {
@@ -1478,7 +1479,14 @@ impl<'a, 'm> Frame<'a, 'm> {
                             format!(", {output}u);"),
                         ),
                     )
-                } else if self.unobserved_cells.contains(address) && !self.ctx.model.vpi_catalog {
+                } else if self.local_store(address) && self.active_locals {
+                    return Some(WordsConsumer::words_only(
+                        format!("llg_nv_store_words({address}, "),
+                        format!(", {}, {});", target.width, u8::from(target.signed)),
+                        target.width,
+                        target.signed,
+                    ));
+                } else if self.local_store(address) {
                     (
                         format!("llg_ba_local_v({address}, "),
                         ");".to_owned(),
@@ -1763,21 +1771,30 @@ impl<'a, 'm> Frame<'a, 'm> {
         Ok(format!("llg_net_plan_low({plan})"))
     }
 
-    /// The blocking whole write of the packed value at `value` into `target`.
+    /// The blocking whole write of the packed value at `value` into `binding`.
     /// A local in a proven frame cell (`frame_cells.rs`) has no waiter,
     /// reference, fork capture, monitor, force or foreign reader, so the
-    /// runtime only stores it; a model with the VPI catalog exposes its
+    /// runtime only stores it, or the body does in line where
+    /// `Frame::active_locals` holds; a model with the VPI catalog exposes its
     /// automatics to the application and keeps the publishing write. A
     /// combinational member stores a packed signal through its output, which
     /// is only a store while nothing but members observes it.
-    fn blocking_store(&mut self, target: &str, value: &str) -> String {
+    fn blocking_store(&mut self, binding: &Binding, value: &str) -> String {
+        let target = &binding.address;
         if let Some(output) = self.comb_output(target) {
             return format!("llg_comb_store({target}, {value}, {output}u);");
         }
-        if self.local_store(target) {
-            format!("llg_ba_local({target}, {value});")
-        } else {
+        if !self.local_store(target) {
             format!("llg_ba_from({target}, {value});")
+        } else if !self.active_locals {
+            format!("llg_ba_local({target}, {value});")
+        } else if ValueClass::of(binding.width, !binding.two_state).narrow() {
+            let shape = format!("{}, {}", binding.width, u8::from(binding.signed));
+            format!(
+                "llg_nv_store_words({target}, LLG_NV_A({value}, {shape}), LLG_NV_B({value}, {shape}), {shape});"
+            )
+        } else {
+            format!("sv4_copy({target}, {value});")
         }
     }
 
