@@ -941,11 +941,23 @@ fn render_function<'m>(
                 binding.address,
                 round_shortreal(name, formal.shortreal)
             ));
-        } else if coroutine {
-            frame.line(format!("sv4_copy({}, &{name});", binding.address));
         } else {
-            // Plain functions borrow packed inputs by address.
-            frame.line(format!("sv4_copy({}, {name});", binding.address));
+            // Plain functions borrow packed inputs by address. The caller
+            // converted the actual to the formal's type.
+            let source = if coroutine {
+                format!("&{name}")
+            } else {
+                name.clone()
+            };
+            frame.line(if frame.word_cell(&binding.address, binding.width) {
+                let shape = format!("{}, {}", binding.width, u8::from(binding.signed));
+                format!(
+                    "llg_nv_store_words({0}, LLG_NV_A({source}, {shape}), LLG_NV_B({source}, {shape}), {shape});",
+                    binding.address
+                )
+            } else {
+                format!("sv4_copy({}, {source});", binding.address)
+            });
         }
     }
     // Shared output cells are owned by the function scope, so they outlive
@@ -1183,7 +1195,8 @@ fn render_function<'m>(
                     ));
                 } else {
                     // As for a plain return: copy, a queued NBA may retain the cell.
-                    frame.line(format!("sv4_copy(_llg_result, {});", binding.address));
+                    let source = frame.local_read_address(&binding.address, ty.width());
+                    frame.line(format!("sv4_copy(_llg_result, {source});"));
                 }
             }
         }
@@ -1222,7 +1235,8 @@ fn render_function<'m>(
         } else {
             // A queued selected NBA may still retain this return cell. Copy
             // instead of moving its payload before that NBA commits.
-            frame.line(format!("sv4_copy(_llg_result, {});", binding.address));
+            let source = frame.local_read_address(&binding.address, ty.width());
+            frame.line(format!("sv4_copy(_llg_result, {source});"));
             frame.end_frame_scopes();
             frame.line("return;");
         }

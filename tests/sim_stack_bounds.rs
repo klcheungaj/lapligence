@@ -369,6 +369,90 @@ fn statement_site_frames_are_flat_without_optimization() {
     assert_site_frames_flat("no-opt", &sim::opt::OptConfig::none());
 }
 
+/// Reference simulator values of the block-locals fixture.
+#[test]
+fn block_locals_run() {
+    sim_cli::run_case(
+        SUITE,
+        "block_locals",
+        "task=d4cc9e08 t=2\ntask_xz=xxxxxxxx t=4\n",
+        "",
+        &[],
+    );
+}
+
+/// A design of `block_locals.sv`'s task at each of `lengths` sites, every
+/// one called.
+fn block_locals_design(lengths: &[usize]) -> String {
+    let source = std::fs::read_to_string(fixture("block_locals.sv")).expect("read fixture");
+    let mut design = "`timescale 1ns / 1ns\nmodule tb;\n".to_owned();
+    let mut calls = String::new();
+    for &sites in lengths {
+        design.push_str("    ");
+        design.push_str(&repeated_subroutine(
+            &source,
+            "task automatic ",
+            "task",
+            "endtask\n",
+            sites,
+        ));
+        calls.push_str(&format!(
+            "        task_{sites}(32'd54321, o);\n        $display(\"%h\", o);\n"
+        ));
+    }
+    format!("{design}    logic [31:0] o;\n    initial begin\n{calls}    end\nendmodule\n")
+}
+
+/// The frames of `block_locals.sv`'s task at 10 and 100 sites in `mode`:
+/// the coroutine frame the generator lays out and the native frame of each
+/// GCC/Clang with `-fstack-usage` at -O0 and -O3. Neither grows with the
+/// number of blocks that declare locals: their cells are pooled.
+fn assert_block_local_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
+    let scratch = sim_harness::TempDir::new("stack-blocks").expect("create scratch directory");
+    let compilers = ["gcc", "clang"]
+        .into_iter()
+        .filter(|compiler| stack_usage_compiler(compiler, scratch.path()))
+        .collect::<Vec<_>>();
+    let lengths = [10, 100];
+    let path = scratch.path().join("blocks.sv");
+    std::fs::write(&path, block_locals_design(&lengths)).expect("write design");
+    let model = generate(&path, options);
+    let estimate = |sites: usize| coroutine_frame_estimate(&model, &format!("fn_tb_task_{sites}"));
+    assert!(
+        estimate(100) <= estimate(10) + SITE_SLACK,
+        "{mode}: task_100 coroutine frame {} B grows over task_10 {} B",
+        estimate(100),
+        estimate(10)
+    );
+    for compiler in &compilers {
+        for level in ["-O0", "-O3"] {
+            let rows = frame_sizes(compiler, level, &model, scratch.path());
+            let (short, long) = (
+                frame_of(&rows, "fn_tb_task_10"),
+                frame_of(&rows, "fn_tb_task_100"),
+            );
+            eprintln!("{compiler} {level} ({mode}): task 10 sites {short} B, 100 sites {long} B");
+            assert!(
+                long <= LONG_BODY_FRAME_BOUND && long <= short + SITE_SLACK,
+                "{compiler} {level} ({mode}): task_100 frame {long} B grows over {short} B at 10 sites"
+            );
+        }
+    }
+    if compilers.is_empty() {
+        eprintln!("SKIP: no GCC/Clang with -fstack-usage available for native frames");
+    }
+}
+
+#[test]
+fn block_local_frames_are_flat() {
+    assert_block_local_frames_flat("default", &sim::opt::OptConfig::default());
+}
+
+#[test]
+fn block_local_frames_are_flat_without_optimization() {
+    assert_block_local_frames_flat("no-opt", &sim::opt::OptConfig::none());
+}
+
 /// Independent model of `mix` in `deep_recursion.sv`: 64-bit wrapping
 /// arithmetic over `n + 1` activations.
 fn mix(n: u32, a: u64) -> u64 {

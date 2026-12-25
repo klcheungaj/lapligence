@@ -71,17 +71,24 @@ impl Frame<'_, '_> {
         }
     }
 
-    fn borrow_binding(binding: &Binding) -> Value {
+    /// A borrow of the packed storage at `address` of `binding`'s type.
+    pub(super) fn borrow_at(binding: &Binding, address: String) -> Value {
         Value {
-            code: format!("*({})", binding.address),
+            code: format!("*({address})"),
             width: binding.width,
             signed: binding.signed,
             fill: None,
             slot: None,
-            borrowed_address: Some(binding.address.clone()),
+            borrowed_address: Some(address),
             truth: false,
             two_state: false,
         }
+    }
+
+    /// A borrow for a routine that reads `binding` (`Frame::local_read_address`).
+    fn borrow_binding(&mut self, binding: &Binding) -> Value {
+        let address = self.local_read_address(&binding.address, binding.width);
+        Self::borrow_at(binding, address)
     }
 
     pub(super) fn own(&mut self, value: Value) -> Value {
@@ -242,6 +249,45 @@ impl Frame<'_, '_> {
         sampled.then(|| self.ctx.sampled_reads.image(index))
     }
 
+    /// The binding of by-value formal `index` (or of its inline override).
+    fn formal_binding(&self, index: usize) -> Option<Binding> {
+        self.formal_overrides
+            .last()
+            .and_then(|bindings| bindings.get(index))
+            .cloned()
+            .or_else(|| {
+                let formal = self.formal_function()?.formals.get(index)?;
+                (!formal.is_address())
+                    .then(|| self.lookup(&format!("a{index}")))
+                    .flatten()
+            })
+    }
+
+    /// The word cell (`Frame::word_cell`) a packed local or formal read
+    /// names, found without emitting anything.
+    pub(super) fn word_cell_read(&self, expr: &IrExpr) -> Option<Binding> {
+        let binding = match &expr.kind {
+            IrExprKind::LocalRead(name)
+                if !self.item_callback && self.ctx.model.native_access(name).is_none() =>
+            {
+                self.bindings.get(name).cloned()
+            }
+            IrExprKind::FormalRead(index) => self.formal_binding(*index),
+            _ => None,
+        }?;
+        self.word_cell(&binding.address, binding.width)
+            .then_some(binding)
+    }
+
+    /// [`Self::operand`] for a consumer that reads only its words: a word
+    /// cell (`Frame::word_cell_read`) in place, not through a copy.
+    pub(super) fn word_operand(&mut self, expr: &IrExpr) -> Result<Value, String> {
+        match self.word_cell_read(expr) {
+            Some(binding) => Ok(Self::borrow_at(&binding, binding.address.clone())),
+            None => self.operand(expr),
+        }
+    }
+
     /// The caller must consume the returned borrow before any later effect or yield.
     pub(super) fn operand(&mut self, expr: &IrExpr) -> Result<Value, String> {
         if let Some(leaf) = self.narrow_leaf_value(expr) {
@@ -283,26 +329,12 @@ impl Frame<'_, '_> {
             }
             IrExprKind::LocalRead(name) if !self.item_callback && expr.width != 0 => {
                 let binding = self.read_lookup(name)?;
-                Ok(Self::borrow_binding(&binding))
+                Ok(self.borrow_binding(&binding))
             }
-            IrExprKind::FormalRead(index) if expr.width != 0 => {
-                let binding = self
-                    .formal_overrides
-                    .last()
-                    .and_then(|bindings| bindings.get(*index))
-                    .cloned()
-                    .or_else(|| {
-                        let formal = self.formal_function()?.formals.get(*index)?;
-                        (!formal.is_address())
-                            .then(|| self.lookup(&format!("a{index}")))
-                            .flatten()
-                    });
-                if let Some(binding) = binding {
-                    Ok(Self::borrow_binding(&binding))
-                } else {
-                    self.expression(expr)
-                }
-            }
+            IrExprKind::FormalRead(index) if expr.width != 0 => match self.formal_binding(*index) {
+                Some(binding) => Ok(self.borrow_binding(&binding)),
+                None => self.expression(expr),
+            },
             IrExprKind::Convert { a }
             | IrExprKind::Resize { a }
             | IrExprKind::CastToPacked { a }

@@ -4356,7 +4356,9 @@ void llg_ba_selected(sv4_t* target, const sv4_t* value, const sv4_select_plan_t*
 // llg_ba_local takes a descriptor (a value wider than 64 bits, a narrow
 // tree's exact result, or the whole updated value of a selected store),
 // llg_ba_local_v the words of a narrow whole value of the local's static
-// shape (value/class.h).
+// shape (value/class.h). A body that runs only in the Active region of a
+// model without an asynchronous accept_on/reject_on, where neither rule
+// applies, stores such a local in line instead (emit_c storage.md).
 void llg_ba_local(sv4_t* target, const sv4_t* value);
 void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b);
 // llg_ba_selected for such a local: the selected bits are stored in place.

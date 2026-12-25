@@ -53,7 +53,24 @@ is `llg_ba_local` (`Frame::blocking_store`; a whole write of 1 to 64 bits is
 observer of the cell, so the runtime stores the value under the region rules
 of `llg_ba` and publishes nothing. Heap-backed locals, every other target and
 all locals of a model with the VPI catalog (whose automatics an application
-can reach) keep `llg_ba_from`.
+can reach) keep `llg_ba_from`. A body that runs only in the Active region (a
+clock domain or combinational member, a run outlined from one, or a plain
+function only such bodies call: `execution::MemberFunctions`) of a model
+without an asynchronous `accept_on`/`reject_on` stores such a local in line
+(`Frame::active_locals`): no region there is read-only and no abort condition
+needs the change, so the store is `llg_nv_store_words` (a wide or legacy
+value: `sv4_copy`).
+
+A proven cell that owns nothing (below) is a word cell (`Frame::word_cell`):
+its declaration, initializer, formal copy, return value and every read of a
+temporary or a narrow tree take its words, and a routine that reads it by
+descriptor in such a body gets a pooled copy (`Frame::local_read_address`),
+so its address reaches no routine and the compiler keeps a loop counter in a
+register. A coroutine's word cell is a pooled slot that its block releases
+(`Frame::plain_frame_cell`): a C local while no resume point lies in the
+block, else a frame field, named by its address without a pointer of its own,
+so neither frame grows with the number of blocks that declare locals
+(`tests/fixtures/sim/stack_bounds/block_locals.sv`).
 
 A proven packed local of at most 64 bits or real local owns no memory on the
 compact descriptor, so outside a VPI catalog model its frame cell registers no

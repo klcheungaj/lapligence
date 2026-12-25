@@ -1789,6 +1789,35 @@ processes or clock edges, at the cost of a few bytes per object.
   optimizer modes); none changes with `--vpi`. A 27-iteration function of
   one testbench drops from 56,500 to about 23,400 instructions per call.
 
+### Locals of Active-only bodies as C values
+
+- **Trade-off:** `llg_ba_local` keeps the region rules of `llg_ba` and the
+  re-evaluation of asynchronous `accept_on`/`reject_on` conditions, so its
+  call could not be inlined without exporting region state to models. A
+  coroutine's local cell was a frame field and a plain function's cell went
+  to routines by address, so the compiler kept even a loop counter in memory
+  and re-tested every index it formed.
+- **Decision:** a clock domain member's turn and a combinational member's
+  settle pass run only in the Active region, and so does a plain function
+  that only such bodies call (`execution::MemberFunctions`: no other process,
+  helper, non-plain function or model table reaches it). In a model without
+  an asynchronous abort (`IrAssertion::asynchronous_abort`) both runtime
+  rules are void there, so their blocking stores to unobserved local cells
+  are in line (`Frame::active_locals`, `llg_nv_store_words`). A cell that owns
+  nothing is read and written by its words everywhere (declaration,
+  initializer, formal copy, return, temporaries, narrow trees); a routine
+  that reads it by descriptor in such a body gets a pooled copy, so its
+  address reaches no routine. A coroutine's such cell is a pooled slot of
+  its block: a C local unless a resume point lies in the block, else a frame
+  field, named by its address. `for` counters and other locals of these
+  bodies then become registers and native loops. Static block variables are
+  module storage and keep their stores.
+- **Evidence:** two alternating pairs on one CPU each, outputs identical:
+  `tb08` 1.28x, `tb06` 1.13x, `tb01` 1.18x (one pair)
+  over dev (`persistence/sim-completion/reports/simb-locals-cells.md`). At
+  -O0 a task of 100 blocks with locals has the frame of one with 10
+  (`stack_bounds/block_locals.sv`; before: GCC 768 to 5,440 bytes).
+
 ### Released heap value scopes kept for reuse
 
 - **Trade-off:** a heap value scope is two allocations, the node and its
@@ -3769,6 +3798,6 @@ processes or clock edges, at the cost of a few bytes per object.
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
 | Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `tb28` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `tb28` within the A/A spread of the host (3 pairs), `tb19` flat; peak RSS +768 kB (+4%) on `tb28` and +512 kB on `tb19` from a wait-source row and a fanout per shadow target | Rejected |
-| Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `tb08`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken: widens the runtime/model interface for one design |
+| Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `tb08`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken for every body: widens the runtime/model interface. Bodies whose region is known statically store in line without it ("Locals of Active-only bodies as C values") |
 | A third page level above 2^27 cells (2^36 cells in all) | Dense writes 2x faster than the page-local hash (4.5x than a per-cell hash), scattered writes 3.6-5.9x slower and 24-48x more memory (a page and a directory per scattered cell) | Rejected: memory follows the cells written (Fixed arrays above 2^27 cells, above) |
 | Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `tb08` and their arms 0.8%, 1.3% of `tb28` in all; a member still needs its own process record for its random stream, name and step budget | Taken without a second function form (simb-clocked, Clock domains above): a member keeps its coroutine and record, and its turn is one resume of its body with no arm, status change or waiter |

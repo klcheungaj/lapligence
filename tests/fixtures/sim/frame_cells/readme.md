@@ -3,9 +3,11 @@
 `sim_frame_cells` runs these tracked inputs through the CLI in both optimizer
 modes. `reuse.sv` checks packed, real and string locals across suspension, early
 return, named-block disable and repeated calls to one frame. `finish.sv` checks
-zero-resume packed/real cells kept in the frame after `$finish`. Packed cells of
+zero-resume packed/real cells before `$finish`. Packed cells of
 at most 64 bits and real cells own nothing and register no scope node; wide
-cells keep theirs (`feature_completion/ki_simb_scopes`).
+cells keep theirs (`feature_completion/ki_simb_scopes`). A coroutine's cell
+that owns nothing is a pooled C local while no resume point lies in its block,
+else a pooled frame field.
 `ref_wait_fork.sv`
 checks a local passed by ref to a timing task, joined captures and a detached
 capture after task return. `local_event.sv` checks `@(local)` descriptor identity
@@ -74,3 +76,10 @@ order."; 16.13.14 L25249-25250: "The properties accept_on and reject_on are
 called asynchronous abort properties"; 12.7.1 L18082-18083: "This creates an
 implicit begin-end block around the loop, containing declarations of the loop
 variables with automatic lifetime."
+
+`static_block_vars.sv` checks that the variables of a member's block, static
+by default, keep their values between turns as module storage, which the
+in-line local stores leave alone (the expected output is that of a trusted
+commercial simulator). `SystemVerilog-1800-2009.txt` 6.21 L6896:
+"Variables declared inside a static task, function, or block are local in
+scope and default to a static lifetime."

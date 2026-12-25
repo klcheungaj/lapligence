@@ -1372,8 +1372,10 @@ impl<'m> Frame<'_, 'm> {
         shape: Shape,
         tree: &mut Tree,
     ) -> Result<Option<(String, bool)>, String> {
-        // A leaf that is itself a tree is evaluated natively.
-        let value = self.operand(expr)?;
+        // A leaf that is itself a tree is evaluated natively. A word cell is
+        // read by its words in place (`Frame::word_cell`); the exact branch
+        // reads it again as an operand.
+        let value = self.word_operand(expr)?;
         let planned =
             value.width == shape.width && value.signed == shape.signed && value.fill.is_none();
         let address = value.address();

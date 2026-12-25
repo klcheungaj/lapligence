@@ -45,11 +45,12 @@ fn zero_resume_cells_survive_finish_until_runtime_unwind() {
     sim_cli::run_case("frame_cells", "finish", "finish 7 0.5\n", "", &[]);
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("finish", &options);
-        // The cells stay in the frame; owning nothing, they register no node
-        // the runtime would have to unwind.
-        assert!(source
-            .lines()
-            .any(|line| line.contains("F->_llg_cell_") && line.contains("= (sv4_t){0};")));
+        // Owning nothing, the cells register no node the runtime would have
+        // to unwind, and in a block without a resume point they are pooled C
+        // locals of the process (`Frame::plain_frame_cell`).
+        assert!(source.contains("    sv4_t _llg_pv_0 = {0};"));
+        assert!(source.contains("    double _llg_pd_0 = 0.0;"));
+        assert!(!source.contains("F->_llg_cell_"));
         assert!(!source.contains("llg_value_scope_t _llg_cell_scope_"));
     }
 }
@@ -217,7 +218,6 @@ fn active_region_bodies_store_unobserved_locals_in_line() {
         for function in ["fn_tb_rev8", "fn_tb_inc8", "fn_tb_dbl8"] {
             let body = definition(&source, function);
             assert!(body.contains("llg_ba_local_v("), "{function}:\n{body}");
-            assert!(!body.contains("llg_nv_store_words("), "{function}:\n{body}");
         }
     }
 }
@@ -238,7 +238,26 @@ fn asynchronous_aborts_keep_the_runtime_store_of_member_locals() {
     );
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("active_locals_abort", &options);
-        assert!(!source.contains("llg_nv_store_words("));
         assert!(definition(&source, "fn_tb_rev8").contains("llg_ba_local_v("));
+    }
+}
+
+/// The variables of a clock domain member's block are static: they keep
+/// their values between turns, so they are module storage, not local cells
+/// stored in line. Expected output: a trusted commercial simulator's.
+#[test]
+fn static_block_variables_of_a_member_keep_their_storage() {
+    sim_cli::run_case(
+        "frame_cells",
+        "static_block_vars",
+        "c0 q=xx\nc1 q=01\nc2 q=05\nc3 q=0d\nc4 q=09\n",
+        "",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("static_block_vars", &options);
+        // `cnt` and `last` are instance storage (`_ls`), published by `llg_ba_from`.
+        assert!(source.matches("llg_ba_from(&_ls").count() >= 2, "{source}");
+        assert!(!source.contains("llg_nv_store_words(&_ls"), "{source}");
     }
 }

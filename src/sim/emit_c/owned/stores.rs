@@ -297,7 +297,7 @@ impl<'a, 'm> Frame<'a, 'm> {
         if self.narrow_consume_expression(expr, &consumer(expr.width, expr.signed))? {
             return Ok(());
         }
-        let mut value = self.operand(expr)?;
+        let mut value = self.word_operand(expr)?;
         if value.fill.is_some() {
             // An unsized fill becomes a value of its own shape to be read.
             let (width, signed) = (value.width, value.signed);
@@ -1395,7 +1395,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                         binding.signed,
                     );
                     self.set_selected(selection, &updated.code, &value.code);
-                    let store = self.blocking_store(&binding, &updated.address());
+                    let store = self.blocking_store(binding, &updated.address());
                     self.line(store);
                     self.discard(updated);
                 }
@@ -1419,7 +1419,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     "llg_nba_net_after(&{name}, {slot}, {}, {ticks});",
                     value.code
                 ),
-                (None, false) => self.blocking_store(&binding, &value.address()),
+                (None, false) => self.blocking_store(binding, &value.address()),
                 (None, true) => match &target.shadow {
                     Some(ShadowTarget {
                         address,

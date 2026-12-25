@@ -1,6 +1,7 @@
 //! Pooled scalars: C scalars of fixed types that live only while one
 //! construct renders (a conditional chain's state, a run-time index, a select
-//! plan, a condition, a real or string temporary, an array cell's address). A
+//! plan, a condition, a real or string temporary, an array cell's address) or
+//! one lexical block runs (a coroutine's local cell that owns nothing). A
 //! per-site declaration would give every site a stack slot of its own: an
 //! unoptimized build keeps every declared local, and an optimized one cannot
 //! share an address-taken local of one scope. A pool reuses one variable per
@@ -9,7 +10,8 @@
 //! for the same reason, sized for its longest use.
 //!
 //! A slot is released explicitly (`Frame::release_pooled`, a condition right
-//! after its one test: `Frame::release_scalar`) or when the statement that
+//! after its one test: `Frame::release_scalar`, a local cell at the end of its
+//! block: `Frame::end_block`) or when the statement that
 //! reserved it ends (`Frame::statement`), unless it is sticky (a native
 //! temporary, released when it is discarded): every pooled name is named
 //! only by code emitted before then. Slots of a C-stack frame are C locals at
@@ -39,8 +41,11 @@ pub(super) enum Pooled {
     I64,
     /// `uint64_t`: a run-time bit index.
     U64,
-    /// `double`: a real temporary.
+    /// `double`: a real temporary or a coroutine's real local cell.
     Double,
+    /// `sv4_t`: a coroutine's local cell of 1 to 64 bits, which owns nothing
+    /// (`Frame::plain_frame_cell`).
+    Value,
     /// `sv4_select_plan_t`: a packed select chain's plan, passed by address.
     SelectPlan,
     /// `llg_value_scope_t*`: a native temporary's scope.
@@ -54,12 +59,13 @@ pub(super) enum Pooled {
     ConstRealCell,
 }
 
-const POOLED: [Pooled; 12] = [
+const POOLED: [Pooled; 13] = [
     Pooled::U32,
     Pooled::I32,
     Pooled::I64,
     Pooled::U64,
     Pooled::Double,
+    Pooled::Value,
     Pooled::SelectPlan,
     Pooled::Scope,
     Pooled::String,
@@ -81,6 +87,7 @@ impl Pooled {
             Self::I64 => ("int64_t", "0", "i64"),
             Self::U64 => ("uint64_t", "0u", "u64"),
             Self::Double => ("double", "0.0", "d"),
+            Self::Value => ("sv4_t", "{0}", "v"),
             Self::SelectPlan => ("sv4_select_plan_t", "{0}", "sp"),
             Self::Scope => ("llg_value_scope_t*", "NULL", "vs"),
             Self::String => ("llg_string_t*", "NULL", "s"),
