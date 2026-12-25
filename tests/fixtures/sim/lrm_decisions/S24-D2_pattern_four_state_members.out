@@ -1,0 +1,6 @@
+A '{l1:x, l8:x, l4:x, r6:x, ig:x, b8:0, ls8:x, en:x, pk:'{hi:x, lo:x}}
+B '{l1:0, l8:0, l4:5, r6:9, ig:3, b8:7, ls8:-4, en:E1, pk:'{hi:3, lo:12}}
+C '{l1:0, l8:X, l4:z, r6:X, ig:x, b8:7, ls8:X, en:X, pk:'{hi:X, lo:0}}
+D '{l1:z, l8:x, l4:z, r6:X, ig:x, b8:7, ls8:X, en:3, pk:'{hi:X, lo:0}}
+E '{x, x}  '{0, 0}  '{x, x} 
+F '{18, x}  '{255, 0}  '{5, x}  '{7, z} 

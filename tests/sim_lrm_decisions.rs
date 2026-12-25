@@ -1320,6 +1320,14 @@ fn s24_d2_pattern_singular_and_real() {
 }
 
 #[test]
+fn s24_d2_pattern_four_state_members() {
+    run_decision(
+        "S24-D2_pattern_four_state_members",
+        include_str!("fixtures/sim/lrm_decisions/S24-D2_pattern_four_state_members.out"),
+    );
+}
+
+#[test]
 fn s24_d3_unformatted_real() {
     run_decision(
         "S24-D3_unformatted_real",
