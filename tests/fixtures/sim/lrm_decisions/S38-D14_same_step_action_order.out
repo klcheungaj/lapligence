@@ -1,0 +1,6 @@
+llg 5: x2 x3 x4 x5 u.s1
+sorted 5: u.s1 x2 x3 x4 x5
+llg 15: x1 x2 x3 x4 x5 u.s1
+sorted 15: u.s1 x1 x2 x3 x4 x5
+llg 22: x6 x6 x7 x7
+sorted 22: x6 x6 x7 x7

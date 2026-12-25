@@ -1840,6 +1840,14 @@ fn s38_d13_async_abort_current_value() {
 }
 
 #[test]
+fn s38_d14_same_step_action_order() {
+    run_decision(
+        "S38-D14_same_step_action_order",
+        include_str!("fixtures/sim/lrm_decisions/S38-D14_same_step_action_order.out"),
+    );
+}
+
+#[test]
 fn s21_d1_builtin_legal_overload() {
     // Negative case: the expected stdout is empty because compilation fails.
     assert!(
