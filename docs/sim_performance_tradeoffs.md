@@ -1811,6 +1811,17 @@ processes or clock edges, at the cost of a few bytes per object.
   no word in a stack slot of its own per site. Wider selects and longer
   packed chains keep the plan. An automatic body that draws with `$urandom`
   or `$urandom_range` keeps its frame cells: the draws take values.
+- **Evidence:** the generated C of 540 of 3,409 standalone fixtures
+  changes. Release builds, 5 alternating rounds on one CPU each: the core
+  testbench whose random case builder writes `int` locals and parts of a
+  wide local runs 1.19x (5 of 5), a second 1.04x (5 of 5) and a third 1.05x
+  by its fastest round. Of the perf rows, `prio_mux.sv`, whose generated C
+  and called entries do not change, runs 7% to 15% slower in every batch:
+  the new runtime functions move the hot functions after them (by 2.8 kB;
+  unmarked, they still moved by the inliner's changes, and with
+  `-falign-functions=64` it stays 4% to 6% slower). Out of line, the two
+  word entries the part stores call keep `enqueue_region` inlined in
+  `wake_proc_at`.
 
 ### Released heap value scopes kept for reuse
 
