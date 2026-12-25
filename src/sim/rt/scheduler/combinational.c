@@ -579,7 +579,9 @@ LLG_INTERNAL LLG_HOT void llg_comb_store(sv4_t* target, const sv4_t* value, uint
     comb_store_changed(target, value, output);
 }
 
-LLG_INTERNAL LLG_HOT void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t output) {
+// Out of line for llg_comb_store_bits_v, as llg_ba_local_v is.
+LLG_INTERNAL LLG_HOT LLG_NOINLINE void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b,
+                                                     uint32_t output) {
     uint32_t width = llg_sv4_width(*target);
     int8_t is_signed = llg_sv4_signed(*target);
     if (LLG_NV_A(target, width, is_signed) == a && LLG_NV_B(target, width, is_signed) == b) return;

@@ -960,7 +960,10 @@ LLG_HOT void llg_ba_local_selected(sv4_t* target, const sv4_t* value,
     if (scope) llg_value_scope_end(scope);
 }
 
-LLG_HOT void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b) {
+// Out of line for its only callers in this unit, the part stores: the unit
+// sits at GCC's inlining budget, and a copy in each would make the scheduler
+// call helpers it inlines today (enqueue_region in wake_proc_at).
+LLG_HOT LLG_NOINLINE void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b) {
     uint32_t width = llg_sv4_width(*target);
     int8_t is_signed = llg_sv4_signed(*target);
     if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
