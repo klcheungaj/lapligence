@@ -136,6 +136,9 @@ enum StageRoot {
     Statement(NodeId),
     Expression(NodeId),
     Initializer(NodeId),
+    /// An element written outside a statement's staging: the copy-out of an
+    /// output or inout actual (`stage_copied_element`).
+    Target(NodeId),
 }
 
 /// One queue or dynamic-array member of a container record element that a
@@ -2414,6 +2417,17 @@ impl Codegen<'_> {
                                 continue;
                             }
                         }
+                        // The copies bind the levels themselves.
+                        if !by_reference && self.copied_out_nested_element(actual) {
+                            if let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) =
+                                self.kind(actual)
+                            {
+                                for index in indices.clone() {
+                                    self.collect_staged_members(index, false, out, nested);
+                                }
+                            }
+                            continue;
+                        }
                     }
                     // An input actual is only read: the callee may change
                     // the array through another name.
@@ -2566,6 +2580,9 @@ impl Codegen<'_> {
                         self.collect_staged_members(node, false, &mut members, &mut nested);
                     }
                 }
+                StageRoot::Target(node) => {
+                    self.collect_staged_members(node, true, &mut members, &mut nested)
+                }
             }
             nested.retain(|(node, _, _)| self.staged_nested_element(*node).is_none());
             members.retain(|member| !self.member_staged(member));
@@ -2636,6 +2653,37 @@ impl Codegen<'_> {
         debug_assert!(after.is_empty(), "an alternative read writes back nothing");
         before.append(&mut after);
         Ok(Some(before))
+    }
+
+    /// Bind the arrays nested in container elements that the output or
+    /// inout actual `actual` crosses ([`Self::copied_out_nested_element`]),
+    /// where its copy-out stores the formal (`write`: a missing associative
+    /// entry is created, as by an assignment) or where an inout's copy-in
+    /// reads it, so each locates the element when it runs (SV 13.5.2,
+    /// decision EO-D3). Returns the bindings and the statements publishing
+    /// a write, or `None` when `actual` crosses no level a staging binds.
+    /// The caller lowers the element and then ends the staging with
+    /// `end_element_member_staging`.
+    pub(in crate::sim::codegen) fn stage_copied_element(
+        &mut self,
+        path: &str,
+        actual: NodeId,
+        write: bool,
+    ) -> Result<Option<StagingStatements>, String> {
+        if !self.element_staging_possible {
+            return Ok(None);
+        }
+        let (mut members, mut nested) = (Vec::new(), Vec::new());
+        self.collect_staged_members(actual, write, &mut members, &mut nested);
+        nested.retain(|(node, _, _)| self.staged_nested_element(*node).is_none());
+        if nested.is_empty() {
+            return Ok(None);
+        }
+        let root = match write {
+            true => StageRoot::Target(actual),
+            false => StageRoot::Expression(actual),
+        };
+        self.stage_in_place(path, members, nested, root).map(Some)
     }
 
     /// Bind `members` and `nested`, which `root` names, at one place of
@@ -3564,6 +3612,39 @@ impl Codegen<'_> {
                     || self.is_element_member_container(*child)
                     || self.selects_below_staged_level(*child)
             })
+    }
+
+    /// Whether `node` is a packed, real or string element below an array
+    /// nested in a container element (`aq[k][2][0]`, `dq[k][0]`,
+    /// `sk["a"][0]`). As an output or inout actual it is located where it
+    /// is copied out and, for an inout, where it is copied in, each binding
+    /// the levels it crosses there ([`Self::stage_copied_element`]); its
+    /// statement reads only its indices.
+    pub(in crate::sim::codegen) fn copied_out_nested_element(&self, node: NodeId) -> bool {
+        matches!(
+            self.query_descriptor(node)
+                .map(|descriptor| &descriptor.shape),
+            Some(TypeShape::PackedAtom { .. } | TypeShape::Real { .. } | TypeShape::String)
+        ) && self.below_nested_element(node)
+    }
+
+    /// Whether the chain of outer selects that the flattened select `node`
+    /// keeps holds a nested container element.
+    fn below_nested_element(&self, node: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
+            return false;
+        };
+        self.node(node)
+            .children
+            .iter()
+            .filter(|child| indices.last() != Some(*child))
+            .filter(|child| {
+                matches!(
+                    self.kind(**child),
+                    NodeKind::Expr(ExprKind::ArraySelect { .. })
+                )
+            })
+            .any(|child| self.is_nested_element(*child) || self.below_nested_element(*child))
     }
 
     /// Whether `node` names a nested container element whole.

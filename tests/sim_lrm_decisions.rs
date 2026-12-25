@@ -762,6 +762,17 @@ fn eo_d3_actuals_in_order() {
     );
 }
 
+/// EO-D3 / IEEE 1800-2009 13.5, 13.5.2: an output or inout actual below an
+/// array nested in a container element is located at every level when it
+/// is copied out, an inout's copy-in when the call starts.
+#[test]
+fn eo_d3_nested_element_copy_out() {
+    run_decision(
+        "EO-D3_nested_element_copy_out",
+        include_str!("fixtures/sim/lrm_decisions/EO-D3_nested_element_copy_out.out"),
+    );
+}
+
 /// EO-D4 / IEEE 1800-2009 10.4.1, 11.4.2: a computed handle a class property
 /// is selected through is evaluated where the use starts.
 #[test]

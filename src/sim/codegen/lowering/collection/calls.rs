@@ -50,7 +50,8 @@ impl<'a> Codegen<'a> {
         }
         let tag = format!("{}_{idx}", call.0);
         let element = self.container_element_path(bound_arg.expr).is_some()
-            || self.associative_string_element(bound_arg.expr).is_some();
+            || self.associative_string_element(bound_arg.expr).is_some()
+            || self.copied_out_nested_element(bound_arg.expr);
         let element_writeback = if element {
             self.container_element_writeback(
                 scope_path,

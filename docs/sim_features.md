@@ -2087,8 +2087,11 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   evaluates an input with an effect before a later inout actual is copied in
   (decision EO-D3,
   [sim_008](../tests/fixtures/sim/feature_completion/sim_008/readme.md));
-  a string element of a queue or dynamic array nested in such an element
-  (`sq[0][1]`) copies out the same way, in a call statement too.
+  a packed, real or string element of a queue, dynamic or associative array
+  nested in such an element, at any depth (`sq[0][1]`, `aq[k][2][0]`,
+  `sk["a"][0]`), copies out the same way, in a call statement too: the copy-out
+  locates the element when the callee returns, and an inout's copy-in when the
+  call starts, each at every level (decision EO-D3).
   V §§10.2–10.3; SV §§13.3–13.5 **[1995/2001/SV-2005]**.
 - 🟦 **Automatic/reentrant and finite zero-time calls** — Per-activation
   storage, finite recursion, local named-block exits, selected copy-out and

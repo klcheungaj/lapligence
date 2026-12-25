@@ -1614,9 +1614,12 @@ pub(in super::super) enum CallWriteback {
         keys: super::super::containers::ElementKeys,
         element: IrContainerElement,
         prelude: Vec<IrStmt>,
-        /// Bindings of the actual's own view through a computed handle,
-        /// run again just before the store (decision VM-D1).
+        /// Bindings of the actual's own view through a computed handle, run
+        /// again just before the store (decision VM-D1), and of the nested
+        /// arrays an element below them crosses (decision EO-D3).
         rebind: Vec<IrStmt>,
+        /// The changes of those nested arrays published after the store.
+        publish: Vec<IrStmt>,
     },
 }
 
@@ -1644,6 +1647,7 @@ impl CallWriteback {
                 keys,
                 element,
                 rebind,
+                publish,
                 ..
             } => {
                 let real = matches!(element, IrContainerElement::Real { .. });
@@ -1668,22 +1672,42 @@ impl CallWriteback {
                         key,
                         value,
                     },
-                    (ElementKeys::Integral(mut indices), false) => IrContainerStmt::Set {
-                        container,
-                        index: indices.remove(0),
-                        value,
-                    },
-                    (ElementKeys::Integral(mut indices), true) => IrContainerStmt::SetReal {
-                        container,
-                        index: indices.remove(0),
-                        value,
-                    },
+                    (ElementKeys::Integral(indices), real) => {
+                        match (<[IrExpr; 1]>::try_from(indices), real) {
+                            (Ok([index]), false) => IrContainerStmt::Set {
+                                container,
+                                index,
+                                value,
+                            },
+                            (Ok([index]), true) => IrContainerStmt::SetReal {
+                                container,
+                                index,
+                                value,
+                            },
+                            (Err(indices), false) => IrContainerStmt::SetNested {
+                                container,
+                                indices,
+                                value,
+                            },
+                            (Err(indices), true) => IrContainerStmt::SetNestedReal {
+                                container,
+                                indices,
+                                value,
+                            },
+                        }
+                    }
                 };
                 let statement = IrStmt::Container(Box::new(statement));
-                if rebind.is_empty() {
+                if rebind.is_empty() && publish.is_empty() {
                     statement
                 } else {
-                    IrStmt::Block(rebind.into_iter().chain([statement]).collect())
+                    IrStmt::Block(
+                        rebind
+                            .into_iter()
+                            .chain([statement])
+                            .chain(publish)
+                            .collect(),
+                    )
                 }
             }
         })
