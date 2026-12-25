@@ -3363,7 +3363,21 @@ processes or clock edges, at the cost of a few bytes per object.
     would settle differently.
   - Memory: one 4-byte reader entry per member input, one 24-byte watch per
     watched image and 24 bytes per domain; no per-edge allocation.
-- **Evidence:** EVIDENCE-PENDING
+- **Evidence:** release `llg` against its base, models built by `llg`
+  itself, 5 rounds per row, base and tip alternating on one CPU, rows in
+  parallel, the same output on every run:
+  - `core` 1.131x paired (median 49.72 s to 42.76 s, best round 1.092x,
+    5/5), `top` 1.106x (70.03 s to 62.08 s, 5/5), `greedy` 1.057x (270.4 s
+    to 253.7 s, 5/5); `seq_top` 1.032x paired and on its best round (3/5,
+    median +0.8%, a perturbed row); a model without batched members
+    1.005x (4/5).
+  - The chunk functions are called on 24% to 35% of the batch edges; the
+    concurrent assertion pass of `core` fell from 6.4% to 2.5% of the
+    samples. Comparing the watched images costs more than copying them did
+    (3.2% for the watched images against about 1.8% for the copy they
+    left), which the skipped chunks repay several times over.
+  - Model C +2.2% to +2.8% (442 to 1,537 input rows), text +0.5% to
+    +0.8%, run peak RSS unchanged (14,080 kB at start on both sides).
 
 ### Fixed arrays above 2^27 cells: hashed cells
 
