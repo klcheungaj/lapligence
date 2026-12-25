@@ -38,3 +38,23 @@ expression shall be evaluated, and their results shall be combined element
 by element. If the elements match, the element is returned. If they do not
 match, then the default-uninitialized value for that element’s type shall be
 returned."
+
+## An unpacked array member of a call result (`neg_call_result_member_array`)
+
+`h.get().q.size()`, a queue member of the record a method returns selected
+on the call result, failed with an unsupported-expression diagnostic that
+named the frontend node kind; a select (`mk().q[0]`), a whole read
+(`t = mk().q`), `%p`, a reduction method and `foreach` over such a member
+failed with diagnostics that did not name the cause. The 2009 grammar has no
+select of a call result: a member of one is an extension, which llg reads
+only as a packed, real or string value (`mk().v`). Each of these forms now
+rejects at the member with one diagnostic that says to assign the result to
+a variable first; the industry-standard simulator rejects them too
+("Referencing member of a structure returned by a function call is not
+supported yet").
+
+A.8.4 (L69083-69085, L69089): "primary ::= primary_literal | [ class_qualifier
+| package_scope ] hierarchical_identifier select ... | function_subroutine_call"
+
+A.8.2 (L68956, L68971): "method_call ::= method_call_root . method_call_body"
+... "method_call_root ::= primary | implicit_class_handle"

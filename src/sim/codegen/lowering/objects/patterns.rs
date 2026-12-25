@@ -77,11 +77,14 @@ impl Codegen<'_> {
                             }
                         })
                         .ok_or_else(|| {
-                            unsupported(
-                                "only a whole queue, dynamic or associative array, a queue slice \
-                                 or a call result can be printed"
-                                    .to_owned(),
-                            )
+                            self.record_result_member_error(node, path)
+                                .unwrap_or_else(|| {
+                                    unsupported(
+                                    "only a whole queue, dynamic or associative array, a queue \
+                                     slice or a call result can be printed"
+                                        .to_owned(),
+                                )
+                                })
                         });
                 };
                 // A member of a record element read after an effect of the

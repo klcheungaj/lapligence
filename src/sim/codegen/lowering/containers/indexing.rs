@@ -801,6 +801,45 @@ impl<'a> Codegen<'a> {
             .then(|| self.node(target).name.clone())
     }
 
+    /// The diagnostic for `node` when it selects a queue, dynamic,
+    /// associative or fixed-array member of a record that a function call
+    /// returns (`h.get().q`, `mk().r.a`), directly or through member
+    /// selects: a member of a call result is read only as a packed, real
+    /// or string value (`mk().v`).
+    pub(in super::super) fn record_result_member_error(
+        &self,
+        node: NodeId,
+        path: &str,
+    ) -> Option<String> {
+        let node = self.p30_unwrap_cast(node);
+        let NodeKind::Expr(ExprKind::MemberSelect { base, member }) = self.kind(node) else {
+            return None;
+        };
+        if !matches!(
+            self.query_descriptor(node)
+                .map(|descriptor| &descriptor.shape),
+            Some(TypeShape::Container { .. } | TypeShape::FixedArray { .. })
+        ) {
+            return None;
+        }
+        let mut base = self.p30_unwrap_cast(*base);
+        while let NodeKind::Expr(ExprKind::MemberSelect { base: inner, .. }) = self.kind(base) {
+            base = self.p30_unwrap_cast(*inner);
+        }
+        let (NodeKind::FuncCall { name, .. } | NodeKind::MethodCall { name, .. }) = self.kind(base)
+        else {
+            return None;
+        };
+        Some(self.locate_error(
+            node,
+            format!(
+                "member `{member}` of the record that `{name}` returns in `{path}` is an \
+                 unpacked array, which is not supported in a call result; assign the result to \
+                 a variable first"
+            ),
+        ))
+    }
+
     /// Start lowering expression `node`, a call or select: `true` when the
     /// caller must lower it again and close with `leave_call_operands`, which
     /// runs the statements that build its operands where it is evaluated. A

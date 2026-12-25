@@ -14,3 +14,16 @@ fn conditional_alternatives_read_nested_elements() {
     );
     sim_cli::run_case_backend_parity(SUITE, "conditional_nested_arms", expected, &[], &[]);
 }
+
+/// A queue member of a record a call returns, selected on the call result,
+/// rejects at that member.
+#[test]
+fn call_result_record_array_member_rejects_located() {
+    sim_cli::reject_case_with_id(
+        SUITE,
+        "neg_call_result_member_array",
+        "CODEGEN-001",
+        Some("13:23"),
+        "member `q` of the record that `get` returns in `tb` is an unpacked array, which is not supported in a call result",
+    );
+}

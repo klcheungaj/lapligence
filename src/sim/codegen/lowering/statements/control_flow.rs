@@ -2172,6 +2172,15 @@ impl EmitCtx<'_, '_> {
             if let Some(statements) = self.lower_string_foreach(h, array, false, &vars, body)? {
                 return Ok(statements);
             }
+            if let Some(error) = self
+                .cg
+                .node(h)
+                .children
+                .iter()
+                .find_map(|child| self.cg.record_result_member_error(*child, &self.path))
+            {
+                return Err(error);
+            }
             return Err(format!(
                 "`foreach` target `{}` in `{}` is not a supported fixed array or container",
                 self.cg.node(array).name,

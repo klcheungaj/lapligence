@@ -783,6 +783,9 @@ impl<'a> Codegen<'a> {
                 return Ok(statement);
             }
             self.reject_native_row_copy(path, rhs)?;
+            if let Some(error) = self.record_result_member_error(rhs, path) {
+                return Err(error);
+            }
             return Err(format!(
                 "resizable container assignment in `{path}` from `{}` is not supported",
                 self.message_text(rhs, "this source")

@@ -543,9 +543,18 @@ impl<'a> Codegen<'a> {
                     }
                 }
             }
-            other => Err(self.unstaged_element_member(h).unwrap_or_else(|| {
-                format!("unsupported expression in `{scope_path}` (node kind {other:?})")
-            })),
+            other => Err(self
+                .unstaged_element_member(h)
+                .or_else(|| match other {
+                    NodeKind::MethodCall {
+                        receiver: Some(receiver),
+                        ..
+                    } => self.record_result_member_error(*receiver, scope_path),
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    format!("unsupported expression in `{scope_path}` (node kind {other:?})")
+                })),
         }
     }
 
@@ -946,6 +955,9 @@ impl<'a> Codegen<'a> {
             return Err(format!(
                 "class container property `{property}` in `{scope_path}` selected through a handle is supported only in procedural statements (SIM-011)"
             ));
+        }
+        if let Some(error) = self.record_result_member_error(base, scope_path) {
+            return Err(error);
         }
         let ai = self
             .record_column_select(h)
