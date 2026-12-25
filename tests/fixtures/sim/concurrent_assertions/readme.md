@@ -273,6 +273,39 @@ evaluating each tick. Lines of `SystemVerilog-1800-2009.txt`:
   reenable the execution of all specified assertions." `a_ctl` fails at 625
   and 655 ns but not while it is off.
 
+`followed_domains.sv` (expected output `followed_domains.out`: the reference
+run of the same file) prints, at every rising clock edge, what sampled value
+functions in procedural code return while their arguments hold for many ticks
+and then change: `$past` of a 1-bit signal at depths 1, 2 and 4, of an
+expression of two signals, of a 100-bit vector and of a part of it three
+ticks back, of an indexed array cell whose cell and index change, the value
+change functions of a register and of the vector, a gated `$past` and one of
+another clock, x and z values and a pulse that returns within its time step.
+llg takes the newest sample again, without evaluating the argument, at a tick
+none of whose sampled inputs changed since the last evaluation; every line is
+the reference's. Lines of `SystemVerilog-1800-2009.txt`:
+- 16.9.3 L22640-22641: "The use of these functions is not limited to
+  assertion features; they may be used as expressions in procedural code as
+  well." L22654-22655: "If called in a procedural block, the inferred clock,
+  if any, for the procedural code (see 16.15.6) is used." Each call samples
+  on the `always @(posedge clk)` event.
+- 16.9.3 L22767-22770: "$past returns the value of expression1 that was
+  sampled in the Preponed region of a particular time step strictly prior to
+  the one in which $past is evaluated. If number_of_ticks equals k and if ev
+  is the event expression underlying clocking_event, then the particular
+  time step is the kth strictly prior time step in which the event ev iff
+  expression2 occurred." `a` set at 20 ns shows at 35, 45 and 65 ns for
+  depths 1, 2 and 4; `mem[idx]` shows `f` at 265 and 275 ns, `5` at 285 ns
+  and `9` at 305 ns; the gated `$past(c, 1, en)` reads the tick of 325 ns
+  (the only one with `en` and `c` high) from 335 to 365 ns; `$past` of `k`
+  on `clk2` is 1 only at 395 ns; the pulse of `a` at 400 ns is no sample.
+- 16.9.3 L22686-22688: "The change (or lack of change) is determined by
+  comparing the sampled value of the expression from the Preponed region of
+  the current time step with the sampled value of the expression from the
+  Preponed region of the most recent strictly prior time step in which the
+  clocking event occurred." `$rose(c)` holds at 105 and 325 ns, `$fell(c)`
+  at 135 and 355 ns.
+
 `registration_tables.sv` (expected output: the reference run of the same
 file) declares 1100 loop generate blocks, each with one assertion over its
 own signal: batched `$rose` asserts, covers with a pass action, sequence

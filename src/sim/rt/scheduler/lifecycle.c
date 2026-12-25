@@ -101,6 +101,8 @@ static void free_sampled_values(void) {
     g.sampled_watch_count = 0;
     free(g.assertion_input_readers);
     g.assertion_input_readers = NULL;
+    free(g.sampled_domain_readers);
+    g.sampled_domain_readers = NULL;
     while (g.sampled) {
         llg_sampled_value_t* next = g.sampled->next;
         while (g.sampled->history) {

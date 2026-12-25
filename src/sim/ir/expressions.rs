@@ -867,6 +867,14 @@ impl IrSampledDomain {
             history_ticks,
         }
     }
+
+    /// Whether the sample has only the forms a batched predicate admits
+    /// ([`batchable_predicate`](super::assertions::batchable_predicate)):
+    /// constants, reads and operators, no call or query, so its value
+    /// changes only with what it reads.
+    pub(in crate::sim) fn pure_sample(&self) -> bool {
+        super::assertions::batchable_predicate(&self.sample)
+    }
 }
 
 /// System-function expressions that stay symbolic until emission ($clog2,

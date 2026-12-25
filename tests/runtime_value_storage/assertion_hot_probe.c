@@ -879,6 +879,87 @@ static void exercise_settled_members(void) {
     sv4_destroy(&settle_disable);
 }
 
+static unsigned follow_calls;
+static sv4_t follow_input;
+static const sv4_t* follow_image;
+
+static void follow_value(void* data, sv4_t* out) {
+    (void)data;
+    follow_calls++;
+    sv4_copy(out, follow_image);
+}
+
+static void follow_sample(uint64_t value) {
+    sv4_replace(&follow_input, sv4_from_u64(value, 8, 0));
+    g.now++;
+    sample_preponed_values();
+}
+
+static uint64_t follow_past(uint64_t ticks) {
+    sv4_t value = SV4_EMPTY;
+    llg_sampled_domain_past_to(&value, 0, ticks);
+    const uint64_t known = sv4_to_u64(value);
+    sv4_destroy(&value);
+    return known;
+}
+
+/* A followed history domain (llg_sampled_register_domain_inputs) evaluates
+ * only after its input image changed: a new time step repeats its newest
+ * sample and a tick repeated within a step leaves it. LLG_CO_DEBUG
+ * evaluates every tick and checks the repeated sample. */
+static void exercise_followed_domains(void) {
+    llg_rt_init();
+    probe_ref_count = 0;
+    sv4_t clock = sv4_zero(1, 0);
+    follow_input = sv4_from_u64(3, 8, 0);
+    follow_image = llg_sampled_register_value(&follow_input);
+    CHECK(llg_sampled_clock_register_edge(0, &clock, LLG_EV_POSEDGE, NULL, NULL) == 1);
+    follow_calls = 0;
+    CHECK(llg_sampled_domain_register(0, 0, follow_value, NULL, 3) == 1);
+    CHECK(follow_calls == 1);
+    static llg_sampled_domain_input_row_t rows[1];
+    rows[0] = (llg_sampled_domain_input_row_t){.domain = 0, .signal = probe_object(&follow_input)};
+    const llg_reg_table_t table = probe_table(rows, 1);
+    CHECK(llg_sampled_register_domain_inputs(&table, 1) == 1);
+    llg_sampled_domain_t* domain = find_sampled_domain(0);
+    CHECK(domain->followed && domain->stale);
+    CHECK(g.sampled_watch_count == 1 && g.sampled_values == NULL);
+    CHECK(g.sampled_watches[0].domain_count == 1 && g.sampled_watches[0].domains[0] == domain);
+    CHECK(g.sampled_watches[0].reader_count == 0);
+    CHECK(llg_sampled_register_domain_inputs(&table, 1) == 0);
+    llg_last_failure = 0;
+    g.finish = 0;
+    llg_sampled_clock_t* sampled = find_sampled_clock(0);
+#ifdef LLG_CO_DEBUG
+    const unsigned checks = 1;
+#else
+    const unsigned checks = 0;
+#endif
+    follow_sample(3);
+    sampled_clock_record(sampled);
+    CHECK(follow_calls == 2 && !domain->stale);
+    follow_sample(3);
+    sampled_clock_record(sampled);
+    CHECK(follow_calls == 2 + checks);
+    /* A repeated tick of the step leaves the sample. */
+    sampled_clock_record(sampled);
+    CHECK(follow_calls == 2 + 2 * checks && domain->count == 2);
+    follow_sample(9);
+    CHECK(domain->stale);
+    sampled_clock_record(sampled);
+    CHECK(follow_calls == 3 + 2 * checks && !domain->stale);
+    follow_sample(9);
+    sampled_clock_record(sampled);
+    CHECK(follow_calls == 3 + 3 * checks);
+    /* The history holds every tick's sample, newest last. */
+    g.now++;
+    CHECK(follow_past(1) == 9 && follow_past(2) == 9 && follow_past(3) == 3);
+    llg_rt_cleanup();
+    CHECK(g.sampled_domain_readers == NULL && g.sampled_watches == NULL);
+    sv4_destroy(&clock);
+    sv4_destroy(&follow_input);
+}
+
 static void exercise_shared_actions(void) {
     sv4_t clock = sv4_zero(1, 0);
     for (int variant = 0; variant < 4; variant++) {
@@ -921,6 +1002,7 @@ int main(void) {
     exercise_batches();
     exercise_batch_refusals();
     exercise_settled_members();
+    exercise_followed_domains();
     exercise_shared_actions();
     CHECK(value_test_live() == 0);
     puts("assertion hot parts: OK");

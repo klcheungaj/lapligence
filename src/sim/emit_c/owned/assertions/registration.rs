@@ -459,6 +459,7 @@ pub(in crate::sim::emit_c) fn render(
         ])?;
     }
     calls.push_str(&domains.finish_call("llg_sampled_register_domains")?);
+    calls.push_str(&batches.domain_input_registrations(model, &mut out)?);
     // Batches precede their members, whose rows keep their place.
     calls.push_str(&batches.registrations(model, &mut out)?);
     calls.push_str(&assertion_tables(model, batches, actions, &mut out)?);

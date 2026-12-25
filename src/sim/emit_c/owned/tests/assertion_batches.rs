@@ -363,6 +363,79 @@ fn history_domains_of_other_clocks_keep_their_members_evaluated() {
     );
 }
 
+/// A history domain whose sample is pure and reads only sampled images is
+/// followed: one row per domain and image, after the domains. A sample with
+/// a query of scheduler state, or one that reads another domain's history,
+/// is evaluated at every tick.
+#[test]
+fn pure_history_domains_follow_the_images_they_read() {
+    let mut model = ir_model(0, false);
+    model.sampled_clocks.push(IrSampledClock::new(
+        IrSampledClockKind::Edge {
+            signal: CLOCK,
+            posedge: true,
+        },
+        None,
+    ));
+    let query = IrExpr::new(
+        IrExprKind::RuntimeQuery(IrRuntimeQuery::InitialTimeStep),
+        1,
+        false,
+        None,
+    );
+    let both = IrExpr::new(
+        IrExprKind::Bin {
+            op: IrBinOp::BitAnd,
+            a: Box::new(read(A)),
+            b: Box::new(read(B)),
+        },
+        1,
+        false,
+        None,
+    );
+    let samples = [
+        read(A),
+        both,
+        query,
+        super::sampled_reads::sampled(IrSampledFunc::Past, read(B), Some(0)),
+    ];
+    for sample in samples {
+        model
+            .sampled_domains
+            .push(IrSampledDomain::new(0, sample, 1));
+    }
+    for domain in 0..4 {
+        model.assertions.push(assertion(
+            domain as u64,
+            Shape {
+                disable: false,
+                antecedent: false,
+                consequent: super::sampled_reads::sampled(
+                    IrSampledFunc::Past,
+                    read(A),
+                    Some(domain),
+                ),
+                ..Shape::new()
+            },
+        ));
+    }
+    let source = render_with_sharing_threshold(&ExecutionModel::lower(model).unwrap(), 4).unwrap();
+    assert_eq!(
+        registration_rows(&source, "llg_reg_domain_input"),
+        [
+            ".domain = 0ULL, .signal = &G_a",
+            ".domain = 1ULL, .signal = &G_a",
+            ".domain = 1ULL, .signal = &G_b",
+        ],
+        "{source}"
+    );
+    assert!(
+        source.find("llg_sampled_register_domains(").unwrap()
+            < source.find("llg_sampled_register_domain_inputs(").unwrap(),
+        "{source}"
+    );
+}
+
 #[test]
 fn coverage_tables_keep_every_assertion_in_the_predicate_engine() {
     let source = render_with_sharing_threshold(&model(4, true), 4).unwrap();

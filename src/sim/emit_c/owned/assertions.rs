@@ -87,7 +87,15 @@ fn predicate(
 }
 
 /// Store a history domain's Preponed sample into the runtime-owned slot.
-fn sampled_value(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Result<String, String> {
+/// Returns the callback and what the sample reads, when that is all the
+/// runtime needs to follow to know its value repeats
+/// (`llg_sampled_register_domain_inputs`): a pure sample of signal and cell
+/// images.
+fn sampled_value(
+    base: &RCtx<'_>,
+    name: &str,
+    domain: &crate::sim::ir::IrSampledDomain,
+) -> Result<(String, Option<crate::sim::emit_c::context::SampledInputs>), String> {
     let ctx = RCtx {
         sampled: true,
         activation_label: None,
@@ -95,16 +103,27 @@ fn sampled_value(base: &RCtx<'_>, name: &str, expression: &IrExpr) -> Result<Str
     };
     let mut frame = callback_frame(&ctx);
     frame.sampled_call_bodies = true;
-    let value = frame.expression(expression)?;
+    let reads = ctx.sampled_reads;
+    reads.begin_inputs();
+    let value = frame.expression(&domain.sample);
+    let inputs = reads.take_inputs();
+    let value = value?;
     if value.width == 0 {
         return Err("sampled domain must return a packed value".to_owned());
     }
     frame.line(format!("sv4_move(out, &{});", value.code));
     frame.discard(value);
     frame.end_frame_scopes();
-    Ok(format!(
-        "static void {name}(void* data, sv4_t* out) {{\n{}\n}}\n\n",
-        frame.callback_code("return;")
+    let followed = domain.pure_sample()
+        && !inputs.opaque
+        && inputs.domains.is_empty()
+        && !(inputs.signals.is_empty() && inputs.arrays.is_empty());
+    Ok((
+        format!(
+            "static void {name}(void* data, sv4_t* out) {{\n{}\n}}\n\n",
+            frame.callback_code("return;")
+        ),
+        followed.then_some(inputs),
     ))
 }
 
@@ -200,16 +219,18 @@ pub(in crate::sim::emit_c) fn callbacks(
             )?);
         }
     }
+    let mut followed = Vec::new();
     for (index, domain) in model.sampled_domains().iter().enumerate() {
         if domain.history_ticks == 0 {
             continue;
         }
-        out.push_str(&sampled_value(
-            base,
-            &sampled_domain_callback_name(index),
-            &domain.sample,
-        )?);
+        let (code, inputs) = sampled_value(base, &sampled_domain_callback_name(index), domain)?;
+        out.push_str(&code);
+        if let Some(inputs) = inputs {
+            followed.push((index, inputs));
+        }
     }
+    batches.follow_domains(followed);
     for (index, assertion) in model.assertions().iter().enumerate() {
         if !batches.evaluated(index) || batches.member(index).is_some() {
             continue;

@@ -26,6 +26,10 @@ pub(in crate::sim::emit_c) struct AssertionBatches {
     /// The inputs of every member that may settle, by position, collected
     /// while the chunk functions render ([`AssertionBatches::chunks`]).
     inputs: std::cell::RefCell<Vec<(u32, SampledInputs)>>,
+    /// The inputs of every followed history domain, by domain index,
+    /// collected while the domain callbacks render
+    /// ([`AssertionBatches::follow_domains`]).
+    domain_inputs: std::cell::RefCell<Vec<(usize, SampledInputs)>>,
 }
 
 struct Batch {
@@ -81,6 +85,7 @@ impl AssertionBatches {
             member_of,
             batches,
             inputs: std::cell::RefCell::new(Vec::new()),
+            domain_inputs: std::cell::RefCell::new(Vec::new()),
         })
     }
 
@@ -93,6 +98,55 @@ impl AssertionBatches {
     /// The batch of assertion `index`, if a batch evaluates it.
     pub(in crate::sim::emit_c) fn member(&self, index: usize) -> Option<u32> {
         self.member_of[index]
+    }
+
+    /// Record the history domains whose samples the runtime follows, with
+    /// what each reads.
+    pub(in crate::sim::emit_c) fn follow_domains(&self, domains: Vec<(usize, SampledInputs)>) {
+        *self.domain_inputs.borrow_mut() = domains;
+    }
+
+    /// The input rows of the followed history domains, written to `out`,
+    /// and their registration line, which follows the domains'.
+    pub(in crate::sim::emit_c) fn domain_input_registrations(
+        &self,
+        model: &IrModel,
+        out: &mut String,
+    ) -> Result<String, String> {
+        use super::registration::{Field, Tables};
+        let domains = self.domain_inputs.borrow();
+        let count = domains
+            .iter()
+            .map(|(_, inputs)| inputs.signals.len() + inputs.arrays.len())
+            .sum();
+        let mut rows = Tables::new(
+            out,
+            "llg_sampled_domain_input_row_t",
+            "llg_reg_domain_input",
+            count,
+        );
+        for (domain, inputs) in domains.iter() {
+            let domain = || ("domain", Field::Value(format!("{domain}ULL")));
+            for &signal in &inputs.signals {
+                rows.row(vec![
+                    domain(),
+                    (
+                        "signal",
+                        Field::Object(format!(
+                            "&{}",
+                            super::registration::signal_name(model, signal)
+                        )),
+                    ),
+                ])?;
+            }
+            for &array in &inputs.arrays {
+                rows.row(vec![
+                    domain(),
+                    ("cells", Field::Object(model.array(array).c_name.clone())),
+                ])?;
+            }
+        }
+        rows.finish_call("llg_sampled_register_domain_inputs")
     }
 
     /// The chunk functions of every batch.

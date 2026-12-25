@@ -2067,23 +2067,8 @@ static LLG_OUTLYING uint32_t** assertion_input_target(llg_reg_reader_t* reader,
         return NULL;
     if (signal) {
         llg_sampled_value_t* item = sampled_record(signal);
-        if (!item) return NULL;
-        if (!item->watch) {
-            if (store) return NULL;
-            size_t at = g.sampled_watch_count;
-            if (at >= UINT32_MAX) return NULL;
-            if ((at & (at - 1u)) == 0) {
-                llg_sampled_watch_t* grown = (llg_sampled_watch_t*)llg_checked_malloc(
-                    at ? at * 2u : 1u, sizeof(*grown), "sampled image watches");
-                if (at) memcpy(grown, g.sampled_watches, at * sizeof(*grown));
-                free(g.sampled_watches);
-                g.sampled_watches = grown;
-            }
-            g.sampled_watches[at] = (llg_sampled_watch_t){.record = item};
-            g.sampled_watch_count = at + 1u;
-            item->watch = (uint32_t)(at + 1u);
-        }
-        llg_sampled_watch_t* watch = &g.sampled_watches[item->watch - 1u];
+        llg_sampled_watch_t* watch = item ? sampled_watch_of(item, !store) : NULL;
+        if (!watch) return NULL;
         *count = &watch->reader_count;
         return &watch->readers;
     }
@@ -2133,10 +2118,7 @@ LLG_OUTLYING int32_t llg_assertion_register_inputs(const llg_reg_table_t* tables
     if (!reg_tables_register(tables, count, sizeof(llg_assertion_input_row_t),
                              assertion_input_row, &store, assertion_input_refused))
         return 0;
-    for (llg_sampled_value_t** link = &g.sampled_values; *link;) {
-        if ((*link)->watch) *link = (*link)->next;
-        else link = &(*link)->next;
-    }
+    sampled_watches_unlink();
     g.assertion_input_readers =
         (uint32_t*)llg_checked_malloc((size_t)rows, sizeof(uint32_t), "assertion inputs");
     uint32_t* at = g.assertion_input_readers;

@@ -387,18 +387,25 @@ typedef struct llg_sampled_value {
     uint64_t history_ticks; // deepest clocking skew read from this history
     uint8_t historied;      // on g.sampled (keeps history), else g.sampled_values
     // 1 + its index in g.sampled_watches for an input of settling batch
-    // members, which is on no list unless historied; else 0.
+    // members or followed history domains, which is on no list unless
+    // historied; else 0.
     uint32_t watch;
 } llg_sampled_value_t;
 
-/* A signal image that settling batch members read
- * (llg_assertion_register_inputs): each Preponed sample compares before it
- * copies, and a change clears the settled outcomes of the `reader_count`
- * member positions at `readers`. */
+struct llg_sampled_domain;
+
+/* A signal image that settling batch members (llg_assertion_register_inputs)
+ * or followed history domains (llg_sampled_register_domain_inputs) read:
+ * each Preponed sample compares before it copies, and a change clears the
+ * settled outcomes of the `reader_count` member positions at `readers` and
+ * makes the `domain_count` domains at `domains` evaluate at their next
+ * tick. */
 typedef struct {
     llg_sampled_value_t* record;
     uint32_t* readers;
     uint32_t reader_count;
+    uint32_t domain_count;
+    struct llg_sampled_domain** domains;
 } llg_sampled_watch_t;
 
 /* Preponed snapshot of one real variable; the value is numeric, never a
@@ -427,9 +434,12 @@ typedef struct llg_sampled_cells {
     size_t* changed;       // cells written since the last sample, at most `count`
     size_t changed_count;
     int32_t whole;             // the next sample copies every cell
-    // Settling batch members that read the image (llg_sampled_watch_t).
+    // Settling batch members and followed domains that read the image
+    // (llg_sampled_watch_t).
     uint32_t* readers;
     uint32_t reader_count;
+    uint32_t domain_count;
+    struct llg_sampled_domain** domains;
 } llg_sampled_cells_t;
 
 typedef struct llg_sampled_history {
@@ -467,6 +477,11 @@ typedef struct llg_sampled_domain {
     uint32_t reader_count;
     uint32_t window;
     uint32_t quiet;
+    // A followed domain's sample reads only watched inputs
+    // (llg_sampled_register_domain_inputs); `stale` while one of them may
+    // have changed since its last evaluation. Others stay stale.
+    uint8_t followed;
+    uint8_t stale;
 } llg_sampled_domain_t;
 
 /* Ticks shared by every domain sampled on one clocking event and gate. Edge
@@ -1418,6 +1433,9 @@ typedef struct {
     llg_sampled_watch_t* sampled_watches;
     size_t sampled_watch_count;
     uint32_t* assertion_input_readers;
+    // The followed domains of every watched image and cell image (owned;
+    // llg_sampled_register_domain_inputs).
+    struct llg_sampled_domain** sampled_domain_readers;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

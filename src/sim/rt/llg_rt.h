@@ -3892,6 +3892,20 @@ typedef struct {
     uint16_t value;
 } llg_sampled_domain_row_t;
 int32_t llg_sampled_register_domains(const llg_reg_table_t* tables, uint32_t count);
+/* The inputs of followed history domains, after the domains: a row names
+ * registered domain `domain` and one image its sample reads, exactly one of
+ * a sampled signal image (`signal`, registered by
+ * llg_sampled_register_signals) and a dense array's cell image (`cells`,
+ * registered by llg_sampled_register_cell_images). A domain with a row must
+ * read nothing else but constants: while none of its inputs changes, a
+ * tick takes the domain's newest sample again without calling `value`.
+ * References: `signal` sv4_t*, `cells` const sv4_t* or const double*. */
+typedef struct {
+    uint64_t domain;
+    uint16_t signal;
+    uint16_t cells;
+} llg_sampled_domain_input_row_t;
+int32_t llg_sampled_register_domain_inputs(const llg_reg_table_t* tables, uint32_t count);
 
 /* Batch b (row b of `tables`) of `members` predicate assertions led by
  * `edge` of `clock` (reference: sv4_t*), evaluated by `chunk_count` chunk

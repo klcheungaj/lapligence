@@ -477,6 +477,27 @@ fn concurrent_assertions_follow_every_input_of_settled_predicates() {
     }
 }
 
+/// History domains whose sample reads only signal and cell images repeat
+/// their newest sample while none of those images changes: every `$past`
+/// depth, an expression, a wide vector and a part of it, an indexed cell,
+/// the value change functions, a gated and a differently clocked `$past`
+/// and x and z values print what the reference prints at each tick, also
+/// with VPI.
+#[test]
+fn history_domains_follow_the_images_their_samples_read() {
+    for args in [&[][..], &["--vpi"][..]] {
+        sim_cli::run_case_with_args(
+            "concurrent_assertions",
+            "followed_domains",
+            include_str!("fixtures/sim/concurrent_assertions/followed_domains.out"),
+            "INFO: followed_domains.sv:60:13: [SIM-001] (tb @ 480 ns) $finish called\n\
+             INFO: [SIM-008] simulation statistics: processes=5\n",
+            &[],
+            args,
+        );
+    }
+}
+
 /// More assertions and sampled signals than one registration table holds:
 /// each of 1100 generate blocks reports its own index, from the first table,
 /// its end and the second, in each optimizer mode, and with VPI, where no

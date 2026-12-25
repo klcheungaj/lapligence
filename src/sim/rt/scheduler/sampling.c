@@ -51,6 +51,18 @@ static LLG_WARM void sampled_record_write(sv4_t* signal) {
     if (item) sampled_history_record(item, signal);
 }
 
+// The followed domains at `domains` evaluate their samples at their next
+// ticks: one of their inputs changed.
+static void sampled_domains_stale(struct llg_sampled_domain* const* domains, uint32_t count) {
+    for (uint32_t index = 0; index < count; index++) domains[index]->stale = 1;
+}
+
+// A watched image changed: its readers see the new value.
+static void sampled_watch_changed(const llg_sampled_watch_t* watch) {
+    assertion_inputs_changed(watch->readers, watch->reader_count);
+    sampled_domains_stale(watch->domains, watch->domain_count);
+}
+
 static void sampled_register(sv4_t* signal, uint64_t history_ticks) {
     if (!signal) {
         llg_msg(LLG_MSG_RUNTIME_ERROR, NULL, "cannot register a null sampled signal");
@@ -68,8 +80,7 @@ static void sampled_register(sv4_t* signal, uint64_t history_ticks) {
         // once; its record keeps its index entry and its watch, whose
         // readers see the image start again from the current value.
         if (item->watch) {
-            const llg_sampled_watch_t* watch = &g.sampled_watches[item->watch - 1u];
-            assertion_inputs_changed(watch->readers, watch->reader_count);
+            sampled_watch_changed(&g.sampled_watches[item->watch - 1u]);
         } else {
             llg_sampled_value_t** link = &g.sampled_values;
             while (*link != item) link = &(*link)->next;
@@ -340,8 +351,10 @@ static LLG_OUTLYING void sample_preponed_cells(void) {
             if (item->real_image) item->real_image[index] = item->real_cells[index];
             else sv4_copy(&item->image[index], &item->cells[index]);
         }
-        if (item->reader_count && (item->changed_count || item->whole))
+        if (item->changed_count || item->whole) {
             assertion_inputs_changed(item->readers, item->reader_count);
+            sampled_domains_stale(item->domains, item->domain_count);
+        }
         item->changed_count = 0;
         if (!item->whole) continue;
         item->whole = 0;
@@ -475,6 +488,7 @@ int32_t llg_sampled_domain_register(uint64_t identity, uint64_t clock_identity,
     value(data, &domain->initial);
     domain->current = empty;
     domain->quiet = UINT32_MAX;
+    domain->stale = 1;
     // `$past(e, n)` may skip the current time step and then n - 1 earlier
     // ones; a ring larger than memory can hold is never reached in practice
     // because it grows only as ticks occur.
@@ -584,6 +598,112 @@ LLG_OUTLYING int32_t llg_sampled_register_domains(const llg_reg_table_t* tables,
                                sampled_domain_row, NULL, sampled_table_refused);
 }
 
+/* The watch of a registered image, given one when `create`: NULL for an
+ * unwatched image that is not to be watched, or past the watch limit. */
+static LLG_OUTLYING llg_sampled_watch_t* sampled_watch_of(llg_sampled_value_t* item,
+                                                          int32_t create) {
+    if (item->watch) return &g.sampled_watches[item->watch - 1u];
+    if (!create) return NULL;
+    size_t at = g.sampled_watch_count;
+    if (at >= UINT32_MAX) return NULL;
+    if ((at & (at - 1u)) == 0) {
+        llg_sampled_watch_t* grown = (llg_sampled_watch_t*)llg_checked_malloc(
+            at ? at * 2u : 1u, sizeof(*grown), "sampled image watches");
+        if (at) memcpy(grown, g.sampled_watches, at * sizeof(*grown));
+        free(g.sampled_watches);
+        g.sampled_watches = grown;
+    }
+    g.sampled_watches[at] = (llg_sampled_watch_t){.record = item};
+    g.sampled_watch_count = at + 1u;
+    item->watch = (uint32_t)(at + 1u);
+    return &g.sampled_watches[at];
+}
+
+// Watched images leave the copy list: their own loop compares and copies.
+static LLG_OUTLYING void sampled_watches_unlink(void) {
+    for (llg_sampled_value_t** link = &g.sampled_values; *link;) {
+        if ((*link)->watch) *link = (*link)->next;
+        else link = &(*link)->next;
+    }
+}
+
+/* The domain-count field and list of the image that a domain input row
+ * names, or NULL for a malformed row. Counting (`store` 0) watches each
+ * signal image. */
+static LLG_OUTLYING llg_sampled_domain_t*** sampled_domain_input_target(
+    llg_reg_reader_t* reader, const llg_sampled_domain_input_row_t* row, int32_t store,
+    uint32_t** count) {
+    const sv4_t* signal = (const sv4_t*)reg_object(reader, row->signal);
+    const void* cells = reg_object(reader, row->cells);
+    if (reader->bad || !find_sampled_domain(row->domain) || (signal != NULL) == (cells != NULL))
+        return NULL;
+    if (signal) {
+        llg_sampled_value_t* item = sampled_record(signal);
+        llg_sampled_watch_t* watch = item ? sampled_watch_of(item, !store) : NULL;
+        if (!watch) return NULL;
+        *count = &watch->domain_count;
+        return &watch->domains;
+    }
+    llg_sampled_cells_t* item = sampled_cells_registered((uintptr_t)cells);
+    if (!item) return NULL;
+    *count = &item->domain_count;
+    return &item->domains;
+}
+
+static LLG_OUTLYING int32_t sampled_domain_input_row(llg_reg_reader_t* reader, const void* data,
+                                                     uint32_t index, void* context) {
+    const llg_sampled_domain_input_row_t* row = (const llg_sampled_domain_input_row_t*)data;
+    const int32_t store = *(const int32_t*)context;
+    uint32_t* count = NULL;
+    llg_sampled_domain_t*** domains = sampled_domain_input_target(reader, row, store, &count);
+    if (!domains || (!store && *count == UINT32_MAX)) return sampled_table_refused(index);
+    if (store) {
+        llg_sampled_domain_t* domain = find_sampled_domain(row->domain);
+        domain->followed = 1;
+        (*domains)[(*count)++] = domain;
+    } else {
+        ++*count;
+    }
+    return 1;
+}
+
+// The next `count` entries of the domain lists, from `at`.
+static llg_sampled_domain_t** sampled_domain_input_span(llg_sampled_domain_t*** at,
+                                                        uint32_t* count) {
+    llg_sampled_domain_t** span = *count ? *at : NULL;
+    *at += *count;
+    *count = 0;
+    return span;
+}
+
+/* Two passes over the rows, as llg_assertion_register_inputs: the first
+ * counts each image's domains, the second fills one owned list and marks
+ * the domains followed. */
+LLG_OUTLYING int32_t llg_sampled_register_domain_inputs(const llg_reg_table_t* tables,
+                                                        uint32_t count) {
+    if (!g.initialized || g.running || g.config_error || g.sampled_domain_readers)
+        return sampled_table_refused(0);
+    uint64_t rows = 0;
+    for (uint32_t table = 0; table < count; table++) rows += tables[table].count;
+    if (!rows || rows > UINT32_MAX) return sampled_table_refused(0);
+    int32_t store = 0;
+    if (!reg_tables_register(tables, count, sizeof(llg_sampled_domain_input_row_t),
+                             sampled_domain_input_row, &store, sampled_table_refused))
+        return 0;
+    sampled_watches_unlink();
+    g.sampled_domain_readers = (llg_sampled_domain_t**)llg_checked_malloc(
+        (size_t)rows, sizeof(llg_sampled_domain_t*), "sampled-value domain inputs");
+    llg_sampled_domain_t** at = g.sampled_domain_readers;
+    for (size_t index = 0; index < g.sampled_watch_count; index++)
+        g.sampled_watches[index].domains =
+            sampled_domain_input_span(&at, &g.sampled_watches[index].domain_count);
+    for (llg_sampled_cells_t* item = g.sampled_cells; item; item = item->next)
+        item->domains = sampled_domain_input_span(&at, &item->domain_count);
+    store = 1;
+    return reg_tables_register(tables, count, sizeof(llg_sampled_domain_input_row_t),
+                               sampled_domain_input_row, &store, sampled_table_refused);
+}
+
 // Make room for one more time step, oldest first in the new storage. Growth
 // doubles up to the domain's limit, so steady-state ticks reuse slots.
 static void sampled_domain_grow(llg_sampled_domain_t* domain) {
@@ -622,18 +742,14 @@ static int32_t sampled_same(const sv4_t* image, const sv4_t* value) {
     return width == llg_sv4_width(*value) && width > 64 && sv4_same(*image, *value);
 }
 
-/* The readers of a domain whose tick `fresh` (else one that overwrote this
- * step's sample) took the newest sample. A read of the latest `window`
- * samples ($past(e, window - 1), or a value change function's two) can
- * differ from the last one only while fewer than `window` ticks in a row
- * sampled what the tick before them did. */
-static LLG_OUTLYING void sampled_domain_ticked(llg_sampled_domain_t* domain, int32_t fresh) {
-    const sv4_t* newest = &domain->samples[domain->newest];
-    const sv4_t* previous =
-        domain->count > 1
-            ? &domain->samples[(domain->newest + domain->capacity - 1u) % domain->capacity]
-            : &domain->initial;
-    if (fresh && sampled_same(previous, newest)) {
+/* The readers of a domain whose tick took the newest sample: `repeated` when
+ * it is a new time step's sample equal to the one before (else it overwrote
+ * this step's sample, or differs). A read of the latest `window` samples
+ * ($past(e, window - 1), or a value change function's two) can differ from
+ * the last one only while fewer than `window` ticks in a row sampled what
+ * the tick before them did. */
+static LLG_OUTLYING void sampled_domain_ticked(llg_sampled_domain_t* domain, int32_t repeated) {
+    if (repeated) {
         if (domain->quiet != UINT32_MAX) domain->quiet++;
     } else {
         domain->quiet = 0;
@@ -642,8 +758,32 @@ static LLG_OUTLYING void sampled_domain_ticked(llg_sampled_domain_t* domain, int
         assertion_inputs_changed(domain->readers, domain->reader_count);
 }
 
-// Record the clock's tick in every domain on it. A tick repeated within a
-// time step overwrites that step's sample, so each step counts once.
+// The sample before the newest one: the initial value before the second tick.
+static const sv4_t* sampled_domain_previous(const llg_sampled_domain_t* domain) {
+    return domain->count > 1
+               ? &domain->samples[(domain->newest + domain->capacity - 1u) % domain->capacity]
+               : &domain->initial;
+}
+
+#ifdef LLG_CO_DEBUG
+// A followed domain that did not evaluate holds what an evaluation gives.
+static void sampled_domain_check(llg_sampled_domain_t* domain) {
+    sv4_t value = SV4_EMPTY;
+    domain->value(domain->data, &value);
+    const int32_t same = sampled_same(&domain->samples[domain->newest], &value);
+    sv4_destroy(&value);
+    if (!same) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "followed sampled-value domain changed without an input");
+        abort();
+    }
+}
+#endif
+
+/* Record the clock's tick in every domain on it. A tick repeated within a
+ * time step overwrites that step's sample, so each step counts once. A
+ * followed domain none of whose inputs changed since its last evaluation
+ * samples what that evaluation did: a new step repeats the newest sample and
+ * a repeated tick leaves it. */
 static LLG_WARM void sampled_clock_record(llg_sampled_clock_t* clock) {
     clock->tick_time1 = g.now + 1;
     for (size_t index = 0; index < clock->n_domains; index++) {
@@ -657,8 +797,20 @@ static LLG_WARM void sampled_clock_record(llg_sampled_clock_t* clock) {
             domain->times[domain->newest] = g.now;
             fresh = 1;
         }
-        domain->value(domain->data, &domain->samples[domain->newest]);
-        if (LLG_CO_UNLIKELY(domain->reader_count != 0)) sampled_domain_ticked(domain, fresh);
+        if (domain->stale) {
+            domain->value(domain->data, &domain->samples[domain->newest]);
+            domain->stale = (uint8_t)!domain->followed;
+            if (LLG_CO_UNLIKELY(domain->reader_count != 0))
+                sampled_domain_ticked(
+                    domain, fresh && sampled_same(sampled_domain_previous(domain),
+                                                  &domain->samples[domain->newest]));
+            continue;
+        }
+        if (fresh) sv4_copy(&domain->samples[domain->newest], sampled_domain_previous(domain));
+#ifdef LLG_CO_DEBUG
+        sampled_domain_check(domain);
+#endif
+        if (LLG_CO_UNLIKELY(fresh && domain->reader_count != 0)) sampled_domain_ticked(domain, 1);
     }
 }
 
@@ -786,7 +938,7 @@ static LLG_OUTLYING void sample_preponed_watched(void) {
         llg_sampled_value_t* item = watch->record;
         if (sampled_same(&item->value, item->signal)) continue;
         sv4_copy(&item->value, item->signal);
-        assertion_inputs_changed(watch->readers, watch->reader_count);
+        sampled_watch_changed(watch);
     }
 }
 
