@@ -493,7 +493,8 @@ typedef struct {
 // `spaced` holds the generator's LLG_PATTERN_SPACED* bits: where a non-empty
 // array's full-form pattern is followed by one space after a closing brace.
 #define LLG_PATTERN_SPACED 1u        // after the array wherever it is printed
-#define LLG_PATTERN_SPACED_NESTED 2u // after it as an element or a member
+#define LLG_PATTERN_SPACED_NESTED 2u // after it as an element or a member, unless
+                                     // its record is itself a member
 #define LLG_PATTERN_SPACED_ROWS 4u   // after each row of an inner fixed dimension
 struct llg_pattern_type {
     uint8_t kind;
@@ -531,10 +532,12 @@ void llg_pattern_set_classes(const llg_pattern_class_t* classes, uint32_t count,
                              llg_pattern_object_fn object,
                              llg_pattern_field_fn field);
 // Class field types index the table passed to llg_pattern_format. `flags`:
-// LLG_PATTERN_ABBREVIATED for `%0p`; LLG_PATTERN_NESTED for a member of a
-// record whose pattern the caller writes around it.
+// LLG_PATTERN_ABBREVIATED for `%0p`; LLG_PATTERN_NESTED for an element or a
+// member of a record whose pattern the caller writes around it, and
+// LLG_PATTERN_INNER_MEMBER instead where that record is itself a member.
 #define LLG_PATTERN_ABBREVIATED 1u
 #define LLG_PATTERN_NESTED 2u
+#define LLG_PATTERN_INNER_MEMBER 4u
 llg_string_t llg_pattern_format(const llg_pattern_type_t* types,
                                 uint32_t type_count, uint32_t type,
                                 uint8_t storage, const void* source,

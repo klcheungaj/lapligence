@@ -11,7 +11,7 @@ use crate::sim::codegen::lowering::collection::aggregate_path_suffix;
 use crate::sim::codegen::lowering::collection::native_values::LeafValue;
 use crate::sim::ir::{
     IrFixedArrayCells, IrPattern, IrPatternClass, IrPatternEnumMember, IrPatternField,
-    IrPatternMember, IrPatternSource, IrPatternStorage, IrPatternType,
+    IrPatternMember, IrPatternPlace, IrPatternSource, IrPatternStorage, IrPatternType,
 };
 
 impl Codegen<'_> {
@@ -54,7 +54,7 @@ impl Codegen<'_> {
                 source,
                 ty,
                 abbreviated,
-                nested: false,
+                place: IrPatternPlace::Value,
             })))
         };
         match &descriptor.shape {
@@ -348,7 +348,7 @@ impl Codegen<'_> {
     ) -> Result<(), String> {
         let separator: &[u8] = if abbreviated { b"," } else { b", " };
         // Below the printed value itself, a leaf is an element or a member.
-        let nested = !path.is_empty();
+        let place = pattern_place(path);
         if let Some(leaf) = leaves.remove(path.as_slice()) {
             let needs_type = self.pattern_needs_type(descriptor);
             // An integral member prints its decimal digits alone: only a
@@ -369,7 +369,7 @@ impl Codegen<'_> {
                         source,
                         ty,
                         abbreviated,
-                        nested,
+                        place,
                     },
                 ))))
             };
@@ -447,7 +447,9 @@ impl Codegen<'_> {
                     format,
                     args,
                 )?;
-                if !abbreviated && (spacing.close || (nested && spacing.nested)) {
+                if !abbreviated
+                    && (spacing.close || (place == IrPatternPlace::Nested && spacing.nested))
+                {
                     format.push(b' ');
                 }
                 Ok(())
@@ -918,6 +920,18 @@ impl Codegen<'_> {
 /// Largest fixed array printed through a per-element format template; such
 /// arrays have no single storage the pattern walker can read.
 const PATTERN_TEMPLATE_ELEMENT_LIMIT: u64 = 1 << 16;
+
+/// Where the leaf or array at `path` of a record template sits in the
+/// printed value.
+fn pattern_place(path: &[AggregatePathPart]) -> IrPatternPlace {
+    match path {
+        [] => IrPatternPlace::Value,
+        [.., AggregatePathPart::Member(_), AggregatePathPart::Member(_)] => {
+            IrPatternPlace::InnerMember
+        }
+        _ => IrPatternPlace::Nested,
+    }
+}
 
 fn real_array_template(
     arr: usize,

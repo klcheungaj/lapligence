@@ -267,13 +267,15 @@ fn spacing_flags(spacing: IrPatternSpacing) -> String {
 }
 
 /// The `llg_pattern_format` flags of one pattern (`LLG_PATTERN_ABBREVIATED`,
-/// `LLG_PATTERN_NESTED`).
+/// `LLG_PATTERN_NESTED`, `LLG_PATTERN_INNER_MEMBER`).
 fn format_flags(pattern: &IrPattern) -> &'static str {
-    match (pattern.abbreviated, pattern.nested) {
-        (false, false) => "0u",
-        (true, false) => "LLG_PATTERN_ABBREVIATED",
-        (false, true) => "LLG_PATTERN_NESTED",
-        (true, true) => "LLG_PATTERN_ABBREVIATED | LLG_PATTERN_NESTED",
+    match (pattern.abbreviated, pattern.place) {
+        (false, IrPatternPlace::Value) => "0u",
+        (true, IrPatternPlace::Value) => "LLG_PATTERN_ABBREVIATED",
+        (false, IrPatternPlace::Nested) => "LLG_PATTERN_NESTED",
+        (true, IrPatternPlace::Nested) => "LLG_PATTERN_ABBREVIATED | LLG_PATTERN_NESTED",
+        (false, IrPatternPlace::InnerMember) => "LLG_PATTERN_INNER_MEMBER",
+        (true, IrPatternPlace::InnerMember) => "LLG_PATTERN_ABBREVIATED | LLG_PATTERN_INNER_MEMBER",
     }
 }
 

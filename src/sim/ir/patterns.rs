@@ -31,7 +31,8 @@ pub struct IrPatternSpacing {
     /// After the array wherever it is printed.
     pub(in crate::sim) close: bool,
     /// After the array where it is an element or a member, not the printed
-    /// value itself.
+    /// value itself nor a member of a record that is itself a member
+    /// ([`IrPatternPlace::InnerMember`]).
     pub(in crate::sim) nested: bool,
     /// After each row of an inner dimension of a fixed array.
     pub(in crate::sim) rows: bool,
@@ -109,9 +110,10 @@ impl IrPatternType {
     /// has it; a queue or dynamic array has it unless its elements are
     /// unpacked arrays; a fixed array (all its unpacked dimensions together)
     /// has it when its element is [`Self::plain_fixed_element`], and only
-    /// where it is not the printed value itself when its element is a
-    /// container or another record; the rows of its inner dimensions have
-    /// it when its element is a container. Other types never do.
+    /// where it is an element or a member of a record that is not itself a
+    /// member ([`IrPatternPlace`]) when its element is a container or
+    /// another record; the rows of its inner dimensions have it when its
+    /// element is a container. Other types never do.
     pub(in crate::sim) fn spacing(&self, types: &[IrPatternType]) -> IrPatternSpacing {
         let at = |index: usize| types.get(index);
         let close = IrPatternSpacing {
@@ -266,9 +268,21 @@ pub struct IrPattern {
     pub(in crate::sim) ty: usize,
     /// `%0p`: positional members and `,` separators.
     pub(in crate::sim) abbreviated: bool,
-    /// A member of a record whose pattern a template writes around it: the
-    /// value is printed as an element or member, not as the printed value.
-    pub(in crate::sim) nested: bool,
+    /// Where the value sits in the pattern a template writes around it.
+    pub(in crate::sim) place: IrPatternPlace,
+}
+
+/// Where a pattern's value sits in the printed value, which decides the
+/// space after a fixed array of containers or records
+/// ([`IrPatternSpacing::nested`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IrPatternPlace {
+    /// The printed value itself.
+    Value,
+    /// An element, or a member of the printed value or of an element.
+    Nested,
+    /// A member of a record that is itself a member of a record or object.
+    InnerMember,
 }
 
 impl IrPattern {

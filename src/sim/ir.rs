@@ -33,7 +33,7 @@ mod objects;
 mod patterns;
 pub use patterns::{
     IrPattern, IrPatternClass, IrPatternEnumMember, IrPatternField, IrPatternMember,
-    IrPatternSource, IrPatternSpacing, IrPatternStorage, IrPatternType,
+    IrPatternPlace, IrPatternSource, IrPatternSpacing, IrPatternStorage, IrPatternType,
 };
 mod validate;
 pub use containers::{

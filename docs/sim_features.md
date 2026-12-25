@@ -2322,7 +2322,9 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   queue, dynamic or associative type print from a temporary of their type,
   also into a string ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)).
   A non-empty array pattern may be followed by one space after its closing
-  brace, as industry-standard output places it ([S24-D2](lrm_decisions.md#display-formatting-sim-024)).
+  brace, as industry-standard output places it, also by the place of a fixed
+  array of records or queues in the printed value ([S24-D2](lrm_decisions.md#display-formatting-sim-024),
+  [ki_simb_defects_10](../tests/fixtures/sim/feature_completion/ki_simb_defects_10/readme.md)).
   A class pattern leaves embedded covergroup instances out ([ki_uvm_run](../tests/fixtures/sim/feature_completion/ki_uvm_run/readme.md)).
   Tagged unions and semaphore/mailbox handles reject under `%p`; non-`%p`
   conversions of unpacked values or handles reject. V §17.1.1.2; SV §21.2 **[1995/SV-2005]**.

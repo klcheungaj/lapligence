@@ -58,3 +58,24 @@ A.8.4 (L69083-69085, L69089): "primary ::= primary_literal | [ class_qualifier
 
 A.8.2 (L68956, L68971): "method_call ::= method_call_root . method_call_body"
 ... "method_call_root ::= primary | implicit_class_handle"
+
+## Spaces after fixed arrays of records by place (`pattern_member_arrays`)
+
+`%p` printed one space after every non-empty fixed array of records holding
+a string, a queue or a handle, and of fixed arrays of queues, wherever the
+array was an element or a member (decision S24-D2): in
+`'{m:'{e:'{'{k:0, t:""}, '{k:0, t:""}} , s:""}}`, an object whose record
+property holds such an array, the industry-standard simulator prints no
+space before `, s`. Its rule is the array's place: an element, or a member of
+the printed value, of an element or of an object, has the space; a member of
+a record that is itself a member of a record or an object does not (`hr.m.r.e`,
+`rr.r.e`, `rf.r.fq`, a queue element's `r.e`). The walker and the
+module-record template now track that place. The case prints such arrays in
+module records, class properties, queue elements, fixed arrays of records and
+`$sformatf`. Fixed arrays of records of integral members keep their space at
+every place (known issue "Fixed arrays of integral records: space by
+place").
+
+21.2.1.7 (L36400-36402): "The use of white space is implementation
+dependent; however the output shall be a legal interpretation of the
+assignment pattern syntax (see 10.8)."

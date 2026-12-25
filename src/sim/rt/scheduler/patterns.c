@@ -23,6 +23,15 @@ void llg_pattern_set_classes(const llg_pattern_class_t* classes, uint32_t count,
     g_pattern_field = field;
 }
 
+// Where a pattern sits in the printed value: the value itself, an element,
+// a member of the value or of an element (or a property of an object), or a
+// member of a record that is itself a member. LLG_PATTERN_SPACED_NESTED
+// applies to elements and members only.
+#define LLG_PATTERN_AT_ROOT 0
+#define LLG_PATTERN_AT_ELEMENT 1
+#define LLG_PATTERN_AT_MEMBER 2
+#define LLG_PATTERN_AT_INNER 3
+
 typedef struct {
     const llg_pattern_type_t* types;
     uint32_t type_count;
@@ -31,9 +40,8 @@ typedef struct {
     size_t cap;
     int32_t truncated;
     int32_t abbreviated;
-    // The next opened pattern is the printed value itself, not an element or
-    // a member.
-    int32_t root;
+    // Where the next opened pattern sits (LLG_PATTERN_AT_*).
+    int32_t at;
     size_t depth;
     const void* chain[LLG_PATTERN_MAX_DEPTH];
     // The companion containers of the class record property being printed:
@@ -81,28 +89,35 @@ static void llg_pattern_separator(llg_pattern_out_t* out) {
     llg_pattern_text(out, out->abbreviated ? "," : ", ");
 }
 
-// Opening brace of an aggregate pattern; whether it is the printed value
-// itself. What it holds is printed as its elements or members.
+// Opening brace of an aggregate pattern; where it sits (LLG_PATTERN_AT_*).
+// What it holds is printed as its elements unless a record's walk says its
+// members.
 static int32_t llg_pattern_open(llg_pattern_out_t* out) {
-    int32_t root = out->root;
-    out->root = 0;
+    int32_t at = out->at;
+    out->at = LLG_PATTERN_AT_ELEMENT;
     llg_pattern_put(out, "'{", 2);
-    return root;
+    return at;
 }
 
-// Closing brace of dimension `dim` of an unpacked array that `root` tells
-// is the printed value itself (`type` NULL for an untyped generic form). A
-// non-empty array is followed by one space in the full form as its type's
-// `spaced` bits say.
+// Where the members of a record opened at `at` sit.
+static int32_t llg_pattern_members_at(int32_t at) {
+    return at == LLG_PATTERN_AT_MEMBER || at == LLG_PATTERN_AT_INNER ? LLG_PATTERN_AT_INNER
+                                                                     : LLG_PATTERN_AT_MEMBER;
+}
+
+// Closing brace of dimension `dim` of an unpacked array opened at `at`
+// (`type` NULL for an untyped generic form). A non-empty array is followed
+// by one space in the full form as its type's `spaced` bits say.
 static void llg_pattern_close_array(llg_pattern_out_t* out,
                                     const llg_pattern_type_t* type, size_t dim,
-                                    int32_t root, int32_t nonempty) {
+                                    int32_t at, int32_t nonempty) {
     llg_pattern_put(out, "}", 1);
     if (!nonempty || !type || out->abbreviated) return;
     uint32_t spaced = type->spaced;
+    int32_t nested = at == LLG_PATTERN_AT_ELEMENT || at == LLG_PATTERN_AT_MEMBER;
     int32_t space = dim ? (spaced & LLG_PATTERN_SPACED_ROWS) != 0
                         : (spaced & LLG_PATTERN_SPACED) != 0 ||
-                              (!root && (spaced & LLG_PATTERN_SPACED_NESTED) != 0);
+                              (nested && (spaced & LLG_PATTERN_SPACED_NESTED) != 0);
     if (space) llg_pattern_put(out, " ", 1);
 }
 
@@ -237,7 +252,7 @@ static void llg_pattern_flat_array(llg_pattern_out_t* out,
     uint64_t stride = llg_pattern_at(out, type->element)->flat_width;
     for (size_t inner = dim + 1; inner < type->count; ++inner)
         stride *= llg_pattern_extent(type->bounds[2 * inner], type->bounds[2 * inner + 1]);
-    int32_t root = llg_pattern_open(out);
+    int32_t place = llg_pattern_open(out);
     for (uint64_t i = 0; i < extent && !out->truncated; ++i) {
         if (i) llg_pattern_separator(out);
         uint32_t element_msb = (uint32_t)(msb - i * stride);
@@ -247,7 +262,7 @@ static void llg_pattern_flat_array(llg_pattern_out_t* out,
             llg_pattern_flat(out, llg_pattern_at(out, type->element), whole,
                              element_msb - (uint32_t)stride);
     }
-    llg_pattern_close_array(out, type, dim, root, extent != 0);
+    llg_pattern_close_array(out, type, dim, place, extent != 0);
 }
 
 // Walk a value stored as packed bits: the first member or element occupies
@@ -332,7 +347,7 @@ static void llg_pattern_value_items(llg_pattern_out_t* out,
                           ? llg_pattern_extent(type->bounds[2 * dim], type->bounds[2 * dim + 1])
                           : count;
     size_t stride = extent ? count / (size_t)extent : 0;
-    int32_t root = llg_pattern_open(out);
+    int32_t place = llg_pattern_open(out);
     for (uint64_t i = 0; i < extent && !out->truncated; ++i) {
         if (i) llg_pattern_separator(out);
         if (dim + 1 < dims)
@@ -342,7 +357,7 @@ static void llg_pattern_value_items(llg_pattern_out_t* out,
             llg_pattern_value(out, type ? llg_pattern_at(out, type->element) : NULL,
                               items ? &items[i] : llg_dyn_value_read_at(lazy, base + (size_t)i));
     }
-    llg_pattern_close_array(out, type, dim, root, extent != 0);
+    llg_pattern_close_array(out, type, dim, place, extent != 0);
 }
 
 // Packed cells of a multidimensional fixed array kept in one packed
@@ -353,7 +368,7 @@ static void llg_pattern_packed_items(llg_pattern_out_t* out,
                                      const sv4_t* items, size_t count) {
     uint64_t extent = llg_pattern_extent(type->bounds[2 * dim], type->bounds[2 * dim + 1]);
     size_t stride = extent ? count / (size_t)extent : 0;
-    int32_t root = llg_pattern_open(out);
+    int32_t place = llg_pattern_open(out);
     for (uint64_t i = 0; i < extent && !out->truncated; ++i) {
         if (i) llg_pattern_separator(out);
         if (dim + 1 < type->count)
@@ -361,7 +376,7 @@ static void llg_pattern_packed_items(llg_pattern_out_t* out,
         else
             llg_pattern_flat(out, llg_pattern_at(out, type->element), items[i], 0);
     }
-    llg_pattern_close_array(out, type, dim, root, extent != 0);
+    llg_pattern_close_array(out, type, dim, place, extent != 0);
 }
 
 // Cells of a fixed array read in place, one brace level per dimension:
@@ -371,7 +386,7 @@ static uint64_t llg_pattern_cell_items(llg_pattern_out_t* out,
                                        const llg_pattern_cells_t* cells, uint64_t at) {
     uint64_t extent = llg_pattern_extent(type->bounds[2 * dim], type->bounds[2 * dim + 1]);
     const llg_pattern_type_t* element = llg_pattern_at(out, type->element);
-    int32_t root = llg_pattern_open(out);
+    int32_t place = llg_pattern_open(out);
     for (uint64_t i = 0; i < extent && !out->truncated; ++i) {
         if (i) llg_pattern_separator(out);
         if (dim + 1 < type->count) {
@@ -384,7 +399,7 @@ static uint64_t llg_pattern_cell_items(llg_pattern_out_t* out,
         llg_pattern_flat(out, element, *cell, 0);
         at++;
     }
-    llg_pattern_close_array(out, type, dim, root, extent != 0);
+    llg_pattern_close_array(out, type, dim, place, extent != 0);
     return at;
 }
 
@@ -414,23 +429,24 @@ static void llg_pattern_value(llg_pattern_out_t* out,
         int32_t named = type && (type->kind == LLG_PATTERN_STRUCT ||
                              type->kind == LLG_PATTERN_UNION) &&
                     type->count == desc->member_count;
+        int32_t members_at = llg_pattern_members_at(llg_pattern_open(out));
         if (named && type->kind == LLG_PATTERN_UNION) {
-            (void)llg_pattern_open(out);
             if (desc->item_count) {
                 llg_pattern_label(out, type->members[0].name);
+                out->at = members_at;
                 llg_pattern_value(out, llg_pattern_at(out, type->members[0].type),
                                   &value->value.items[0]);
             }
-            llg_pattern_put(out, "}", 1);
-            return;
+        } else {
+            for (size_t i = 0; i < desc->item_count && !out->truncated; ++i) {
+                if (i) llg_pattern_separator(out);
+                if (named) llg_pattern_label(out, type->members[i].name);
+                out->at = members_at;
+                llg_pattern_value(out, named ? llg_pattern_at(out, type->members[i].type) : NULL,
+                                  &value->value.items[i]);
+            }
         }
-        (void)llg_pattern_open(out);
-        for (size_t i = 0; i < desc->item_count && !out->truncated; ++i) {
-            if (i) llg_pattern_separator(out);
-            if (named) llg_pattern_label(out, type->members[i].name);
-            llg_pattern_value(out, named ? llg_pattern_at(out, type->members[i].type) : NULL,
-                              &value->value.items[i]);
-        }
+        out->at = LLG_PATTERN_AT_ELEMENT;
         llg_pattern_put(out, "}", 1);
         return;
     }
@@ -471,7 +487,7 @@ static void llg_pattern_value(llg_pattern_out_t* out,
                 break;
             }
         }
-        llg_pattern_close_array(out, type, 0, 0, size != 0);
+        llg_pattern_close_array(out, type, 0, LLG_PATTERN_AT_ELEMENT, size != 0);
         return;
     }
     case LLG_VALUE_ASSOC:
@@ -605,7 +621,7 @@ static void llg_pattern_container(llg_pattern_out_t* out,
             llg_pattern_value(out, element, data ? &data[i] : llg_dyn_value_read_at(lazy, i));
         }
     }
-    llg_pattern_close_array(out, type, 0, 0, printed != 0);
+    llg_pattern_close_array(out, type, 0, LLG_PATTERN_AT_ELEMENT, printed != 0);
 }
 
 static void llg_pattern_field(llg_pattern_out_t* out,
@@ -675,12 +691,14 @@ static void llg_pattern_object(llg_pattern_out_t* out, void* handle) {
         out->companion_object = handle;
         out->companion_next = i + 1;
         out->companion_end = i + 1 + (companions < count - i ? companions : count - i - 1);
+        out->at = LLG_PATTERN_AT_MEMBER;
         llg_pattern_field(out, &layout->fields[i], g_pattern_field(handle, i));
         out->companion_fields = fields;
         out->companion_object = object;
         out->companion_next = next;
         out->companion_end = end;
     }
+    out->at = LLG_PATTERN_AT_ELEMENT;
     llg_pattern_put(out, "}", 1);
     out->depth--;
 }
@@ -719,7 +737,9 @@ llg_string_t llg_pattern_format(const llg_pattern_type_t* types,
     out.types = types;
     out.type_count = type_count;
     out.abbreviated = (flags & LLG_PATTERN_ABBREVIATED) != 0;
-    out.root = (flags & LLG_PATTERN_NESTED) == 0;
+    out.at = (flags & LLG_PATTERN_INNER_MEMBER) != 0 ? LLG_PATTERN_AT_INNER
+             : (flags & LLG_PATTERN_NESTED) != 0     ? LLG_PATTERN_AT_ELEMENT
+                                                     : LLG_PATTERN_AT_ROOT;
     llg_pattern_field_t root = {NULL, type, storage, 0};
     llg_pattern_field(&out, &root, source);
     if (out.truncated)

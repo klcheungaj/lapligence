@@ -15,6 +15,16 @@ fn conditional_alternatives_read_nested_elements() {
     sim_cli::run_case_backend_parity(SUITE, "conditional_nested_arms", expected, &[], &[]);
 }
 
+/// `%p` of fixed arrays of records holding a string, queue or handle and of
+/// fixed arrays of queues at every place in records, objects and queues.
+#[test]
+fn member_arrays_print_spaced_by_place() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_10/pattern_member_arrays.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "pattern_member_arrays", expected, &[], &[]);
+}
+
 /// A queue member of a record a call returns, selected on the call result,
 /// rejects at that member.
 #[test]
