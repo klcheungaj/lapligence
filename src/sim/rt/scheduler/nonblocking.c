@@ -973,3 +973,87 @@ LLG_HOT void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b) {
     if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
         assertion_abort_condition_changed();
 }
+
+// The words of `target`, a value of at most 64 bits, with the bits (`a`,
+// `b`) of a store of `count` bits from bit `low` (llg_nv_window) in place.
+static inline void bits_merged(const sv4_t* target, int64_t low, uint32_t count, uint64_t* a,
+                               uint64_t* b) {
+    uint32_t width = llg_sv4_width(*target);
+    // The sign only feeds LLG_CO_DEBUG's shape check of the reads.
+    uint64_t old_a = LLG_NV_A(target, width, llg_sv4_signed(*target));
+    uint64_t old_b = LLG_NV_B(target, width, llg_sv4_signed(*target));
+    uint32_t lsb;
+    if (llg_nv_window(width, low, &count, a, b, &lsb)) {
+        uint64_t keep = ~(LLG_CW_MASK(count) << lsb);
+        old_a = (old_a & keep) | (*a << lsb);
+        old_b = (old_b & keep) | (*b << lsb);
+    }
+    *a = old_a;
+    *b = old_b;
+}
+
+// Whether the bits [lsb, lsb + count) of `target` are (`a`, `b`).
+static inline int32_t bits_same(const sv4_t* target, uint32_t lsb, uint32_t count, uint64_t a,
+                                uint64_t b) {
+    return llg_nv_range_a(target, lsb, count) == a && llg_nv_range_b(target, lsb, count) == b;
+}
+
+// Store (`a`, `b`) into the bits [lsb, lsb + count) of `target`.
+static inline void bits_put(sv4_t* target, uint32_t lsb, uint32_t count, uint64_t a, uint64_t b) {
+    if (llg_nv_range_put(target, lsb, count, a, b)) return;
+    sv4_t slice = llg_nv_descriptor(a, b, count, 0);
+    llg_sv4_range_copy(target, lsb, slice);
+    llg_nv_descriptor_end(&slice);
+}
+
+LLG_HOT void llg_ba_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a, uint64_t b) {
+    uint32_t width = llg_sv4_width(*target);
+    if (width <= 64u) {
+        int8_t is_signed = llg_sv4_signed(*target);
+        bits_merged(target, low, count, &a, &b);
+        sv4_t value = llg_nv_descriptor(a, b, width, is_signed);
+        llg_ba(target, value);
+        llg_nv_descriptor_end(&value);
+        return;
+    }
+    uint32_t lsb = 0;
+    int32_t inside = llg_nv_window(width, low, &count, &a, &b, &lsb);
+#if LLG_SV4_USE_GMP
+    // As llg_ba_selected: the bits in place, the publication from pooled
+    // snapshots; a narrow slice owns nothing.
+    if (inside && !(g.forces_active && llg_is_forced(target)) &&
+        (!region_is_read_only_now(g.current_region) || clocking_sample_publication)) {
+        if (bits_same(target, lsb, count, a, b)) return;
+        sig_write_selected(target, lsb, llg_nv_descriptor(a, b, count, 0), change_defer_active);
+        return;
+    }
+#endif
+    llg_value_scope_t* whole = value_scope_begin_private(1);
+    sv4_t* updated = llg_value_scope_values(whole);
+    sv4_copy(updated, target);
+    if (inside) bits_put(updated, lsb, count, a, b);
+    llg_ba(target, *updated);
+    llg_value_scope_end(whole);
+}
+
+LLG_HOT void llg_ba_local_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a,
+                                 uint64_t b) {
+    uint32_t width = llg_sv4_width(*target);
+    if (width <= 64u) {
+        bits_merged(target, low, count, &a, &b);
+        llg_ba_local_v(target, a, b);
+        return;
+    }
+    uint32_t lsb = 0;
+    int32_t inside = llg_nv_window(width, low, &count, &a, &b, &lsb);
+    // The region rules and effects of llg_ba_local of the updated value.
+    if (LLG_CO_UNLIKELY(region_is_read_only_now(g.current_region)) &&
+        !clocking_sample_publication) {
+        if (region_private_store("signal write") && inside) bits_put(target, lsb, count, a, b);
+        return;
+    }
+    if (!inside || bits_same(target, lsb, count, a, b)) return;
+    bits_put(target, lsb, count, a, b);
+    if (LLG_CO_UNLIKELY(g.property_async_count || g.async_aborts))
+        assertion_abort_condition_changed();
+}

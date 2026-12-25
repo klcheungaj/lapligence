@@ -789,6 +789,8 @@ fn normalize(
                     "sv4_select_plan_part_to" => (2..=3).contains(arg),
                     // The low bit of a plain group's part a driver stores.
                     "llg_net_store_bits" | "llg_net_store_bits_v" => *arg == 1,
+                    // The low bit of a variable's part a store writes.
+                    "llg_ba_bits_v" | "llg_ba_local_bits_v" | "llg_comb_store_bits_v" => *arg == 1,
                     _ => false,
                 })
             {

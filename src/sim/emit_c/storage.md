@@ -82,8 +82,10 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   "Narrow trees").
 - A driver's store into a plain net group (the whole net, a bit, a part or
   an indexed part, `Frame::assign_net_bits`) names the select's low bit, a
-  literal where the position is a known constant (else the plan's,
-  `llg_net_plan_low`), and the part's width, so no select plan is built.
+  literal where the position is a known constant, else computed from the
+  index's words in line (`Frame::store_low`: `llg_nv_bit_low`,
+  `llg_nv_part_low`, INT64_MIN for an unknown index), and the part's width,
+  so no select plan is built.
   Each site holds one call of one form, chosen by a static fact of its
   value: `llg_net_store_bits_v` with the words of a known constant or of a
   narrow tree whose native rendering needs no test, otherwise
@@ -91,11 +93,22 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   its branches (`narrow_consume_assigned_once`), a wide tree binds
   (`llg_class_view`) and storage is read through in place. Instance bodies
   share with the low bit as a record field (`model/sharing.rs`).
-- A selected blocking store into a variable wider than 64 bits that is not
-  a combinational output calls `llg_ba_selected` (or `llg_ba_local_selected`
-  for a proven local) with the selection plan: the runtime writes the bits in
-  place instead of the emitter cloning the whole value, setting the bits and
-  storing the clone.
+- A blocking store of 1 to 64 bits into a bit, a part whose bits do not
+  reverse, an indexed part or a one-step packed select of a variable, a
+  local, an array cell or a combinational output of any width
+  (`Frame::assign_bits`, and `Frame::store` for the targets other
+  statements write) takes the same low bit and the value's words:
+  `llg_comb_store_bits_v` for a member's output, `llg_ba_local_bits_v` for a
+  proven local, `llg_ba_bits_v` otherwise, with the effects of the whole
+  store of the updated value. The runtime clips the bits to the target
+  (11.5.1) and writes them in place, so neither a select plan nor a copy of
+  the whole value is built. A narrow tree with a pure target hands its words
+  to the store from both branches (the exact one reads its result's words);
+  otherwise the value is evaluated before the index, as every store orders
+  them. A wider select or a longer packed chain keeps `llg_ba_selected`
+  (`llg_ba_local_selected` for a proven local) with the selection plan,
+  which writes a wide target's bits in place; into a narrow target the
+  emitter sets the bits in a clone of the whole value and stores it.
 
 - On the compact descriptor a temporary or kept conditional value of at most
   64 bits owns nothing, so its destroy is not emitted

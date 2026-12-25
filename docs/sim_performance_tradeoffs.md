@@ -1722,8 +1722,9 @@ processes or clock edges, at the cost of a few bytes per object.
   value can hold X or Z, so a store of a signal still writes a temporary.
 - **Decision:** the store names the select's low bit (a literal for a
   known constant position, spelled as the index's payload where the low
-  bit is the index, so a shared body keeps one record field; else the
-  plan's, `llg_net_plan_low`) and its width. It takes one entry by a static
+  bit is the index, so a shared body keeps one record field; else computed
+  from the index's words, as [part stores](#part-stores-by-their-words) do)
+  and its width. It takes one entry by a static
   fact of its value: `llg_net_store_bits_v` with the words of a known
   constant or of a narrow tree that needs no test, else
   `llg_net_store_bits` with a descriptor, which both branches of a tree
@@ -1788,6 +1789,28 @@ processes or clock edges, at the cost of a few bytes per object.
   designs changes, only by this call (3,752 sites, the same models in both
   optimizer modes); none changes with `--vpi`. A 27-iteration function of
   one testbench drops from 56,500 to about 23,400 instructions per call.
+
+### Part stores by their words
+
+- **Trade-off:** a blocking store into a bit or a part of a variable, a
+  local or an array cell built a select plan from the index (or cloned a
+  target of at most 64 bits, set the bits in the clone and stored it), and
+  a value of at most 64 bits went through a descriptor; the cost grew with
+  the target's width for a store of a few bits.
+- **Decision:** a store of 1 to 64 bits into a bit, a part whose bits do
+  not reverse, an indexed part or a one-step packed select names the low
+  bit, computed from the index's words in line (INT64_MIN for an X or Z
+  index, `llg_nv_bit_low`, `llg_nv_part_low`), its width and the value's
+  words: `llg_ba_bits_v`, `llg_ba_local_bits_v` for a proven local,
+  `llg_comb_store_bits_v` for a combinational member's output
+  ([storage](../src/sim/emit_c/storage.md#narrow-owners)). The runtime
+  clips the bits to the target (11.5.1, `llg_nv_window`, shared with the
+  plain net stores), returns when they are unchanged and otherwise writes
+  them in place through the whole store's effects. A narrow tree computes
+  its native word in a statement of its own, so an unoptimized build keeps
+  no word in a stack slot of its own per site. Wider selects and longer
+  packed chains keep the plan. An automatic body that draws with `$urandom`
+  or `$urandom_range` keeps its frame cells: the draws take values.
 
 ### Released heap value scopes kept for reuse
 

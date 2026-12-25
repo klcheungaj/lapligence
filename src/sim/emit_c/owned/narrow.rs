@@ -264,7 +264,16 @@ pub(super) struct NarrowLeaf {
 pub(super) struct WordsConsumer {
     prefix: String,
     suffix: String,
-    descriptor: (String, String),
+    descriptor: Descriptor,
+}
+
+/// How a [`WordsConsumer`] takes a descriptor.
+#[derive(Clone)]
+enum Descriptor {
+    /// The entry `.0` address `.1`.
+    Entry(String, String),
+    /// The word entry, with the words of a descriptor of this shape.
+    Words(Shape),
 }
 
 impl WordsConsumer {
@@ -272,14 +281,40 @@ impl WordsConsumer {
         Self {
             prefix,
             suffix,
-            descriptor,
+            descriptor: Descriptor::Entry(descriptor.0, descriptor.1),
+        }
+    }
+    /// A consumer with only a word entry: a descriptor of the consumer's
+    /// shape (`width`, `signed`) passes its words, read in place.
+    pub(super) fn by_words(prefix: String, suffix: String, width: u32, signed: bool) -> Self {
+        Self {
+            prefix,
+            suffix,
+            descriptor: Descriptor::Words(Shape::new(width, signed)),
         }
     }
     pub(super) fn call(&self, a: &str, b: &str) -> String {
         format!("{}{a}, {b}{}", self.prefix, self.suffix)
     }
+    /// Whether a native word is computed in a statement of its own before
+    /// the call: the part stores' entries take the target and its low bit
+    /// before the words, which an unoptimized Clang build would otherwise
+    /// keep in a stack slot of their own at every site while a tree of words
+    /// is computed.
+    fn stages_native(&self) -> bool {
+        matches!(self.descriptor, Descriptor::Words(_))
+    }
     pub(super) fn descriptor_call(&self, address: &str) -> String {
-        format!("{}{address}{}", self.descriptor.0, self.descriptor.1)
+        match &self.descriptor {
+            Descriptor::Entry(prefix, suffix) => format!("{prefix}{address}{suffix}"),
+            Descriptor::Words(shape) => {
+                let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
+                self.call(
+                    &format!("LLG_NV_A({arguments})"),
+                    &format!("LLG_NV_B({arguments})"),
+                )
+            }
+        }
     }
 }
 
@@ -1161,6 +1196,16 @@ impl<'m> Frame<'_, 'm> {
     /// descriptor entry with the tree's value, which both renderings write,
     /// so a store site holds one form of the consumer, not both.
     /// `Ok(false)`: not such a tree, and nothing was emitted.
+    /// The native word `native` as `consumer` takes it (see
+    /// [`WordsConsumer::stages_native`]).
+    fn consumed_native(&mut self, consumer: &WordsConsumer, native: &str) -> String {
+        if consumer.stages_native() && !native.ends_with("ULL") {
+            self.pooled_scalar(Pooled::U64, native.to_owned())
+        } else {
+            native.to_owned()
+        }
+    }
+
     pub(super) fn narrow_consume_assigned_once(
         &mut self,
         expr: &IrExpr,
@@ -1177,7 +1222,8 @@ impl<'m> Frame<'_, 'm> {
         let native = self.narrow_render(&plan, &mut tree)?;
         if let (Some(native), None) = (&native, tree.exact_test()) {
             self.tree_steps(&mut tree);
-            self.line(consumer.call(native, "0ULL"));
+            let native = self.consumed_native(consumer, native);
+            self.line(consumer.call(&native, "0ULL"));
             for leaf in tree.owned {
                 self.discard(leaf);
             }
@@ -1297,7 +1343,8 @@ impl<'m> Frame<'_, 'm> {
         }
         if let Some(native) = &native {
             self.tree_steps(&mut tree);
-            self.line(consumer.call(native, "0ULL"));
+            let native = self.consumed_native(consumer, native);
+            self.line(consumer.call(&native, "0ULL"));
             if condition.is_some() {
                 self.line("}");
             }

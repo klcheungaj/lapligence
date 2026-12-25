@@ -588,6 +588,25 @@ LLG_INTERNAL LLG_HOT void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b
     llg_nv_descriptor_end(&value);
 }
 
+LLG_INTERNAL LLG_HOT void llg_comb_store_bits_v(sv4_t* target, int64_t low, uint32_t count,
+                                                uint64_t a, uint64_t b, uint32_t output) {
+    uint32_t width = llg_sv4_width(*target);
+    if (width <= 64u) {
+        bits_merged(target, low, count, &a, &b);
+        llg_comb_store_v(target, a, b, output);
+        return;
+    }
+    uint32_t lsb = 0;
+    if (!llg_nv_window(width, low, &count, &a, &b, &lsb) || bits_same(target, lsb, count, a, b))
+        return;
+    llg_value_scope_t* scope = value_scope_begin_private(1);
+    sv4_t* updated = llg_value_scope_values(scope);
+    sv4_copy(updated, target);
+    bits_put(updated, lsb, count, a, b);
+    comb_store_changed(target, updated, output);
+    llg_value_scope_end(scope);
+}
+
 // ── Plain groups ────────────────────────────────────────────────────────────
 //
 // A plain group (IrNetGroup::plain) is a net group whose every bit has one
@@ -670,20 +689,8 @@ static LLG_WARM void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uin
 LLG_INTERNAL LLG_WARM void llg_net_store_bits_v(llg_net_t* net, int64_t low, uint32_t count,
                                                 uint64_t a, uint64_t b, uint32_t output) {
     if (!net || !region_can_mutate("net write")) return;
-    uint32_t width = net->width;
-    if (low >= (int64_t)width || low <= -(int64_t)count) return;
-    if (low < 0) {
-        uint32_t cut = (uint32_t)-low;
-        a >>= cut;
-        b >>= cut;
-        count -= cut;
-        low = 0;
-    }
-    uint32_t lsb = (uint32_t)low;
-    if (count > width - lsb) count = width - lsb;
-    uint64_t mask = LLG_CW_MASK(count);
-    a &= mask;
-    b &= mask;
+    uint32_t lsb;
+    if (!llg_nv_window(net->width, low, &count, &a, &b, &lsb)) return;
     sv4_t* target = &net->resolved;
     uint64_t diff =
         (llg_nv_range_a(target, lsb, count) ^ a) | (llg_nv_range_b(target, lsb, count) ^ b);
