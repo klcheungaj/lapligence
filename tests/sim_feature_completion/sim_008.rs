@@ -661,15 +661,15 @@ fn unselected_forwarded_record_ref_members_end_the_run() {
 }
 
 /// An element holding a queue member, of a member array that a subroutine
-/// record holds in its own slot (16 or more cells), read whole outside a
-/// `ref` actual rejects at its location; the queue member itself is used in
-/// place.
+/// record holds in its own slot (16 or more cells), read whole as the actual
+/// of an input formal rejects at its location; the queue member itself is
+/// used in place.
 #[test]
 fn slot_container_members_of_subroutine_records_reject_located() {
     sim_cli::reject_case(
         SUITE,
         "neg_record_ref_subroutine_slot_container",
-        "neg_record_ref_subroutine_slot_container.sv:13:32: [CODEGEN-009] a queue or dynamic-array member below an element of a record member array of 16 or more cells in `tb` is supported only through a `ref` formal bound to the element or as a whole operand of an assignment without a blocking timing control (SIM-008)",
+        "neg_record_ref_subroutine_slot_container.sv:18:39: [CODEGEN-009] a queue or dynamic-array member below an element of a record member array of 16 or more cells in `tb` is supported only through a `ref` formal bound to the element, as a whole operand of an assignment without a blocking timing control or of `==`, `!=`, `===` or `!==`, or as a value an immediate display or string-format task prints (SIM-008)",
     );
 }
 

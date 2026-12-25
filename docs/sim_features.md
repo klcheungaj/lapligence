@@ -2188,8 +2188,12 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   ([ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md));
   as a timed assignment target, a returned value or a task `ref` actual it
   rejects, as does the element read whole outside an assignment without a
-  blocking timing control
-  ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)).
+  blocking timing control, an equality or an immediate display or
+  string-format task, which read it from a copy, as an equality reads a whole
+  member array of records held in one slot, whatever the members
+  (`s.big == r.big`, `h.m.big == ms.big`, `s.big == arr`,
+  [ki_simb_defects_15](../tests/fixtures/sim/feature_completion/ki_simb_defects_15/readme.md);
+  [known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)).
   Such a member array moves whole, and its cells whole, to and from records,
   fixed, dynamic and queue arrays, blocking and nonblocking, and a constant
   index outside a member array of a native value reads the default and drops

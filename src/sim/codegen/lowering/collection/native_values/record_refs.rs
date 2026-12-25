@@ -261,7 +261,9 @@ impl Codegen<'_> {
     /// ends), the whole array returned, the `ref` actual of a task (which
     /// may wait while it changes the array), a selection the alias cannot
     /// locate, and an element holding such a member anywhere but as the
-    /// actual of a `ref` formal (`IrRefCompanion::Mirror`).
+    /// actual of a `ref` formal (`IrRefCompanion::Mirror`), a whole
+    /// assignment operand or a value read from a copy
+    /// (`copied_value_read`).
     pub(in crate::sim::codegen::lowering) fn reject_slot_container_members(
         &self,
         path: &str,
@@ -324,9 +326,10 @@ impl Codegen<'_> {
                 }
                 Some(SlotSelect::Holder)
                     if !self.ref_actual_of(parent, node)
-                        && !self.whole_assignment_operand(statement, node) =>
+                        && !self.whole_assignment_operand(statement, node)
+                        && !self.copied_value_read(parent, node) =>
                 {
-                    Some("is supported only through a `ref` formal bound to the element or as a whole operand of an assignment without a blocking timing control")
+                    Some("is supported only through a `ref` formal bound to the element, as a whole operand of an assignment without a blocking timing control or of `==`, `!=`, `===` or `!==`, or as a value an immediate display or string-format task prints")
                 }
                 Some(SlotSelect::Holder) | None => None,
             };
@@ -360,6 +363,34 @@ impl Codegen<'_> {
             .iter()
             .take(2)
             .any(|operand| self.p30_unwrap_cast(*operand) == node)
+    }
+
+    /// Whether `node` is read only as a value its expression copies first
+    /// (`record_leaf_reads`): an operand of `parent`, an equality operator,
+    /// or an argument of `parent`, a task that formats its arguments at
+    /// once. Each array nested in the element is copied then.
+    fn copied_value_read(&self, parent: NodeId, node: NodeId) -> bool {
+        use crate::sim::codegen::lowering::statements::{
+            immediate_output_task, string_format_task,
+        };
+        match self.kind(parent) {
+            NodeKind::Expr(ExprKind::Operation { op, operands, .. }) => {
+                matches!(
+                    op,
+                    Operation::Equal
+                        | Operation::NotEqual
+                        | Operation::CaseEqual
+                        | Operation::CaseNotEqual
+                ) && operands
+                    .iter()
+                    .any(|operand| self.p30_unwrap_cast(*operand) == node)
+            }
+            NodeKind::SysCall { name } => {
+                (immediate_output_task(name) || string_format_task(name))
+                    && self.node(parent).children.contains(&node)
+            }
+            _ => false,
+        }
     }
 
     /// Whether `actual` is the actual of a `ref` formal of call `call`.

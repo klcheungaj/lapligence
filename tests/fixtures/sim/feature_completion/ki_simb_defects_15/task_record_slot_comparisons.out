@@ -1,0 +1,15 @@
+p0 a 1 0 1 0 1
+p0 b eq
+p0 c 1 0 1
+p0 d 1 1 1 1
+p0 e 1 0
+p1 a 0 1 0 1 0
+p1 b ne
+p1 c 0 0 x
+p1 d 1 0 1 0
+p1 e 1 x
+p2 a 0 1 0 x x
+p2 b eq
+p2 c 1 0 1
+p2 d 1 x 0 0
+p2 e 0 1

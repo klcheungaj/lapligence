@@ -174,6 +174,16 @@ pub(super) struct NativeLeaves {
     whole_members: bool,
 }
 
+/// Whether the cells of `element`, through any fixed dimensions, are
+/// structures or unions.
+fn holds_record(element: &IrContainerElement) -> bool {
+    match element {
+        IrContainerElement::Aggregate { .. } | IrContainerElement::Union { .. } => true,
+        IrContainerElement::FixedArray { element, .. } => holds_record(element),
+        _ => false,
+    }
+}
+
 /// The scalar leaves of a column-form value whose member arrays up to the
 /// dense limit have one leaf per cell (a larger one moves as one).
 fn column_cell_leaves(element: &IrContainerElement) -> u64 {
@@ -3998,7 +4008,51 @@ impl Codegen<'_> {
                 None => return self.parameter_leaf_reads(node),
             },
         };
-        self.endpoint_leaf_reads(&endpoint, setup).map(Some)
+        let in_place = setup.is_none();
+        let reads = self.endpoint_leaf_reads(&endpoint, setup)?;
+        // An array nested in a member-array cell has no storage of its own to
+        // read in place; it is read from a copy made before the expression.
+        if in_place
+            && reads
+                .iter()
+                .any(|(_, read)| matches!(read, LeafValue::Nested(..)))
+        {
+            return Ok(None);
+        }
+        Ok(Some(reads))
+    }
+
+    /// The leaves of comparison operand `node`: a record operand as
+    /// [`Self::record_leaf_reads`] reads it, or a whole member array of
+    /// records that native storage holds in one slot (`whole_slot_record_array`).
+    fn compared_leaf_reads(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<LeafReads>, String> {
+        match self.whole_slot_record_array(node)? {
+            Some(endpoint) => self.endpoint_leaf_reads(&endpoint, Some(setup)).map(Some),
+            None => self.record_leaf_reads(path, node, setup),
+        }
+    }
+
+    /// A whole member array of records that native value storage holds in
+    /// its own slot (`s.big` of `e_t big[20]`): no record value
+    /// (`native_endpoint`), but one fixed leaf of the slot. Slots of other
+    /// elements compare through their own lowering.
+    fn whole_slot_record_array(&self, node: NodeId) -> Result<Option<NativeEndpoint>, String> {
+        // A whole member array has a constant path; a run-time selection
+        // reads through `record_leaf_reads`.
+        let Ok(Some((value, prefix))) = self.native_path_of(node) else {
+            return Ok(None);
+        };
+        let layout = self.native_layout_of_value(value)?;
+        Ok(layout
+            .fixed
+            .iter()
+            .any(|leaf| leaf.path == prefix && holds_record(&leaf.element))
+            .then_some(NativeEndpoint::Value { value, prefix }))
     }
 
     /// The leaves of fixed-array variable `row` compared with the whole
@@ -4099,6 +4153,20 @@ impl Codegen<'_> {
                 )));
                 LeafValue::Container(temporary)
             }
+            (LeafValue::Nested(value, nested), Some(setup)) => {
+                let temporary = self.native_companion_container(&nested, true);
+                setup.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
+                    temporary,
+                ))));
+                setup.push(IrStmt::Container(Box::new(
+                    IrContainerStmt::ValueItemToContainer {
+                        root: IrValueItemRoot::Value(value),
+                        items: nested.items,
+                        container: temporary,
+                    },
+                )));
+                LeafValue::Container(temporary)
+            }
             (read, _) => read,
         };
         reads.push((leaf_path, read));
@@ -4161,8 +4229,8 @@ impl Codegen<'_> {
         }
         let mut setup = Vec::new();
         let reads = (
-            self.record_leaf_reads(path, left, &mut setup)?,
-            self.record_leaf_reads(path, right, &mut setup)?,
+            self.compared_leaf_reads(path, left, &mut setup)?,
+            self.compared_leaf_reads(path, right, &mut setup)?,
         );
         let paired = match reads {
             (Some(left), Some(right)) => Some((left, right)),
@@ -4176,6 +4244,12 @@ impl Codegen<'_> {
             (None, Some(reads)) if element => self
                 .row_element_reads(path, right, left, &mut setup)?
                 .map(|row| (row, reads)),
+            (Some(reads), None) => self
+                .array_beside_slot(path, &reads, left, right, &mut setup)?
+                .map(|array| (reads, array)),
+            (None, Some(reads)) => self
+                .array_beside_slot(path, &reads, right, left, &mut setup)?
+                .map(|array| (array, reads)),
             _ => None,
         };
         let Some((left, right)) = paired else {
@@ -4246,6 +4320,77 @@ impl Codegen<'_> {
                 None,
             )
         }))
+    }
+
+    /// An array variable `other` beside whole slot member array `slot` read
+    /// as `reads`: a fixed view, a queue or a dynamic array as itself
+    /// ([`Self::whole_array_beside`]), a fixed array of packed record images
+    /// copied in `setup` into a container of the slot's type.
+    fn array_beside_slot(
+        &mut self,
+        path: &str,
+        reads: &LeafReads,
+        slot: NodeId,
+        other: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<LeafReads>, String> {
+        if let Some(array) = self.whole_array_beside(reads, other) {
+            return Ok(Some(array));
+        }
+        let [(leaf_path, LeafValue::Container(_))] = reads.as_slice() else {
+            return Ok(None);
+        };
+        let Some(NativeEndpoint::Value { value, prefix }) = self.whole_slot_record_array(slot)?
+        else {
+            return Ok(None);
+        };
+        let Some(leaf) = self
+            .native_layout_of_value(value)?
+            .fixed
+            .iter()
+            .find(|leaf| leaf.path == prefix)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        if !leaf_path.is_empty() || leaf.dimensions.len() != 1 {
+            return Ok(None);
+        }
+        let other = self.p30_unwrap_cast(other);
+        let Some((copy, total, statements)) =
+            self.fixed_array_value(path, other, &leaf.element, other)?
+        else {
+            return Ok(None);
+        };
+        if super::fixed_values::fixed_array_cell_count(&leaf.dimensions)? != total {
+            return Ok(None);
+        }
+        let container = self.fixed_leaf_temporary(&leaf);
+        setup.extend(statements);
+        setup.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
+            container,
+        ))));
+        setup.push(IrStmt::Container(Box::new(
+            IrContainerStmt::ValueItemToContainer {
+                root: IrValueItemRoot::Value(copy),
+                items: Vec::new(),
+                container,
+            },
+        )));
+        Ok(Some(vec![(Vec::new(), LeafValue::Container(container))]))
+    }
+
+    /// The read of whole array variable `other` (a fixed view, a queue or a
+    /// dynamic array) beside `reads`, a whole member array read as one
+    /// container (`s.big == arr`), when the two compare element by element.
+    fn whole_array_beside(&self, reads: &LeafReads, other: NodeId) -> Option<LeafReads> {
+        let [(leaf_path, LeafValue::Container(array))] = reads.as_slice() else {
+            return None;
+        };
+        let other = self.container_of(self.p30_unwrap_cast(other))?.ir;
+        (leaf_path.is_empty()
+            && self.model.containers[*array].comparable_with(&self.model.containers[other]))
+        .then(|| vec![(Vec::new(), LeafValue::Container(other))])
     }
 
     /// A record element of integral members of container storage beside a
