@@ -564,9 +564,9 @@ typedef struct {
 } llg_memory_storage_t;
 
 static sv4_t* llg_memory_row_cell(const llg_memory_storage_t* storage, uint64_t index) {
-    return &storage->rows[index / storage->row_cells]
-                .value.items[index % storage->row_cells]
-                .value.packed;
+    return &llg_value_item_at(&storage->rows[index / storage->row_cells],
+                              (size_t)(index % storage->row_cells))
+                ->value.packed;
 }
 
 static uint64_t llg_memory_image_low(const llg_memory_storage_t* storage,
@@ -659,7 +659,7 @@ static void llg_memory_format_cell(const llg_memory_storage_t* storage,
         return;
     }
     sv4_format(conversion,
-               *(storage->fixed ? llg_fixed_array_peek(storage->fixed, index)
+               *(storage->fixed ? llg_fixed_array_peek_read(storage->fixed, index)
                                 : &storage->memory[index]),
                digits, capacity);
 }
@@ -1135,31 +1135,42 @@ static void llg_container_memory_view(int32_t write, llg_string_t path, sv4_t* d
     }
 }
 
-#define LLG_CONTAINER_MEMORY_ENTRY(name, type, write)                              \
+/* A queue's elements are always dense; a fixed array may store them on use,
+ * so it lends a dense copy (llg_dyn_take_all). */
+static sv4_t* llg_queue_memory_take(struct llg_queue_t* queue) { return queue->data; }
+static void llg_queue_memory_put(struct llg_queue_t* queue, sv4_t* data) {
+    (void)queue;
+    (void)data;
+}
+
+#define LLG_CONTAINER_MEMORY_ENTRY(name, type, write, take, put)                    \
     void name(llg_string_t path, type* memory, uint64_t total, uint32_t elem_width,  \
               int8_t elem_signed, int8_t two_state, const int32_t* dims, int32_t n_dims, \
               const uint64_t* strides, uint64_t origin, uint64_t view_total,         \
               sv4_t start, sv4_t finish, int32_t has_start, int32_t has_finish,              \
               int32_t addressing_policy, \
               int32_t radix) {                                                           \
-        llg_container_memory_view(write, path, memory->data, memory->size,           \
+        sv4_t* data = take(memory);                                                  \
+        llg_container_memory_view(write, path, data, memory->size,                   \
                                   memory->notify, memory->contents_dependency,       \
                                   memory->shape_dependency, total, elem_width,       \
                                   elem_signed, two_state, dims, n_dims, strides,     \
                                   origin, view_total, start, finish, has_start,      \
                                   has_finish, addressing_policy, radix);                                \
+        put(memory, data);                                                           \
     }
-LLG_CONTAINER_MEMORY_ENTRY(llg_dyn_memory_read_view, struct llg_dyn_array_t, 0)
-LLG_CONTAINER_MEMORY_ENTRY(llg_dyn_memory_write_view, struct llg_dyn_array_t, 1)
-LLG_CONTAINER_MEMORY_ENTRY(llg_queue_memory_read_view, struct llg_queue_t, 0)
-LLG_CONTAINER_MEMORY_ENTRY(llg_queue_memory_write_view, struct llg_queue_t, 1)
+LLG_CONTAINER_MEMORY_ENTRY(llg_dyn_memory_read_view, struct llg_dyn_array_t, 0, llg_dyn_take_all, llg_dyn_put_all)
+LLG_CONTAINER_MEMORY_ENTRY(llg_dyn_memory_write_view, struct llg_dyn_array_t, 1, llg_dyn_take_all, llg_dyn_put_all)
+LLG_CONTAINER_MEMORY_ENTRY(llg_queue_memory_read_view, struct llg_queue_t, 0, llg_queue_memory_take, llg_queue_memory_put)
+LLG_CONTAINER_MEMORY_ENTRY(llg_queue_memory_write_view, struct llg_queue_t, 1, llg_queue_memory_take, llg_queue_memory_put)
 #undef LLG_CONTAINER_MEMORY_ENTRY
 
 // Whether `element` describes fixed arrays of `row_cells` packed words of
 // `elem_width` bits, viewed through `dims`.
 static int32_t llg_rows_descriptor_valid(const llg_value_desc_t* element, uint64_t row_cells,
                                      uint32_t elem_width, const int32_t* dims, int32_t n_dims) {
-    return element && element->kind == LLG_VALUE_FIXED_ARRAY &&
+    return element &&
+           (element->kind == LLG_VALUE_FIXED_ARRAY || element->kind == LLG_VALUE_FIXED_CELLS) &&
            element->item_count == row_cells && row_cells != 0 && element->element &&
            element->element->kind == LLG_VALUE_PACKED &&
            element->element->packed_width == elem_width && dims && n_dims > 0;

@@ -144,8 +144,10 @@ void llg_dyn_method_assign(llg_queue_t* dst, const llg_dyn_array_t* src,
                            int32_t method, llg_container_eval_fn eval,
                            void* context) {
     if (!src) llg_container_fatal("null dynamic-array method source");
-    llg_method_assign_values(dst, src->data, NULL, src->size, method, eval,
-                             context);
+    sv4_t* scratch;
+    const sv4_t* values = llg_dyn_borrow_all(src, &scratch);
+    llg_method_assign_values(dst, values, NULL, src->size, method, eval, context);
+    free(scratch);
 }
 
 void llg_queue_method_assign(llg_queue_t* dst, const llg_queue_t* src,
@@ -488,8 +490,10 @@ static int32_t llg_method_reorder(sv4_t* data, uint64_t* element_ids,
 void llg_dyn_method(llg_dyn_array_t* array, int32_t method,
                     llg_container_eval_fn eval, void* context) {
     if (!array) llg_container_fatal("null dynamic-array method target");
-    int32_t changed = llg_method_reorder(array->data, NULL, array->size, method,
+    sv4_t* data = llg_dyn_take_all(array);
+    int32_t changed = llg_method_reorder(data, NULL, array->size, method,
                                      eval, context);
+    llg_dyn_put_all(array, data);
     if (changed)
         llg_notify(array->notify, array->contents_dependency,
                    array->shape_dependency, LLG_CONTAINER_CHANGED_CONTENTS);

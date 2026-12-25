@@ -762,6 +762,17 @@ fn eo_d3_actuals_in_order() {
     );
 }
 
+/// EO-D3 / IEEE 1800-2009 13.5, 13.5.2: an output or inout actual below an
+/// array nested in a container element is located at every level when it
+/// is copied out, an inout's copy-in when the call starts.
+#[test]
+fn eo_d3_nested_element_copy_out() {
+    run_decision(
+        "EO-D3_nested_element_copy_out",
+        include_str!("fixtures/sim/lrm_decisions/EO-D3_nested_element_copy_out.out"),
+    );
+}
+
 /// EO-D4 / IEEE 1800-2009 10.4.1, 11.4.2: a computed handle a class property
 /// is selected through is evaluated where the use starts.
 #[test]
@@ -845,6 +856,17 @@ fn eo_d4_record_element_streams() {
     run_decision(
         "EO-D4_record_element_streams",
         include_str!("fixtures/sim/lrm_decisions/EO-D4_record_element_streams.out"),
+    );
+}
+
+/// EO-D4 / IEEE 1800-2009 10.4.1, 11.4.2, 13.5: an array nested in a
+/// container element, at any depth, is selected where its use starts, after
+/// a call or an assignment operator to its left.
+#[test]
+fn eo_d4_nested_element_selectors() {
+    run_decision(
+        "EO-D4_nested_element_selectors",
+        include_str!("fixtures/sim/lrm_decisions/EO-D4_nested_element_selectors.out"),
     );
 }
 
@@ -7068,6 +7090,14 @@ fn s07_d19_unpacked_element_cells_off() {
 }
 
 #[test]
+fn s07_d20_nested_queue_end_selection() {
+    run_decision(
+        "S07-D20_nested_queue_end_selection",
+        include_str!("fixtures/sim/lrm_decisions/S07-D20_nested_queue_end_selection.out"),
+    );
+}
+
+#[test]
 fn s07_d18_record_member_waits() {
     run_decision(
         "S07-D18_record_member_waits",
@@ -7346,5 +7376,13 @@ fn sb_d6_net_parts_update_with_their_drivers() {
     run_decision(
         "SB-D6_net_parts_update_with_their_drivers",
         include_str!("fixtures/sim/lrm_decisions/SB-D6_net_parts_update_with_their_drivers.out"),
+    );
+}
+
+#[test]
+fn sb_d7_nested_queue_bound_discards() {
+    run_decision(
+        "SB-D7_nested_queue_bound_discards",
+        include_str!("fixtures/sim/lrm_decisions/SB-D7_nested_queue_bound_discards.out"),
     );
 }

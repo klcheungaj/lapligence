@@ -276,30 +276,59 @@ impl Frame<'_, '_> {
         Ok(result)
     }
 
+    /// The cell a blocking whole store into signal `signal` writes when the
+    /// signal is (an alias of) a net-array cell that stores a plain group's
+    /// value: its drivers store into the cell like into an array element.
+    fn stored_net_cell(&self, signal: usize) -> Option<Cell> {
+        let name = &self.ctx.model.signal(signal).c_name;
+        let (array, offset) = self.storage_names?.stored_cell(name)?;
+        let info = self.ctx.model.array(array);
+        let address = format!("&{name}");
+        (!info.real
+            && !info.sparse()
+            && info.elem_width != 0
+            && !self.local_store(&address)
+            && (self.comb_outputs.is_none() || self.comb_output_target(&address)))
+        .then_some(Cell { array, offset })
+    }
+
     fn dense_cell_store<'a>(&self, statement: &'a IrStmt) -> Option<Store<'a>> {
         if self.read_only_callback {
             return None;
         }
-        let IrStmt::Assign {
-            lhs:
-                IrLhs::ArrayElem {
-                    arr,
-                    indices,
-                    elem_sel,
-                },
-            rhs,
-            nba,
-        } = statement
-        else {
-            return None;
+        let (cell, rhs, nba) = match statement {
+            IrStmt::Assign {
+                lhs:
+                    IrLhs::ArrayElem {
+                        arr,
+                        indices,
+                        elem_sel,
+                    },
+                rhs,
+                nba,
+            } => {
+                let info = self.ctx.model.array(*arr);
+                // Each update of a cell with a shadow goes to its shadow
+                // (`store`), which a run's queued updates would bypass.
+                if info.is_net() || (*nba && self.ctx.model.nba_element_shadowed(*arr)) {
+                    return None;
+                }
+                (self.dense_cell(*arr, indices, elem_sel)?, rhs, nba)
+            }
+            IrStmt::Assign {
+                lhs: IrLhs::Whole(signal),
+                rhs,
+                nba: nba @ false,
+            } => {
+                // A member stores a constant through its outputs one by one.
+                if self.comb_outputs.is_some() && matches!(rhs.kind, IrExprKind::Const(_)) {
+                    return None;
+                }
+                (self.stored_net_cell(*signal)?, rhs, nba)
+            }
+            _ => return None,
         };
-        let info = self.ctx.model.array(*arr);
-        // Each update of a cell with a shadow goes to its shadow (`store`),
-        // which a run's queued updates would bypass.
-        if info.is_net() || (*nba && self.ctx.model.nba_element_shadowed(*arr)) {
-            return None;
-        }
-        let cell = self.dense_cell(*arr, indices, elem_sel)?;
+        let info = self.ctx.model.array(cell.array);
         if matches!(rhs.kind, IrExprKind::Const(_)) {
             return Some(Store {
                 cell,
@@ -385,8 +414,37 @@ impl Frame<'_, '_> {
         let cancellation_mark = self.cancellation_mark();
         let info = self.ctx.model.array(first.cell.array);
         let (cell_width, signed, two_state) = (info.elem_width, info.signed, info.two_state);
+        // Cells that store plain groups are a member's outputs.
+        let member_output = if info.is_net() && self.comb_outputs.is_some() {
+            match self.comb_output_run(first.cell.array, first.cell.offset, count as u64) {
+                Some(output) => Some(output),
+                None => return Ok(0),
+            }
+        } else {
+            None
+        };
         let (family, cells) = self.cell_run(first.cell)?;
         let nba = u8::from(first.nba);
+        if let (
+            Some(output),
+            StoreSource::Slice {
+                base,
+                left,
+                two_state: cleared,
+            },
+        ) = (member_output, first.source)
+        {
+            let source = self.expression(base)?;
+            self.line(format!(
+                "llg_comb_store_cells({cells}, {count}ULL, {}, {left}LL, {cell_width}u, {}, {}, {output}u);",
+                source.address(),
+                u8::from(signed),
+                u8::from(two_state || cleared)
+            ));
+            self.discard(source);
+            self.cancellation_check_covering(cancellation_mark)?;
+            return Ok(count);
+        }
         match first.source {
             StoreSource::Slice {
                 base,

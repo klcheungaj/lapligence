@@ -1,0 +1,8 @@
+a 2 2 1 tee 1 -1
+b 2 2 1 tee 1 -1
+c 221 221
+q seen 3 99 dub -1
+s seen 3 98 dee -1
+d 2 0 2 0 -1
+q after 2
+s after 2

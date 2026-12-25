@@ -838,7 +838,7 @@ fn reference_kind(token: &LexicalToken, node: Option<&SemanticNode>) -> i32 {
 fn declaration_detail(node: &crate::ffi::slang::SemanticNode, snapshot: &Snapshot) -> String {
     let ty = node
         .type_id()
-        .and_then(|id| snapshot.types.get(usize::try_from(id).ok()?))
+        .and_then(|id| snapshot.type_by_id(id))
         .map(|ty| ty.display_name.as_str())
         .filter(|name| !name.is_empty());
     let name = node.name.as_str();

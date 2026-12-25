@@ -680,6 +680,7 @@ impl Codegen<'_> {
                         name: String::new(),
                         ty,
                         storage: crate::sim::ir::IrPatternStorage::Packed,
+                        companions: 0,
                     },
                 )
             })

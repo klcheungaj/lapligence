@@ -835,9 +835,7 @@ impl<'a> Codegen<'a> {
     fn expression_may_touch_alias(&self, expression: NodeId) -> bool {
         if let Some((array, element)) = self.array_net_endpoint(expression) {
             return self.model.arrays[array]
-                .net_elements
-                .iter()
-                .find_map(|(index, signal)| (*index == element).then_some(*signal))
+                .net_element_signal(element)
                 .and_then(|signal| self.model.signals.get(signal))
                 .is_some_and(|signal| !signal.net_alias.is_empty());
         }
@@ -957,12 +955,8 @@ impl<'a> Codegen<'a> {
         lhs: NodeId,
     ) -> Result<Option<Vec<(IrNetAliasBinding, u32)>>, String> {
         if let Some((array, element)) = self.array_net_endpoint(lhs) {
-            if let Some((_, signal)) = self.model.arrays[array]
-                .net_elements
-                .iter()
-                .find(|(index, _)| *index == element)
-            {
-                let signal = &self.model.signals[*signal];
+            if let Some(signal) = self.model.arrays[array].net_element_signal(element) {
+                let signal = &self.model.signals[signal];
                 if !signal.net_alias.is_empty() {
                     let (_, bits) = self
                         .array_net_selection(lhs)?
@@ -999,9 +993,7 @@ impl<'a> Codegen<'a> {
                 let mut rhs_bit = 0u32;
                 for element in elements {
                     let signal = storage
-                        .net_elements
-                        .iter()
-                        .find_map(|(index, signal)| (*index == element).then_some(*signal))
+                        .net_element_signal(element)
                         .ok_or("net-array target cell has no electrical signal")?;
                     self.append_signal_alias_bindings(
                         signal,
@@ -1029,14 +1021,10 @@ impl<'a> Codegen<'a> {
         for (rhs_bit, bit) in bits.into_iter().enumerate() {
             let signal_index = match bit {
                 AliasBit::Net { net, .. } => self.sig_globals.get(&net).map(|info| info.ir),
-                AliasBit::Array { owner, element, .. } => {
-                    self.array_globals.get(&owner).and_then(|info| {
-                        self.model.arrays[info.ir]
-                            .net_elements
-                            .iter()
-                            .find_map(|(index, signal)| (*index == element).then_some(*signal))
-                    })
-                }
+                AliasBit::Array { owner, element, .. } => self
+                    .array_globals
+                    .get(&owner)
+                    .and_then(|info| self.model.arrays[info.ir].net_element_signal(element)),
             };
             let Some(signal_index) = signal_index else {
                 saw_plain = true;

@@ -75,3 +75,67 @@ fn component_record_net_arrays_preserve_cell_and_recursive_member_offsets() {
     }
     codegen.model.validate().unwrap();
 }
+
+#[test]
+fn selected_cell_range_matches_declared_order_enumeration() {
+    let shapes: [&[(i32, i32)]; 4] = [
+        &[(0, 5)],
+        &[(5, 0)],
+        &[(3, 0), (1, 4)],
+        &[(0, 2), (2, 0), (-1, 1)],
+    ];
+    for dims in shapes {
+        let every = port_array_index_vectors(dims);
+        let mut prefixes: Vec<Vec<i128>> = vec![Vec::new()];
+        for (depth, &(left, right)) in dims.iter().enumerate() {
+            let (low, high) = (left.min(right), left.max(right));
+            prefixes.extend(
+                prefixes
+                    .iter()
+                    .filter(|prefix| prefix.len() == depth)
+                    .flat_map(|prefix| {
+                        (i128::from(low) - 1..=i128::from(high) + 1).map(move |index| {
+                            let mut next = prefix.clone();
+                            next.push(index);
+                            next
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        for prefix in &prefixes {
+            let mut slices = vec![None];
+            if let Some(&(left, right)) = dims.get(prefix.len()) {
+                let (low, high) = (i128::from(left.min(right)), i128::from(left.max(right)));
+                for from in low - 1..=high + 1 {
+                    for to in from..=high + 1 {
+                        slices.push(Some((from, to)));
+                    }
+                }
+            }
+            for slice in slices {
+                let expected = every
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, coordinates)| {
+                        coordinates
+                            .iter()
+                            .zip(prefix)
+                            .all(|(coordinate, index)| i128::from(*coordinate) == *index)
+                            && slice.is_none_or(|(from, to)| {
+                                let coordinate = i128::from(coordinates[prefix.len()]);
+                                from <= coordinate && coordinate <= to
+                            })
+                    })
+                    .map(|(linear, _)| linear as u64)
+                    .collect::<Vec<_>>();
+                let range = net_array_selected_range(dims, prefix, slice).unwrap();
+                assert_eq!(
+                    range.collect::<Vec<_>>(),
+                    expected,
+                    "{dims:?} {prefix:?} {slice:?}"
+                );
+            }
+        }
+    }
+}

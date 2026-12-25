@@ -157,10 +157,8 @@ impl Codegen<'_> {
                     .into_iter()
                     .collect(),
                 IrDependency::ArrayElement { array, index } => self.model.arrays[*array]
-                    .net_elements
-                    .iter()
-                    .filter(|(element, _)| *element == *index)
-                    .map(|(_, signal)| *signal)
+                    .net_element_signal(*index)
+                    .into_iter()
                     .collect(),
                 IrDependency::ArrayContents(array) => self.model.arrays[*array]
                     .net_elements
@@ -310,10 +308,7 @@ impl Codegen<'_> {
                 bit,
             } => {
                 let array = self.array_globals.get(&owner)?.ir;
-                let signal = self.model.arrays[array]
-                    .net_elements
-                    .iter()
-                    .find_map(|(index, signal)| (*index == element).then_some(*signal))?;
+                let signal = self.model.arrays[array].net_element_signal(element)?;
                 (signal, bit)
             }
         };

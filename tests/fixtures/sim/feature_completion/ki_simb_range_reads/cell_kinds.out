@@ -1,0 +1,17 @@
+m 1 31 71
+add 72 eq 1 0
+foreach 294912
+row copy 11 99
+write 1 2 1
+copy 5 41 41 11
+inside 1 0
+wide xxxx 000000000000000000000005 10x1 01
+bits a5 01 sum 1351516
+signed -6 0
+struct c 77 xxxx
+enum RUN 
+wide65 10000000000000003 1
+stream 04030201 04030201 ddccbbaa 04030201
+changed 55 at 2
+before nba 0
+after nba 44 44 0

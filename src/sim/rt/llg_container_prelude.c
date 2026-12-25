@@ -50,7 +50,8 @@ typedef struct llg_seq_view_t {
 static size_t llg_nested_seq_pins_live;
 static llg_seq_view_t llg_nested_seq_view(const llg_nested_seq_t* seq);
 static void llg_nested_seq_assign(llg_nested_seq_t* seq, llg_seq_view_t source);
-static llg_seq_view_t llg_seq_view_of_dyn(const llg_dyn_array_t* source);
+static llg_seq_view_t llg_seq_view_of_dyn(const llg_dyn_array_t* source, sv4_t** scratch);
+static void llg_dyn_cells_release(llg_dyn_array_t* array);
 static llg_seq_view_t llg_seq_view_of_queue(const llg_queue_t* source);
 /* `*scratch` holds the borrowed copies of lazy cells; free() it after use. */
 static llg_seq_view_t llg_seq_view_of_dyn_value(
@@ -724,16 +725,18 @@ void llg_dyn_init(llg_dyn_array_t* array, uint32_t element_width,
 void llg_dyn_destroy(llg_dyn_array_t* array) {
     llg_element_cells_forget_dependency(array->references);
     llg_dyn_outdate_references(array);
-    sv4_destroy_array(array->data, array->size);
+    if (array->data) sv4_destroy_array(array->data, array->size);
     free(array->data);
+    llg_dyn_cells_release(array);
     memset(array, 0, sizeof(*array));
 }
 
 void llg_dyn_delete(llg_dyn_array_t* array) {
     llg_dyn_outdate_references(array);
     int32_t changed = array->size != 0;
-    sv4_destroy_array(array->data, array->size);
+    if (array->data) sv4_destroy_array(array->data, array->size);
     free(array->data);
+    llg_dyn_cells_release(array);
     array->data = NULL;
     array->size = 0;
     llg_notify(array->notify, array->contents_dependency,

@@ -211,6 +211,65 @@ impl IrContainerElement {
         self.compatible_with(source) || (class_handle(self) && class_handle(source))
     }
 
+    /// Type equivalence of element types (SV 6.22.2): a nested queue,
+    /// dynamic or associative array is equivalent to one of the same kind and
+    /// index type with an equivalent element, wherever either type is
+    /// declared and whatever a queue's bound (e); a fixed array to one of
+    /// equal size in each dimension with an equivalent element (d); records,
+    /// unions and handles only to their own type (a, b); packed values by
+    /// width, signedness and state (c).
+    pub fn equivalent_to(&self, other: &Self) -> bool {
+        self.equivalent_with(other, false)
+    }
+
+    /// [`Self::equivalent_to`] with equal bounds of nested queues: the two
+    /// share one runtime storage layout.
+    pub fn same_storage_as(&self, other: &Self) -> bool {
+        self.equivalent_with(other, true)
+    }
+
+    fn equivalent_with(&self, other: &Self, bounds: bool) -> bool {
+        match (self, other) {
+            (
+                Self::FixedArray {
+                    dimensions: left_dims,
+                    element: left,
+                },
+                Self::FixedArray {
+                    dimensions: right_dims,
+                    element: right,
+                },
+            ) => {
+                let size = |(msb, lsb): &(i32, i32)| msb.abs_diff(*lsb);
+                left_dims.len() == right_dims.len()
+                    && left_dims.iter().map(size).eq(right_dims.iter().map(size))
+                    && left.equivalent_with(right, bounds)
+            }
+            (
+                Self::Container {
+                    kind: left_kind,
+                    key: left_key,
+                    maximum_elements: left_maximum,
+                    element: left,
+                    ..
+                },
+                Self::Container {
+                    kind: right_kind,
+                    key: right_key,
+                    maximum_elements: right_maximum,
+                    element: right,
+                    ..
+                },
+            ) => {
+                left_kind == right_kind
+                    && left_key == right_key
+                    && (!bounds || left_maximum == right_maximum)
+                    && left.equivalent_with(right, bounds)
+            }
+            _ => self == other,
+        }
+    }
+
     /// Assignment compatibility for container element values. Integral
     /// packed values use the normal assignment conversion at the runtime;
     /// nominal recursive values retain their frontend type identity.
@@ -345,9 +404,16 @@ impl IrContainer {
     }
 
     /// Whether `other` uses the same runtime storage type: the same container
-    /// kind (queue bounds aside), associative key and element shape.
+    /// kind (queue bounds aside), associative key and an element of the same
+    /// storage ([`IrContainerElement::same_storage_as`]).
     pub fn same_storage_type(&self, other: &Self) -> bool {
-        self.same_kind(other) && self.element == other.element
+        self.same_kind(other) && self.element.same_storage_as(&other.element)
+    }
+
+    /// Whether `other` has an equivalent type (SV 6.22.2), apart from the
+    /// bound of a queue ([`IrContainerElement::equivalent_to`]).
+    pub fn equivalent_type(&self, other: &Self) -> bool {
+        self.same_kind(other) && self.element.equivalent_to(&other.element)
     }
 
     /// Whether `==` compares the two whole containers (SV 7.6, 11.4.5).
@@ -1077,10 +1143,10 @@ pub enum IrContainerStmt {
         slot: IrValueSlot,
         value: usize,
     },
-    /// Replace `container` with the queue or dynamic-array member at item
-    /// path `items` of the native value `root` (SIM-007). A record element
-    /// of container storage keeps such a member as a nested sequence in its
-    /// value; a native record keeps it in a companion container, so a
+    /// Replace `container` with the queue, dynamic-array or associative
+    /// member at item path `items` of the native value `root` (SIM-007). A
+    /// record element of container storage keeps such a member as a nested
+    /// array in its value; a native record keeps it in a companion container, so a
     /// whole-element read moves it into the temporary's companion. The root
     /// is never a container element: a statement naming a member of an
     /// element binds it in place (`BindElement`).
@@ -1105,8 +1171,8 @@ pub enum IrContainerStmt {
         items: Vec<u32>,
         nba: bool,
     },
-    /// Replace the queue or dynamic-array member slot at `items` of the
-    /// native value `root` with a deep copy of `container`, before a
+    /// Replace the queue, dynamic-array or associative member slot at
+    /// `items` of the native value `root` with a deep copy of `container`, before a
     /// whole-element write stores that value (SIM-007). The root is never a
     /// container element.
     ContainerToValueItem {
@@ -1130,6 +1196,15 @@ pub enum IrContainerStmt {
     /// Publish a change of `container` made through an alias of one of its
     /// nested elements.
     TouchContents(usize),
+    /// Publish a change of native value `value` made through `container`, an
+    /// alias of an array nested in one of its items (a queue member of a
+    /// cell of a member array the value holds in one item): the store is the
+    /// value's, as a store into one of its leaves is, and the mirrors of the
+    /// array (`IrRefCompanion::Mirror`) copy it again.
+    TouchValue {
+        value: usize,
+        container: usize,
+    },
 }
 
 /// A position of an item path that run-time indices select in a fixed array.
@@ -1244,8 +1319,13 @@ impl IrValueItemRoot {
         model: &'a super::CheckedModel<'_>,
         string_return: Option<bool>,
     ) -> Result<&'a IrContainerElement, IrValidationError> {
-        // A member of a fixed-array cell a run-time index selects.
-        if let Self::Element(locator @ super::IrChandleExpr::ItemElement { .. }) = self {
+        // A member of a fixed-array cell a run-time index selects, or of a
+        // native value.
+        if let Self::Element(
+            locator @ (super::IrChandleExpr::ItemElement { .. }
+            | super::IrChandleExpr::NativeRoot(_)),
+        ) = self
+        {
             return locator.located_value(model);
         }
         let Self::AssocDefault(container) = self else {
@@ -1384,10 +1464,12 @@ impl IrValueSlot {
             IrContainerElement::Aggregate { .. } | IrContainerElement::FixedArray { .. } => {
                 Ok(element)
             }
-            IrContainerElement::Container { .. } => Ok(element),
+            // An event element's handle slot binds a `ref` event formal.
+            IrContainerElement::Container { .. } | IrContainerElement::Event => Ok(element),
             _ => Err(IrValidationError::new(
                 "container value",
-                "element locators apply to record, fixed-array and nested container elements",
+                "element locators apply to record, fixed-array, nested container and event \
+                 elements",
             )),
         }
     }
@@ -2239,9 +2321,21 @@ impl IrContainerStmt {
                     {
                         Ok(())
                     }
+                    // An associative member moves to an associative array of
+                    // its index type (7.9.9).
+                    Some(IrContainerElement::Container {
+                        element,
+                        key: Some(key),
+                        ..
+                    }) if matches!(&container.kind, IrContainerKind::Associative { key: kind } if kind == key)
+                        && element.compatible_with(&container.element)
+                        && container.element.compatible_with(element) =>
+                    {
+                        Ok(())
+                    }
                     _ => Err(IrValidationError::new(
                         "container value",
-                        "record container member transfer needs a queue or dynamic array of the member's element type",
+                        "record container member transfer needs a container of the member's kind, index type and element type",
                     )),
                 }
             }
@@ -2297,6 +2391,12 @@ impl IrContainerStmt {
                 }
             }
             Self::TouchContents(container) => container_kind(model, *container, None).map(|_| ()),
+            Self::TouchValue { value, container } => {
+                container_kind(model, *container, None)?;
+                model.native_values.get(*value).map(|_| ()).ok_or_else(|| {
+                    IrValidationError::new("container value", "native value is out of bounds")
+                })
+            }
             Self::CopyRange {
                 dst,
                 dst_start,
@@ -3326,7 +3426,8 @@ impl IrContainerStmt {
             | Self::CopyDefault { .. }
             | Self::Declare(_)
             | Self::SharedDeclare(_)
-            | Self::TouchContents(_) => {}
+            | Self::TouchContents(_)
+            | Self::TouchValue { .. } => {}
             Self::NbaLocateEnd => {}
             Self::ValueItemToContainer { root, .. }
             | Self::ContainerToValueItem { root, .. }
@@ -3493,7 +3594,8 @@ impl IrContainerStmt {
             | Self::CopyDefault { .. }
             | Self::Declare(_)
             | Self::SharedDeclare(_)
-            | Self::TouchContents(_) => {}
+            | Self::TouchContents(_)
+            | Self::TouchValue { .. } => {}
             Self::NbaLocateEnd => {}
             Self::ValueItemToContainer { root, .. }
             | Self::ContainerToValueItem { root, .. }
@@ -3662,5 +3764,64 @@ mod tests {
         ] {
             assert_eq!(fixed_array_capture_index(name), None, "{name}");
         }
+    }
+
+    fn int() -> IrContainerElement {
+        IrContainerElement::Packed {
+            width: 32,
+            signed: true,
+            two_state: true,
+        }
+    }
+
+    fn queue_of(
+        type_id: u64,
+        maximum: Option<u64>,
+        element: IrContainerElement,
+    ) -> IrContainerElement {
+        IrContainerElement::Container {
+            type_id,
+            kind: NESTED_QUEUE_KIND.into(),
+            key: None,
+            maximum_elements: maximum.and_then(std::num::NonZeroU64::new),
+            element: Box::new(element),
+        }
+    }
+
+    /// SV 6.22.2: nested containers declared apart are equivalent by
+    /// structure; a nested queue bound only matters to the storage.
+    #[test]
+    fn element_equivalence_follows_6_22_2() {
+        let a = queue_of(1, None, queue_of(2, None, int()));
+        let b = queue_of(7, None, queue_of(8, None, int()));
+        assert!(a.equivalent_to(&b) && a.same_storage_as(&b));
+        let bounded = queue_of(7, Some(2), queue_of(8, None, int()));
+        assert!(a.equivalent_to(&bounded) && !a.same_storage_as(&bounded));
+        let unsigned = queue_of(
+            7,
+            None,
+            queue_of(
+                8,
+                None,
+                IrContainerElement::Packed {
+                    width: 32,
+                    signed: false,
+                    two_state: true,
+                },
+            ),
+        );
+        assert!(!a.equivalent_to(&unsigned));
+        let row = |dimensions| IrContainerElement::FixedArray {
+            dimensions,
+            element: Box::new(int()),
+        };
+        assert!(row(vec![(1, 2)]).equivalent_to(&row(vec![(0, 1)])));
+        assert!(!row(vec![(1, 2)]).equivalent_to(&row(vec![(0, 2)])));
+        let record = |type_id| IrContainerElement::Aggregate {
+            type_id,
+            members: Vec::new(),
+        };
+        assert!(!record(3).equivalent_to(&record(4)));
+        assert!(record(3).equivalent_to(&record(3)));
     }
 }

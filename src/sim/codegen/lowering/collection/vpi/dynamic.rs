@@ -869,10 +869,13 @@ impl Codegen<'_> {
                 } else if let Some(value) = slot.native_value {
                     // An unpacked structure property kept as a record
                     // value gives its members, as a record automatic does
-                    // (decision A19-D89); any other is listed without one.
+                    // (decision A19-D89); any other is listed without one,
+                    // as is one whose container members live in companion
+                    // fields, which the value's slots do not reach.
                     model
                         .native_values
                         .get(value)
+                        .filter(|value| value.companions.is_empty())
                         .and_then(|value| model.native_types.get(value.ty))
                         .and_then(|stored| {
                             self.vpi_record_shape(dynamic, typespecs, descriptor, stored, 0)

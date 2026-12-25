@@ -1693,8 +1693,8 @@ static LLG_OUTLYING const sv4_t* packed_peek(const llg_vpi_target_t* target) {
     if (object && !object->is_real && (object->flags & LLG_VPI_OBJ_SPARSE))
         return target->element == LLG_VPI_NO_ELEMENT
                    ? NULL
-                   : llg_fixed_array_peek((const llg_fixed_array_t*)object->storage,
-                                          target->element);
+                   : llg_fixed_array_peek_read((const llg_fixed_array_t*)object->storage,
+                                               target->element);
     return packed_cell(target);
 }
 

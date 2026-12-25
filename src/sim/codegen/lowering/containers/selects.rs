@@ -378,7 +378,9 @@ impl Codegen<'_> {
     /// formal's final value is stored there after the callee returns. With
     /// `TargetSelectors::AtCall` the element's keys are evaluated once into
     /// locals before the call; with `AtCopyOut` the store evaluates them (and
-    /// an inout's read evaluates them again at the call).
+    /// an inout's read evaluates them again at the call). An element below
+    /// an array nested in a container element binds the levels it crosses
+    /// at the store and at the read ([`Self::copied_out_nested_element`]).
     pub(in super::super) fn container_element_writeback(
         &mut self,
         path: &str,
@@ -387,6 +389,11 @@ impl Codegen<'_> {
         read_actual: bool,
         selectors: TargetSelectors,
     ) -> Result<Option<(CallWriteback, Option<IrExpr>)>, String> {
+        if selectors == TargetSelectors::AtCopyOut && self.copied_out_nested_element(actual) {
+            return self
+                .nested_element_writeback(path, actual, read_actual)
+                .map(Some);
+        }
         let Some((container, indices)) = self.container_element_path(actual).or_else(|| {
             self.associative_string_element(actual)
                 .map(|(container, key)| (container, vec![key]))
@@ -443,29 +450,7 @@ impl Codegen<'_> {
         let rebind = self
             .take_placed_interface_bindings(actual)
             .unwrap_or_default();
-        let read = read_actual.then(|| {
-            let real = matches!(element, IrContainerElement::Real { .. });
-            let operation = match (keys.clone(), real) {
-                (ElementKeys::String(key), false) => IrContainerExpr::GetString { container, key },
-                (ElementKeys::String(key), true) => {
-                    IrContainerExpr::GetStringReal { container, key }
-                }
-                (ElementKeys::Integral(mut indices), false) => IrContainerExpr::Get {
-                    container,
-                    index: Box::new(indices.remove(0)),
-                },
-                (ElementKeys::Integral(mut indices), true) => IrContainerExpr::GetReal {
-                    container,
-                    index: Box::new(indices.remove(0)),
-                },
-            };
-            IrExpr::new(
-                IrExprKind::Container(Box::new(operation)),
-                element.width(),
-                element.signed(),
-                None,
-            )
-        });
+        let read = read_actual.then(|| Self::element_copy_read(container, &element, keys.clone()));
         let read = match read {
             Some(read) if !rebind.is_empty() => Some(after_statements(rebind.clone(), read)),
             read => read,
@@ -477,9 +462,127 @@ impl Codegen<'_> {
                 element,
                 prelude,
                 rebind,
+                publish: Vec::new(),
             },
             read,
         )))
+    }
+
+    /// [`Self::container_element_writeback`] of an element below an array
+    /// nested in a container element: an inout's read binds the levels it
+    /// crosses where it copies in, and the store binds them again, as an
+    /// assignment target, where it copies out (SV 13.5.2, decision EO-D3).
+    fn nested_element_writeback(
+        &mut self,
+        path: &str,
+        actual: NodeId,
+        read_actual: bool,
+    ) -> Result<(CallWriteback, Option<IrExpr>), String> {
+        let read = match read_actual {
+            true => {
+                let staged = self.stage_copied_element(path, actual, false)?;
+                let located = self.nested_element_location(path, actual);
+                let bindings = staged.map(|(mut before, mut after)| {
+                    self.end_element_member_staging();
+                    before.append(&mut after);
+                    before
+                });
+                let (container, keys, element) = located?;
+                let read = Self::element_copy_read(container, &element, keys);
+                Some(match bindings {
+                    Some(bindings) => after_statements(bindings, read),
+                    None => read,
+                })
+            }
+            false => None,
+        };
+        let staged = self.stage_copied_element(path, actual, true)?;
+        let located = self.nested_element_location(path, actual);
+        let (rebind, publish) = match staged {
+            Some(staged) => {
+                self.end_element_member_staging();
+                staged
+            }
+            None => Default::default(),
+        };
+        let (container, keys, element) = located?;
+        Ok((
+            CallWriteback::Container {
+                container,
+                keys,
+                element,
+                prelude: Vec::new(),
+                rebind,
+                publish,
+            },
+            read,
+        ))
+    }
+
+    /// The container, keys and element type of the packed or real element
+    /// `actual` names below the nested levels bound for it.
+    fn nested_element_location(
+        &mut self,
+        path: &str,
+        actual: NodeId,
+    ) -> Result<(usize, ElementKeys, IrContainerElement), String> {
+        let unsupported = || {
+            format!(
+                "output or inout actual `{}` in `{path}` does not select a packed or real element of a nested array",
+                self.message_text(actual, "this actual")
+            )
+        };
+        let (container, indices) = self
+            .container_element_path(actual)
+            .or_else(|| {
+                self.associative_string_element(actual)
+                    .map(|(container, key)| (container, vec![key]))
+            })
+            .ok_or_else(unsupported)?;
+        let element = self
+            .container_element_type(container, indices.len())
+            .filter(|element| {
+                matches!(
+                    element,
+                    IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
+                )
+            })
+            .ok_or_else(unsupported)?;
+        let keys = self.lower_element_keys(path, container, indices)?;
+        Ok((container, keys, element))
+    }
+
+    /// The read of a packed or real element at `keys` an inout copies in.
+    fn element_copy_read(
+        container: usize,
+        element: &IrContainerElement,
+        keys: ElementKeys,
+    ) -> IrExpr {
+        let real = matches!(element, IrContainerElement::Real { .. });
+        let operation = match keys {
+            ElementKeys::String(key) => match real {
+                true => IrContainerExpr::GetStringReal { container, key },
+                false => IrContainerExpr::GetString { container, key },
+            },
+            ElementKeys::Integral(indices) => match (<[IrExpr; 1]>::try_from(indices), real) {
+                (Ok([index]), false) => IrContainerExpr::Get {
+                    container,
+                    index: Box::new(index),
+                },
+                (Ok([index]), true) => IrContainerExpr::GetReal {
+                    container,
+                    index: Box::new(index),
+                },
+                (Err(indices), false) => IrContainerExpr::GetNested { container, indices },
+                (Err(indices), true) => IrContainerExpr::GetNestedReal { container, indices },
+            },
+        };
+        IrExpr::new(
+            IrExprKind::Container(Box::new(operation)),
+            element.width(),
+            element.signed(),
+            None,
+        )
     }
 
     /// Lower `c[i][sel] = rhs` as one read/modify/write of the element. Indices and

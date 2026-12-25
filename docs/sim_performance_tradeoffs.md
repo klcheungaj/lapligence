@@ -3210,6 +3210,87 @@ processes or clock edges, at the cost of a few bytes per object.
   position of the runtime's code. `v_assertions` (every assertion has a
   pass action) is -0.2% and +1.1% aligned (0/10).
 
+### Registration from constant tables
+
+- **Trade-off:** a model registered each sampled signal, cell image, sampled
+  clock, history domain, assertion batch, concurrent assertion (and each of
+  its rarer roles) and free checker variable set with its own call in
+  `llg_model_assertions_init`. At 100,000 assertions that one function kept
+  its unit compiling for 19 to 40 minutes and the LTO link from finishing in
+  72 minutes. Tables of rows that held pointers put the data in
+  `.data.rel.ro` instead, where each pointer costs a load-time relocation in
+  a position-independent executable and dirties its page: about 140 bytes of
+  resident memory per assertion more than the calls took. Relative
+  relocations packed by the linker (`DT_RELR`) would shrink the relocation
+  records but not the dirty pages, and not every toolchain has them.
+- **Decision:**
+  - Registration data are `static const` tables of
+    `REGISTRATION_TABLE_ROWS` (1024) rows of designated initializers, one
+    table of tables per category, and one runtime call per category
+    (`rt/llg_rt.h`, registration tables). The registration function keeps a
+    fixed size and the unit split spreads the tables like other data;
+    registration runs once, so the row count does not reach the simulation.
+  - Rows hold no address. Their 16-bit fields index the table's references,
+    which a cold function per table stores in code (through a `volatile`
+    pointer, so compilers do not gather the addresses into relocated vector
+    constants), and the table's text pool. The rows stay in clean read-only
+    pages with no relocation, and the references cost one store each in code
+    that runs once. A table also ends at 4096 references or 65,000 pool
+    bytes (16-bit fields; MSVC takes at most 65,535 bytes in one
+    concatenated literal).
+  - Registration reads rows but not text, which is read only when it is
+    reported: the pools of a call follow all of its rows, and registration
+    bounds a text field by the pool size without reading the pool. Fault
+    around maps the neighbours of a page that a run reads, so text between
+    rows was resident at 10,000 assertions.
+  - Each call registers its rows in order through the checks of a single
+    registration, so registration order, VPI iteration, controls and
+    messages are those of the calls. A batch member takes the position of
+    its row, which the runtime records, so the model emits no positions.
+  - Registration is linear in its rows: end points grow by doubling, free
+    variable sets append at a kept tail, and the cell image index grows by
+    doubling and is searched by base. Its code is in the outlying section
+    (`LLG_OUTLYING`), behind the hot runtime code. The frontend finds a type
+    by its dense identity instead of searching the snapshot's types for
+    each cast, which had made the import of 100,000 generate blocks
+    quadratic.
+- **Evidence:** the synthetic design of the section above, release `llg`,
+  models built with 13 jobs and no compiler cache:
+  - Generation in alternating pairs on one CPU: at 10,000 assertions tip
+    faster 4/4, median -1.6%, peak RSS 771 MB against 772 MB; at 100,000
+    99.7 s to 77.0 s (2/2), peak RSS 7.40 GB to 7.26 and 7.37 GB. The
+    import of 100,000 takes 41.6 s against 18.6 s (stage profile).
+  - C build at 10,000: 48 s to 24 s without LTO (longest unit 46.6 s, the
+    one with the registration function), 67 s to 43 s with it; at 1,000
+    about 30 s in both, most of it the runtime. At 100,000 the calls kept a
+    unit compiling for 19 to 40 minutes; rows build in 264 s without LTO
+    (32 units of up to 100 s) and 226 s with it (link 194 s).
+  - Load-time relocations at 1,000 assertions (no LTO): 3,372 for the calls,
+    8,508 for rows of pointers, 3,257 for rows of indices.
+  - Peak RSS of the run, median of 10 alternating runs: at 10,000
+    assertions 25,388 kB for the calls, 27.0 MB for rows of pointers, and
+    25,452 kB for rows of indices without LTO (25,706 kB with the text
+    between the rows); with LTO 25,162 kB against 24,940 kB. At 100,000,
+    without LTO, 218,294 kB for rows of pointers against 201,140 kB for rows
+    of indices (202,598 kB with LTO), with 812,809 against 300,548
+    relocations, the rest those of other model data. Two testbenches with
+    few assertions, 6 runs each: 25,600 kB against 25,600 kB and 29,846 kB
+    against 29,794 kB.
+  - Perf rows, 10 pairs: `v_assertions` (160 registered assertions) +1.4%
+    plain, +0.3% with both models built as one unit (the tip's smaller model
+    C fits one unit, the base's two) and +1.8% with both built with
+    `-falign-functions=64`. `d_prio_mux` registers nothing and its model C
+    is the base's; it is +7.1% plain and -5.9% aligned (10/10), since the
+    runtime is one translation unit and its other registration functions
+    move and inline the rest differently. With the code placement of the
+    runtime on both sides (ten rounds per row, plain, rows in parallel at
+    load 6 to 25): `d_prio_mux` -0.6% (5/10), `v_assertions` +1.3% (3/10),
+    the other rows -4.4% to +2.4%; four marked functions change code with
+    no edited definition in reach, two through the assertion record's
+    layout and two (`drain_region_queue`, `llg_ba_selected`) through the
+    scheduler unit's inlining budget. Testbench pairs: 1.002x (4/6) and
+    0.999x (1/4), with the same output.
+
 ### Fixed arrays above 2^27 cells: hashed cells
 
 - **Trade-off:** fixed integral arrays now reach 2^44 cells. Up to 2^27 cells

@@ -774,8 +774,12 @@ impl Codegen<'_> {
                     effect = true;
                     continue;
                 }
+                // A value the statement evaluates before its bindings
+                // (`hoist_assignment_source`) precedes nothing in it.
                 OrderStep::Visit(node)
-                    if first.contains(&node) || self.hoisted_assignments.contains_key(&node) =>
+                    if first.contains(&node)
+                        || self.hoisted_assignments.contains_key(&node)
+                        || self.hoisted_source == Some(node) =>
                 {
                     continue;
                 }
@@ -891,6 +895,26 @@ impl Codegen<'_> {
             }) if self.inside_reads_value_again(operands) => std::iter::once(OrderStep::Effect)
                 .chain(visit(operands))
                 .collect(),
+            // A system task locates the outputs the frontend wraps in
+            // assignments (the destination of `$cast` or `$swrite`) in
+            // argument order, as the reference simulator reads their
+            // selectors, and writes them once it has read its other
+            // arguments: the wrapper is no effect at its place.
+            NodeKind::SysCall { .. } => {
+                let mut writes = false;
+                let mut steps: Vec<OrderStep> = children
+                    .iter()
+                    .map(|child| {
+                        let target = self.unwrap_output_actual(*child);
+                        writes |= target != *child;
+                        OrderStep::Visit(target)
+                    })
+                    .collect();
+                if writes {
+                    steps.push(OrderStep::Effect);
+                }
+                steps
+            }
             _ => visit(children).collect(),
         }
     }

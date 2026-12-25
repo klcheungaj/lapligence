@@ -568,9 +568,12 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    /// A record class property with string, real or handle leaves (SIM-011):
-    /// one descriptor-backed native value per object, created with the
-    /// object and addressed through `this` or an explicit handle.
+    /// A record class property with string, real, handle or container leaves
+    /// (SIM-011): one descriptor-backed native value per object, created with
+    /// the object and addressed through `this` or an explicit handle. Each
+    /// queue, dynamic or associative member is a companion container held in
+    /// a field of its own after the value's, so the object creates, copies
+    /// and frees it with the value.
     fn collect_class_native(
         &mut self,
         class_index: usize,
@@ -581,12 +584,14 @@ impl<'a> Codegen<'a> {
         let layout = self
             .native_layout(child)?
             .ok_or_else(|| format!("class property `{name}` has no native record layout"))?;
-        if !layout.containers.is_empty() {
-            return Err(self.locate_error(child, format!(
-                "class property `{name}` of a record type with queue, dynamic or associative members is not supported (SIM-011)"
-            )));
-        }
         let field_index = fields.len();
+        let companions = self.native_companions(&layout, false);
+        for (offset, companion) in companions.iter().enumerate() {
+            let companion_field = field_index + 1 + offset;
+            let container = &mut self.model.containers[*companion];
+            container.class_field = Some((class_index, companion_field));
+            container.c_name = format!("S_llg_class_container_{class_index}_{companion_field}");
+        }
         let value = self.model.native_values.len();
         self.model
             .native_values
@@ -594,7 +599,7 @@ impl<'a> Codegen<'a> {
                 c_name: format!("S_llg_class_native_{class_index}_{field_index}"),
                 ty: layout.ty,
                 activation: false,
-                companions: Vec::new(),
+                companions: companions.clone(),
                 class_field: Some((class_index, field_index)),
                 receiver: None,
                 marker: false,
@@ -612,6 +617,19 @@ impl<'a> Codegen<'a> {
             native_value: Some(value),
             event: false,
         });
+        for (offset, companion) in companions.into_iter().enumerate() {
+            fields.push(IrClassField {
+                c_name: format!(
+                    "f_{class_index}_{}_{}_m{offset}",
+                    field_index + 1 + offset,
+                    ident(&self.node(child).name)
+                ),
+                ty: IrClassFieldType::Chandle,
+                container: Some(companion),
+                native_value: None,
+                event: false,
+            });
+        }
         Ok(())
     }
 

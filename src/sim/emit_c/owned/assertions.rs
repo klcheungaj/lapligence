@@ -8,6 +8,8 @@ pub(in crate::sim::emit_c) use batch::AssertionBatches;
 #[cfg(test)]
 pub(in crate::sim::emit_c) use batch::ASSERTION_BATCH_CHUNK;
 pub(in crate::sim::emit_c) use registration::render as registrations;
+#[cfg(test)]
+pub(in crate::sim::emit_c) use registration::REGISTRATION_TABLE_ROWS;
 
 fn assertion_predicate_name(index: usize, role: &str) -> String {
     format!("llg_assertion_{index}_{role}")

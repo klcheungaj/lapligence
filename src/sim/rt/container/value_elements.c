@@ -551,7 +551,29 @@ static const sv4_t* llg_value_item_packed(const llg_value_t* item,
     return values;
 }
 
+/* Packed payloads, borrowed, of a fixed member array stored on use; the
+ * caller frees the returned array. */
+static sv4_t* llg_value_cells_packed(const llg_value_t* item) {
+    const llg_dyn_value_array_t* cells = item->value.cells;
+    if (cells->element->kind != LLG_VALUE_PACKED)
+        llg_container_fatal("packed container member has a non-packed element");
+    sv4_t* values = llg_alloc_items(cells->size, sizeof(*values));
+    for (size_t i = 0; i < cells->size; ++i)
+        values[i] = llg_dyn_value_cell_read(cells, i)->value.packed;
+    return values;
+}
+
+static int32_t llg_value_item_cells(const llg_value_t* item) {
+    return item && item->desc && item->desc->kind == LLG_VALUE_FIXED_CELLS;
+}
+
 void llg_value_item_to_dyn(llg_dyn_array_t* dst, const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        sv4_t* values = llg_value_cells_packed(item);
+        llg_dyn_assign_values(dst, values, item->value.cells->size);
+        free(values);
+        return;
+    }
     size_t count = 0;
     sv4_t* gathered = NULL;
     const sv4_t* values = llg_value_item_packed(item, &count, &gathered);
@@ -560,6 +582,12 @@ void llg_value_item_to_dyn(llg_dyn_array_t* dst, const llg_value_t* item) {
 }
 
 void llg_value_item_to_queue(llg_queue_t* dst, const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        sv4_t* values = llg_value_cells_packed(item);
+        llg_queue_assign_values(dst, values, item->value.cells->size);
+        free(values);
+        return;
+    }
     size_t count = 0;
     sv4_t* gathered = NULL;
     const sv4_t* values = llg_value_item_packed(item, &count, &gathered);
@@ -569,6 +597,10 @@ void llg_value_item_to_queue(llg_queue_t* dst, const llg_value_t* item) {
 
 void llg_value_item_to_dyn_value(llg_dyn_value_array_t* dst,
                                  const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        llg_dyn_value_copy(dst, item->value.cells);
+        return;
+    }
     llg_seq_view_t view = llg_value_item_view(item);
     if (!view.size) {
         llg_dyn_value_delete(dst);
@@ -585,6 +617,16 @@ void llg_value_item_to_dyn_value(llg_dyn_value_array_t* dst,
 
 void llg_value_item_to_queue_value(llg_queue_value_array_t* dst,
                                    const llg_value_t* item) {
+    if (llg_value_item_cells(item)) {
+        llg_value_t* scratch;
+        llg_queue_value_array_t source = {0};
+        source.data = (llg_value_t*)llg_dyn_value_borrow_all(item->value.cells, &scratch);
+        source.size = item->value.cells->size;
+        source.element = item->value.cells->element;
+        llg_queue_value_copy(dst, &source);
+        free(scratch);
+        return;
+    }
     llg_seq_view_t view = llg_value_item_view(item);
     if (!view.size) {
         llg_queue_value_delete(dst);
@@ -600,13 +642,22 @@ void llg_value_item_to_queue_value(llg_queue_value_array_t* dst,
 }
 
 void llg_value_item_from_dyn(llg_value_t* item, const llg_dyn_array_t* src) {
+    if (llg_value_item_cells(item) && item->value.cells->size == src->size) {
+        for (size_t i = 0; i < src->size; ++i) {
+            llg_value_t cell = {item->desc->element, {.packed = *llg_dyn_cell_read(src, i)}};
+            (void)llg_value_cells_copy(item->value.cells, i, &cell);
+        }
+        return;
+    }
     if (llg_value_item_is_fixed(item, src->size)) {
         for (size_t i = 0; i < src->size; ++i)
-            sv4_copy(&item->value.items[i].value.packed, &src->data[i]);
+            sv4_copy(&item->value.items[i].value.packed, llg_dyn_cell_read(src, i));
         return;
     }
     llg_value_item_check(item);
-    (void)llg_nested_seq_store(item, llg_seq_view_of_dyn(src));
+    sv4_t* scratch;
+    (void)llg_nested_seq_store(item, llg_seq_view_of_dyn(src, &scratch));
+    free(scratch);
 }
 
 void llg_value_item_from_queue(llg_value_t* item, const llg_queue_t* src) {
@@ -616,6 +667,10 @@ void llg_value_item_from_queue(llg_value_t* item, const llg_queue_t* src) {
 
 void llg_value_item_from_dyn_value(llg_value_t* item,
                                    const llg_dyn_value_array_t* src) {
+    if (llg_value_item_cells(item) && item->value.cells->size == src->size) {
+        llg_dyn_value_copy(item->value.cells, src);
+        return;
+    }
     if (llg_value_item_is_fixed(item, src->size)) {
         for (size_t i = 0; i < src->size; ++i)
             llg_value_copy(&item->value.items[i], item->desc->element,
@@ -632,4 +687,87 @@ void llg_value_item_from_queue_value(llg_value_t* item,
                                      const llg_queue_value_array_t* src) {
     llg_value_item_check(item);
     (void)llg_nested_seq_store(item, llg_seq_view_of_queue_value(src));
+}
+
+/* ---- Associative members of record values (SIM-007) ---------------------- */
+
+static LLG_OUTLYING llg_nested_assoc_t* llg_value_item_assoc(
+    const llg_value_t* item, int32_t packed) {
+    if (!item || !item->desc || item->desc->kind != LLG_VALUE_ASSOC ||
+        (item->desc->element->kind == LLG_VALUE_PACKED) != packed)
+        llg_container_fatal("record associative member has no associative slot");
+    return item->value.assoc;
+}
+
+LLG_OUTLYING void llg_value_item_to_assoc(llg_assoc_t* dst,
+                                          const llg_value_t* item) {
+    const llg_nested_assoc_t* nested = llg_value_item_assoc(item, 1);
+    if (nested) {
+        llg_assoc_copy(dst, &nested->array.packed);
+        return;
+    }
+    llg_assoc_delete(dst);
+    llg_assoc_reset_default(dst);
+}
+
+LLG_OUTLYING void llg_value_item_to_assoc_value(llg_assoc_value_t* dst,
+                                                const llg_value_t* item) {
+    const llg_nested_assoc_t* nested = llg_value_item_assoc(item, 0);
+    if (nested) {
+        llg_assoc_value_copy(dst, &nested->array.values);
+        return;
+    }
+    llg_assoc_value_delete(dst);
+    llg_assoc_value_reset_default(dst);
+}
+
+/* The slot's array, allocated for a source that is not the null default
+ * (entries or a `default:` value, SV 7.9.11). NULL leaves the slot null. A
+ * live alias's forwarding is suspended by the caller around the copy: the
+ * owner publishes the whole store. */
+static LLG_OUTLYING llg_nested_assoc_t* llg_value_item_assoc_target(
+    llg_value_t* item, int32_t packed, int32_t empty) {
+    llg_nested_assoc_t* nested = llg_value_item_assoc(item, packed);
+    if (!nested && !empty) {
+        nested = llg_nested_assoc_new(item->desc);
+        item->value.assoc = nested;
+    }
+    return nested;
+}
+
+/* Emptied and unaliased: back to the null default. */
+static LLG_OUTLYING void llg_value_item_assoc_settle(llg_value_t* item,
+                                                     size_t size,
+                                                     int32_t has_default) {
+    llg_nested_assoc_t* nested = item->value.assoc;
+    if (nested && nested->pins == 1 && !size && !has_default) {
+        llg_nested_assoc_release(nested);
+        item->value.assoc = NULL;
+    }
+}
+
+LLG_OUTLYING void llg_value_item_from_assoc(llg_value_t* item,
+                                            const llg_assoc_t* src) {
+    llg_nested_assoc_t* nested = llg_value_item_assoc_target(
+        item, 1, !src->size && !src->has_default_value);
+    if (!nested) return;
+    llg_assoc_t* array = &nested->array.packed;
+    llg_container_notify_fn forward = array->notify;
+    array->notify = NULL;
+    llg_assoc_copy(array, src);
+    array->notify = forward;
+    llg_value_item_assoc_settle(item, array->size, array->has_default_value);
+}
+
+LLG_OUTLYING void llg_value_item_from_assoc_value(llg_value_t* item,
+                                                  const llg_assoc_value_t* src) {
+    llg_nested_assoc_t* nested = llg_value_item_assoc_target(
+        item, 0, !src->size && !src->has_default_value);
+    if (!nested) return;
+    llg_assoc_value_t* array = &nested->array.values;
+    llg_container_notify_fn forward = array->notify;
+    array->notify = NULL;
+    llg_assoc_value_copy(array, src);
+    array->notify = forward;
+    llg_value_item_assoc_settle(item, array->size, array->has_default_value);
 }

@@ -209,11 +209,13 @@ fn collect_native_leaves(
                 element: item,
             },
             TypeShape::FixedArray { .. },
-        ) if !path.is_empty()
-            && !output.columns
-            && !super::record_columns::member_column(descriptor)
-            && native_item_count(element)
-                .is_some_and(|count| count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS) =>
+        ) if !output.columns
+            && native_item_count(element).is_some_and(|count| {
+                (!path.is_empty()
+                    && !super::record_columns::member_column(descriptor)
+                    && count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS)
+                    || crate::sim::ir::fixed_cells_count(count)
+            }) =>
         {
             output.fixed.push(NativeFixedLeaf {
                 path: path.clone(),
@@ -472,6 +474,25 @@ impl Codegen<'_> {
         Some(element)
     }
 
+    /// The model's index of native type `element`, added on first use.
+    pub(in crate::sim::codegen) fn native_type_index(
+        &mut self,
+        element: IrContainerElement,
+    ) -> usize {
+        match self
+            .model
+            .native_types
+            .iter()
+            .position(|existing| *existing == element)
+        {
+            Some(ty) => ty,
+            None => {
+                self.model.native_types.push(element);
+                self.model.native_types.len() - 1
+            }
+        }
+    }
+
     /// Intern the type and leaf layout of a native declaration.
     pub(in super::super) fn native_layout(
         &mut self,
@@ -493,18 +514,13 @@ impl Codegen<'_> {
         };
         collect_native_root_leaves(&descriptor, &element, &mut leaves)
             .map_err(|error| format!("{error} (`{}`)", self.node(node).name))?;
-        let ty = match self
-            .model
-            .native_types
+        // An array nested in a cell of a member array held in one item is
+        // used through an alias a staging binds (`value_slot_member`).
+        self.element_staging_possible |= leaves
+            .fixed
             .iter()
-            .position(|existing| *existing == element)
-        {
-            Some(ty) => ty,
-            None => {
-                self.model.native_types.push(element);
-                self.model.native_types.len() - 1
-            }
-        };
+            .any(|leaf| super::aggregates::element_nests_container(&leaf.element));
+        let ty = self.native_type_index(element);
         let layout = NativeLayout {
             ty,
             descriptor,
@@ -549,7 +565,11 @@ impl Codegen<'_> {
     /// One companion container per container member of `layout`, with the
     /// value's lifetime: activation storage, or model storage for a static
     /// subroutine value.
-    fn native_companions(&mut self, layout: &NativeLayout, activation: bool) -> Vec<usize> {
+    pub(super) fn native_companions(
+        &mut self,
+        layout: &NativeLayout,
+        activation: bool,
+    ) -> Vec<usize> {
         layout
             .containers
             .iter()
@@ -907,6 +927,22 @@ impl Codegen<'_> {
             .ok_or_else(|| "native value has no layout".to_owned())
     }
 
+    /// The path child of select `select` that names a class record
+    /// property (`this.r.q` of `this.r.q[k]`, `h.r.q` of `h.r.q[k]`): the
+    /// frontend's owner of the selected member is a method's `this`, or the
+    /// child is aliased through an explicit handle (SIM-011).
+    pub(in super::super) fn property_member_path(
+        &self,
+        select: NodeId,
+        owner: NodeId,
+    ) -> Option<NodeId> {
+        let this = self.node(owner).name == "this";
+        self.node(select).children.iter().copied().find(|child| {
+            matches!(self.kind(*child), NodeKind::Expr(ExprKind::HierPath { .. }))
+                && (this || self.receiver_native_values.contains_key(child))
+        })
+    }
+
     /// Resolve an expression rooted at a bound native declaration to its
     /// value and constant member/index path. `Err` marks a selection rooted
     /// at a native value that has no constant path.
@@ -1031,7 +1067,10 @@ impl Codegen<'_> {
                                     },
                                 )
                             }
-                            None => None,
+                            None => match self.property_member_path(node, owner) {
+                                Some(child) => self.native_path_of(child)?,
+                                None => None,
+                            },
                         }
                     }
                     None => self.native_path_of(*base)?,
@@ -1343,7 +1382,7 @@ impl Codegen<'_> {
                 .fixed
                 .iter()
                 .any(|leaf| prefix.len() > leaf.path.len() && prefix.starts_with(&leaf.path));
-            if !above && !inside_fixed {
+            if (!above && !inside_fixed) || self.selects_slot_array(value, &prefix) {
                 return Ok(None);
             }
             let descriptor = Self::descriptor_at_path(&layout.descriptor, &prefix)
@@ -3650,12 +3689,42 @@ impl Codegen<'_> {
                 None => return self.parameter_leaf_reads(node),
             },
         };
+        self.endpoint_leaf_reads(&endpoint, setup).map(Some)
+    }
+
+    /// The leaves of fixed-array variable `row` compared with the whole
+    /// element `element` names, read from a copy of `row` of the element's
+    /// type made in `setup`.
+    fn row_element_reads(
+        &mut self,
+        path: &str,
+        element: NodeId,
+        row: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<LeafReads>, String> {
+        let Some(value) = self.row_as_element_value(path, element, row, setup)? else {
+            return Ok(None);
+        };
+        let endpoint = NativeEndpoint::Value {
+            value,
+            prefix: Vec::new(),
+        };
+        self.endpoint_leaf_reads(&endpoint, Some(setup)).map(Some)
+    }
+
+    /// Every leaf of `endpoint` read in declaration order; a fixed member
+    /// array settles as [`Self::settled_leaf_read`] says.
+    fn endpoint_leaf_reads(
+        &mut self,
+        endpoint: &NativeEndpoint,
+        mut setup: Option<&mut Vec<IrStmt>>,
+    ) -> Result<LeafReads, String> {
         let mut reads = Vec::new();
-        for (leaf_path, leaf) in self.endpoint_leaves(&endpoint)? {
+        for (leaf_path, leaf) in self.endpoint_leaves(endpoint)? {
             let read = self.endpoint_leaf_read(&leaf)?;
             self.settled_leaf_read(leaf_path, read, setup.as_deref_mut(), &mut reads)?;
         }
-        Ok(Some(reads))
+        Ok(reads)
     }
 
     /// Write leaf values that read no storage to a native or module record.
@@ -3782,18 +3851,28 @@ impl Codegen<'_> {
             return Ok(None);
         }
         let mut setup = Vec::new();
-        let (left, right) = match (
+        let reads = (
             self.record_leaf_reads(path, left, &mut setup)?,
             self.record_leaf_reads(path, right, &mut setup)?,
-        ) {
-            (Some(left), Some(right)) => (left, right),
+        );
+        let paired = match reads {
+            (Some(left), Some(right)) => Some((left, right)),
             // Scalar members of native values compare as scalars.
             (None, None) if !element => return Ok(None),
-            _ => {
-                return Err(format!(
-                    "native record comparison in `{path}` needs record variables on both sides"
-                ))
-            }
+            // A fixed-array variable beside a whole fixed-array element
+            // compares as a value of the element's type.
+            (Some(reads), None) if element => self
+                .row_element_reads(path, left, right, &mut setup)?
+                .map(|row| (reads, row)),
+            (None, Some(reads)) if element => self
+                .row_element_reads(path, right, left, &mut setup)?
+                .map(|row| (row, reads)),
+            _ => None,
+        };
+        let Some((left, right)) = paired else {
+            return Err(format!(
+                "native record comparison in `{path}` needs record variables on both sides"
+            ));
         };
         if left.len() != right.len()
             || left.is_empty()

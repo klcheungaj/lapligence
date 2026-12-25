@@ -71,10 +71,39 @@ impl<'a> Codegen<'a> {
         if self.is_unbounded_node(node) {
             return self.lower_queue_method_index_with_end(path, container, node, false);
         }
-        let previous = self.queue_end.replace(container);
+        let previous = self.queue_end.replace(QueueEnd::Container(container));
         let index = self.lower_container_index(path, node);
         self.queue_end = previous;
         index
+    }
+
+    /// `$` of the queue nested in the element of `container` that `indices`
+    /// select (`qq[i][$]`): its last index, from its size now (SV 7.10.1).
+    /// The selecting indices are evaluated again, after the element's own,
+    /// so a selection with side effects runs twice (decision S07-D20).
+    pub(in super::super) fn lower_nested_queue_end(
+        &mut self,
+        path: &str,
+        container: usize,
+        indices: Vec<NodeId>,
+    ) -> Result<IrExpr, String> {
+        let indices = self.lower_container_path_indices(path, container, indices)?;
+        let size = IrExpr::new(
+            IrExprKind::Container(Box::new(IrContainerExpr::NestedSize { container, indices })),
+            32,
+            true,
+            None,
+        );
+        Ok(IrExpr::new(
+            IrExprKind::Bin {
+                op: IrBinOp::Sub,
+                a: Box::new(size),
+                b: Box::new(pattern_key_expr(1, 32, true, false)),
+            },
+            32,
+            true,
+            None,
+        ))
     }
 
     fn lower_queue_bound(&mut self, path: &str, node: NodeId) -> Result<IrQueueBound, String> {
@@ -644,6 +673,24 @@ impl<'a> Codegen<'a> {
         }
     }
 
+    /// The alias a staging bound for the path child of select `select`
+    /// (not one of its indices).
+    fn staged_path_child(&self, select: NodeId) -> Option<usize> {
+        if self.staged_nested_elements.is_empty() {
+            return None;
+        }
+        let indices = match self.kind(select) {
+            NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => indices.as_slice(),
+            NodeKind::Expr(ExprKind::BitSelect { index, .. }) => std::slice::from_ref(index),
+            _ => return None,
+        };
+        self.node(select)
+            .children
+            .iter()
+            .filter(|child| !indices.contains(child))
+            .find_map(|child| self.staged_nested_element(*child))
+    }
+
     pub(in super::super) fn container_of_select(
         &self,
         select: NodeId,
@@ -674,6 +721,11 @@ impl<'a> Codegen<'a> {
         if let Some(container) = self.container_of(base) {
             return Some(container);
         }
+        // An element of an array nested in a member-array cell of a native
+        // value: the select's path child names the array its staging bound.
+        if let Some(ir) = self.staged_path_child(select) {
+            return Some(ContainerInfo { ir });
+        }
         let (owner, members) = self.db.array_select_path(select)?;
         if let Some(ir) = self.staged_owner_member(owner, members) {
             return Some(ContainerInfo { ir });
@@ -688,12 +740,23 @@ impl<'a> Codegen<'a> {
                 .native_companion(*value, &path)
                 .map(|ir| ContainerInfo { ir });
         }
+        if let Some(child) = self.property_member_path(select, owner) {
+            return self.record_member_container(child);
+        }
         // The owner is an element select when records nest (`m.e[1].q[0]`), and
         // each element of `m.e` has its own member container.
         if matches!(
             self.kind(owner),
             NodeKind::Expr(ExprKind::ArraySelect { .. })
         ) {
+            // An element of a native record's member array keeps its member
+            // in a companion (`h.r.e[1].q[0]`).
+            if let Ok(Some((value, mut path))) = self.native_path_of(owner) {
+                path.extend(members.iter().cloned().map(AggregatePathPart::Member));
+                if let Some(ir) = self.native_companion(value, &path) {
+                    return Some(ContainerInfo { ir });
+                }
+            }
             let (target, mut path) = self.unpacked_path_for_expr(owner)?;
             path.extend(members.iter().cloned().map(AggregatePathPart::Member));
             return self
@@ -759,6 +822,55 @@ impl<'a> Codegen<'a> {
         };
         (matches!(self.kind(target), NodeKind::FuncTask { .. }) && self.container_return(target))
             .then(|| self.node(target).name.clone())
+    }
+
+    /// The diagnostic for `node` when it selects a queue, dynamic,
+    /// associative or fixed-array member of a record that a function call
+    /// returns (`h.get().q`, `mk().r.a`), directly or through member
+    /// selects: a member of a call result is read only as a packed, real
+    /// or string value (`mk().v`).
+    pub(in super::super) fn record_result_member_error(
+        &self,
+        node: NodeId,
+        path: &str,
+    ) -> Option<String> {
+        let node = self.p30_unwrap_cast(node);
+        let NodeKind::Expr(ExprKind::MemberSelect { base, member }) = self.kind(node) else {
+            return None;
+        };
+        if !matches!(
+            self.query_descriptor(node)
+                .map(|descriptor| &descriptor.shape),
+            Some(TypeShape::Container { .. } | TypeShape::FixedArray { .. })
+        ) {
+            return None;
+        }
+        let mut base = self.p30_unwrap_cast(*base);
+        while let NodeKind::Expr(ExprKind::MemberSelect { base: inner, .. }) = self.kind(base) {
+            base = self.p30_unwrap_cast(*inner);
+        }
+        let (NodeKind::FuncCall { name, .. } | NodeKind::MethodCall { name, .. }) = self.kind(base)
+        else {
+            return None;
+        };
+        // A class handle result selects a property, not a record member.
+        if !matches!(
+            self.query_descriptor(base).map(|descriptor| &descriptor.shape),
+            Some(TypeShape::Aggregate(layout)) if matches!(
+                layout.kind,
+                AggregateKind::UnpackedStruct | AggregateKind::UnpackedUnion
+            )
+        ) {
+            return None;
+        }
+        Some(self.locate_error(
+            node,
+            format!(
+                "member `{member}` of the record that `{name}` returns in `{path}` is an \
+                 unpacked array, which is not supported in a call result; assign the result to \
+                 a variable first"
+            ),
+        ))
     }
 
     /// Start lowering expression `node`, a call or select: `true` when the
@@ -1074,7 +1186,7 @@ impl<'a> Codegen<'a> {
         &self,
         node: NodeId,
     ) -> Option<(usize, Vec<NodeId>)> {
-        if self.staged_nested_elements.is_empty() && self.staged_element_members.is_empty() {
+        if self.model.containers.is_empty() {
             return None;
         }
         let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
@@ -1091,8 +1203,10 @@ impl<'a> Codegen<'a> {
 
     /// The nearest bound element in the chain of outer selects a flattened
     /// select keeps as children, and how many indices it covers: a bound
-    /// nested element, or a bound container member of a fixed-array element
-    /// (`afq[k][1]` of `afq[int][2][$]`).
+    /// nested element, a bound container member of a fixed-array element
+    /// (`afq[k][1]` of `afq[int][2][$]`), or a cell of a record variable's
+    /// fixed member array of containers, which is a container of its own
+    /// (`r.m[0]` of `r.m[0][k]`).
     pub(super) fn staged_select_below(&self, node: NodeId) -> Option<(usize, usize)> {
         let NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) = self.kind(node) else {
             return None;
@@ -1110,7 +1224,12 @@ impl<'a> Codegen<'a> {
                         self.kind(*child),
                         NodeKind::Expr(ExprKind::ArraySelect { .. })
                     )
-                    .then(|| self.staged_element_member(*child))
+                    .then(|| {
+                        self.staged_element_member(*child).or_else(|| {
+                            self.record_member_container(*child)
+                                .map(|container| container.ir)
+                        })
+                    })
                     .flatten()
                 });
                 let Some(staged) = staged else {
@@ -1118,6 +1237,10 @@ impl<'a> Codegen<'a> {
                 };
                 let depth = match self.kind(*child) {
                     NodeKind::Expr(ExprKind::ArraySelect { indices, .. }) => indices.len(),
+                    // An array a member path names (`h.r.e[1].q` of
+                    // `h.r.e[1].q[0]`, `value_slot_member`): every index of
+                    // the select is its own.
+                    NodeKind::Expr(ExprKind::HierPath { .. } | ExprKind::MemberSelect { .. }) => 0,
                     _ => 1,
                 };
                 Some((staged, depth))
@@ -1194,17 +1317,31 @@ impl<'a> Codegen<'a> {
         container: usize,
         indices: Vec<NodeId>,
     ) -> Result<Vec<IrExpr>, String> {
-        indices
-            .into_iter()
-            .enumerate()
-            .map(|(depth, index)| {
-                if depth == 0 {
-                    self.lower_container_top_index(path, container, index)
-                } else {
-                    self.lower_container_index(path, index)
-                }
-            })
-            .collect()
+        let mut lowered = Vec::with_capacity(indices.len());
+        for (depth, index) in indices.iter().enumerate() {
+            lowered.push(if depth == 0 {
+                self.lower_container_top_index(path, container, *index)?
+            } else if self
+                .container_element_type(container, depth)
+                .is_some_and(|element| {
+                    matches!(element, IrContainerElement::Container { key: None, kind, .. }
+                    if &*kind == crate::sim::ir::NESTED_QUEUE_KIND)
+                })
+            {
+                // `$` in the index of a nested queue is that queue's last index.
+                let end = QueueEnd::Nested {
+                    container,
+                    indices: indices[..depth].to_vec(),
+                };
+                let previous = self.queue_end.replace(end);
+                let index = self.lower_container_index(path, *index);
+                self.queue_end = previous;
+                index?
+            } else {
+                self.lower_container_index(path, *index)?
+            });
+        }
+        Ok(lowered)
     }
 
     /// Lower the outermost index of `container`: `$` for queues, and the

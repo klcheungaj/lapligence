@@ -115,7 +115,7 @@ fn heterogeneous_nets_use_descriptor_rows() {
 
 fn array_model(width: u32) -> IrModel {
     let mut model = net_model(0, 0);
-    for (array_index, elements) in [vec![2, 0], vec![], vec![1]].into_iter().enumerate() {
+    for (array_index, elements) in [vec![0, 2], vec![], vec![1]].into_iter().enumerate() {
         let mut array = IrArray::new(
             format!("G_array_{array_index}"),
             String::new(),
@@ -163,7 +163,13 @@ fn array_model(width: u32) -> IrModel {
 fn bit_net_arrays_use_rows_and_refresh_only_their_own_aliases() {
     let small = render(array_model(7));
     let large = render(array_model(65));
-    assert!(large.contains("&llg_array_net_0_2, &llg_array_net_0_0, &llg_array_net_2_1,"));
+    // One row per published cell, in array and cell order, naming its run
+    // of parts (one per bit-wide group here).
+    assert!(large.contains(
+        "    { &G_array_0[0], 0u, 65u, 65u, 0 },\n    { &G_array_0[2], 65u, 65u, 65u, 0 },\n    { &G_array_2[1], 130u, 65u, 65u, 0 },\n"
+    ));
+    assert!(large.contains("static llg_net_alias_t llg_array_nets[3];"));
+    assert!(large.contains("static const llg_net_alias_part_t llg_array_net_parts[195] = {"));
     assert!(large.contains("for (size_t _llg_n = 0; _llg_n < 2; ++_llg_n)"));
     assert!(large.contains("for (size_t _llg_n = 2; _llg_n < 3; ++_llg_n)"));
     assert_eq!(
@@ -179,7 +185,7 @@ fn bit_net_arrays_use_rows_and_refresh_only_their_own_aliases() {
             lifecycle(&small, name).lines().count()
         );
         assert!(!body.contains("g_bit_"));
-        assert!(!body.contains("llg_array_net_0_2.visible"));
+        assert!(!body.contains("G_array_0[2]") && !body.contains("llg_array_nets[1]"));
     }
 }
 
@@ -210,12 +216,12 @@ int main(void) {
         llg_net_write(&g_bit_0, 1, one);
         sv4_destroy(&one);
         if (llg_sv4_word(g_bit_0.resolved, 0, LLG_SV4_BITS) != 1 || !g_bit_0.driver_index[1].active ||
-            llg_sv4_word(G_array_0[2], 0, LLG_SV4_BITS) != 1 || llg_sv4_word(llg_array_net_0_2.visible, 0, LLG_SV4_BITS) != 1) return 5;
+            llg_sv4_word(G_array_0[0], 0, LLG_SV4_BITS) != 1 || llg_sv4_word(llg_array_nets[0].visible, 0, LLG_SV4_BITS) != 1) return 5;
         if (llg_model_close()) return 6;
         if (llg_sv4_width(*g_bit_0.drivers[0]) || llg_sv4_width(*g_bit_0.drivers[1]) ||
             llg_sv4_width(g_bit_0.resolved) || llg_sv4_width(g_pull.resolved) ||
             g_bit_0.aliases || g_bit_0.n_aliases || g_bit_0.alias_capacity ||
-            llg_sv4_width(llg_array_net_0_2.visible)) return 7;
+            llg_sv4_width(llg_array_nets[0].visible)) return 7;
     }
     return 0;
 }
@@ -413,9 +419,9 @@ fn declared_view_bindings_render_contiguous_runs() {
     model.init_steps.push(IrInitStep::FillArrayZ(0));
     let source = render(model);
     assert!(source.contains(
-        "llg_array_net_0_0_parts[] = { { &g_net_0, 0, 0, 3, 10 }, { &g_net_0, 0, 12, 20, 4 }, { &g_net_1, 1, 10, 0, 2 } };"
+        "llg_array_net_parts[3] = {\n    { &g_net_0, 0, 0, 3, 10 },\n    { &g_net_0, 0, 12, 20, 4 },\n    { &g_net_1, 1, 10, 0, 2 },\n};"
     ));
-    assert!(source.contains(".parts = llg_array_net_0_0_parts, .n_parts = 3,"));
+    assert!(source.contains("    { &G_view[0], 0u, 3u, 16u, 0 },\n"));
 }
 
 #[test]

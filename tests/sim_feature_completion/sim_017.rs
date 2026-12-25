@@ -175,7 +175,7 @@ fn associative_array_messages_are_explicit_rejections() {
     sim_cli::reject_case(
         SUITE,
         "neg_assoc_message",
-        "neg_assoc_message.sv:12:11: [CODEGEN-001] mailbox message of type `int$[string]` in `tb` is not supported: the message is an associative array, which has no nested value form (SIM-017)",
+        "neg_assoc_message.sv:12:11: [CODEGEN-001] mailbox message of type `int$[string]` in `tb` is not supported: the message is an associative array, which a message cannot hold (SV 15.4.3, SIM-017)",
     );
 }
 

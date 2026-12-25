@@ -69,7 +69,16 @@ impl EmitCtx<'_, '_> {
         let targets = std::mem::take(&mut entry.target_receivers);
         let lowered = match (&entry.interface_views, &entry.staged) {
             (Some(Err(_)), _) | (_, Some(Err(_))) => Ok(Vec::new()),
-            _ => self.lower_hoisted(&hoists, |ctx| ctx.lower_located_target(h, targets)),
+            // Bindings placed at the statement run after its nested
+            // assignments (`Codegen::nested_element_starts`).
+            _ => self.lower_hoisted(&hoists, |ctx| {
+                let placed = ctx.cg.take_placed_interface_bindings(h);
+                let lowered = ctx.lower_located_target(h, targets)?;
+                Ok(match placed {
+                    Some(placed) => placed.into_iter().chain(lowered).collect(),
+                    None => lowered,
+                })
+            }),
         };
         self.cg.pending_hoists = outer_hoists;
         self.leave_statement(h, entry, lowered)
@@ -917,6 +926,11 @@ impl EmitCtx<'_, '_> {
         blocking: bool,
         delay: Option<&IntraControl>,
     ) -> Result<Vec<IrStmt>, String> {
+        // The target's computed handles are bound only now: check what no
+        // alias of an array nested in a native value can serve again.
+        if delay.is_some() {
+            self.cg.reject_slot_container_members(&self.path, h)?;
+        }
         match delay {
             None => Ok(vec![self.lower_assignment(h, false)?]),
             Some(IntraControl::Delay(delay)) => {

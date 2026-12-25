@@ -487,7 +487,8 @@ only cleanup frees, with the fields an Observed visit of a predicate
 assertion reads in their first two lines, and the attempts of predicate
 assertions are reused through a free list. Predicate assertions that a model
 evaluates per clock edge in generated code are members of a batch
-(`llg_assertion_batch`, one per leading clock edge): the clock signal record
+(`llg_assertion_register_batches`, one per leading clock edge, whose member
+positions the runtime fills as the members' rows register): the clock signal record
 lists its batches, and an edge sets the edge bit in the state byte of each
 member that is enabled or has attempts (`g.assertion_state`, one byte per
 position, which mirrors the member's enable state and attempts through every

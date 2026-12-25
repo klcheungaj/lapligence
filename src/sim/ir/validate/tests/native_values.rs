@@ -133,9 +133,10 @@ fn native_types_are_bounded_records_with_scalar_leaves() {
             dimensions: vec![],
             element: Box::new(IrContainerElement::String),
         },
-        // 2^24 + 1 items exceed the per-level item limit.
+        // (2^16 + 1)^2 items exceed the item limit of a level stored on use
+        // (2^32, the range of an item path).
         IrContainerElement::FixedArray {
-            dimensions: vec![(0, 1 << 24)],
+            dimensions: vec![(0, 1 << 16), (0, 1 << 16)],
             element: Box::new(IrContainerElement::String),
         },
         // The item count product overflows 64 bits.
@@ -159,6 +160,14 @@ fn native_types_are_bounded_records_with_scalar_leaves() {
     }
     model.native_types[0] = deep;
     assert!(model.validate().is_err(), "native type nests too deeply");
+
+    // A level above the dense limit stores its items on use and takes up to
+    // 2^32 of them; a dense level keeps the 2^24 limit, which it cannot reach.
+    model.native_types[0] = IrContainerElement::FixedArray {
+        dimensions: vec![(0, 1 << 24)],
+        element: Box::new(IrContainerElement::String),
+    };
+    model.validate().unwrap();
 }
 
 #[test]

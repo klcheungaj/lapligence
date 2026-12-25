@@ -208,7 +208,167 @@ static void save_table_shrinks(void) {
     CHECK(value_test_live() <= 2);
 }
 
+/* The references of the probe's registration tables (llg_rt.h), which
+ * every table shares: a table is built once its rows took theirs. */
+#define PROBE_REFS 2048u
+static llg_reg_ref_t probe_refs[PROBE_REFS];
+static uint32_t probe_ref_count;
+
+static void probe_store(volatile llg_reg_ref_t* refs) {
+    for (uint32_t index = 0; index < probe_ref_count; index++) refs[index] = probe_refs[index];
+}
+
+static uint16_t probe_object(const void* object) {
+    CHECK(probe_ref_count < PROBE_REFS);
+    probe_refs[probe_ref_count].object = (void*)(uintptr_t)object;
+    return (uint16_t)++probe_ref_count;
+}
+
+static uint16_t probe_function(llg_reg_fn function) {
+    CHECK(probe_ref_count < PROBE_REFS);
+    probe_refs[probe_ref_count].function = function;
+    return (uint16_t)++probe_ref_count;
+}
+
+static llg_reg_table_t probe_table(const void* rows, uint32_t count) {
+    return (llg_reg_table_t){.rows = rows, .refs = probe_store, .count = count,
+                             .ref_count = probe_ref_count};
+}
+
+/* The registration tables register each row as its own call does, rows in
+ * table order, and refuse a row naming neither or both kinds of storage. */
+static sv4_t table_signals[3], table_cells[4], table_clock;
+static double table_real, table_real_cells[2];
+static const sv4_t* table_images[3];
+static const double* table_real_image;
+static const sv4_t* table_cell_image;
+static const double* table_real_cells_image;
+
+static void table_domain_value(void* data, sv4_t* out) {
+    (void)data;
+    sv4_replace(out, sv4_from_u64(1, 1, 0));
+}
+
+static void registration_tables(void) {
+    llg_rt_init();
+    probe_ref_count = 0;
+    for (unsigned i = 0; i < 3; i++) table_signals[i] = sv4_from_u64(i, 8, 0);
+    for (unsigned i = 0; i < 4; i++) table_cells[i] = sv4_from_u64(10u + i, 8, 0);
+    table_clock = sv4_zero(1, 0);
+    table_real = 1.5;
+    const llg_sampled_signal_row_t signal_rows_0[2] = {
+        {.value = probe_object(&table_signals[0]), .value_image = probe_object(&table_images[0])},
+        {.real = probe_object(&table_real), .real_image = probe_object(&table_real_image)}};
+    const llg_sampled_signal_row_t signal_rows_1[2] = {
+        {.value = probe_object(&table_signals[1]), .value_image = probe_object(&table_images[1])},
+        {.value = probe_object(&table_signals[2]), .value_image = probe_object(&table_images[2])}};
+    const llg_reg_table_t signals[2] = {probe_table(signal_rows_0, 2),
+                                        probe_table(signal_rows_1, 2)};
+    CHECK(llg_sampled_register_signals(signals, 2) == 1);
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(table_images[i] && table_images[i] == llg_sampled_register_value(&table_signals[i]));
+        expect_number(sv4_clone(table_images[i]), i);
+    }
+    CHECK(table_real_image && *table_real_image == 1.5);
+    const llg_sampled_cells_row_t cells[2] = {
+        {.cells = probe_object(table_cells), .image = probe_object(&table_cell_image), .count = 4},
+        {.real_cells = probe_object(table_real_cells),
+         .real_image = probe_object(&table_real_cells_image), .count = 2}};
+    const llg_reg_table_t cell_tables[1] = {probe_table(cells, 2)};
+    CHECK(llg_sampled_register_cell_images(cell_tables, 1) == 1);
+    CHECK(table_cell_image == llg_sampled_cells(table_cells, 4));
+    expect_number(sv4_clone(&table_cell_image[3]), 13);
+    CHECK(table_real_cells_image == llg_sampled_real_cells(table_real_cells, 2));
+    /* Clock 1 is an edge of the clock signal, clock 0 an event clock. */
+    const llg_sampled_clock_row_t clocks[2] = {
+        {.clock = 1, .signal = probe_object(&table_clock), .edge = LLG_EV_POSEDGE}, {.clock = 0}};
+    const llg_reg_table_t clock_tables[1] = {probe_table(clocks, 2)};
+    CHECK(llg_sampled_register_clocks(clock_tables, 1) == 1);
+    CHECK(find_sampled_clock(1) && find_sampled_clock(1)->signal == &table_clock);
+    CHECK(find_sampled_clock(0) && !find_sampled_clock(0)->signal);
+    const llg_sampled_domain_row_t domain = {
+        .identity = 0, .clock = 1, .value = probe_function((llg_reg_fn)table_domain_value),
+        .history_ticks = 2};
+    const llg_reg_table_t domain_tables[1] = {probe_table(&domain, 1)};
+    CHECK(llg_sampled_register_domains(domain_tables, 1) == 1);
+    CHECK(find_sampled_domain(0) != NULL);
+    CHECK(!g.finish && !llg_last_failure);
+    llg_rt_cleanup();
+    /* Both kinds, neither kind, an edge without a signal, an empty table, a
+     * reference the table does not hold. */
+    for (int variant = 0; variant < 5; variant++) {
+        llg_rt_init();
+        probe_ref_count = 0;
+        const llg_sampled_signal_row_t both = {
+            .value = probe_object(&table_signals[0]), .value_image = probe_object(&table_images[0]),
+            .real = probe_object(&table_real), .real_image = probe_object(&table_real_image)};
+        const llg_sampled_signal_row_t neither = {.value_image = probe_object(&table_images[0])};
+        const llg_sampled_signal_row_t stray = {
+            .value = probe_object(&table_signals[0]),
+            .value_image = (uint16_t)(probe_ref_count + 1u)};
+        const llg_reg_table_t bad_signals[1] = {
+            probe_table(variant == 0 ? &both : variant == 1 ? &neither : &stray, 1)};
+        const llg_sampled_clock_row_t edge = {.clock = 0, .edge = LLG_EV_POSEDGE};
+        const llg_reg_table_t bad_clocks[1] = {probe_table(&edge, 1)};
+        const llg_reg_table_t empty[2] = {probe_table(cells, 2), probe_table(cells, 0)};
+        int32_t ok = variant == 2   ? llg_sampled_register_clocks(bad_clocks, 1)
+                     : variant == 3 ? llg_sampled_register_cell_images(empty, 2)
+                                    : llg_sampled_register_signals(bad_signals, 1);
+        CHECK(ok == 0 && g.finish && llg_last_failure);
+        llg_last_failure = 0;
+        llg_rt_cleanup();
+    }
+    for (unsigned i = 0; i < 3; i++) sv4_destroy(&table_signals[i]);
+    for (unsigned i = 0; i < 4; i++) sv4_destroy(&table_cells[i]);
+    sv4_destroy(&table_clock);
+}
+
+/* Many images registered from tables out of address order: the index grows
+ * through every power of two, stays ordered by base, and finds each image,
+ * which a second registration of the same cells shares. */
+#define MANY_IMAGES 1000u
+static sv4_t many_cells[MANY_IMAGES * 2u];
+static const sv4_t* many_images[MANY_IMAGES];
+
+static void many_cell_images(void) {
+    llg_rt_init();
+    probe_ref_count = 0;
+    for (unsigned i = 0; i < MANY_IMAGES * 2u; i++)
+        many_cells[i] = sv4_from_u64(i % 256u, 8, 0);
+    static llg_sampled_cells_row_t rows[MANY_IMAGES];
+    static const sv4_t* row_cells[MANY_IMAGES];
+    for (unsigned i = 0; i < MANY_IMAGES; i++) {
+        /* Ascending pairs of two cells, every seventh one from the top. */
+        unsigned at = i % 7u == 3u ? MANY_IMAGES - 1u - i / 7u : i;
+        row_cells[i] = &many_cells[2u * at];
+        rows[i] = (llg_sampled_cells_row_t){
+            .cells = probe_object(row_cells[i]), .image = probe_object(&many_images[i]),
+            .count = 2};
+    }
+    llg_reg_table_t tables[4];
+    for (unsigned table = 0; table < 4; table++)
+        tables[table] = probe_table(rows + 256u * table, table < 3 ? 256u : MANY_IMAGES - 768u);
+    int32_t registered = llg_sampled_register_cell_images(tables, 4);
+    /* Rows of the top and of the bottom meet: a later row may name cells an
+     * earlier one has, which shares its image. */
+    CHECK(registered == 1);
+    for (size_t i = 1; i < g.sampled_cell_index_count; i++)
+        CHECK(g.sampled_cell_index[i - 1]->base < g.sampled_cell_index[i]->base);
+    for (unsigned i = 0; i < MANY_IMAGES; i++) {
+        llg_sampled_cells_t* item = sampled_cells_registered((uintptr_t)row_cells[i]);
+        CHECK(item && item->image == many_images[i]);
+        CHECK(llg_sampled_cells(row_cells[i], 2) == many_images[i]);
+        const unsigned cell = (unsigned)(row_cells[i] - many_cells) + 1u;
+        expect_number(sv4_clone(&many_images[i][1]), cell % 256u);
+    }
+    CHECK(sampled_cells_registered((uintptr_t)&many_cells[1]) == NULL);
+    llg_rt_cleanup();
+    for (unsigned i = 0; i < MANY_IMAGES * 2u; i++) sv4_destroy(&many_cells[i]);
+}
+
 int main(void) {
+    registration_tables();
+    many_cell_images();
     dense_images();
     dense_map();
     save_table_shrinks();

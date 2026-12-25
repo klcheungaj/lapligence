@@ -198,10 +198,13 @@ static void llg_bitstream_append_elements(llg_bitstream_t* stream,
 void llg_bitstream_append_dyn(llg_bitstream_t* stream,
                               const llg_dyn_array_t* array, int32_t selector_kind,
                               sv4_t first, sv4_t second) {
-    llg_bitstream_append_elements(stream, array->data, array->size,
+    sv4_t* scratch;
+    const sv4_t* values = llg_dyn_borrow_all(array, &scratch);
+    llg_bitstream_append_elements(stream, values, array->size,
                                   array->element_width, array->element_signed,
                                   array->element_two_state, selector_kind,
                                   first, second);
+    free(scratch);
 }
 
 void llg_bitstream_append_queue(llg_bitstream_t* stream,
@@ -242,10 +245,11 @@ static void llg_bitstream_append_item(llg_bitstream_t* stream,
             if (value) llg_bitstream_append_string(stream, value->value.string);
             return;
         case LLG_VALUE_AGGREGATE:
-        case LLG_VALUE_FIXED_ARRAY: {
-            const llg_value_t* items = value ? value->value.items : NULL;
+        case LLG_VALUE_FIXED_ARRAY:
+        case LLG_VALUE_FIXED_CELLS: {
+            int32_t stored = value && value->value.items;
             for (size_t index = 0; index < desc->item_count; ++index)
-                llg_bitstream_append_item(stream, items ? &items[index] : NULL,
+                llg_bitstream_append_item(stream, stored ? llg_value_item_read(value, index) : NULL,
                                           llg_value_item_desc(desc, index));
             return;
         }

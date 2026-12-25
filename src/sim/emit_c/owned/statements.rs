@@ -341,7 +341,7 @@ impl Frame<'_, '_> {
                 let IrFixedValue::ValueItems { root, items, .. } = src.as_ref() else {
                     return Err("dense fixed-array assignment needs a native item source".into());
                 };
-                let item = self.value_item_root(root, items)?;
+                let item = self.value_item_root(root, items, false)?;
                 let item = self.scalar("llg_value_t*", item);
                 let total = self.ctx.model.array(dst.array).total;
                 let cell = self.cell_address(dst.array, "_llg_n")?;

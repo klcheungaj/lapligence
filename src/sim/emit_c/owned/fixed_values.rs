@@ -281,7 +281,7 @@ impl Frame<'_, '_> {
             }
             IrFixedValue::ValueItems { root, items, array } => {
                 let info = self.ctx.model.array(*array).clone();
-                let item = self.value_item_root(root, items)?;
+                let item = self.value_item_root(root, items, false)?;
                 let fallback = self.expression(&IrExpr::new(
                     IrExprKind::Const(info.element_fallback()),
                     info.elem_width,

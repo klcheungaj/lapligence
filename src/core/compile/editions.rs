@@ -538,9 +538,7 @@ fn is_fixed_unpacked_type(snapshot: &Snapshot, type_id: Option<u64>) -> bool {
         return false;
     };
     snapshot
-        .types
-        .iter()
-        .find(|ty| ty.id == type_id)
+        .type_by_id(type_id)
         .is_some_and(|ty| ty.kind == TypeKind::FixedUnpackedArray)
 }
 

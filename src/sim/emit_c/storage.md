@@ -197,7 +197,8 @@ index, and keeps one whole image if the slot replaces its default. A direct
 (dense) array that a sampled expression selects carries `IrArray::sampled_image`
 (set by `assertions::mark_sampled_cell_arrays` after lowering): the model
 declares `<array>_llg_sampled`, `llg_model_assertions_init` points it at the
-runtime image `llg_sampled_cells` returns, before any history domain reads its
+runtime image `llg_sampled_cells` returns (a row of
+`llg_sampled_register_cell_images`), before any history domain reads its
 initial value, and a sampled read indexes that image (`Frame::array_cell`).
 The runtime copies every cell of the image in each Preponed region. Arrays with
 no such read pay nothing.
@@ -224,7 +225,9 @@ unwinding detaches it before the container goes (`IrElementRef::companions`). A
 member of a subroutine record instead passes the record's own companion, chosen
 among the candidates by the run-time positions, or an empty call-owned
 container when none matches (`IrRefCompanion::Root`); below a member array the
-record holds in its own slot it is mirrored like an element's. A
+record holds in its own slot it is mirrored like an element's; a statement
+that changes that slot through an alias (`IrContainerStmt::TouchValue`)
+reloads its mirrors (`llg_native_ref_slot_stored`). A
 run-time index into a module-like record picks among the leaves' stable
 addresses instead (`IrElementRoot::Leaves`); for a whole record element, a
 statement call lowers once per element (`lower_per_record_element`). A `ref` event
@@ -334,8 +337,11 @@ object created by `new_container`), and a class property container is
 `llg_class_field(<receiver>, ...)` for a receiver-qualified alias
 (`IrContainer::receiver`, a plain handle read rendered without statements).
 Fixed-array properties start their storage when the object is created
-(`llg_dyn_value_fixed`): packed elements are allocated whole, value elements
-stored on use above `LLG_VALUE_DENSE_CELLS`.
+(`llg_dyn_fixed` for packed elements, `llg_dyn_value_fixed` for value
+elements); both store their elements on use above `LLG_VALUE_DENSE_CELLS`.
+Item paths into a value step through `native_values::item_path`: a fixed
+level above `LLG_DENSE_FIXED_ARRAY_CELLS` (`ir::fixed_cells`) is reached by
+`llg_value_cells_at` for a write and `llg_value_cells_read` for a read.
 Activation containers have no change dependencies, so waits and monitors on them
 reject; a monitor leaves out a helper's container formals, whose actuals it reads. An `IrDependency::NativeAccess` renders its receiver
 with `quiet_receivers` (no null report: `llg_class_field_quiet`,

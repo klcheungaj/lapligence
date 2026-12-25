@@ -302,21 +302,17 @@ fn assertion_model() -> ExecutionModel {
 #[test]
 fn the_model_registers_exactly_the_recorded_snapshots() {
     let source = render_with_sharing_threshold(&assertion_model(), 4).unwrap();
-    let registrations = source
-        .lines()
-        .filter(|line| {
-            line.contains("llg_sampled_register_value(")
-                || line.contains("llg_sampled_register_real(")
-        })
-        .map(str::trim)
-        .collect::<Vec<_>>();
     assert_eq!(
-        registrations,
+        registration_rows(&source, "llg_reg_sampled_signal"),
         vec![
-            "llg_sampled_1 = llg_sampled_register_value(&G_a);",
-            "llg_sampled_2 = llg_sampled_register_value(&G_b);",
-            "llg_sampled_6 = llg_sampled_register_real(&D_r);",
+            ".value = &G_a, .value_image = &llg_sampled_1",
+            ".value = &G_b, .value_image = &llg_sampled_2",
+            ".real = &D_r, .real_image = &llg_sampled_6",
         ],
+        "{source}"
+    );
+    assert!(
+        source.contains("llg_sampled_register_signals(llg_reg_sampled_signal_tables, "),
         "{source}"
     );
     // Reads go through the pointers the registrations set, declared before

@@ -36,6 +36,18 @@ static const llg_value_desc_t* llg_value_item_desc(
     return desc->element;
 }
 
+/* A fixed array of values stored on use (LLG_VALUE_FIXED_CELLS), in
+ * value_cells.c: a new store holding `desc`'s elements, whose events are
+ * new ones when `initial` (Table 6-7) and null otherwise (Table 7-1); its
+ * release; and a copy of `source` into one. */
+static llg_dyn_value_array_t* llg_value_fixed_cells_new(const llg_value_desc_t* desc,
+                                                       int32_t initial);
+static void llg_value_fixed_cells_free(llg_dyn_value_array_t* array);
+static void llg_value_fixed_cells_copy(llg_dyn_value_array_t* dst, const llg_value_t* source);
+static int32_t llg_dyn_value_cells_equality(const llg_dyn_value_array_t* a,
+                                            const llg_dyn_value_array_t* b,
+                                            int32_t case_equality);
+
 /* The type `count` indices select through a container whose elements have
  * type `element` (the first index selects an element), or NULL when the
  * path passes a non-container. */
@@ -90,6 +102,9 @@ static void llg_value_drop(llg_value_t* value) {
                 }
                 free(value->value.items);
             }
+            break;
+        case LLG_VALUE_FIXED_CELLS:
+            if (value->value.cells) llg_value_fixed_cells_free(value->value.cells);
             break;
         case LLG_VALUE_CONTAINER:
             if (value->value.container)
@@ -163,6 +178,9 @@ static int32_t llg_value_try_default_mode(llg_value_t* value,
                 }
             }
             return 1;
+        case LLG_VALUE_FIXED_CELLS:
+            value->value.cells = llg_value_fixed_cells_new(desc, initial);
+            return 1;
         case LLG_VALUE_CONTAINER:
             /* A nested queue or dynamic array is empty: the null default. */
             value->value.container = NULL;
@@ -215,15 +233,25 @@ static int32_t llg_value_desc_compatible(const llg_value_desc_t* dst,
              * validator admits only class handles there. */
             return dst->type_id != 0 && src->type_id != 0;
         case LLG_VALUE_AGGREGATE:
-        case LLG_VALUE_CONTAINER:
             return dst->type_id != 0 && dst->type_id == src->type_id;
+        /* A nested container's identity is its element type's; unpacked
+         * arrays are compatible by shape and element type (SV 7.6), so a
+         * container whose element type is declared in two places (the
+         * `int [int]` of two `int a[int][int][int]`) compares its elements. */
+        case LLG_VALUE_CONTAINER:
+            return dst->type_id != 0 && src->type_id != 0 &&
+                   (dst->type_id == src->type_id ||
+                    llg_value_desc_compatible(dst->element, src->element));
         case LLG_VALUE_ASSOC:
-            return dst->type_id != 0 && dst->type_id == src->type_id &&
+            return dst->type_id != 0 && src->type_id != 0 &&
                    dst->item_count == src->item_count &&
                    dst->packed_width == src->packed_width &&
                    dst->packed_signed == src->packed_signed &&
-                   dst->packed_two_state == src->packed_two_state;
+                   dst->packed_two_state == src->packed_two_state &&
+                   (dst->type_id == src->type_id ||
+                    llg_value_desc_compatible(dst->element, src->element));
         case LLG_VALUE_FIXED_ARRAY:
+        case LLG_VALUE_FIXED_CELLS:
             return dst->item_count == src->item_count &&
                    llg_value_desc_compatible(dst->element, src->element);
         default:
@@ -299,8 +327,11 @@ static int32_t llg_value_try_construct_copy(llg_value_t* target,
                     const llg_value_desc_t* item =
                         llg_value_item_desc(target_desc, i);
                     const llg_value_t* source_item =
-                        source->value.items && i < source_desc->item_count
-                            ? &source->value.items[i]
+                        source->value.items && i < source_desc->item_count &&
+                                (source_desc->kind == LLG_VALUE_AGGREGATE ||
+                                 source_desc->kind == LLG_VALUE_FIXED_ARRAY ||
+                                 source_desc->kind == LLG_VALUE_FIXED_CELLS)
+                            ? llg_value_item_read(source, i)
                             : NULL;
                     if (!llg_value_try_construct_copy(&target->value.items[i],
                                                       item, source_item)) {
@@ -309,6 +340,10 @@ static int32_t llg_value_try_construct_copy(llg_value_t* target,
                     }
                 }
             }
+            return 1;
+        case LLG_VALUE_FIXED_CELLS:
+            target->value.cells = llg_value_fixed_cells_new(target_desc, 1);
+            llg_value_fixed_cells_copy(target->value.cells, source);
             return 1;
         case LLG_VALUE_CONTAINER:
             if (source_desc->kind == LLG_VALUE_CONTAINER)
@@ -347,6 +382,13 @@ static void llg_value_replace_in_place(llg_value_t* target,
             llg_value_replace_in_place(&target->value.items[i],
                                        &replacement->value.items[i]);
         free(replacement->value.items);
+        return;
+    }
+    /* Cells that differ take the replacement's elements in place. */
+    if (desc->kind == LLG_VALUE_FIXED_CELLS && desc == replacement->desc &&
+        target->value.cells && replacement->value.cells) {
+        llg_value_fixed_cells_copy(target->value.cells, replacement);
+        llg_value_drop(replacement);
         return;
     }
     if (desc->kind == LLG_VALUE_STRING && desc == replacement->desc) {
@@ -410,6 +452,10 @@ static int32_t llg_value_equal(const llg_value_t* a, const llg_value_t* b) {
                     return 0;
             }
             return 1;
+        case LLG_VALUE_FIXED_CELLS:
+            return a->value.cells && b->value.cells &&
+                   llg_dyn_value_cells_equality(a->value.cells, b->value.cells, 1) ==
+                       LLG_VALUE_EQUAL;
         case LLG_VALUE_CONTAINER:
             return llg_nested_seq_equal(a->value.container,
                                         b->value.container);
@@ -493,6 +539,10 @@ int32_t llg_value_equality(const llg_value_t* a, const llg_value_t* b,
             return llg_value_items_equality(a->value.items, a->desc->item_count,
                                             b->value.items, b->desc->item_count,
                                             case_equality);
+        case LLG_VALUE_FIXED_CELLS:
+            if (!a->value.cells || !b->value.cells)
+                return a->value.cells == b->value.cells ? LLG_VALUE_EQUAL : LLG_VALUE_UNEQUAL;
+            return llg_dyn_value_cells_equality(a->value.cells, b->value.cells, case_equality);
         case LLG_VALUE_CONTAINER:
             return llg_nested_seq_equality(a->value.container,
                                            b->value.container, case_equality);
@@ -508,11 +558,6 @@ static sv4_t llg_equality_result(int32_t equality, int32_t negate) {
     if (equality == LLG_VALUE_EQUALITY_UNKNOWN) return sv4_x(1, 0);
     return sv4_from_u64((equality == LLG_VALUE_EQUAL) != (negate != 0), 1, 0);
 }
-
-/* Whole-array equality where an array keeps lazy cells (value_cells.c). */
-static int32_t llg_dyn_value_cells_equality(const llg_dyn_value_array_t* a,
-                                            const llg_dyn_value_array_t* b,
-                                            int32_t case_equality);
 
 sv4_t llg_dyn_value_equal(const llg_dyn_value_array_t* a,
                           const llg_dyn_value_array_t* b, int32_t case_equality,
@@ -547,10 +592,18 @@ static int32_t llg_packed_items_equality(const sv4_t* a, size_t a_count,
 
 sv4_t llg_dyn_equal(const llg_dyn_array_t* a, const llg_dyn_array_t* b,
                     int32_t case_equality, int32_t negate) {
-    return llg_equality_result(
-        llg_packed_items_equality(a->data, a->size, b->data, b->size,
-                                  case_equality),
-        negate);
+    if (a->cells && b->cells)
+        return llg_equality_result(llg_dyn_value_cells_equality(a->cells, b->cells, case_equality),
+                                   negate);
+    sv4_t* a_scratch;
+    sv4_t* b_scratch;
+    const sv4_t* a_data = llg_dyn_borrow_all(a, &a_scratch);
+    const sv4_t* b_data = llg_dyn_borrow_all(b, &b_scratch);
+    int32_t equality =
+        llg_packed_items_equality(a_data, a->size, b_data, b->size, case_equality);
+    free(a_scratch);
+    free(b_scratch);
+    return llg_equality_result(equality, negate);
 }
 
 sv4_t llg_queue_equal(const llg_queue_t* a, const llg_queue_t* b,
@@ -580,6 +633,7 @@ int32_t llg_value_desc_copy_policy(const llg_value_desc_t* desc) {
         case LLG_VALUE_STRING:
         case LLG_VALUE_AGGREGATE:
         case LLG_VALUE_FIXED_ARRAY:
+        case LLG_VALUE_FIXED_CELLS:
         case LLG_VALUE_CONTAINER:
         case LLG_VALUE_ASSOC:
             return LLG_VALUE_COPY_DEEP;
@@ -629,6 +683,7 @@ static int32_t llg_value_desc_valid_at(const llg_value_desc_t* desc,
                     return 0;
             return 1;
         case LLG_VALUE_FIXED_ARRAY:
+        case LLG_VALUE_FIXED_CELLS:
             return desc->item_count != 0 &&
                    desc->item_count <= SIZE_MAX / sizeof(llg_value_t) &&
                    !desc->members && desc->member_count == 0 &&
@@ -660,6 +715,19 @@ void llg_value_desc_check(const llg_value_desc_t* desc, const char* label) {
 }
 
 static void llg_value_trace_at(const llg_value_t* value,
+                               llg_value_visit_fn visit, void* context);
+
+struct llg_value_trace_cells {
+    llg_value_visit_fn visit;
+    void* context;
+};
+
+static void llg_value_trace_cell(void* context, const llg_value_t* value) {
+    const struct llg_value_trace_cells* trace = context;
+    llg_value_trace_at(value, trace->visit, trace->context);
+}
+
+static void llg_value_trace_at(const llg_value_t* value,
                                llg_value_visit_fn visit, void* context) {
     if (!value || !value->desc) return;
     const llg_value_desc_t* desc = value->desc;
@@ -675,6 +743,12 @@ static void llg_value_trace_at(const llg_value_t* value,
             if (value->value.items)
                 for (size_t i = 0; i < desc->item_count; ++i)
                     llg_value_trace_at(&value->value.items[i], visit, context);
+            break;
+        case LLG_VALUE_FIXED_CELLS:
+            if (value->value.cells) {
+                struct llg_value_trace_cells trace = {visit, context};
+                llg_dyn_value_visit(value->value.cells, llg_value_trace_cell, &trace);
+            }
             break;
         case LLG_VALUE_CONTAINER:
             if (value->value.container)

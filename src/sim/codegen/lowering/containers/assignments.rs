@@ -31,13 +31,34 @@ impl ExpandedConditional for ContainerConditional {
         dst: Option<&usize>,
         arm: NodeId,
     ) -> Result<IrStmt, String> {
-        let statement =
-            cg.lower_container_into(path, self.type_node, *dst.unwrap_or(&self.dst), arm)?;
         // A member of a record element read after an effect of the
         // condition is bound here, after the condition (decision EO-D4).
         // An ambiguous predicate lowers each alternative again beside the
-        // lowering a known one assigns, so the bindings are kept.
-        if let Some(bindings) = cg.take_placed_interface_bindings(arm) {
+        // lowering a known one assigns, so the bindings are kept. They are
+        // taken first: the alternative's own staging below places fresh
+        // bindings for each lowering at the alternative when the array it
+        // reads is below one of them.
+        let placed = cg.take_placed_interface_bindings(arm);
+        let staged = cg.stage_conditional_arm(path, arm)?;
+        let statement =
+            cg.lower_container_into(path, self.type_node, *dst.unwrap_or(&self.dst), arm);
+        let own = cg.take_placed_interface_bindings(arm);
+        let statement = match staged {
+            Some(mut bindings) => {
+                cg.end_element_member_staging();
+                bindings.extend(own.into_iter().flatten());
+                bindings.push(statement?);
+                IrStmt::Block(bindings)
+            }
+            None => match own {
+                Some(mut bindings) => {
+                    bindings.push(statement?);
+                    IrStmt::Block(bindings)
+                }
+                None => statement?,
+            },
+        };
+        if let Some(bindings) = placed {
             cg.repeated_member_bindings.insert(arm, bindings);
         }
         Ok(match cg.repeated_member_bindings.get(&arm) {
@@ -479,6 +500,50 @@ impl<'a> Codegen<'a> {
             .map_err(|error| self.locate_error(rhs, error))
     }
 
+    /// A queue slice assigned to dynamic array `dst` (`d = q[1:2]`, and a
+    /// queue nested in an element written whole, whose value travels in a
+    /// dynamic temporary): an element copy (SV 7.6) through a queue
+    /// temporary the slice fills. `None` for other sources.
+    fn lower_queue_slice_into_dynamic(
+        &mut self,
+        path: &str,
+        dst: usize,
+        rhs: NodeId,
+    ) -> Result<Option<IrStmt>, String> {
+        if !matches!(self.model.containers[dst].kind, IrContainerKind::Dynamic) {
+            return Ok(None);
+        }
+        let source = match self.kind(rhs) {
+            NodeKind::Expr(ExprKind::Cast { operand, .. })
+                if self.db.is_implicit_conversion(rhs) =>
+            {
+                *operand
+            }
+            _ => rhs,
+        };
+        if !matches!(
+            self.kind(source),
+            NodeKind::Expr(ExprKind::PartSelect { .. })
+        ) {
+            return Ok(None);
+        }
+        let Some(sources) = self.lower_queue_sources(path, source)? else {
+            return Ok(None);
+        };
+        let queue = self.container_temporary_like(dst);
+        self.model.containers[queue].kind = IrContainerKind::Queue {
+            maximum_elements: None,
+        };
+        Ok(Some(IrStmt::Block(vec![
+            IrStmt::Container(Box::new(IrContainerStmt::Declare(queue))),
+            IrStmt::Container(Box::new(IrContainerStmt::QueueAssign {
+                container: queue,
+                sources,
+            })),
+            IrStmt::Container(Box::new(IrContainerStmt::Copy { dst, src: queue })),
+        ])))
+    }
+
     /// [`Self::lower_container_into`] before its failure is located.
     fn lower_container_into_unlocated(
         &mut self,
@@ -587,6 +652,9 @@ impl<'a> Codegen<'a> {
                     count,
                 );
             }
+        }
+        if let Some(statement) = self.lower_queue_slice_into_dynamic(path, dst.ir, rhs)? {
+            return Ok(statement);
         }
         if let Some(statement) = self.lower_bitstream_cast_container_assignment(path, rhs, &dst)? {
             return Ok(statement);
@@ -711,7 +779,13 @@ impl<'a> Codegen<'a> {
                     return Ok(IrStmt::Block(statements));
                 }
             }
+            if let Some(statement) = self.view_from_element(path, dst.ir, rhs)? {
+                return Ok(statement);
+            }
             self.reject_native_row_copy(path, rhs)?;
+            if let Some(error) = self.record_result_member_error(rhs, path) {
+                return Err(error);
+            }
             return Err(format!(
                 "resizable container assignment in `{path}` from `{}` is not supported",
                 self.message_text(rhs, "this source")
@@ -819,6 +893,51 @@ impl<'a> Codegen<'a> {
     /// `dst = q.pop_front()` over a queue of containers: the end element is
     /// read into `dst` and then removed, so an empty queue leaves `dst` empty
     /// (SV 7.10.2.4) and reports the removal. `None` for other sources.
+    /// The position `pop_back` (`back`) or `pop_front` removes from `queue`.
+    fn queue_pop_position(queue: usize, back: bool) -> IrExpr {
+        if !back {
+            return pattern_key_expr(0, 32, true, true);
+        }
+        crate::sim::codegen::lowering::common_bin_expr(
+            IrBinOp::Sub,
+            Self::queue_size(queue),
+            pattern_key_expr(1, 32, true, true),
+        )
+    }
+
+    fn queue_size(queue: usize) -> IrExpr {
+        IrExpr::new(
+            IrExprKind::Container(Box::new(IrContainerExpr::Size(queue))),
+            32,
+            true,
+            None,
+        )
+    }
+
+    /// The removal of the element `pop_back` (`back`) or `pop_front` takes
+    /// from `queue`: an empty queue is left as it is, without a warning, as
+    /// a pop of one returns its default (SV 7.10.2.4-5).
+    pub(in super::super) fn queue_pop_removal(queue: usize, back: bool) -> IrStmt {
+        IrStmt::If {
+            cond: IrExpr::new(
+                IrExprKind::Bin {
+                    op: IrBinOp::Neq,
+                    a: Box::new(Self::queue_size(queue)),
+                    b: Box::new(pattern_key_expr(0, 32, true, true)),
+                },
+                1,
+                false,
+                None,
+            ),
+            then_: vec![IrStmt::Container(Box::new(IrContainerStmt::DeleteIndex {
+                container: queue,
+                index: Self::queue_pop_position(queue, back),
+            }))],
+            els: None,
+            check: crate::sim::ir::IrUniquePriorityCheck::None,
+        }
+    }
+
     fn nested_pop_into(&mut self, dst: usize, rhs: NodeId) -> Option<IrStmt> {
         let NodeKind::MethodCall {
             name,
@@ -840,21 +959,7 @@ impl<'a> Codegen<'a> {
         else {
             return None;
         };
-        let index = if back {
-            let size = IrExpr::new(
-                IrExprKind::Container(Box::new(IrContainerExpr::Size(queue))),
-                32,
-                true,
-                None,
-            );
-            crate::sim::codegen::lowering::common_bin_expr(
-                IrBinOp::Sub,
-                size,
-                pattern_key_expr(1, 32, true, true),
-            )
-        } else {
-            pattern_key_expr(0, 32, true, true)
-        };
+        let index = Self::queue_pop_position(queue, back);
         let root = |write: bool| {
             crate::sim::ir::IrValueItemRoot::Element(IrChandleExpr::ContainerElement {
                 container: queue,
@@ -882,10 +987,7 @@ impl<'a> Codegen<'a> {
             })),
             IrStmt::Container(Box::new(IrContainerStmt::Copy { dst, src: alias })),
         ];
-        statements.push(IrStmt::Container(Box::new(IrContainerStmt::DeleteIndex {
-            container: queue,
-            index,
-        })));
+        statements.push(Self::queue_pop_removal(queue, back));
         Some(IrStmt::Block(statements))
     }
 

@@ -84,6 +84,15 @@ pub(in crate::sim::codegen) fn deferred_display_task(name: &str) -> bool {
     )
 }
 
+/// Whether `name` formats its arguments into a string (`$sformatf`,
+/// `$sformat`, `$swrite`...).
+pub(in crate::sim::codegen) fn string_format_task(name: &str) -> bool {
+    matches!(
+        name,
+        "$sformatf" | "$sformat" | "$swrite" | "$swriteb" | "$swriteo" | "$swriteh"
+    )
+}
+
 /// Whether `name` is a task that prints while its statement runs and lets the
 /// run continue: an immediate display task, `$info`, `$warning` or `$error`.
 pub(in crate::sim::codegen) fn immediate_output_task(name: &str) -> bool {
@@ -544,10 +553,7 @@ fn net_array_cell(model: &IrModel, array: usize, indices: &[IrExpr]) -> Option<u
         return None;
     }
     let linear = constant_array_cell(array, indices)?;
-    array
-        .net_elements
-        .iter()
-        .find_map(|(element, signal)| (*element == linear).then_some(*signal))
+    array.net_element_signal(linear)
 }
 
 /// The linear cell of `array` that constant `indices` (one per dimension)

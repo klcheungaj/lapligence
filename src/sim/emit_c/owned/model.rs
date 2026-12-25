@@ -1445,7 +1445,10 @@ fn member_function_unlocated<'a, 'm>(
     frame.storage_names = Some(names);
     frame.instance_payloads =
         super::super::model::sharing::generate_iteration(process.label()) || process.port_link();
-    frame.comb_outputs = Some(Vec::new());
+    frame.comb_outputs = Some(Default::default());
+    // A member's contributions to consecutive driver slots loop over one
+    // row table like a process's (`net_batches.rs`).
+    frame.batch_owner = Some(process.c_name.clone());
     frame.cell_eligibility = frame_cells::CellEligibility::analyze(
         ctx,
         evaluation
@@ -1491,16 +1494,28 @@ fn member_function_unlocated<'a, 'm>(
     // when its body registers an owner.
     let prologue = frame.feed_prologue(frame.registers_owners())?;
     let outputs = frame.comb_outputs.take().unwrap_or_default();
+    let (entries, counts) = outputs.describe_entries();
     let description = format!(
-        "if (llg_comb_describe(describe, (const llg_wait_dependency_t[]){{ {} }}, {}, {}, {}u, {}u, {})) goto _llg_return;",
+        "if (llg_comb_describe{}(describe, (const llg_wait_dependency_t[]){{ {} }}, {}, {}, {}{}u, {}u, {})) goto _llg_return;",
+        if counts.is_some() { "_runs" } else { "" },
         dependencies.join(", "),
         dependencies.len(),
-        if outputs.is_empty() {
+        if entries.is_empty() {
             "NULL".to_owned()
         } else {
-            format!("(sv4_t* const[]){{ {} }}", outputs.join(", "))
+            format!("(sv4_t* const[]){{ {} }}", entries.join(", "))
         },
-        outputs.len(),
+        counts.map_or_else(String::new, |counts| {
+            format!(
+                "(const uint32_t[]){{ {} }}, ",
+                counts
+                    .iter()
+                    .map(|count| format!("{count}u"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }),
+        entries.len(),
         frame.temp_slots(),
         if evaluation.waits_first {
             "LLG_COMB_WAITS_FIRST"
