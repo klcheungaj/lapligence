@@ -64,3 +64,39 @@ target."
 delay the assignment of the new value to the left-hand side, but the
 right-hand expression shall be evaluated before the delay, instead of after
 the delay."
+
+## Containers of fixed arrays of integral records (`record_array_elements`)
+
+A queue, dynamic or associative array whose elements are fixed arrays of
+records with integral members (`ii_t qa[$][2]` written `ii2_t qa[$]`) keeps
+each element as items. Comparing an element with an array variable
+(`qa[0] == fa`) failed with "native record comparison ... needs record
+variables on both sides", a pop into an array variable (`fb = qa.pop_back()`)
+with "unsupported expression", and a cell of an element read whole into an
+array cell, compared, or read at a run-time index (`fb[0] = qa[0][1]`,
+`qa[0][1] == fa[1]`, `e = qa[0][i]`) with "cannot resolve its array base".
+The array variable now becomes an element-typed value for the comparison, a
+pop moves the element into a lexical value whose items fill the array, and a
+cell reads as the packed image of its members' leaves. Four-state members,
+a real-cell array, nonblocking pops and dynamic and associative arrays are
+covered.
+
+The expected output agrees with the industry-standard simulator except for
+three lines, which follow the clauses: `ne 0 1 1`, `dyn 1 0 assoc 1 0` and
+`lx2 0 1`. That simulator compares an element of such a queue or associative
+array with an array variable as equal when they differ only in a cell after
+the first (it prints `ne 1 0 0`, `assoc 1 1` and `lx2 1 0`; a probe shows the
+same for `[1].k` and `[1].v` of a two-cell array, while a difference in `[0]`
+compares unequal and two array variables compare correctly), which 7.4.3
+does not allow.
+
+7.4.3 (L8089-8095): "The following operations can be performed on all
+arrays, packed or unpacked. [...] — Equality operations on the array or
+slice of the array, e.g., A==B, A[i:j] != B[i:j]"
+
+11.2.2 (L14174-14175): "Aggregate expressions can be copied in an
+assignment, through a port, or as an argument to a subroutine. Aggregate
+expressions can also be compared with equality or inequality operators."
+
+7.10.2.5 (L9129): "The pop_back() method removes and returns the last
+element of the queue."

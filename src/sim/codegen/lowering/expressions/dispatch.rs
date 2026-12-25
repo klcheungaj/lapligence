@@ -956,6 +956,9 @@ impl<'a> Codegen<'a> {
                 "class container property `{property}` in `{scope_path}` selected through a handle is supported only in procedural statements (SIM-011)"
             ));
         }
+        if let Some(image) = self.element_cell_image(scope_path, h)? {
+            return Ok(image);
+        }
         let ai = self
             .record_column_select(h)
             .map(|(column, _)| column)

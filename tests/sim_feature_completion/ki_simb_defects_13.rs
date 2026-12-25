@@ -27,3 +27,14 @@ fn slot_member_arrays_assign_nonblocking() {
     );
     sim_cli::run_case_backend_parity(SUITE, "slot_member_array_nbas", expected, &[], &[]);
 }
+
+/// Elements of queue, dynamic and associative arrays of fixed arrays of
+/// integral records compare with array variables, pop into them, and their
+/// cells read whole at constant and run-time indices.
+#[test]
+fn record_array_elements_compare_pop_and_select_cells() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_13/record_array_elements.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "record_array_elements", expected, &[], &[]);
+}

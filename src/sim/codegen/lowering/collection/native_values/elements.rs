@@ -790,10 +790,19 @@ impl Codegen<'_> {
     /// storage whose cells are integral, real or integral records; `None`
     /// for other elements.
     fn fixed_element_row(&self, selection: &ElementSelection) -> Option<(u64, IrContainerElement)> {
+        self.fixed_container_row(selection.container, selection.depth())
+    }
+
+    /// [`Self::fixed_element_row`] of the element of `container` at `depth`.
+    fn fixed_container_row(
+        &self,
+        container: usize,
+        depth: usize,
+    ) -> Option<(u64, IrContainerElement)> {
         let IrContainerElement::FixedArray {
             dimensions,
             element,
-        } = self.container_element_type(selection.container, selection.depth())?
+        } = self.container_element_type(container, depth)?
         else {
             return None;
         };
@@ -875,9 +884,11 @@ impl Codegen<'_> {
         Ok(Some(view.array))
     }
 
-    /// `row = da[k]`: every cell of an unpacked-array element of container
-    /// storage, copied into the whole fixed-array variable `lhs` in one
-    /// statement (SV 7.6). A missing element reads the Table 7-1 default.
+    /// `row = da[k]` or `row = q.pop_back()`: every cell of an
+    /// unpacked-array element of container storage, copied into the whole
+    /// fixed-array variable `lhs` in one statement (SV 7.6). A missing
+    /// element reads the Table 7-1 default; a pop moves the element into a
+    /// lexical value first.
     pub(in crate::sim::codegen) fn lower_row_from_element(
         &mut self,
         path: &str,
@@ -886,17 +897,40 @@ impl Codegen<'_> {
         nba: bool,
     ) -> Result<Option<IrStmt>, String> {
         let source = self.p30_unwrap_cast(rhs);
-        let Some(selection) = self.record_element_of(source) else {
-            return Ok(None);
+        let (container, depth, selection) = match self.record_element_of(source) {
+            Some(selection) => (selection.container, selection.depth(), Some(selection)),
+            None => match self.record_queue_pop(source) {
+                Some((container, _)) => (container, 1, None),
+                None => return Ok(None),
+            },
         };
-        let Some((total, leaf)) = self.fixed_element_row(&selection) else {
+        let Some((total, leaf)) = self.fixed_container_row(container, depth) else {
             return Ok(None);
         };
         let Some(array) = self.row_variable(path, lhs, total, &leaf)? else {
             return Ok(None);
         };
-        let root = self.element_row_root(path, &selection, false)?;
-        Ok(Some(if self.model.arrays[array].real {
+        let mut setup = Vec::new();
+        let root = match selection {
+            Some(selection) => self.element_row_root(path, &selection, false)?,
+            None => {
+                let Some((container, _, slot)) = self.element_source(path, source)? else {
+                    return Ok(None);
+                };
+                let element = self
+                    .container_element_type(container, 1)
+                    .ok_or("queue element has no type")?;
+                let value = self.element_value_temporary(element);
+                setup.push(IrStmt::NativeValueDeclare(value));
+                setup.push(IrStmt::Container(Box::new(IrContainerStmt::GetValue {
+                    container,
+                    slot,
+                    value,
+                })));
+                IrValueItemRoot::Value(value)
+            }
+        };
+        let copy = if self.model.arrays[array].real {
             IrStmt::Container(Box::new(IrContainerStmt::RealColumnAssign {
                 array,
                 source: None,
@@ -914,7 +948,12 @@ impl Codegen<'_> {
                 }),
                 nba,
             }
-        }))
+        };
+        if setup.is_empty() {
+            return Ok(Some(copy));
+        }
+        setup.push(copy);
+        Ok(Some(IrStmt::Block(setup)))
     }
 
     /// `da[k] = row`: the whole fixed-array variable `rhs` stored into the
@@ -1467,11 +1506,7 @@ impl Codegen<'_> {
         let source = match self.whole_fixed_view(row) {
             Some(view) if self.view_holds(view, &ty) => Row::View(view),
             Some(_) => return Ok(None),
-            None if matches!(
-                **cell,
-                IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
-            ) =>
-            {
+            None if row_cell(cell) => {
                 let total = dimensions
                     .iter()
                     .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)) + 1)
@@ -2079,6 +2114,63 @@ impl Codegen<'_> {
             ));
         }
         Ok((!reads.is_empty()).then_some(reads))
+    }
+
+    /// The packed image of a record of integral members that `node` selects
+    /// whole below a record or unpacked-array element of container storage
+    /// (`qa[0][1]`, `qa[0][i]` of `ii_t qa[$][2]`): its leaves read in place,
+    /// joined in the record's packed layout, so it reads, compares and
+    /// assigns as one integral value. `None` for other operands.
+    pub(in crate::sim::codegen) fn element_cell_image(
+        &mut self,
+        path: &str,
+        node: NodeId,
+    ) -> Result<Option<IrExpr>, String> {
+        let Some(descriptor) = self.query_descriptor(node).cloned() else {
+            return Ok(None);
+        };
+        if !matches!(descriptor.shape, TypeShape::Aggregate(_)) {
+            return Ok(None);
+        }
+        let Some(width) = Self::fixed_descriptor_width(&descriptor) else {
+            return Ok(None);
+        };
+        let Some(reads) = self.element_member_leaf_reads(path, node)? else {
+            return Ok(None);
+        };
+        let mut pieces = Vec::with_capacity(reads.len());
+        for (leaf, value) in reads {
+            let LeafValue::Packed(value) = value else {
+                return Ok(None);
+            };
+            let Some((member, lsb)) = Self::fixed_descriptor_path(&descriptor, &leaf) else {
+                return Ok(None);
+            };
+            let Some(member_width) = Self::fixed_descriptor_width(&member) else {
+                return Ok(None);
+            };
+            pieces.push((lsb, IrExpr::convert_to(value, member_width, false)));
+        }
+        // The leaves tile the packed value exactly once (no union overlay).
+        pieces.sort_by_key(|piece| std::cmp::Reverse(piece.0));
+        let mut top = width;
+        for (lsb, piece) in &pieces {
+            if lsb.checked_add(piece.width) != Some(top) {
+                return Ok(None);
+            }
+            top = *lsb;
+        }
+        if top != 0 {
+            return Ok(None);
+        }
+        Ok(Some(IrExpr::new(
+            IrExprKind::Concat {
+                parts: pieces.into_iter().map(|(_, piece)| piece).collect(),
+            },
+            width,
+            false,
+            None,
+        )))
     }
 
     /// [`Self::element_member_leaf_reads`] for a selection with a run-time

@@ -439,7 +439,11 @@ Macros, includes and their edition-specific behavior are counted in §11.
   ports, member-wise equality, patterns).
   Records with queue and dynamic-array members are also container and
   fixed-array elements (an element keeps them inside its value; statements
-  naming an element's member stage it). Scalar members of a native record
+  naming an element's member stage it). An element that is a fixed array of
+  records with integral members compares with an array variable, pops into
+  one, and its cells read whole at constant and run-time indices
+  ([ki_simb_defects_13](../tests/fixtures/sim/feature_completion/ki_simb_defects_13/readme.md)).
+  Scalar members of a native record
   call result (`f(x).s`, `f(x).n + 1`) and nested record pattern items from
   calls (`'{inner: f()}`) are evaluated through a temporary. Multidimensional
   fixed arrays of strings, handles and native records keep their cells in one

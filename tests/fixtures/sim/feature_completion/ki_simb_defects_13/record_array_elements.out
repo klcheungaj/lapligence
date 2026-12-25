@@ -1,0 +1,16 @@
+eq 1 0 1 1
+ne 0 1 1
+if eq
+dyn 1 0 assoc 1 0
+cell 2147483647 4
+run 3 -7
+rows 2147483647 4 3 -7
+cells 1 0 0
+front 2147483647 -7 1
+back -7 2147483647 0
+lx 1 x 1
+lx2 0 1
+lx3 z010 0 10x1
+lx4 10x1 -2 0
+real 2.5 0
+nba 3 40 0
