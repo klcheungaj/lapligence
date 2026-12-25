@@ -291,11 +291,15 @@ that triggers the settle pass from any region (`g.comb.ready` makes `region_pend
 true, so the scheduler returns to the Active region and runs the pass first).
 A plain net group (every bit has one strong, undelayed driver, SB-D6) has no
 driver slot: its drivers store their bits into `resolved` through
-`llg_net_store`/`llg_net_store_selected` ("Plain groups" in
-`combinational.c`), which take the same rule for a part (`comb_plain_part`,
-marking only the readers of the changed bits), publish the part otherwise
-(`sig_write_range`, or `LLG_COMB_PUBLISH` for a writer that is no member) and
-refresh the alias parts that read it. Statistics count members as processes;
+`llg_net_store_bits_v` (a value of at most 64 bits as its words) and
+`llg_net_store_bits` (a descriptor) at the select's low bit, which may place
+the bits partly or wholly outside the net, keeping only those inside
+(IEEE 1800-2009 11.5.1; "Plain groups" in `combinational.c`). They take the
+same rule for a part (`comb_plain_part`, marking only the readers of the
+changed bits, by a word mask for a narrow part), set a narrow part in the
+words of `resolved` where no B plane appears or goes, publish the part
+otherwise (`sig_write_range`, or `LLG_COMB_PUBLISH` for a writer that is no
+member) and refresh the alias parts that read it. Statistics count members as processes;
 a release through VPI marks the member of a `LLG_REDRIVE_MEMBER` row. Members
 never appear as threads, so a model with the VPI catalog keeps its procedures
 processes ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#combinational-members)).

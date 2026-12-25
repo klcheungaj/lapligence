@@ -13,7 +13,9 @@
  * compares keep every plane and the shape. The value-class kernels
  * (value/class.h) give the words of a value with X and Z as the VPI words of
  * the exact routines, store words back into a descriptor of the type's shape,
- * and convert words to an index as the exact index conversions do. Only
+ * and convert words to an index as the exact index conversions do; the
+ * range kernels read and store the words of a range of a value as the exact
+ * selects and range copies do. Only
  * llg_value.h names are used, so the same source checks the legacy and the
  * compact backend. */
 #include "llg_value.h"
@@ -475,6 +477,58 @@ static void wide_slices(void) {
     }
 }
 
+/* The range kernels (value/class.h) on values of 1 to 512 bits with X and
+ * Z: the words of bits [low, low + count) are the VPI words of the exact
+ * select, and a put of words either stores them as the exact range copy
+ * does or reports that it stored nothing and leaves the value as it was. */
+static void range_kernels(void) {
+    static const uint32_t widths[] = {1, 7, 63, 64, 65, 127, 128, 129, 200, 512};
+    for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); ++i) {
+        uint32_t width = widths[i];
+        for (uint32_t round = 0; round < 6; ++round) {
+            uint64_t bits[8], x[8], z[8];
+            for (size_t word = 0; word < 8; ++word) {
+                bits[word] = next_random();
+                x[word] = round & 1u ? next_random() & next_random() : 0;
+                z[word] = round & 2u ? next_random() & next_random() & ~x[word] : 0;
+                // The canonical planes every operation leaves (the legacy
+                // sv4_from_limbs copies its input as given).
+                bits[word] &= ~(x[word] | z[word]);
+            }
+            sv4_t value = sv4_from_limbs(bits, x, z, width, 0);
+            for (uint32_t low = 0; low < width; low += 1 + (low % 5u) + low / 8u) {
+                for (uint32_t count = 1; count <= 64 && low + count <= width;
+                     count += count < 3 || count == 63 ? 1 : 29) {
+                    sv4_t part = sv4_part_select(value, (int64_t)low + count - 1, low);
+                    llg_sv4_vpi_word_t word = llg_sv4_vpi_word(part, 0);
+                    ++checks;
+                    if (llg_nv_range_a(&value, low, count) != word.aval ||
+                        llg_nv_range_b(&value, low, count) != word.bval)
+                        fail("range", width, 0, low, count, 0, round, "words of a range");
+                    uint64_t m = width_mask(count);
+                    uint64_t a = next_random() & m;
+                    uint64_t b = round >= 4 ? next_random() & m : 0;
+                    sv4_t stored = sv4_clone(&value);
+                    sv4_t expected = sv4_clone(&value);
+                    sv4_t words = llg_nv_descriptor(a, b, count, 0);
+                    llg_sv4_range_copy(&expected, low, words);
+                    int32_t put = llg_nv_range_put(&stored, low, count, a, b);
+                    ++checks;
+                    if (!sv4_same(stored, put ? expected : value) ||
+                        (sv4_is_unknown(stored) != 0) !=
+                            (sv4_is_unknown(put ? expected : value) != 0))
+                        fail("range put", width, 0, low, count, 0, round, "stored range");
+                    llg_nv_descriptor_end(&words);
+                    sv4_destroy(&expected);
+                    sv4_destroy(&stored);
+                    sv4_destroy(&part);
+                }
+            }
+            sv4_destroy(&value);
+        }
+    }
+}
+
 int main(void) {
     for (uint32_t w = 1; w <= 64; ++w) {
         for (int32_t s = 0; s < 2; ++s) {
@@ -502,6 +556,7 @@ int main(void) {
         }
     }
     wide_slices();
+    range_kernels();
     if (failures) {
         fprintf(stderr, "narrow_differential: %" PRIu64 " of %" PRIu64 " checks failed\n", failures,
                 checks);

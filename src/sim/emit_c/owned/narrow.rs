@@ -997,7 +997,19 @@ impl<'m> Frame<'_, 'm> {
     ) -> Result<Value, String> {
         let mut tree = Tree::default();
         let native = self.narrow_render(plan, &mut tree)?;
-        let shape = plan.shape();
+        self.narrow_rendered_value(expr, plan.shape(), tree, native, converted)
+    }
+
+    /// [`Self::narrow_value`] of a tree of `shape` already rendered into
+    /// `tree` and `native`.
+    fn narrow_rendered_value(
+        &mut self,
+        expr: &IrExpr,
+        shape: Shape,
+        mut tree: Tree,
+        native: Option<String>,
+        converted: Option<(Shape, bool)>,
+    ) -> Result<Value, String> {
         let condition = tree.exact_test();
         let value = match (&native, &condition) {
             (Some(_), Some(condition)) => {
@@ -1135,19 +1147,76 @@ impl<'m> Frame<'_, 'm> {
         consumer: &WordsConsumer,
     ) -> Result<bool, String> {
         let target = Shape::new(width, signed);
-        if self.narrow_exact != 0 || !target.narrow() || !Shape::of(expr).narrow() {
-            return Ok(false);
-        }
-        let Some(plan) = self.narrow_plan(expr, Position::ROOT) else {
+        let Some(plan) = self.narrow_assigned_plan(expr, target, two_state) else {
             return Ok(false);
         };
+        self.narrow_consume(expr, &plan, Some((target, two_state)), consumer)?;
+        Ok(true)
+    }
+
+    /// Hand `expr`, converted for a target of the given shape as
+    /// [`Self::narrow_consume_assigned`] takes it, to `consumer` by one call:
+    /// by its words when the tree's native rendering needs no test (no leaf
+    /// can hold X or Z and every operator is defined), otherwise by the
+    /// descriptor entry with the tree's value, which both renderings write,
+    /// so a store site holds one form of the consumer, not both.
+    /// `Ok(false)`: not such a tree, and nothing was emitted.
+    pub(super) fn narrow_consume_assigned_once(
+        &mut self,
+        expr: &IrExpr,
+        width: u32,
+        signed: bool,
+        two_state: bool,
+        consumer: &WordsConsumer,
+    ) -> Result<bool, String> {
+        let target = Shape::new(width, signed);
+        let Some(plan) = self.narrow_assigned_plan(expr, target, two_state) else {
+            return Ok(false);
+        };
+        let mut tree = Tree::default();
+        let native = self.narrow_render(&plan, &mut tree)?;
+        if let (Some(native), None) = (&native, tree.exact_test()) {
+            self.tree_steps(&mut tree);
+            self.line(consumer.call(native, "0ULL"));
+            for leaf in tree.owned {
+                self.discard(leaf);
+            }
+            return Ok(true);
+        }
+        let value = self.narrow_rendered_value(
+            expr,
+            plan.shape(),
+            tree,
+            native,
+            Some((target, two_state)),
+        )?;
+        self.line(consumer.descriptor_call(&value.address()));
+        self.discard(value);
+        Ok(true)
+    }
+
+    /// The tree of `expr` converted for a whole packed `target` (and to two
+    /// states for a `two_state` one) as a store converts it, when the value
+    /// and the conversion are a narrow tree; `None` for a constant, or a leaf
+    /// with the target's shape and nothing to convert, which the caller reads
+    /// in place.
+    fn narrow_assigned_plan<'e>(
+        &self,
+        expr: &'e IrExpr,
+        target: Shape,
+        two_state: bool,
+    ) -> Option<Plan<'e>> {
+        if self.narrow_exact != 0 || !target.narrow() || !Shape::of(expr).narrow() {
+            return None;
+        }
+        let plan = self.narrow_plan(expr, Position::ROOT)?;
         let source = plan.shape();
         if matches!(plan, Plan::Const { .. })
             || (matches!(plan, Plan::Leaf { .. }) && source == target && !two_state)
         {
-            return Ok(false);
+            return None;
         }
-        let plan = if source == target {
+        Some(if source == target {
             plan
         } else {
             let nodes = plan.nodes();
@@ -1160,9 +1229,7 @@ impl<'m> Frame<'_, 'm> {
                 expr,
                 nodes,
             ))
-        };
-        self.narrow_consume(expr, &plan, Some((target, two_state)), consumer)?;
-        Ok(true)
+        })
     }
 
     /// Whether [`Self::narrow_consume_assigned`] takes `expr` for a target of

@@ -3,7 +3,7 @@
 //! A `wire`, `tri`, `uwire` or `logic` group whose every bit has exactly one
 //! strong, undelayed driver resolves to that driver's value (IEEE 1800-2009
 //! 6.6.1). It keeps its `llg_net_t` and readers but no driver slots: each driver
-//! stores through the plain-store rule (`llg_net_store`). Decided after every body
+//! stores through the plain-store rule (`llg_net_store_bits`). Decided after every body
 //! is lowered ([`crate::sim::ir::IrNetGroup::plain`]). A group keeps its slots
 //! when something needs the drivers or strengths: a VPI catalog, wave deltas, SDF,
 //! a wired type, a delay, a module path, timing check or switch, a strength

@@ -209,7 +209,7 @@ pub struct IrNetGroup {
     /// A plain group: every bit has exactly one strong, undelayed driver
     /// and nothing reads its drivers or strengths
     /// (`codegen/lowering/plain_groups.rs`). Its drivers store into the
-    /// resolved value (`llg_net_store`, `llg_net_store_selected`), so it
+    /// resolved value (`llg_net_store_bits`, `llg_net_store_bits_v`), so it
     /// has no driver slot, resolution or deferral; its views, readers and
     /// tables stay those of a group.
     pub(in crate::sim) plain: bool,

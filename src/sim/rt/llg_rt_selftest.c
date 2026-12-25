@@ -1599,7 +1599,7 @@ static void pg_low_member(void* context, sv4_t* temps, llg_comb_describe_t* desc
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_a}}), 1,
                 ((sv4_t* const[]){&pg_net.resolved}), 1);
-    llg_net_store_selected(&pg_net, pg_a, (sv4_select_plan_t[]){sv4_select_plan_part(8, 3, 0)}, 0, 0u);
+    llg_net_store_bits(&pg_net, 0, 4u, &pg_a, 0u);
 }
 
 static void pg_high_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
@@ -1607,7 +1607,7 @@ static void pg_high_member(void* context, sv4_t* temps, llg_comb_describe_t* des
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_b}}), 1,
                 ((sv4_t* const[]){&pg_net.resolved}), 1);
-    llg_net_store_selected(&pg_net, pg_b, (sv4_select_plan_t[]){sv4_select_plan_part(8, 7, 4)}, 0, 0u);
+    llg_net_store_bits(&pg_net, 4, 4u, &pg_b, 0u);
 }
 
 static void pg_pub_member(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
@@ -1615,7 +1615,7 @@ static void pg_pub_member(void* context, sv4_t* temps, llg_comb_describe_t* desc
     (void)temps;
     CM_DESCRIBE(describe, ((llg_wait_dependency_t[]){{.sig = &pg_a}}), 1,
                 ((sv4_t* const[]){&pg_pub.resolved}), 1);
-    llg_net_store(&pg_pub, pg_a, 0u);
+    llg_net_store_bits(&pg_pub, 0, 4u, &pg_a, 0u);
 }
 
 static void pg_low_reader(void* context, sv4_t* temps, llg_comb_describe_t* describe) {
@@ -1663,7 +1663,7 @@ LLG_SELFTEST_PROCESS(pg_writer, 6) {
     // A whole store from outside the members (a constant driver) of the
     // bits pg_net holds already: no change, no reader.
     pg_note('|');
-    llg_net_store_v(&pg_net, 0xa5, 0, LLG_COMB_PUBLISH);
+    llg_net_store_bits_v(&pg_net, 0, 8u, 0xa5, 0, LLG_COMB_PUBLISH);
     LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
     pg_note('|');
     llg_ba(&pg_a, test_temp(SV4_X(4)));
@@ -1712,6 +1712,51 @@ static void test_plain_groups(void) {
     sv4_destroy(&pg_pub.resolved);
     sv4_destroy(&pg_a);
     sv4_destroy(&pg_b);
+}
+
+// Plain-group stores of parts that leave the net store only the bits inside
+// (IEEE 1800-2009 11.5.1), INT64_MIN stores none, and a part of more than 64
+// bits stores like a narrow one, also partly outside the net.
+static void test_plain_group_windows(void) {
+    llg_rt_init();
+    llg_net_t narrow = {.width = 8, .resolution = LLG_RESOLVE_WIRE, .index_root = -1};
+    sv4_replace(&narrow.resolved, SV4_C(0, 8));
+    llg_net_store_bits_v(&narrow, -2, 4u, 0xd, 0, LLG_COMB_PUBLISH);
+    CHECK(sv4_same(narrow.resolved, test_temp(SV4_C(0x03, 8))));
+    llg_net_store_bits_v(&narrow, 6, 4u, 0x5, 0, LLG_COMB_PUBLISH);
+    CHECK(sv4_same(narrow.resolved, test_temp(SV4_C(0x43, 8))));
+    llg_net_store_bits_v(&narrow, INT64_MIN, 4u, 0xf, 0xf, LLG_COMB_PUBLISH);
+    llg_net_store_bits_v(&narrow, 8, 1u, 1, 1, LLG_COMB_PUBLISH);
+    llg_net_store_bits_v(&narrow, -4, 4u, 0xf, 0, LLG_COMB_PUBLISH);
+    CHECK(sv4_same(narrow.resolved, test_temp(SV4_C(0x43, 8))));
+    // Bits 2 and 3 become x and z, and known again.
+    llg_net_store_bits_v(&narrow, 2, 2u, 0x1, 0x3, LLG_COMB_PUBLISH);
+    CHECK(sv4_same(narrow.resolved, test_temp(sv4_from_masks(0x43, 0x04, 0x08, 8, 0))));
+    sv4_t known = SV4_C(0x3, 2);
+    llg_net_store_bits(&narrow, 2, 2u, &known, LLG_COMB_PUBLISH);
+    CHECK(sv4_same(narrow.resolved, test_temp(SV4_C(0x4f, 8))));
+    llg_net_t wide = {.width = 200, .resolution = LLG_RESOLVE_WIRE, .index_root = -1};
+    sv4_replace(&wide.resolved, SV4_C(0, 200));
+    sv4_t ones = sv4_fill(1, 100, 0);
+    llg_net_store_bits(&wide, 150, 100u, &ones, LLG_COMB_PUBLISH);
+    llg_net_store_bits(&wide, -30, 100u, &ones, LLG_COMB_PUBLISH);
+    llg_net_store_bits(&wide, -100, 100u, &ones, LLG_COMB_PUBLISH);
+    llg_net_store_bits(&wide, INT64_MIN, 100u, &ones, LLG_COMB_PUBLISH);
+    sv4_t expected = sv4_concat(test_temp(sv4_fill(1, 50, 0)),
+                                test_temp(sv4_concat(test_temp(SV4_C(0, 80)),
+                                                     test_temp(sv4_fill(1, 70, 0)))));
+    CHECK(sv4_same(wide.resolved, expected));
+    // X in a known wide net, and out again.
+    llg_net_store_bits_v(&wide, 100, 3u, 0x7, 0x7, LLG_COMB_PUBLISH);
+    CHECK(sv4_is_unknown(wide.resolved));
+    llg_net_store_bits_v(&wide, 100, 3u, 0, 0, LLG_COMB_PUBLISH);
+    CHECK(sv4_same(wide.resolved, expected));
+    sv4_destroy(&expected);
+    sv4_destroy(&ones);
+    sv4_destroy(&known);
+    llg_rt_cleanup();
+    sv4_destroy(&narrow.resolved);
+    sv4_destroy(&wide.resolved);
 }
 
 // Member groups (llg_comb_fuse): fg_mid = ~fg_in is absorbed into the group
@@ -4233,6 +4278,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_late_cells();
     test_combinational_members();
     test_plain_groups();
+    test_plain_group_windows();
     test_member_groups();
     test_clock_domains();
     test_ordered_dependency_waits();

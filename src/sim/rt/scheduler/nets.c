@@ -560,6 +560,22 @@ static void llg_net_alias_refresh_entry(llg_net_t* net, const llg_net_alias_ref_
         (!alias->publication_target ||
          llg_net_bits_same(&net->resolved, first, alias->publication_target, offset, count)))
         return;
+#if LLG_SV4_USE_GMP
+    // The bits without a copy into a scope, where none is needed: a range of
+    // at most 64 bits is a value of its words, which owns nothing; a whole
+    // net is read in place when the visible value is the only write, since
+    // sig_write_range reads the value before it publishes, so a callback of
+    // the publication that writes the net cannot change what is stored.
+    if (count <= 64u || (first == 0 && count == net->width && !alias->publication_target)) {
+        sv4_t bits = net->resolved;
+        if (count <= 64u)
+            bits = llg_nv_descriptor(llg_nv_range_a(&net->resolved, first, count),
+                                     llg_nv_range_b(&net->resolved, first, count), count, 0);
+        sig_write_range(&alias->visible, offset, bits);
+        if (alias->publication_target) sig_write_range(alias->publication_target, offset, bits);
+        return;
+    }
+#endif
     llg_value_scope_t* scope = value_scope_begin_private(1);
     sv4_t* owned = llg_value_scope_values(scope);
     sv4_replace(&owned[0], sv4_part_select(net->resolved, (int64_t)last, (int64_t)first));

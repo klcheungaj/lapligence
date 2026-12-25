@@ -513,7 +513,7 @@ struct MemberGraph {
 impl MemberGraph {
     fn new(ir: &IrModel, processes: &[ExecutionProcess], members: &[usize]) -> Option<Self> {
         // A plain group publishes into its alias views at each store
-        // (`llg_net_store`), so a view's readers follow the group's drivers:
+        // (`llg_net_store_bits`), so a view's readers follow the group's drivers:
         // an edge from the group's storage to each view of it.
         let views = plain_group_views(ir);
         let mut storage = StorageNodes {

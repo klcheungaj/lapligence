@@ -2944,16 +2944,24 @@ LLG_INTERNAL void llg_comb_store_cells(sv4_t* cells, uint64_t count, const sv4_t
 #define LLG_COMB_PUBLISH UINT32_MAX
 // A driver's store into a plain net group (codegen IrNetGroup::plain: every
 // bit has one strong, undelayed driver, so the group has no driver slot):
-// `value` (resized to the net) or the bits `plan` selects from it replace
-// those bits of `net->resolved`, and the alias views reading them refresh.
-// `output` is a member's output index of `&net->resolved`, whose store takes
-// the plain-store rule as llg_comb_store does, or LLG_COMB_PUBLISH.
-LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output);
-// The same for a narrow value, passed as its words `a`, `b` of the resolved
-// value's static shape (value/class.h).
-LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32_t output);
-LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, const sv4_select_plan_t* plan,
-                                        int32_t reverse, uint32_t output);
+// `count` bits of a value replace the bits of `net->resolved` from bit `low`,
+// and the alias views reading them refresh. `low` may place the bits partly
+// or wholly outside the net, and only those inside are stored (IEEE
+// 1800-2009 11.5.1); INT64_MIN stores none (an unknown index).
+// llg_net_store_bits_v takes a value of 1 to 64 bits as its words `a`, `b`
+// (value/class.h); llg_net_store_bits takes `value`, a descriptor of exactly
+// `count` bits. `output` is a member's output index of `&net->resolved`,
+// whose store takes the plain-store rule as llg_comb_store does, or
+// LLG_COMB_PUBLISH.
+LLG_INTERNAL void llg_net_store_bits_v(llg_net_t* net, int64_t low, uint32_t count, uint64_t a,
+                                       uint64_t b, uint32_t output);
+LLG_INTERNAL void llg_net_store_bits(llg_net_t* net, int64_t low, uint32_t count,
+                                     const sv4_t* value, uint32_t output);
+// The `low` of a select whose position is known only at run time, from its
+// plan (sv4_select_plan_bit/indexed): INT64_MIN when it selects no bit.
+static inline int64_t llg_net_plan_low(const sv4_select_plan_t* plan) {
+    return plan->count ? (int64_t)plan->storage_lsb - (int64_t)plan->value_lsb : INT64_MIN;
+}
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
 // callbacks without a process. The scheduler sets and clears this around

@@ -787,6 +787,8 @@ fn normalize(
                     // narrow contribution writes.
                     "sv4_select_plan_part" => (1..=2).contains(arg),
                     "sv4_select_plan_part_to" => (2..=3).contains(arg),
+                    // The low bit of a plain group's part a driver stores.
+                    "llg_net_store_bits" | "llg_net_store_bits_v" => *arg == 1,
                     _ => false,
                 })
             {

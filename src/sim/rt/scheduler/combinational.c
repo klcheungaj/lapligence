@@ -646,43 +646,102 @@ static void llg_net_store_part(llg_net_t* net, const sv4_t* value, uint32_t lsb,
     if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + llg_sv4_width(*value) - 1u);
 }
 
-LLG_INTERNAL void llg_net_store(llg_net_t* net, sv4_t value, uint32_t output) {
-    if (!net || !region_can_mutate("net write")) return;
-    if (llg_sv4_width(value) == net->width) {
-        llg_net_store_part(net, &value, 0, output);
-        return;
+// comb_mark_readers_part for a store of `count` bits from `lsb` whose
+// changed bits are the set bits of `diff`.
+static LLG_WARM void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uint32_t lsb,
+                                            uint32_t count, uint64_t diff) {
+    uint32_t end = lsb + count;
+    const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
+    const llg_comb_reader_t* last = reader + fanout->count;
+    for (; reader < last; reader++) {
+        if (reader->width) {
+            uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
+            uint32_t high = reader->lsb + reader->width < end ? reader->lsb + reader->width : end;
+            if (low >= high || !((diff >> (low - lsb)) & LLG_CW_MASK(high - low))) continue;
+        }
+        comb_mark(reader->member);
     }
-    llg_value_scope_t* scope = value_scope_begin_private(1);
-    sv4_t* owned = llg_value_scope_values(scope);
-    sv4_replace(owned, sv4_resize(value, net->width, net->is_signed));
-    llg_net_store_part(net, owned, 0, output);
-    llg_value_scope_end(scope);
 }
 
-LLG_INTERNAL void llg_net_store_v(llg_net_t* net, uint64_t a, uint64_t b, uint32_t output) {
-    sv4_t value = llg_nv_descriptor(a, b, llg_sv4_width(net->resolved), llg_sv4_signed(net->resolved));
-    llg_net_store(net, value, output);
+// llg_net_store_part of the words (`a`, `b`) of `count` (1..64) bits, once
+// clipped to the net: the bits are compared, marked and set on the words of
+// the resolved value, without a descriptor where the value keeps its planes
+// (value/class.h).
+LLG_INTERNAL LLG_WARM void llg_net_store_bits_v(llg_net_t* net, int64_t low, uint32_t count,
+                                                uint64_t a, uint64_t b, uint32_t output) {
+    if (!net || !region_can_mutate("net write")) return;
+    uint32_t width = net->width;
+    if (low >= (int64_t)width || low <= -(int64_t)count) return;
+    if (low < 0) {
+        uint32_t cut = (uint32_t)-low;
+        a >>= cut;
+        b >>= cut;
+        count -= cut;
+        low = 0;
+    }
+    uint32_t lsb = (uint32_t)low;
+    if (count > width - lsb) count = width - lsb;
+    uint64_t mask = LLG_CW_MASK(count);
+    a &= mask;
+    b &= mask;
+    sv4_t* target = &net->resolved;
+    uint64_t diff =
+        (llg_nv_range_a(target, lsb, count) ^ a) | (llg_nv_range_b(target, lsb, count) ^ b);
+    if (!diff) return;
+    sv4_t value;
+    llg_wait_source_t* row = NULL;
+    uint8_t marked = 0;
+    if (output != LLG_COMB_PUBLISH) {
+        llg_comb_t* comb = &g.comb;
+        llg_comb_fanout_t* fanout = comb->outputs[comb->output_base + output];
+        if (comb_plain_part(fanout, target, lsb, count)) {
+            comb_mark_readers_bits(fanout, lsb, count, diff);
+            if (!llg_nv_range_put(target, lsb, count, a, b)) {
+                value = llg_nv_descriptor(a, b, count, 0);
+                llg_sv4_range_copy(target, lsb, value);
+                llg_nv_descriptor_end(&value);
+            }
+            plain_store_consumers(target);
+            if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + count - 1u);
+            return;
+        }
+        // As comb_store_published: the record tells its check that every
+        // write it covers marked the readers.
+        row = fanout->node.source;
+        marked = (uint8_t)(!row->change || row->change->comb_marked);
+        comb_mark_readers_bits(fanout, lsb, count, diff);
+    }
+    value = llg_nv_descriptor(a, b, count, 0);
+    sig_write_range(target, lsb, value);
     llg_nv_descriptor_end(&value);
+    if (row && row->change) row->change->comb_marked = marked;
+    if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + count - 1u);
 }
 
-LLG_INTERNAL void llg_net_store_selected(llg_net_t* net, sv4_t value, const sv4_select_plan_t* plan,
-                                        int32_t reverse, uint32_t output) {
-    if (!net || !region_can_mutate("net write")) return;
-    if (plan->storage_width != net->width) {
-        llg_msg(LLG_MSG_INTERNAL, NULL, "invalid selected plain net store");
-        abort();
-    }
-    if (!plan->count) return;
-    // A constant part with the value's width, the common driver, is stored
-    // as it is.
-    if (!reverse && plan->value_lsb == 0 && plan->count == llg_sv4_width(value)) {
-        llg_net_store_part(net, &value, plan->storage_lsb, output);
+LLG_INTERNAL LLG_WARM void llg_net_store_bits(llg_net_t* net, int64_t low, uint32_t count,
+                                              const sv4_t* value, uint32_t output) {
+    if (count <= 64u) {
+        // The sign only feeds LLG_CO_DEBUG's shape check of the read.
+        llg_net_store_bits_v(net, low, count, LLG_NV_A(value, count, llg_sv4_signed(*value)),
+                             LLG_NV_B(value, count, llg_sv4_signed(*value)), output);
         return;
     }
+    if (!net || !region_can_mutate("net write")) return;
+    uint32_t width = net->width;
+    if (low >= (int64_t)width || low <= -(int64_t)count) return;
+    if (low >= 0 && (uint64_t)low + count <= width) {
+        llg_net_store_part(net, value, (uint32_t)low, output);
+        return;
+    }
+    // A part partly outside the net stores the bits inside, a value of their
+    // own.
+    uint32_t skip = low < 0 ? (uint32_t)-low : 0u;
+    uint32_t lsb = low < 0 ? 0u : (uint32_t)low;
+    uint32_t inside = count - skip < width - lsb ? count - skip : width - lsb;
     llg_value_scope_t* scope = value_scope_begin_private(1);
     sv4_t* owned = llg_value_scope_values(scope);
-    sv4_replace(owned, sv4_select_plan_slice(value, plan, reverse));
-    if (llg_sv4_width(*owned)) llg_net_store_part(net, owned, plan->storage_lsb, output);
+    sv4_replace(owned, sv4_part_select(*value, (int64_t)skip + inside - 1, (int64_t)skip));
+    llg_net_store_part(net, owned, lsb, output);
     llg_value_scope_end(scope);
 }
 

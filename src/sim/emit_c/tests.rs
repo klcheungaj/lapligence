@@ -280,6 +280,81 @@ fn selected_net_driver_preserves_member_state_conversion() {
 }
 
 #[test]
+fn plain_net_driver_converts_two_state_select() {
+    use crate::sim::ir::{IrLhs, IrModelParts, IrNetGroup, IrNetKind, IrSignal, IrType};
+    let plain_model = || {
+        let mut group = IrNetGroup::new("net".to_owned(), 8, false, IrNetKind::Wire, 1).unwrap();
+        group.plain = true;
+        IrModel::from_parts(
+            "plain_member_driver".to_owned(),
+            1,
+            IrModelParts {
+                signals: vec![
+                    IrSignal::new(
+                        "net.resolved".to_owned(),
+                        None,
+                        IrType::packed(8, false).unwrap(),
+                        Some((0, 0)),
+                    )
+                    .unwrap(),
+                    IrSignal::new(
+                        "src".to_owned(),
+                        None,
+                        IrType::packed(4, false).unwrap(),
+                        None,
+                    )
+                    .unwrap(),
+                ],
+                net_groups: vec![group],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    // An X fill converts to two states before the one descriptor store, at
+    // the part's literal low bit, with no driver slot.
+    let mut model = plain_model();
+    add_test_process(
+        &mut model,
+        IrStmt::Assign {
+            lhs: IrLhs::Part(0, 7, 4, true),
+            rhs: IrExpr::try_new(IrExprKind::Fill(2), 4, false, Some(2)).unwrap(),
+            nba: false,
+        },
+    );
+    let rendered = render(&model).unwrap();
+    let store = "llg_net_store_bits(&net, 4LL, 4u, &_llg_t[0], LLG_COMB_PUBLISH);";
+    let conversion = rendered.find("sv4_to_two_state_to(&_llg_t[0], ").unwrap();
+    assert!(conversion < rendered.find(store).unwrap(), "{rendered}");
+    assert_eq!(
+        rendered.matches("llg_net_store_bits").count(),
+        1,
+        "{rendered}"
+    );
+    assert!(!rendered.contains("llg_net_write_selected"), "{rendered}");
+    // A signal may hold X or Z: its tree's exact branch converts to two
+    // states, and the one store takes the descriptor both branches wrote.
+    let mut model = plain_model();
+    add_test_process(
+        &mut model,
+        IrStmt::Assign {
+            lhs: IrLhs::Part(0, 7, 4, true),
+            rhs: IrExpr::try_new(IrExprKind::SigRead(1), 4, false, None).unwrap(),
+            nba: false,
+        },
+    );
+    let rendered = render(&model).unwrap();
+    let body = &rendered[rendered.find("llg_comb_describe").unwrap_or(0)..];
+    assert_eq!(
+        body.matches("llg_net_store_bits(&net, 4LL, 4u, &").count(),
+        1,
+        "{rendered}"
+    );
+    assert!(!body.contains("llg_net_store_bits_v("), "{rendered}");
+    assert!(rendered.contains("sv4_to_two_state"), "{rendered}");
+}
+
+#[test]
 fn model_render_rejects_invalid_internal_precision() {
     let mut model = IrModel::new("empty".to_owned(), 1).unwrap();
     model.precision_fs = 0;
