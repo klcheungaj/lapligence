@@ -913,8 +913,8 @@ static uint64_t follow_past(uint64_t ticks) {
 }
 
 /* A followed history domain (llg_sampled_register_domain_inputs) evaluates
- * only after its input image changed: a new time step repeats its newest
- * sample and a tick repeated within a step leaves it. LLG_CO_DEBUG
+ * only after its input image changed: a new time step extends its newest
+ * run of ticks and a tick repeated within a step leaves it. LLG_CO_DEBUG
  * evaluates every tick and checks the repeated sample. */
 static void exercise_followed_domains(void) {
     llg_rt_init();
@@ -962,14 +962,17 @@ static void exercise_followed_domains(void) {
     CHECK(follow_calls == 2 + checks);
     /* A repeated tick of the step leaves the sample. */
     sampled_clock_record(sampled);
-    CHECK(follow_calls == 2 + 2 * checks && domain->count == 2);
+    CHECK(follow_calls == 2 + 2 * checks && domain->count == 1 && domain->tick_count == 2);
     follow_sample(9);
     CHECK(domain->stale);
     sampled_clock_record(sampled);
     CHECK(follow_calls == 3 + 2 * checks && !domain->stale);
     follow_sample(9);
     sampled_clock_record(sampled);
-    CHECK(follow_calls == 3 + 3 * checks);
+    CHECK(follow_calls == 3 + 3 * checks && domain->count == 2 && domain->tick_count == 4);
+    /* Two runs: ticks 1 and 2 sampled 3, ticks 3 and 4 sample 9; the tick of
+     * this step is not a prior one. */
+    CHECK(follow_past(1) == 9 && follow_past(2) == 3 && follow_past(3) == 3);
     /* The wide image: every bit changes, then none. */
     CHECK(follow_wide_calls == 2 + 4 * checks);
     sv4_replace(&follow_wide, sv4_fill(1, 100, 0));
@@ -981,9 +984,12 @@ static void exercise_followed_domains(void) {
     follow_sample(9);
     sampled_clock_record(sampled);
     CHECK(follow_wide_calls == 3 + 5 * checks);
-    /* The history holds every tick's sample, newest last. */
+    /* The latest `limit` (4) ticks are kept, in one run; a read deeper than
+     * that gives the initial value. */
     g.now++;
+    CHECK(domain->count == 2 && domain->tick_count == 6);
     CHECK(follow_past(1) == 9 && follow_past(2) == 9 && follow_past(3) == 9);
+    CHECK(follow_past(4) == 9 && follow_past(5) == 3);
     llg_rt_cleanup();
     CHECK(g.sampled_domain_readers == NULL && g.sampled_watches == NULL);
     CHECK(g.sampled_watch_pairs == NULL);

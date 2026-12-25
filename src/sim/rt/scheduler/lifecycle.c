@@ -123,6 +123,7 @@ static void free_sampled_values(void) {
         for (size_t index = 0; index < domain->capacity; index++)
             sv4_destroy(&domain->samples[index]);
         free(domain->samples);
+        free(domain->ticks);
         free(domain->times);
         sv4_destroy(&domain->initial);
         sv4_destroy(&domain->current);

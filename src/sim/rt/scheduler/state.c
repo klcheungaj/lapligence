@@ -459,16 +459,22 @@ typedef struct llg_sampled_history {
 } llg_sampled_history_t;
 
 /* One sampled history domain (IEEE 1800-2009 16.9.3): an expression sampled
- * on one clock. `samples`/`times` form a ring with one entry per time step in
- * which the clock ticked, newest at `newest`. It grows up to `limit` (the
- * deepest `$past` read plus the current step) and is then reused in place. */
+ * on one clock. `samples`/`ticks`/`times` form a ring of runs, newest at
+ * `newest`: a run is one sample taken at consecutive ticks, numbered from 1
+ * in `tick_count` order; `ticks` holds the number of each run's last tick
+ * and `times` the time step of the newest run's last tick. Only a followed
+ * domain (below) extends a run; every other tick starts one. The ring grows
+ * up to `limit` runs (the deepest `$past` read plus the current step), which
+ * hold at least that many ticks, and is then reused in place. */
 typedef struct llg_sampled_domain {
     struct llg_sampled_clock* clock;
     llg_sampled_domain_eval_fn value;
     void* data;
     sv4_t initial;
     sv4_t* samples;
+    uint64_t* ticks;
     uint64_t* times;
+    uint64_t tick_count;
     size_t capacity;
     size_t limit;
     size_t count;

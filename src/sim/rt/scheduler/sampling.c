@@ -714,7 +714,7 @@ LLG_OUTLYING int32_t llg_sampled_register_domain_inputs(const llg_reg_table_t* t
                                sampled_domain_input_row, &store, sampled_table_refused);
 }
 
-// Make room for one more time step, oldest first in the new storage. Growth
+// Make room for one more run, oldest first in the new storage. Growth
 // doubles up to the domain's limit, so steady-state ticks reuse slots.
 static void sampled_domain_grow(llg_sampled_domain_t* domain) {
     size_t grown = domain->capacity == 0              ? 4
@@ -723,6 +723,8 @@ static void sampled_domain_grow(llg_sampled_domain_t* domain) {
     if (grown > domain->limit) grown = domain->limit;
     sv4_t* samples = (sv4_t*)llg_checked_malloc(grown, sizeof(*samples),
                                                 "sampled-value history");
+    uint64_t* ticks = (uint64_t*)llg_checked_malloc(grown, sizeof(*ticks),
+                                                    "sampled-value history");
     uint64_t* times = (uint64_t*)llg_checked_malloc(grown, sizeof(*times),
                                                     "sampled-value history");
     size_t oldest = domain->count
@@ -732,13 +734,16 @@ static void sampled_domain_grow(llg_sampled_domain_t* domain) {
     for (size_t index = 0; index < domain->count; index++) {
         size_t from = (oldest + index) % domain->capacity;
         samples[index] = domain->samples[from];
+        ticks[index] = domain->ticks[from];
         times[index] = domain->times[from];
     }
     const sv4_t empty = SV4_EMPTY;
     for (size_t index = domain->count; index < grown; index++) samples[index] = empty;
     free(domain->samples);
+    free(domain->ticks);
     free(domain->times);
     domain->samples = samples;
+    domain->ticks = ticks;
     domain->times = times;
     domain->capacity = grown;
     domain->newest = domain->count ? domain->count - 1 : 0;
@@ -768,7 +773,8 @@ static LLG_OUTLYING void sampled_domain_ticked(llg_sampled_domain_t* domain, int
         assertion_inputs_changed(domain->readers, domain->reader_count);
 }
 
-// The sample before the newest one: the initial value before the second tick.
+// The sample of the run before the newest one: the initial value before
+// the second run.
 static const sv4_t* sampled_domain_previous(const llg_sampled_domain_t* domain) {
     return domain->count > 1
                ? &domain->samples[(domain->newest + domain->capacity - 1u) % domain->capacity]
@@ -789,38 +795,54 @@ static void sampled_domain_check(llg_sampled_domain_t* domain) {
 }
 #endif
 
+// A new run for the tick numbered `tick` of this time step.
+static void sampled_domain_run(llg_sampled_domain_t* domain, uint64_t tick) {
+    if (domain->count == domain->capacity && domain->capacity < domain->limit)
+        sampled_domain_grow(domain);
+    domain->newest = domain->count ? (domain->newest + 1) % domain->capacity : 0;
+    if (domain->count < domain->capacity) domain->count++;
+    domain->ticks[domain->newest] = tick;
+    domain->times[domain->newest] = g.now;
+}
+
 /* Record the clock's tick in every domain on it. A tick repeated within a
  * time step overwrites that step's sample, so each step counts once. A
  * followed domain none of whose inputs changed since its last evaluation
- * samples what that evaluation did: a new step repeats the newest sample and
- * a repeated tick leaves it. */
+ * samples what that evaluation did: a new step extends the newest run and a
+ * repeated tick leaves it. */
 static LLG_WARM void sampled_clock_record(llg_sampled_clock_t* clock) {
     clock->tick_time1 = g.now + 1;
     for (size_t index = 0; index < clock->n_domains; index++) {
         llg_sampled_domain_t* domain = clock->domains[index];
-        int32_t fresh = 0;
-        if (domain->count == 0 || domain->times[domain->newest] != g.now) {
-            if (domain->count == domain->capacity && domain->capacity < domain->limit)
-                sampled_domain_grow(domain);
-            domain->newest = domain->count ? (domain->newest + 1) % domain->capacity : 0;
-            if (domain->count < domain->capacity) domain->count++;
-            domain->times[domain->newest] = g.now;
-            fresh = 1;
-        }
-        if (domain->stale) {
-            domain->value(domain->data, &domain->samples[domain->newest]);
-            domain->stale = (uint8_t)!domain->followed;
-            if (LLG_CO_UNLIKELY(domain->reader_count != 0))
-                sampled_domain_ticked(
-                    domain, fresh && sampled_same(sampled_domain_previous(domain),
-                                                  &domain->samples[domain->newest]));
+        const int32_t fresh = domain->count == 0 || domain->times[domain->newest] != g.now;
+        if (!domain->stale) {
+            if (fresh) {
+                domain->ticks[domain->newest] = ++domain->tick_count;
+                domain->times[domain->newest] = g.now;
+            }
+#ifdef LLG_CO_DEBUG
+            sampled_domain_check(domain);
+#endif
+            if (LLG_CO_UNLIKELY(fresh && domain->reader_count != 0))
+                sampled_domain_ticked(domain, 1);
             continue;
         }
-        if (fresh) sv4_copy(&domain->samples[domain->newest], sampled_domain_previous(domain));
-#ifdef LLG_CO_DEBUG
-        sampled_domain_check(domain);
-#endif
-        if (LLG_CO_UNLIKELY(fresh && domain->reader_count != 0)) sampled_domain_ticked(domain, 1);
+        if (fresh) {
+            sampled_domain_run(domain, ++domain->tick_count);
+        } else if (domain->ticks[domain->newest] -
+                       (domain->count > 1 ? domain->ticks[(domain->newest + domain->capacity - 1u) %
+                                                          domain->capacity]
+                                          : 0) >
+                   1) {
+            // The step's tick leaves the run it extended for one of its own.
+            domain->ticks[domain->newest]--;
+            sampled_domain_run(domain, domain->tick_count);
+        }
+        domain->value(domain->data, &domain->samples[domain->newest]);
+        domain->stale = (uint8_t)!domain->followed;
+        if (LLG_CO_UNLIKELY(domain->reader_count != 0))
+            sampled_domain_ticked(domain, fresh && sampled_same(sampled_domain_previous(domain),
+                                                                &domain->samples[domain->newest]));
     }
 }
 
@@ -861,13 +883,24 @@ static LLG_WARM void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t v
 // The k-th time step strictly before the current one in which the clock
 // ticked (IEEE 1800-2009 16.9.3), or NULL when fewer ticks exist. A tick in
 // the current step is not one of them, but the latest tick before it is, as
-// when procedural code evaluates between clock edges.
+// when procedural code evaluates between clock edges. The ring keeps the
+// latest `limit` ticks; the run holding the wanted tick is the oldest whose
+// last tick is not before it (a binary search by age).
 static const sv4_t* sampled_domain_prior(const llg_sampled_domain_t* domain,
                                          uint64_t ticks) {
-    size_t skip = domain->count && domain->times[domain->newest] == g.now ? 1 : 0;
-    if (ticks == 0 || ticks > domain->count - skip) return NULL;
-    size_t back = skip + (size_t)ticks - 1;
-    return &domain->samples[(domain->newest + domain->capacity - back) % domain->capacity];
+    const uint64_t skip = domain->count && domain->times[domain->newest] == g.now ? 1 : 0;
+    const uint64_t kept =
+        domain->tick_count < domain->limit ? domain->tick_count : (uint64_t)domain->limit;
+    if (ticks == 0 || ticks > kept - skip) return NULL;
+    const uint64_t wanted = domain->tick_count - skip - (ticks - 1u);
+    size_t low = 0, high = domain->count - 1u;
+    while (low < high) {
+        const size_t middle = low + (high - low + 1u) / 2u;
+        const size_t run = (domain->newest + domain->capacity - middle) % domain->capacity;
+        if (domain->ticks[run] >= wanted) low = middle;
+        else high = middle - 1u;
+    }
+    return &domain->samples[(domain->newest + domain->capacity - low) % domain->capacity];
 }
 
 sv4_t llg_sampled_domain_past(uint64_t identity, uint64_t ticks) {
