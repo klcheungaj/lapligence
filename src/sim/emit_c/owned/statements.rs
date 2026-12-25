@@ -80,7 +80,7 @@ impl Frame<'_, '_> {
         if let Some(result) = self.narrow_condition(expr)? {
             return Ok(result);
         }
-        let value = self.operand(expr)?;
+        let value = self.word_operand(expr)?;
         let result = self.pooled_scalar(Pooled::I32, value.truth());
         self.discard(value);
         Ok(result)

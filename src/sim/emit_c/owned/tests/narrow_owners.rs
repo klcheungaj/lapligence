@@ -140,13 +140,19 @@ fn whole_element_reads_borrow_the_cell() {
     );
 
     // Without a constant pool the default is built where it is used: the
-    // read is an owned copy.
+    // read puts the cell's words, or X, into a temporary.
     let ctx = context(&model, &effects, &reads, ValueBackend::Compact, None);
     let mut frame = Frame::new(&ctx);
     let value = frame.operand(&element(index_signal())).unwrap();
     assert!(value.slot.is_some());
     frame.discard(value);
-    assert!(frame.body().contains("sv4_clone("));
+    let body = frame.body();
+    assert!(!body.contains("sv4_clone("), "{body}");
+    assert!(body.contains("llg_nv_put4(&_llg_t[0], LLG_NV_A("), "{body}");
+    assert!(
+        body.contains("else llg_nv_put_x(&_llg_t[0], 16, 0);"),
+        "{body}"
+    );
 }
 
 #[test]

@@ -129,7 +129,16 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   (`cell_target_reads_only`: an element of a dense array with indices free of
   effects); a sparse array's cell may be added on write, which can move the
   others. Without a constant pool, or for a one-word element in an instance
-  body, the read stays an owned copy.
+  body, the read is an owned temporary: a whole read of 1 to 64 bits puts the
+  cell's words into it, or the default while an index is invalid
+  (`Frame::read_target_bits`, `Frame::put_words`), and only a mixed-state
+  aggregate element (`element_uninitialized`) or a wider one is copied.
+- Borrowed storage keeps its type's shape (`Value::shaped`: signals, cells,
+  locals, formals, sampled images and model constants; not the temporary of
+  a tree leaf or a class view), so a narrow one tested as a condition takes
+  its truth from its words in place, a known 1 bit, as `sv4_to_bool` does
+  (`Value::truth`, `Value::unknown_truth`), without copying the descriptor
+  or testing its width.
 - A local initialized from a known literal is one `llg_nv_put` of the word
   the store's cast gives (`narrow::known_initial`); without an initializer it
   is one in-line store of X or 0 (`Frame::default_into`, `llg_nv_put_x`).

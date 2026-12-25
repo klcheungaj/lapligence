@@ -1818,6 +1818,27 @@ processes or clock edges, at the cost of a few bytes per object.
   -O0 a task of 100 blocks with locals has the frame of one with 10
   (`stack_bounds/block_locals.sv`; before: GCC 768 to 5,440 bytes).
 
+### Narrow cell reads and leaf conditions from words
+
+- **Trade-off:** a whole element read of 1 to 64 bits in a body its
+  siblings share, or where no constant pool holds the element's default,
+  cloned the cell into a temporary through a conditional descriptor
+  (`valid ? sv4_clone(cell) : sv4_x(..)`), and a signal, element or local
+  tested as a condition was passed by value to `sv4_to_bool`, which copies
+  the descriptor and tests its width before the planes.
+- **Decision:** borrowed storage keeps its type's shape (the narrow-tree
+  invariant, `narrow.rs`), so the read puts the cell's words, or the
+  default's, into the temporary (`Frame::read_target_bits`), and a narrow
+  borrowed value (`Value::shaped`) tested as a condition is true when its
+  known-one word is nonzero, the definition of `sv4_to_bool`
+  (`narrow_differential_probe.c` checks both against the routines). A tree
+  leaf's temporary, whose shape is its exact routine's, and a class view keep
+  the routine. A mixed-state aggregate element keeps its copied default.
+- **Evidence:** in `tb06` 210 of 212 conditional clones and 2,613
+  of 7,484 `sv4_to_bool` calls go; executable text 12,916,982 to 12,600,462
+  bytes. Five alternating rounds on one CPU, outputs identical:
+  `tb06` 1.06x, `tb08` 1.02-1.04x over the locals change above.
+
 ### Released heap value scopes kept for reuse
 
 - **Trade-off:** a heap value scope is two allocations, the node and its

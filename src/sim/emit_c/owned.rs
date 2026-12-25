@@ -97,6 +97,9 @@ struct Value {
     /// The value was already converted for a two-state target (X and Z are
     /// 0), together with its cast to the target: `convert` adds nothing.
     two_state: bool,
+    /// Borrowed storage that keeps the value's shape (`narrow.rs`): a narrow
+    /// one is tested by its words in place (`Value::truth`).
+    shaped: bool,
 }
 
 impl Value {
@@ -118,11 +121,27 @@ impl Value {
             format!("sv4_to_real({})", self.code)
         }
     }
+    /// The known-one and unknown words of a narrow `shaped` value, read in
+    /// place: what `sv4_to_bool` and `sv4_is_unknown` test, without copying
+    /// the descriptor or testing its width.
+    fn truth_words(&self) -> Option<(String, String)> {
+        if !self.shaped || self.fill.is_some() || !(1..=u64::BITS).contains(&self.width) {
+            return None;
+        }
+        let address = self.borrowed_address.as_ref()?;
+        let arguments = format!("{address}, {}, {}", self.width, u8::from(self.signed));
+        Some((
+            format!("(LLG_NV_A({arguments}) & ~LLG_NV_B({arguments}))"),
+            format!("LLG_NV_B({arguments})"),
+        ))
+    }
     fn truth(&self) -> String {
         if self.truth {
             self.code.clone()
         } else if self.width == 0 {
             format!("llg_real_to_bool({})", self.code)
+        } else if let Some((ones, _)) = self.truth_words() {
+            format!("({ones} != 0)")
         } else {
             format!("sv4_to_bool({})", self.code)
         }
@@ -130,6 +149,8 @@ impl Value {
     fn unknown_truth(&self) -> String {
         if self.width == 0 {
             "0".to_owned()
+        } else if let Some((ones, unknown)) = self.truth_words() {
+            format!("({ones} == 0 && {unknown} != 0)")
         } else {
             format!("(!sv4_to_bool({0}) && sv4_is_unknown({0}))", self.code)
         }
@@ -1254,6 +1275,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             borrowed_address: None,
             truth: false,
             two_state: false,
+            shaped: false,
         }
     }
     fn value(&mut self, code: String, width: u32, signed: bool) -> Value {
@@ -1267,6 +1289,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 borrowed_address: None,
                 truth: false,
                 two_state: false,
+                shaped: false,
             };
         }
         let value = self.reserve(width, signed);

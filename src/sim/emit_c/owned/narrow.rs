@@ -974,6 +974,7 @@ impl<'m> Frame<'_, 'm> {
             slot: None,
             truth: false,
             two_state: false,
+            shaped: false,
         })
     }
 

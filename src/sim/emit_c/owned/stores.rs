@@ -1027,6 +1027,31 @@ impl<'a, 'm> Frame<'a, 'm> {
         if target.width == 0 {
             return self.real_cell_read(&target.valid, &target.binding.address);
         }
+        if target.selection.is_none()
+            && target.net.is_none()
+            && !target.sequence_local
+            && self.owns_nothing(target.width)
+            && (target.binding.width, target.binding.signed) == (target.width, target.signed)
+        {
+            // The storage keeps its type's shape (`narrow.rs`): its words, or
+            // the default's, are put into the temporary, which copies no
+            // descriptor. A statement, not a conditional operator (see
+            // `Frame::real_cell_read`).
+            let value = self.reserve(target.width, target.signed);
+            let put = self.put_words(&value, &target.binding.address);
+            if target.valid == "1" {
+                self.line(put);
+            } else {
+                let shape = format!("{}, {}", target.width, u8::from(target.signed));
+                let default = if target.binding.two_state {
+                    format!("llg_nv_put(&{}, 0ULL, {shape});", value.code)
+                } else {
+                    format!("llg_nv_put_x(&{}, {shape});", value.code)
+                };
+                self.line(format!("if ({}) {put} else {default}", target.valid));
+            }
+            return value;
+        }
         let code = format!(
             "({}) ? {} : {}",
             target.valid,
@@ -1909,6 +1934,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             borrowed_address: Some(address),
             truth: false,
             two_state: false,
+            shaped: true,
         }))
     }
 

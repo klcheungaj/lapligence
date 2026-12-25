@@ -797,6 +797,27 @@ fn narrow_owners_keep_values_and_defaults() {
     }
 }
 
+/// Whole element reads in shared generate lanes put the cell's words, or the
+/// element's default, into a temporary; signals, elements and locals tested
+/// as conditions give their truth from their words. Plain, `--vpi` and wave
+/// builds print the same.
+#[test]
+fn cell_reads_and_leaf_conditions_take_words_in_place() {
+    let expected = include_str!("fixtures/sim/narrow_values/cell_reads.out");
+    for extra in [&[][..], &["--vpi"], &["--wave", "reads.vcd"]] {
+        sim_cli::run_case_backend_parity(SUITE, "cell_reads", expected, extra, &[]);
+    }
+    let source = include_str!("fixtures/sim/narrow_values/cell_reads.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "cell-reads")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    assert!(!model.contains("? sv4_clone("), "{model}");
+    assert!(model.contains("else llg_nv_put_x(&_llg_t["), "{model}");
+    assert!(model.contains("else llg_nv_put(&_llg_t["), "{model}");
+    assert!(model.contains(" & ~LLG_NV_B("), "{model}");
+}
+
 /// A write of the value a narrow variable holds, X or Z included, wakes no
 /// waiter; any other write does.
 #[test]

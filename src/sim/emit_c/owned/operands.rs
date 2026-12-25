@@ -55,6 +55,7 @@ impl Frame<'_, '_> {
             borrowed_address: None,
             truth: false,
             two_state: false,
+            shaped: false,
         }
     }
 
@@ -68,6 +69,7 @@ impl Frame<'_, '_> {
             slot: None,
             truth: false,
             two_state: false,
+            shaped: true,
         }
     }
 
@@ -82,6 +84,7 @@ impl Frame<'_, '_> {
             borrowed_address: Some(address),
             truth: false,
             two_state: false,
+            shaped: true,
         }
     }
 
@@ -318,6 +321,7 @@ impl Frame<'_, '_> {
                         borrowed_address: Some(image),
                         truth: false,
                         two_state: false,
+                        shaped: true,
                     });
                 }
                 let signal = self.ctx.model.signal(*index);
