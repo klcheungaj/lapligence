@@ -1158,6 +1158,15 @@ impl Codegen<'_> {
                 if self.native_companion(value, &path).is_some() {
                     return Ok(None);
                 }
+                // A run-time index inside a packed leaf (`s.pa[k]`) is a
+                // packed select of that leaf, which its projection lowers.
+                if indices
+                    .iter()
+                    .any(|index| self.eval_bound_i128(*index).is_err())
+                    && self.native_packed_path(value, &path)?
+                {
+                    return Ok(None);
+                }
                 for index in indices {
                     let index = self
                         .eval_bound_i128(*index)
@@ -1175,6 +1184,21 @@ impl Codegen<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// Whether `path` below native value `value` names a packed leaf or a
+    /// selection inside one, also a packed item of a member array the value
+    /// holds in one slot.
+    fn native_packed_path(&self, value: usize, path: &[AggregatePathPart]) -> Result<bool, String> {
+        let layout = self.native_layout_of_value(value)?;
+        let packed = |ty: IrClassFieldType| matches!(ty, IrClassFieldType::Packed { .. });
+        Ok(layout
+            .leaves
+            .iter()
+            .any(|leaf| path.starts_with(&leaf.path) && packed(leaf.ty))
+            || (1..=path.len()).any(|end| {
+                fixed_item_leaf(&layout.fixed, &path[..end]).is_some_and(|leaf| packed(leaf.ty))
+            }))
     }
 
     /// The leaf selected by a native-rooted expression, if it is one leaf.
@@ -1241,9 +1265,23 @@ impl Codegen<'_> {
             return Ok(None);
         };
         let layout = self.native_layout_of_value(value)?;
-        let Some(leaf) = layout.leaves.iter().find(|leaf| {
-            path.starts_with(&leaf.path) && matches!(leaf.ty, IrClassFieldType::Packed { .. })
-        }) else {
+        // A packed member of a cell of a member array held in one slot is an
+        // item of that slot (`s.big[3].v[0]`), named by its longest prefix.
+        let slot_item = || {
+            (1..=path.len()).rev().find_map(|end| {
+                fixed_item_leaf(&layout.fixed, &path[..end])
+                    .filter(|leaf| matches!(leaf.ty, IrClassFieldType::Packed { .. }))
+            })
+        };
+        let Some(leaf) = layout
+            .leaves
+            .iter()
+            .find(|leaf| {
+                path.starts_with(&leaf.path) && matches!(leaf.ty, IrClassFieldType::Packed { .. })
+            })
+            .cloned()
+            .or_else(slot_item)
+        else {
             return Ok(None);
         };
         let descriptor = Self::descriptor_at_path(&layout.descriptor, &leaf.path)
@@ -1459,6 +1497,13 @@ impl Codegen<'_> {
                 .iter()
                 .any(|leaf| prefix.len() > leaf.path.len() && prefix.starts_with(&leaf.path));
             if (!above && !inside_fixed) || self.selects_slot_array(value, &prefix) {
+                return Ok(None);
+            }
+            // A select inside a scalar item of such a slot (`s.big[3].pa[1]`).
+            if !above
+                && (1..prefix.len())
+                    .any(|end| fixed_item_leaf(&layout.fixed, &prefix[..end]).is_some())
+            {
                 return Ok(None);
             }
             let descriptor = Self::descriptor_at_path(&layout.descriptor, &prefix)
