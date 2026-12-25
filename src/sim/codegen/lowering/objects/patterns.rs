@@ -49,12 +49,14 @@ impl Codegen<'_> {
         let ty = self
             .pattern_type_for_expr(node, &descriptor)
             .map_err(unsupported)?;
+        let bits = self.pattern_bits(node, ty);
         let pattern = |source| {
             IrDisplayArg::Text(IrStringExpr::Pattern(Box::new(IrPattern {
                 source,
                 ty,
                 abbreviated,
                 place: IrPatternPlace::Value,
+                bits,
             })))
         };
         match &descriptor.shape {
@@ -156,7 +158,7 @@ impl Codegen<'_> {
         if let TypeShape::Aggregate(_) | TypeShape::FixedArray { .. } = &descriptor.shape {
             if let Some(reads) = self.record_leaf_reads_in_place(path, node)? {
                 return self
-                    .record_pattern(path, &descriptor, reads, abbreviated)
+                    .record_pattern(path, &descriptor, reads, (abbreviated, bits))
                     .map_err(unsupported);
             }
             // A record element whose member array moves as one is copied
@@ -172,7 +174,7 @@ impl Codegen<'_> {
                         .ok_or("container call prelude closed while lowering its operand")?
                         .append(&mut setup);
                     return self
-                        .record_pattern(path, &descriptor, reads, abbreviated)
+                        .record_pattern(path, &descriptor, reads, (abbreviated, bits))
                         .map_err(unsupported);
                 }
             }
@@ -188,8 +190,54 @@ impl Codegen<'_> {
         ))
     }
 
+    /// [`IrPattern::bits`] of the `%p` value `node` of display type `ty`:
+    /// set where it decides a space, for a bit-like value holding a fixed
+    /// array of bit-like records that is not an element of a queue,
+    /// dynamic or associative array.
+    fn pattern_bits(&self, node: NodeId, ty: usize) -> bool {
+        let types = &self.model.pattern_types;
+        types[ty].bit_like(types)
+            && types[ty].holds_record_array(types)
+            && !self.selects_container_element(node)
+    }
+
+    /// Whether `node` is an element of a queue, dynamic or associative
+    /// array: its last index selects that array's element.
+    fn selects_container_element(&self, node: NodeId) -> bool {
+        let NodeKind::Expr(ExprKind::ArraySelect { base, indices }) =
+            self.kind(self.p30_unwrap_cast(node))
+        else {
+            return false;
+        };
+        let Some(mut descriptor) = self.query_descriptor(*base) else {
+            return false;
+        };
+        let mut container = false;
+        let mut left = indices.len();
+        while left > 0 {
+            match &descriptor.shape {
+                TypeShape::Container { element, .. } => {
+                    container = true;
+                    left -= 1;
+                    descriptor = element;
+                }
+                TypeShape::FixedArray {
+                    dimensions,
+                    element,
+                } => {
+                    container = false;
+                    left = left.saturating_sub(dimensions.len());
+                    descriptor = element;
+                }
+                _ => return false,
+            }
+        }
+        container
+    }
+
     /// The temporary holding a queue, dynamic or associative array value
-    /// that names no container (a queue slice, a call result), and what
+    /// that names no container (a queue slice, a call result, a conditional
+    /// operator), and what
     /// builds it where the argument is read: nothing when a statement or a
     /// report evaluator builds it first, which a value without side effects
     /// allows. `None` for any other value.
@@ -212,6 +260,12 @@ impl Codegen<'_> {
                     None => return Ok(None),
                 }
             }
+            // The selected alternative, or both merged (SV 11.4.11), copied
+            // as a conditional assignment copies it.
+            _ if self.is_conditional(source) => match self.container_valued_temporary(node)? {
+                Some(temporary) => temporary,
+                None => return Ok(None),
+            },
             _ => return Ok(None),
         };
         let build = vec![
@@ -326,12 +380,14 @@ impl Codegen<'_> {
     }
 
     /// A record with native leaves: a template with one `%p` hole per leaf.
+    /// `(abbreviated, bits)`: the `%0p` form and [`IrPattern::bits`] of the
+    /// record.
     fn record_pattern(
         &mut self,
         path: &str,
         descriptor: &TypeDescriptor,
         reads: Vec<(Vec<AggregatePathPart>, LeafValue)>,
-        abbreviated: bool,
+        form: (bool, bool),
     ) -> Result<IrDisplayArg, String> {
         let mut leaves: HashMap<Vec<AggregatePathPart>, LeafValue> = reads.into_iter().collect();
         let mut format = Vec::new();
@@ -341,7 +397,7 @@ impl Codegen<'_> {
             descriptor,
             &mut leaf_path,
             &mut leaves,
-            abbreviated,
+            form,
             &mut format,
             &mut args,
         )?;
@@ -359,7 +415,7 @@ impl Codegen<'_> {
         descriptor: &TypeDescriptor,
         path: &mut Vec<AggregatePathPart>,
         leaves: &mut HashMap<Vec<AggregatePathPart>, LeafValue>,
-        abbreviated: bool,
+        (abbreviated, bits): (bool, bool),
         format: &mut Vec<u8>,
         args: &mut Vec<IrDisplayArg>,
     ) -> Result<(), String> {
@@ -387,6 +443,7 @@ impl Codegen<'_> {
                         ty,
                         abbreviated,
                         place,
+                        bits,
                     },
                 ))))
             };
@@ -438,7 +495,7 @@ impl Codegen<'_> {
                         &member.descriptor,
                         path,
                         leaves,
-                        abbreviated,
+                        (abbreviated, bits),
                         format,
                         args,
                     );
@@ -454,18 +511,29 @@ impl Codegen<'_> {
             } => {
                 let ty = self.pattern_type(descriptor)?;
                 let spacing = self.model.pattern_types[ty].spacing(&self.model.pattern_types);
-                let rows = !abbreviated && spacing.rows;
+                // A template array is never an element of a queue, dynamic
+                // or associative array, so records space only innermost
+                // rows of a bit-like value.
+                let rows = match (abbreviated, spacing.rows, spacing.records && bits) {
+                    (true, ..) => TemplateRows::None,
+                    (false, true, _) => TemplateRows::Inner,
+                    (false, false, true) => TemplateRows::Innermost,
+                    (false, false, false) => TemplateRows::None,
+                };
                 self.record_array_template(
                     dimensions,
                     element,
                     path,
                     leaves,
-                    (abbreviated, rows, false),
+                    (abbreviated, bits, rows, false),
                     format,
                     args,
                 )?;
+                let whole_row = rows == TemplateRows::Innermost && dimensions.len() == 1;
                 if !abbreviated
-                    && (spacing.close || (place == IrPatternPlace::Nested && spacing.nested))
+                    && (spacing.close
+                        || whole_row
+                        || (place == IrPatternPlace::Nested && spacing.nested))
                 {
                     format.push(b' ');
                 }
@@ -479,9 +547,10 @@ impl Codegen<'_> {
         }
     }
 
-    /// The rows of `dimensions` of a member array; `(abbreviated, rows,
-    /// row)`: the `%0p` form, whether an inner row is followed by a space
-    /// ([`IrPatternType::spacing`]) and whether this is such a row.
+    /// The rows of `dimensions` of a member array; `(abbreviated, bits,
+    /// rows, row)`: the `%0p` form, [`IrPattern::bits`], which inner rows
+    /// are followed by a space ([`IrPatternType::spacing`]) and whether
+    /// this is such a row.
     #[allow(clippy::too_many_arguments)]
     fn record_array_template(
         &mut self,
@@ -489,12 +558,12 @@ impl Codegen<'_> {
         element: &TypeDescriptor,
         path: &mut Vec<AggregatePathPart>,
         leaves: &mut HashMap<Vec<AggregatePathPart>, LeafValue>,
-        (abbreviated, rows, row): (bool, bool, bool),
+        (abbreviated, bits, rows, row): (bool, bool, TemplateRows, bool),
         format: &mut Vec<u8>,
         args: &mut Vec<IrDisplayArg>,
     ) -> Result<(), String> {
         let Some(((left, right), inner)) = dimensions.split_first() else {
-            return self.record_template(element, path, leaves, abbreviated, format, args);
+            return self.record_template(element, path, leaves, (abbreviated, bits), format, args);
         };
         format.extend_from_slice(b"'{");
         let step: i32 = if left <= right { 1 } else { -1 };
@@ -506,12 +575,17 @@ impl Codegen<'_> {
             }
             first = false;
             path.push(AggregatePathPart::Index(index));
+            let spaced = match rows {
+                TemplateRows::None => false,
+                TemplateRows::Inner => !inner.is_empty(),
+                TemplateRows::Innermost => inner.len() == 1,
+            };
             let result = self.record_array_template(
                 inner,
                 element,
                 path,
                 leaves,
-                (abbreviated, rows, !inner.is_empty() && rows),
+                (abbreviated, bits, rows, spaced),
                 format,
                 args,
             );
@@ -932,6 +1006,17 @@ impl Codegen<'_> {
             }
         }
     }
+}
+
+/// Which rows of a template's member array are followed by a space.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TemplateRows {
+    None,
+    /// Every row of an inner dimension ([`crate::sim::ir::IrPatternSpacing::rows`]).
+    Inner,
+    /// Every row of the innermost dimension
+    /// ([`crate::sim::ir::IrPatternSpacing::records`] of a bit-like value).
+    Innermost,
 }
 
 /// Largest fixed array printed through a per-element format template; such

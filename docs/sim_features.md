@@ -2156,9 +2156,15 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   (`S07-D15_ref_stop_nested_call`). A run-time record
   element (`o.m[1].a[k]`, `t.e[k]`) compares with `==`, `!=` and `===`, and a
   subroutine record's `t.m[1].a[k]` is an assignment source and target
-  (`record_element_select_equality`). At 16 or more cells a subroutine
-  record's queue or dynamic-array member below an element is reached only
-  through a `ref` formal bound to the element
+  (`record_element_select_equality`). At 16 or more cells a queue, dynamic
+  or associative member below an element of a subroutine record or class
+  record property (`h.m.big[k].q`, `t.e[1].q`) is the element's nested slot,
+  which a statement, condition, loop header or wait binds to an alias in
+  place: a write is a store into the record for its waiters, record watches
+  and the mirrors of `ref` formals bound to the element
+  ([ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md));
+  as a timed assignment target, a returned value or a task `ref` actual it
+  rejects, as does the element read whole
   ([known issue](known_issues.md#native-record-values-outside-by-value-subroutine-storage)).
   Run-time elements of module records below 16 cells in calls inside
   conditions and loop headers, and reference-formal NBAs remain restricted. Fixed packed scanner destinations retain checked selected
@@ -2318,13 +2324,17 @@ containment of strings/chandles and chandle arithmetic are illegal everywhere.
   ([sim_024](../tests/fixtures/sim/feature_completion/sim_024/readme.md)).
   A whole descriptor array, or a row of one, wider than a packed value prints
   from its cells in place ([ki_simb_defects_6](../tests/fixtures/sim/feature_completion/ki_simb_defects_6/readme.md)).
-  A queue slice, also of a queue nested in an element, and a call result of a
-  queue, dynamic or associative type print from a temporary of their type,
-  also into a string ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md)).
+  A queue slice, also of a queue nested in an element, and a call result or
+  conditional operator of a queue, dynamic or associative type print from a
+  temporary of their type, also into a string
+  ([ki_simb_defects_9](../tests/fixtures/sim/feature_completion/ki_simb_defects_9/readme.md),
+  [ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md)).
   A non-empty array pattern may be followed by one space after its closing
   brace, as industry-standard output places it, also by the place of a fixed
-  array of records or queues in the printed value ([S24-D2](lrm_decisions.md#display-formatting-sim-024),
-  [ki_simb_defects_10](../tests/fixtures/sim/feature_completion/ki_simb_defects_10/readme.md)).
+  array of records or queues in the printed value and, for fixed arrays of
+  integral records, by the kind of the printed value ([S24-D2](lrm_decisions.md#display-formatting-sim-024),
+  [ki_simb_defects_10](../tests/fixtures/sim/feature_completion/ki_simb_defects_10/readme.md),
+  [ki_simb_defects_11](../tests/fixtures/sim/feature_completion/ki_simb_defects_11/readme.md)).
   A class pattern leaves embedded covergroup instances out ([ki_uvm_run](../tests/fixtures/sim/feature_completion/ki_uvm_run/readme.md)).
   Tagged unions and semaphore/mailbox handles reject under `%p`; non-`%p`
   conversions of unpacked values or handles reject. V §17.1.1.2; SV §21.2 **[1995/SV-2005]**.

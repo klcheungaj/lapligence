@@ -704,12 +704,15 @@ a run-time selection among more than 4,096 leaves of a module record
 record (`NATIVE_RECORD_SELECT_LIMIT`); a task waiting on a `ref` formal bound
 to a member of a subroutine record whose type has container members (the
 formal takes the record's companions, whose changes publish nothing it
-follows); a queue or dynamic-array member below an element of a member array
-of 16 or more cells, which a subroutine record holds in its own slot,
-anywhere but through a `ref` formal bound to the element
-(`t.e[1].q.push_back(x)`, `x = t.e[1].q[0]`, `v = t.e[1]`, `%p` of
-`t.e[1]`; located at the selection, since the member is a nested slot of the
-record's value that only the reference mirror reaches, about two days); as a
+follows); an element of a member array of 16 or more cells that a
+subroutine record or class record property holds in its own slot, read whole
+anywhere but as a `ref` actual when its type has queue or dynamic-array
+members (`v = t.e[1]`, `%p` of `t.e[1]`), and such a member below the element
+as the target of a timing-controlled assignment, a returned value or the
+`ref` actual of a task (`t.e[1].q[0] = #1 x`, `return t.e[1].q`,
+`tk(t.e[1].q)`; located at the selection: a statement binds the member's
+nested slot to an alias only for its own extent, and a task's alias would
+publish its changes only when the task returns); as a
 `ref` actual, a run-time-indexed record element
 of a module, static or block record of fewer than 16 cells bound by a function
 called in a condition, a loop header or another statement that is not an
@@ -776,7 +779,9 @@ reference shares the element's item array; a queue or dynamic-array member is
 a nested slot of another representation, so the call mirrors it in a companion
 container, at the member's size per change in either direction. A member of a
 subroutine record passes the record's own companions, or mirrors the nested
-slots of a member array the record holds in its own slot (16 or more cells).
+slots of a member array the record holds in its own slot (16 or more cells);
+a statement names such a slot through an alias it binds in place, and a
+change through the alias reloads those mirrors.
 
 ### Intended direction
 
@@ -4504,55 +4509,3 @@ cancellation and a bound).
 
 Open a file with a module, send `textDocument/didChange` that adds a port to it, and
 `textDocument/documentSymbol`.
-
-## Fixed arrays of containers: row spacing
-
-**Status:** open; implementation-dependent white space (decision S24-D2).
-
-### Symptom
-
-A two-dimensional fixed array of queues prints `%p` without the space after
-its inner closing braces that another implementation prints (white space is
-implementation dependent, 21.2.1.7).
-
-### Cause
-
-The `%p` space follows the type of the whole array only (decision S24-D2).
-
-### Intended direction
-
-None planned while the spacing stays implementation dependent.
-
-### Reproduce
-
-`int q[2][$]; initial begin q[1].push_back(1); $display("%p", q); end`
-
-## Fixed arrays of integral records: space by place
-
-**Status:** open; implementation-dependent white space (decision S24-D2).
-
-### Symptom
-
-A non-empty fixed array of records whose members are all integral, real or
-chandle values prints `%p` with one space after its closing brace wherever it
-is printed. The industry-standard simulator omits that space where the array
-is a member inside a record holding a string or container, an object or a
-queue element (`'{e:'{'{k:0, v:0}, '{k:0, v:0}}, s:""}`), and keeps it in a
-value of such records only and as a queue element.
-
-### Cause
-
-The space of such an array follows its type alone (decision S24-D2); the
-place the walker and the module-record template track decides it only for
-fixed arrays of containers and of records holding a string, a handle or a
-container.
-
-### Intended direction
-
-Extend that place to these arrays once the other implementation's rule is
-established at every place.
-
-### Reproduce
-
-`typedef struct { int k; int v; } ii_t; typedef struct { ii_t e[2]; string s; } ri_t;
-ri_t r; initial $display("%p", r);`

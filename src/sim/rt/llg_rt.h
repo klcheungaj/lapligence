@@ -496,6 +496,10 @@ typedef struct {
 #define LLG_PATTERN_SPACED_NESTED 2u // after it as an element or a member, unless
                                      // its record is itself a member
 #define LLG_PATTERN_SPACED_ROWS 4u   // after each row of an inner fixed dimension
+#define LLG_PATTERN_SPACED_RECORDS 8u // a fixed array of bit-like records: after
+                                      // each innermost row in a LLG_PATTERN_BITS
+                                      // walk, else after the array as an element
+                                      // of a queue, dynamic or associative array
 struct llg_pattern_type {
     uint8_t kind;
     uint8_t signed_flag;
@@ -534,10 +538,13 @@ void llg_pattern_set_classes(const llg_pattern_class_t* classes, uint32_t count,
 // Class field types index the table passed to llg_pattern_format. `flags`:
 // LLG_PATTERN_ABBREVIATED for `%0p`; LLG_PATTERN_NESTED for an element or a
 // member of a record whose pattern the caller writes around it, and
-// LLG_PATTERN_INNER_MEMBER instead where that record is itself a member.
+// LLG_PATTERN_INNER_MEMBER instead where that record is itself a member;
+// LLG_PATTERN_BITS where the printed value (the caller's, around a nested
+// one) is a bit-like value not read as a container element.
 #define LLG_PATTERN_ABBREVIATED 1u
 #define LLG_PATTERN_NESTED 2u
 #define LLG_PATTERN_INNER_MEMBER 4u
+#define LLG_PATTERN_BITS 8u
 llg_string_t llg_pattern_format(const llg_pattern_type_t* types,
                                 uint32_t type_count, uint32_t type,
                                 uint8_t storage, const void* source,

@@ -514,6 +514,12 @@ impl Codegen<'_> {
         };
         collect_native_root_leaves(&descriptor, &element, &mut leaves)
             .map_err(|error| format!("{error} (`{}`)", self.node(node).name))?;
+        // An array nested in a cell of a member array held in one item is
+        // used through an alias a staging binds (`value_slot_member`).
+        self.element_staging_possible |= leaves
+            .fixed
+            .iter()
+            .any(|leaf| super::aggregates::element_nests_container(&leaf.element));
         let ty = self.native_type_index(element);
         let layout = NativeLayout {
             ty,
@@ -1376,7 +1382,7 @@ impl Codegen<'_> {
                 .fixed
                 .iter()
                 .any(|leaf| prefix.len() > leaf.path.len() && prefix.starts_with(&leaf.path));
-            if !above && !inside_fixed {
+            if (!above && !inside_fixed) || self.selects_slot_array(value, &prefix) {
                 return Ok(None);
             }
             let descriptor = Self::descriptor_at_path(&layout.descriptor, &prefix)

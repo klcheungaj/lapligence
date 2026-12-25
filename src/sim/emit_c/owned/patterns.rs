@@ -256,6 +256,7 @@ fn spacing_flags(spacing: IrPatternSpacing) -> String {
         (spacing.close, "LLG_PATTERN_SPACED"),
         (spacing.nested, "LLG_PATTERN_SPACED_NESTED"),
         (spacing.rows, "LLG_PATTERN_SPACED_ROWS"),
+        (spacing.records, "LLG_PATTERN_SPACED_RECORDS"),
     ]
     .into_iter()
     .filter_map(|(set, flag)| set.then_some(flag))
@@ -267,16 +268,25 @@ fn spacing_flags(spacing: IrPatternSpacing) -> String {
 }
 
 /// The `llg_pattern_format` flags of one pattern (`LLG_PATTERN_ABBREVIATED`,
-/// `LLG_PATTERN_NESTED`, `LLG_PATTERN_INNER_MEMBER`).
-fn format_flags(pattern: &IrPattern) -> &'static str {
-    match (pattern.abbreviated, pattern.place) {
-        (false, IrPatternPlace::Value) => "0u",
-        (true, IrPatternPlace::Value) => "LLG_PATTERN_ABBREVIATED",
-        (false, IrPatternPlace::Nested) => "LLG_PATTERN_NESTED",
-        (true, IrPatternPlace::Nested) => "LLG_PATTERN_ABBREVIATED | LLG_PATTERN_NESTED",
-        (false, IrPatternPlace::InnerMember) => "LLG_PATTERN_INNER_MEMBER",
-        (true, IrPatternPlace::InnerMember) => "LLG_PATTERN_ABBREVIATED | LLG_PATTERN_INNER_MEMBER",
+/// `LLG_PATTERN_NESTED`, `LLG_PATTERN_INNER_MEMBER`, `LLG_PATTERN_BITS`).
+fn format_flags(pattern: &IrPattern) -> String {
+    let place = match pattern.place {
+        IrPatternPlace::Value => None,
+        IrPatternPlace::Nested => Some("LLG_PATTERN_NESTED"),
+        IrPatternPlace::InnerMember => Some("LLG_PATTERN_INNER_MEMBER"),
+    };
+    let flags: Vec<&str> = [
+        pattern.abbreviated.then_some("LLG_PATTERN_ABBREVIATED"),
+        place,
+        pattern.bits.then_some("LLG_PATTERN_BITS"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if flags.is_empty() {
+        return "0u".to_owned();
     }
+    flags.join(" | ")
 }
 
 impl Frame<'_, '_> {

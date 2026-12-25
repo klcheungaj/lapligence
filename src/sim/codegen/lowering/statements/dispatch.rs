@@ -926,6 +926,11 @@ impl EmitCtx<'_, '_> {
         blocking: bool,
         delay: Option<&IntraControl>,
     ) -> Result<Vec<IrStmt>, String> {
+        // The target's computed handles are bound only now: check what no
+        // alias of an array nested in a native value can serve again.
+        if delay.is_some() {
+            self.cg.reject_slot_container_members(&self.path, h)?;
+        }
         match delay {
             None => Ok(vec![self.lower_assignment(h, false)?]),
             Some(IntraControl::Delay(delay)) => {

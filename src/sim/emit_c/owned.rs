@@ -213,6 +213,9 @@ pub(super) struct Frame<'a, 'm> {
     /// Activation containers bound in this frame (container lvalue
     /// expressions, such as `(*ptr)`).
     containers: HashMap<usize, String>,
+    /// The item each alias of an array nested in a native value binds
+    /// (`IrContainerStmt::BindElement`), for its `TouchValue`.
+    value_slots: HashMap<usize, String>,
     slots: Vec<bool>,
     /// Temporaries lent to randomize feed functions: for each feed's
     /// temporary count (`model::rand_feed_temps`), the highest first slot a
@@ -650,6 +653,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             interface_views: HashMap::new(),
             native_values: HashMap::new(),
             containers: HashMap::new(),
+            value_slots: HashMap::new(),
             slots: Vec::new(),
             feed_temps: BTreeMap::new(),
             next_name: 0,

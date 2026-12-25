@@ -660,15 +660,16 @@ fn unselected_forwarded_record_ref_members_end_the_run() {
     );
 }
 
-/// A queue member of an element of a member array that a subroutine record
-/// holds in its own slot (16 or more cells) rejects at its location outside a
-/// `ref` actual; the packed member of the same element is stored directly.
+/// An element holding a queue member, of a member array that a subroutine
+/// record holds in its own slot (16 or more cells), read whole outside a
+/// `ref` actual rejects at its location; the queue member itself is used in
+/// place.
 #[test]
 fn slot_container_members_of_subroutine_records_reject_located() {
     sim_cli::reject_case(
         SUITE,
         "neg_record_ref_subroutine_slot_container",
-        "neg_record_ref_subroutine_slot_container.sv:10:5: [CODEGEN-009] a queue or dynamic-array member below an element of a record member array of 16 or more cells",
+        "neg_record_ref_subroutine_slot_container.sv:12:9: [CODEGEN-009] a queue or dynamic-array member below an element of a record member array of 16 or more cells in `tb` is supported only through a `ref` formal bound to the element (SIM-008)",
     );
 }
 

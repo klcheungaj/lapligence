@@ -791,6 +791,10 @@ enum {
 void* llg_native_ref_mirror(void* reference, llg_value_t* item, void* container,
                             int32_t kind);
 void llg_native_ref_mirror_scope_release(void* object);
+/* A statement changed the array nested in `item` in place, through an alias
+ * of it (IrContainerStmt::TouchValue): each mirror of that slot copies it
+ * again, so the formal reads the change. */
+void llg_native_ref_slot_stored(const llg_value_t* item);
 llg_string_t* llg_native_ref_string(void* reference);
 void** llg_native_ref_handle(void* reference);
 /* The stable `double` of a real element or member, for a real `ref` formal.
