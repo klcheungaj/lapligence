@@ -371,6 +371,24 @@ fn registry(
 /// `tb.g[3].always` (see the lowering's generate-scope collection); only the
 /// C identifiers encode the brackets. A false positive only turns literals
 /// of one sharing class into record fields.
+/// The process bodies that run as actions of registered concurrent
+/// assertions ([`IrModel::evaluated_assertions`]); a registration row names
+/// each. The actions of the others are referenced by nothing.
+pub(super) fn assertion_actions(model: &IrModel) -> HashSet<&str> {
+    model
+        .assertions()
+        .iter()
+        .zip(model.evaluated_assertions())
+        .filter(|(_, evaluated)| *evaluated)
+        .flat_map(|(assertion, _)| {
+            assertion
+                .pass_action()
+                .into_iter()
+                .chain(assertion.fail_action())
+        })
+        .collect()
+}
+
 pub(in crate::sim::emit_c) fn generate_iteration(label: &str) -> bool {
     label.contains('[')
 }
@@ -896,14 +914,17 @@ pub(super) fn share(
         .into_iter()
         .map(|(name, _)| name)
         .collect::<BTreeSet<_>>();
+    let actions = assertion_actions(model);
+    // Roots other than startup spawns and concurrent assertion actions
+    // (callback hosts) have no spawn that could pass an instance record.
     let coroutines = functions
         .values()
         .chain(processes.iter().flatten())
         .chain(branches.values())
-        // Assertion-action roots are spawned outside the model startup tables.
         .filter(|artifact| {
             !matches!(artifact.owner, CoroutineId::Process(_))
                 || spawn_names.contains(artifact.body_name())
+                || actions.contains(artifact.body_name())
         })
         .map(Body::Coroutine);
     // Module path and timing check conditions come from specify blocks,
@@ -1006,8 +1027,16 @@ pub(super) fn share(
                     .layout
                     .render_typedef("llg_key_frame", |part| format!("llg_key_part_{part}"))?;
                 let shape = rewrite_identifiers(&shape, |name| frame_names.get(name));
+                // An assertion row names its action by one class
+                // descriptor, so action members agree on their sites.
+                let sites = if actions.contains(name) {
+                    let (rows, _) = render_site_rows(artifact, execution.analysis(), model)?;
+                    format!("action:{}:{rows}", artifact.host_flags())
+                } else {
+                    String::new()
+                };
                 format!(
-                    "{:?}:{}:{shape}:{}",
+                    "{:?}:{}:{shape}:{sites}:{}",
                     std::mem::discriminant(&artifact.owner),
                     artifact.location,
                     normalized.source

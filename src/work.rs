@@ -57,6 +57,9 @@ kinds! {
     TypeSteps,
     /// Design nodes the VPI object catalog walk visits.
     VpiCatalogNodes,
+    /// Assumes of free checker variable sets read to tell which assertions
+    /// are registered.
+    FreeSetAssumes,
 }
 
 /// Note `amount` of `work` done by this thread.

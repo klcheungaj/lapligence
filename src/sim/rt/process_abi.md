@@ -409,7 +409,10 @@ llg_fork(&p_branch_desc, "branch", F->group);
 
 Concurrent-assertion registration passes nullable action descriptors rather
 than a redundant action function plus descriptor. Runtime action spawning is
-Reactive and otherwise follows `llg_spawn_in_region`.
+Reactive and otherwise follows `llg_spawn_in_region`; an action whose body
+many assertions share names its `llg_assertion_action_class_t` and member
+record instead (`llg_rt.h`), and spawns through
+`llg_spawn_instance_in_region` with that record.
 
 Finals cannot suspend and remain plain calls:
 

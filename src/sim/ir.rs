@@ -1089,22 +1089,32 @@ impl IrModel {
     pub fn assertions(&self) -> &[IrAssertion] {
         &self.assertions
     }
-    /// Whether concurrent assertion `index` is registered and evaluated at
-    /// its clock. One whose attempts all pass unseen
+    /// Whether each concurrent assertion, by index, is registered and
+    /// evaluated at its clock. One whose attempts all pass unseen
     /// ([`IrAssertion::attempts_pass_unseen`]) is not, unless the model keeps
     /// assertion coverage tables (VPI or `$coverage_*`, which count and call
     /// back every attempt) or a free checker variable set names it. Its
     /// actions are still rendered, but nothing references them. Decided on
     /// the optimized model, whose folding makes parameter checks constant.
-    pub fn assertion_evaluated(&self, index: usize) -> bool {
-        let assertion = &self.assertions[index];
-        !assertion.attempts_pass_unseen()
-            || self.assertion_coverage.is_some()
-            || (assertion.kind() == IrConcurrentAssertionKind::Assume
-                && self
-                    .free_sets
-                    .iter()
-                    .any(|set| set.assumes().contains(&assertion.identity())))
+    pub fn evaluated_assertions(&self) -> Vec<bool> {
+        let assumed = self.free_set_assumes();
+        self.assertions
+            .iter()
+            .map(|assertion| {
+                !assertion.attempts_pass_unseen()
+                    || self.assertion_coverage.is_some()
+                    || (assertion.kind() == IrConcurrentAssertionKind::Assume
+                        && assumed.contains(&assertion.identity()))
+            })
+            .collect()
+    }
+    /// The identities of the assumes some free checker variable set names.
+    pub fn free_set_assumes(&self) -> std::collections::HashSet<u64> {
+        self.free_sets
+            .iter()
+            .flat_map(|set| set.assumes().iter().copied())
+            .inspect(|_| crate::work::count(crate::work::Work::FreeSetAssumes, 1))
+            .collect()
     }
     pub fn sampled_domains(&self) -> &[IrSampledDomain] {
         &self.sampled_domains

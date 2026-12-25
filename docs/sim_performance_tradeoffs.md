@@ -3006,7 +3006,7 @@ processes or clock edges, at the cost of a few bytes per object.
     bit, a nonzero real) after optimization and that has no pass action,
     antecedent, sequence or property form, accept/reject control or
     procedural, single-attempt, future or end-point role
-    (`IrModel::assertion_evaluated`); its fail action's descriptor, which
+    (`IrModel::evaluated_assertions`); its fail action's descriptor, which
     nothing references, is marked maybe-unused. Every attempt of it
     passes nonvacuously at its first tick: no vacuity is counted, no fail
     action can run and a disabled attempt runs no action (IEEE 1800-2009
@@ -3295,6 +3295,40 @@ processes or clock edges, at the cost of a few bytes per object.
     layout and two (`drain_region_queue`, `llg_ba_selected`) through the
     scheduler unit's inlining budget. Testbench pairs: 1.002x (4/6) and
     0.999x (1/4), with the same output.
+
+### Shared assertion action bodies
+
+- **Trade-off:** instance body sharing left out every root process spawned
+  outside the startup tables, so each concurrent assertion's pass and fail
+  action kept its own body, resume sites, descriptor and a reference store
+  in its registration table, although the actions of a generate loop differ
+  only in the iteration's values. In the synthetic design of 100,000
+  generate blocks (one predicate assert with a fail action each, four
+  shapes on three clock edges) they were a third of the model C, and the
+  descriptors, three pointers each, were nearly all of its 300,557
+  load-time relocations (6.4 MB of `.data.rel.ro` written at start).
+- **Decision:**
+  - The actions of registered assertions join sharing like startup roots;
+    their class key also holds their resume sites and host flags, so a
+    class has one descriptor. Its `llg_assertion_action_class_t`
+    (descriptor, record array, stride, count) is one reference of a
+    registration table however many of its members the table holds, and a
+    row names its member record by index (`pass_member`, `fail_member`).
+  - The runtime record of an assertion keeps the record pointer in its cold
+    part; the record is repacked so it stays 512 bytes (8 lines), and the
+    action spawns with the record in its root frame.
+- **Evidence:** release `llg`, models built with 13 jobs and no compiler
+  cache, one build and run each, generation in alternating runs on one CPU:
+  - 10,000 assertions: model C 39.8 MB to 20.8 MB; build 30.5 s to 25.9 s
+    without LTO and 47.1 s to 41.6 s with it; relocations 30,227 to 243;
+    run peak RSS 25,456 kB to 21,744 kB without LTO (24,944 kB to 21,236 kB
+    with it), the same output; generation 6.69-7.10 s against 6.53-7.08 s
+    (tip faster 3/4) at 733 MB on both sides.
+  - 100,000 assertions: model C 394.6 MB to 204.0 MB; build 359 s to 214 s
+    without LTO (longest unit 132 s to 77 s) and 296 s to 210 s with it
+    (link 259 s to 182 s); relocations 300,557 to 573 (`.rela.dyn` 7.2 MB
+    to 14 kB); run peak RSS 200,676 kB to 184,180 kB without LTO (202,468 kB
+    to 182,644 kB with it), the same output.
 
 ### Fixed arrays above 2^27 cells: hashed cells
 

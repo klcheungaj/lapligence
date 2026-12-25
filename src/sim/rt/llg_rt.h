@@ -2840,6 +2840,11 @@ llg_proc_t* llg_spawn_program_in_region(const llg_co_desc_t* desc,
 // Shared bodies borrow an immutable model-lifetime instance record. Initialize
 // its pointer in the root payload before the queued process can run. The offset
 // is generated with offsetof and must describe one complete pointer field.
+// A shared root frame begins with this head.
+typedef struct {
+    llg_co_frame_t co;
+    const void* instance;
+} llg_instance_root_t;
 llg_proc_t* llg_spawn_instance_in_region(const llg_co_desc_t* desc,
     const char* name, llg_region_t region, const void* record, size_t record_offset);
 llg_proc_t* llg_spawn_program_instance_in_region(const llg_co_desc_t* desc,
@@ -3947,7 +3952,11 @@ typedef struct {
 /* A concurrent assertion of `kind` led by `edge` of `clock` (sv4_t*), its
  * position its row index; `disable` (sv4_t*) is its disable iff condition
  * (or 0). Each present action is spawned as a Reactive process through its
- * descriptor `pass_desc`, `fail_desc` (const llg_co_desc_t*). `extra`
+ * descriptor `pass_desc`, `fail_desc` (const llg_co_desc_t*); with
+ * LLG_ASSERTION_ROW_PASS_SHARED (LLG_ASSERTION_ROW_FAIL_SHARED) the field
+ * names instead the llg_assertion_action_class_t of a body the actions of
+ * many assertions share, and `pass_member` (`fail_member`) is the action's
+ * instance record in it, otherwise 0. `extra`
  * (const llg_assertion_extra_t*) holds its rarer roles; `label`,
  * `location` and `scope` are text. `form` says how its attempts evaluate:
  * - LLG_ASSERTION_FORM_PREDICATE: the sampled predicates `antecedent` (or
@@ -3976,6 +3985,18 @@ typedef struct {
 #define LLG_ASSERTION_ROW_ABORT_REJECT 2u
 #define LLG_ASSERTION_ROW_ABORT_SYNC 4u
 #define LLG_ASSERTION_ROW_ANTECEDENT 8u
+#define LLG_ASSERTION_ROW_PASS_SHARED 16u
+#define LLG_ASSERTION_ROW_FAIL_SHARED 32u
+/* The action processes of many assertions that share one body: member m
+ * spawns `desc` with instance record `records + m * stride` (m < count),
+ * the record pointer at offsetof(llg_instance_root_t, instance) of its
+ * root frame. Model storage owns every pointer. */
+typedef struct {
+    const llg_co_desc_t* desc;
+    const void* records;
+    uint32_t stride;
+    uint32_t count;
+} llg_assertion_action_class_t;
 typedef struct {
     uint64_t identity;
     uint32_t batch;
@@ -3994,6 +4015,8 @@ typedef struct {
     uint8_t kind;
     uint8_t edge;
     uint8_t flags;
+    uint32_t pass_member;
+    uint32_t fail_member;
 } llg_assertion_row_t;
 int32_t llg_assertion_register_table(const llg_reg_table_t* tables, uint32_t count);
 

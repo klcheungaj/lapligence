@@ -1129,6 +1129,8 @@ static LLG_OUTLYING int32_t assertion_register_property(const assertion_entry_t*
     assertion_disable_watch(row->disable);
     assertion->pass_desc = row->pass_desc;
     assertion->fail_desc = row->fail_desc;
+    assertion->pass_record = row->pass_record;
+    assertion->fail_record = row->fail_record;
     assertion->overlapped = 1;
     assertion->identity = row->identity;
     assertion->acov = kind == LLG_ASSERTION_EXPECT ? NULL : llg_acov_find(row->identity);

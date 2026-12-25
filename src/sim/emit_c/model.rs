@@ -797,9 +797,10 @@ fn render_coroutine_branches(
 /// Descriptors nothing may reference: callback hosts
 /// ([`crate::sim::ir::IrProcess::callback_host`]), coroutine subroutines
 /// no call reaches (SIM-008) and the actions of concurrent assertions that
-/// are not registered ([`crate::sim::ir::IrModel::assertion_evaluated`]).
+/// are not registered ([`crate::sim::ir::IrModel::evaluated_assertions`]).
 fn unreferenced_descs(execution: &ExecutionModel) -> BTreeSet<String> {
     let model = execution.ir();
+    let evaluated = model.evaluated_assertions();
     model
         .processes
         .iter()
@@ -817,7 +818,7 @@ fn unreferenced_descs(execution: &ExecutionModel) -> BTreeSet<String> {
                 .assertions()
                 .iter()
                 .enumerate()
-                .filter(|&(index, _)| !model.assertion_evaluated(index))
+                .filter(|&(index, _)| !evaluated[index])
                 .flat_map(|(_, assertion)| {
                     assertion
                         .pass_action()
@@ -996,6 +997,49 @@ fn render_class_descriptor(
     ));
     class.desc = Some(desc);
     Ok(out)
+}
+
+/// The `llg_assertion_action_class_t` of every class of shared assertion
+/// action bodies, which the registration rows of its members name, and
+/// each action's class and member record. An action class always has one
+/// descriptor: its members agree on their sites (`sharing::share`).
+fn assertion_action_classes(
+    model: &IrModel,
+    spawns: &super::owned::model::SharedSpawns,
+) -> Result<(String, super::owned::assertions::SharedActions), String> {
+    let mut objects = BTreeMap::new();
+    let mut actions = super::owned::assertions::SharedActions::default();
+    for action in model.assertions().iter().flat_map(|assertion| {
+        assertion
+            .pass_action()
+            .into_iter()
+            .chain(assertion.fail_action())
+    }) {
+        let Some(&(index, member)) = spawns.members.get(action) else {
+            continue;
+        };
+        let class = &spawns.classes[index];
+        let desc = class
+            .desc
+            .as_ref()
+            .ok_or_else(|| format!("shared assertion action `{action}` has no class descriptor"))?;
+        let name = format!("llg_action_class_{index}");
+        objects.entry(index).or_insert_with(|| {
+            format!(
+                "static const llg_assertion_action_class_t {name} = {{ &{desc}, {}, sizeof({}), {}u }};
+                 _Static_assert(offsetof({}, _llg_instance) == offsetof(llg_instance_root_t, instance), \"shared action record offset\");
+",
+                class.records,
+                class.record_type,
+                class.members.len(),
+                class.frame,
+            )
+        });
+        let member = u32::try_from(member)
+            .map_err(|_| "too many members of one shared assertion action".to_owned())?;
+        actions.insert(action.to_owned(), name, member);
+    }
+    Ok((objects.into_values().collect(), actions))
 }
 
 /// Collector frame maps (SIM-018): for every coroutine whose suspended frame
@@ -1587,6 +1631,7 @@ fn render_model(
                 .map(move |owner| (*owner, desc.clone()))
         })
         .collect::<BTreeMap<_, _>>();
+    let (action_classes, shared_actions) = assertion_action_classes(model, &sharing.spawns)?;
     drop(sharing_stage);
     let assemble_stage = crate::profile::Stage::new("render.assemble");
     let mut out = format!(
@@ -2071,10 +2116,9 @@ fn render_model(
         &sharing.evaluators,
         &mut out,
     )?;
-    out.insert_str(
-        registrations_at,
-        &super::owned::assertions::registrations(model, &sampled_reads, &batches)?,
-    );
+    let registrations =
+        super::owned::assertions::registrations(model, &sampled_reads, &batches, &shared_actions)?;
+    out.insert_str(registrations_at, &(action_classes + &registrations));
     let registered = sampled_reads.signals().len();
     let redrives = super::owned::model::redrive_tables(
         model,

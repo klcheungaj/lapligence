@@ -529,3 +529,57 @@ fn net_view_part_accepts_only_one_ordered_run_over_the_whole_width() {
     // Signal bit 1 of a run starting below group bit 0 cannot exist.
     assert_eq!(view(2, &[(0, 0, 1, 0), (0, 0, 0, 1)]), None);
 }
+
+/// Which assertions are registered is decided in one pass: the assumes of
+/// the free checker variable sets are read once, not once per assertion,
+/// and an always-true assume stays registered only when a set names it.
+#[test]
+fn registered_assertions_read_each_free_set_assume_once() {
+    use super::{
+        IrAssertion, IrConcurrentAssertionKind, IrConst, IrExpr, IrExprKind, IrFreeSet, IrModel,
+    };
+    let holds = || {
+        IrExpr::new(
+            IrExprKind::Const(IrConst::packed(vec![1], vec![0], vec![], 1, false, None).unwrap()),
+            1,
+            false,
+            None,
+        )
+    };
+    for count in [64u64, 256] {
+        let mut model = IrModel::new("free_sets".to_owned(), 1).unwrap();
+        for identity in 0..count {
+            model.assertions.push(IrAssertion::new(
+                identity,
+                "tb".to_owned(),
+                format!("a{identity}"),
+                "tb:1".to_owned(),
+                IrConcurrentAssertionKind::Assume,
+                0,
+                true,
+                None,
+                None,
+                holds(),
+                true,
+                None,
+                None,
+            ));
+            if identity % 2 == 0 {
+                model.free_sets.push(IrFreeSet::new(
+                    format!("tb.c{identity}"),
+                    format!("solve_{identity}"),
+                    vec![identity],
+                ));
+            }
+        }
+        let mut evaluated = Vec::new();
+        let reads = crate::work::counted(crate::work::Work::FreeSetAssumes, || {
+            evaluated = model.evaluated_assertions();
+        });
+        assert_eq!(reads as u64, count / 2);
+        assert!(evaluated
+            .iter()
+            .enumerate()
+            .all(|(identity, registered)| *registered == (identity % 2 == 0)));
+    }
+}

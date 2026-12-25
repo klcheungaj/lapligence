@@ -731,6 +731,64 @@ static void exercise_batch_refusals(void) {
     sv4_destroy(&clock);
 }
 
+/* Actions whose body many assertions share (llg_assertion_action_class_t):
+ * a row's member selects the instance record its action process starts
+ * with. Registration refuses a member past its class, a member of an
+ * action that is not shared and a class whose body frame has no room for
+ * the record. */
+typedef struct {
+    llg_co_frame_t co;
+    const void* _llg_instance;
+} shared_action_frame_t;
+static const void* shared_action_seen;
+static llg_co_status_t shared_action_body(llg_co_frame_t* co, llg_co_chain_t* ch) {
+    (void)ch;
+    shared_action_seen = ((shared_action_frame_t*)co)->_llg_instance;
+    return LLG_CO_DONE;
+}
+static const llg_co_desc_t shared_action_desc = {
+    shared_action_body, NULL, sizeof(shared_action_frame_t), NULL, 0, 0};
+static const llg_co_desc_t small_action_desc = {
+    shared_action_body, NULL, sizeof(llg_co_frame_t), NULL, 0, 0};
+static const uint32_t shared_action_records[3] = {7u, 8u, 9u};
+static const llg_assertion_action_class_t shared_actions = {
+    &shared_action_desc, shared_action_records, sizeof(uint32_t), 3u};
+static const llg_assertion_action_class_t small_actions = {
+    &small_action_desc, shared_action_records, sizeof(uint32_t), 3u};
+
+static void exercise_shared_actions(void) {
+    sv4_t clock = sv4_zero(1, 0);
+    for (int variant = 0; variant < 4; variant++) {
+        llg_rt_init();
+        probe_ref_count = 0;
+        llg_assertion_row_t row = predicate_row(&clock, NULL, plain_consequent, 1, 1u);
+        row.pass_desc = probe_object((void*)&shared_actions);
+        row.pass_member = 2u;
+        row.fail_desc = probe_object((void*)&shared_action_desc);
+        row.flags |= LLG_ASSERTION_ROW_PASS_SHARED;
+        if (variant == 1) row.pass_member = 3u;
+        if (variant == 2) row.fail_member = 1u;
+        if (variant == 3) row.pass_desc = probe_object((void*)&small_actions);
+        const int ok = register_row(&row);
+        if (variant == 0) {
+            llg_concurrent_assertion_t* assertion = g.assertions;
+            CHECK(ok == 1 && assertion);
+            CHECK(assertion->pass_desc == &shared_action_desc);
+            CHECK(assertion->pass_record == &shared_action_records[2]);
+            CHECK(assertion->fail_desc == &shared_action_desc && !assertion->fail_record);
+            shared_action_seen = NULL;
+            assertion_action(assertion, assertion->pass_desc, assertion->pass_record);
+            llg_rt_run();
+            CHECK(shared_action_seen == &shared_action_records[2]);
+        } else {
+            CHECK(ok == 0 && g.finish && llg_last_failure);
+            llg_last_failure = 0;
+        }
+        llg_rt_cleanup();
+    }
+    sv4_destroy(&clock);
+}
+
 int main(void) {
     /* A second run after cleanup starts from an empty array again. */
     for (int run = 0; run < 2; run++) exercise();
@@ -739,6 +797,7 @@ int main(void) {
     exercise_marks();
     exercise_batches();
     exercise_batch_refusals();
+    exercise_shared_actions();
     CHECK(value_test_live() == 0);
     puts("assertion hot parts: OK");
     return 0;

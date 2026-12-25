@@ -8,6 +8,7 @@ pub(in crate::sim::emit_c) use batch::AssertionBatches;
 #[cfg(test)]
 pub(in crate::sim::emit_c) use batch::ASSERTION_BATCH_CHUNK;
 pub(in crate::sim::emit_c) use registration::render as registrations;
+pub(in crate::sim::emit_c) use registration::SharedActions;
 #[cfg(test)]
 pub(in crate::sim::emit_c) use registration::REGISTRATION_TABLE_ROWS;
 
@@ -210,7 +211,7 @@ pub(in crate::sim::emit_c) fn callbacks(
         )?);
     }
     for (index, assertion) in model.assertions().iter().enumerate() {
-        if !model.assertion_evaluated(index) || batches.member(index).is_some() {
+        if !batches.evaluated(index) || batches.member(index).is_some() {
             continue;
         }
         assertion_callbacks(base, index, assertion, &mut out)

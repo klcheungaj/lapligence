@@ -24,6 +24,8 @@ typedef struct {
     const llg_property_program_t* program;
     const llg_co_desc_t* pass_desc;
     const llg_co_desc_t* fail_desc;
+    const void* pass_record;
+    const void* fail_record;
     const char* label;
     const char* location;
     const char* scope;
@@ -48,12 +50,15 @@ static LLG_OUTLYING int32_t assertion_registration_refused(const char* message) 
 }
 
 static LLG_WARM void assertion_action(llg_concurrent_assertion_t* assertion,
-                                      const llg_co_desc_t* desc) {
+                                      const llg_co_desc_t* desc, const void* record) {
     if (!desc || g.finish) return;
     const char* name = assertion->label && assertion->label[0]
                            ? assertion->label
                            : "concurrent assertion action";
-    llg_proc_t* proc = llg_spawn_in_region(desc, name, LLG_REGION_REACTIVE);
+    llg_proc_t* proc =
+        record ? llg_spawn_instance_in_region(desc, name, LLG_REGION_REACTIVE, record,
+                                              offsetof(llg_instance_root_t, instance))
+               : llg_spawn_in_region(desc, name, LLG_REGION_REACTIVE);
     if (proc) {
         proc->is_assertion_action = 1;
         proc->action_assertion = assertion->identity;
@@ -274,18 +279,19 @@ static LLG_WARM void assertion_result(llg_concurrent_assertion_t* assertion, int
                                 assertion->location);
         suppressed = vacuous ? assertion->vacuous_action_off : assertion->pass_action_off;
         if ((assertion->hot->kind != LLG_ASSERTION_COVER || !vacuous) && !suppressed)
-            assertion_action(assertion, assertion->pass_desc);
+            assertion_action(assertion, assertion->pass_desc, assertion->pass_record);
     } else {
         suppressed = assertion->fail_action_off;
         if (assertion->hot->kind == LLG_ASSERTION_COVER) {
-            if (!suppressed) assertion_action(assertion, assertion->fail_desc);
+            if (!suppressed)
+                assertion_action(assertion, assertion->fail_desc, assertion->fail_record);
         } else {
             assertion_record_failure(assertion->hot->kind);
             if (suppressed) {
                 // $assertfailoff also stops the default fail action.
             } else if (assertion->fail_desc) {
                 // Even an explicit null else is a generated action function.
-                assertion_action(assertion, assertion->fail_desc);
+                assertion_action(assertion, assertion->fail_desc, assertion->fail_record);
             } else if (!(assertion->hot->kind == LLG_ASSERTION_EXPECT &&
                          assertion->expect_has_fail)) {
                 // An expect's else arm runs inline in its resumed caller.
@@ -1524,6 +1530,8 @@ static LLG_OUTLYING int32_t assertion_register_predicate(const assertion_entry_t
     assertion->hot->abort_condition = row->abort_condition;
     assertion->pass_desc = row->pass_desc;
     assertion->fail_desc = row->fail_desc;
+    assertion->pass_record = row->pass_record;
+    assertion->fail_record = row->fail_record;
     assertion->overlapped = (row->flags & LLG_ASSERTION_ROW_OVERLAPPED) != 0;
     assertion->abort_reject = abort_reject;
     assertion->hot->abort_sync = (uint8_t)abort_sync;
@@ -1659,6 +1667,7 @@ static LLG_OUTLYING int32_t assertion_register_batched(const assertion_entry_t* 
     assertion->consequent = assertion_batch_consequent;
     assertion->data = assertion;
     assertion->fail_desc = row->fail_desc;
+    assertion->fail_record = row->fail_record;
     assertion->overlapped = (row->flags & LLG_ASSERTION_ROW_OVERLAPPED) != 0;
     assertion->identity = row->identity;
     assertion->label = row->label;
@@ -1753,6 +1762,8 @@ static LLG_OUTLYING int32_t assertion_register_sequence(const assertion_entry_t*
     assertion_disable_watch(row->disable);
     assertion->pass_desc = row->pass_desc;
     assertion->fail_desc = row->fail_desc;
+    assertion->pass_record = row->pass_record;
+    assertion->fail_record = row->fail_record;
     assertion->hot->abort_condition = row->abort_condition;
     assertion->cover_sequence = cover_sequence;
     assertion->overlapped = (row->flags & LLG_ASSERTION_ROW_OVERLAPPED) != 0;
@@ -1875,18 +1886,39 @@ static LLG_OUTLYING int32_t assertion_table_refused(uint32_t index) {
     return assertion_registration_refused("invalid concurrent assertion registration");
 }
 
+/* The descriptor of an action field and, for a member of a shared action
+ * body, its instance record. */
+static LLG_OUTLYING const llg_co_desc_t* assertion_action_field(llg_reg_reader_t* reader,
+                                                                uint32_t field, int32_t shared,
+                                                                uint32_t member,
+                                                                const void** record) {
+    *record = NULL;
+    if (!shared) {
+        if (member) reader->bad = 1;
+        return (const llg_co_desc_t*)reg_object(reader, field);
+    }
+    const llg_assertion_action_class_t* actions =
+        (const llg_assertion_action_class_t*)reg_object(reader, field);
+    if (!actions || !actions->desc || !actions->records || !actions->stride ||
+        member >= actions->count || actions->desc->frame_size < sizeof(llg_instance_root_t)) {
+        reader->bad = 1;
+        return NULL;
+    }
+    *record = (const uint8_t*)actions->records + (size_t)member * actions->stride;
+    return actions->desc;
+}
+
 /* Row `index` in registration order, through the registration of its form. */
 static LLG_OUTLYING int32_t assertion_table_row(llg_reg_reader_t* reader, const void* data,
                                                 uint32_t index, void* context) {
     const llg_assertion_row_t* row = (const llg_assertion_row_t*)data;
     (void)context;
+    const uint8_t shared = LLG_ASSERTION_ROW_PASS_SHARED | LLG_ASSERTION_ROW_FAIL_SHARED;
     assertion_entry_t entry = {
         .clock = (sv4_t*)reg_object(reader, row->clock),
         .disable = (sv4_t*)reg_object(reader, row->disable),
         .abort_condition =
             (llg_concurrent_assertion_predicate_fn)reg_function(reader, row->abort_condition),
-        .pass_desc = (const llg_co_desc_t*)reg_object(reader, row->pass_desc),
-        .fail_desc = (const llg_co_desc_t*)reg_object(reader, row->fail_desc),
         .label = reg_text(reader, row->label),
         .location = reg_text(reader, row->location),
         .scope = reg_text(reader, row->scope),
@@ -1896,7 +1928,13 @@ static LLG_OUTLYING int32_t assertion_table_row(llg_reg_reader_t* reader, const 
         .form = row->form,
         .kind = row->kind,
         .edge = row->edge,
-        .flags = row->flags};
+        .flags = (uint8_t)(row->flags & ~shared)};
+    entry.pass_desc = assertion_action_field(
+        reader, row->pass_desc, (row->flags & LLG_ASSERTION_ROW_PASS_SHARED) != 0,
+        row->pass_member, &entry.pass_record);
+    entry.fail_desc = assertion_action_field(
+        reader, row->fail_desc, (row->flags & LLG_ASSERTION_ROW_FAIL_SHARED) != 0,
+        row->fail_member, &entry.fail_record);
     if (row->form == LLG_ASSERTION_FORM_SEQUENCE) {
         entry.antecedent_sequence = (const llg_sequence_graph_t*)reg_object(reader, row->antecedent);
         entry.consequent_sequence = (const llg_sequence_graph_t*)reg_object(reader, row->consequent);
