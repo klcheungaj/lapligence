@@ -390,7 +390,12 @@ code at `-O1` instead of 0.13×).
   Untouched pages of cells cost one table entry, and the site stays about 261
   lines at any size. Elements without a packed form
   follow the same rule: `real` cells are a column of doubles, and `string`,
-  handle and record elements are one container.
+  handle and record elements are one container. A queue, dynamic or
+  associative element of a record of the column form keeps one leaf per
+  member cell while all its leaves fit `NATIVE_VALUE_MAX_LEAVES` (4,096);
+  past that, and for a member array above 4,096 cells, each member array of
+  16 or more cells is one item, dense or stored on use
+  ([known issue](known_issues.md#unpacked-records-with-dense-member-arrays-emit-per-cell-code)).
 - **Why a fixed rule:** nothing else selects the form. A use the column form
   cannot lower is an error at its source location, never a second lowering in
   the other form, so a design's speed does not depend on what else it does.

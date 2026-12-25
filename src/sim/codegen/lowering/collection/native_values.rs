@@ -162,6 +162,30 @@ pub(super) struct NativeLeaves {
     /// The record has the column form: its packed member arrays are columns,
     /// which a transfer pairs with their items.
     pub(super) columns: bool,
+    /// A column-form record whose member arrays, one leaf per cell, would
+    /// exceed [`NATIVE_VALUE_MAX_LEAVES`]: each member array of at least
+    /// `LLG_RECORD_COLUMN_MIN_CELLS` cells moves as one instead.
+    whole_members: bool,
+}
+
+/// The scalar leaves of a column-form value whose member arrays up to the
+/// dense limit have one leaf per cell (a larger one moves as one).
+fn column_cell_leaves(element: &IrContainerElement) -> u64 {
+    match element {
+        IrContainerElement::Aggregate { members, .. } => {
+            members.iter().fold(0u64, |total, member| {
+                total.saturating_add(column_cell_leaves(&member.element))
+            })
+        }
+        IrContainerElement::FixedArray { element: item, .. } => match native_item_count(element) {
+            Some(count) if !crate::sim::ir::fixed_cells_count(count) => {
+                count.saturating_mul(column_cell_leaves(item))
+            }
+            _ => 0,
+        },
+        IrContainerElement::Container { .. } => 0,
+        _ => 1,
+    }
 }
 
 fn collect_native_leaves(
@@ -202,7 +226,9 @@ fn collect_native_leaves(
             Ok(())
         }
         // A member array of the minimum size that a record keeps in a
-        // container moves as one.
+        // container moves as one; so does every such member array of a
+        // record of the column form whose cells, one leaf each, would exceed
+        // the leaf limit.
         (
             IrContainerElement::FixedArray {
                 dimensions,
@@ -210,10 +236,10 @@ fn collect_native_leaves(
             },
             TypeShape::FixedArray { .. },
         ) if native_item_count(element).is_some_and(|count| {
-            (!output.columns
-                && !path.is_empty()
-                && !super::record_columns::member_column(descriptor)
-                && count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS)
+            (!path.is_empty()
+                && count >= crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS
+                && (output.whole_members
+                    || (!output.columns && !super::record_columns::member_column(descriptor))))
                 || crate::sim::ir::fixed_cells_count(count)
         }) =>
         {
@@ -352,6 +378,8 @@ pub(super) fn collect_native_root_leaves(
     element: &IrContainerElement,
     output: &mut NativeLeaves,
 ) -> Result<(), String> {
+    output.whole_members =
+        output.columns && column_cell_leaves(element) > NATIVE_VALUE_MAX_LEAVES as u64;
     let (TypeShape::Aggregate(layout), IrContainerElement::Aggregate { members, .. }) =
         (&descriptor.shape, element)
     else {

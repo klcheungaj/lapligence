@@ -2396,6 +2396,15 @@ limits apply to the form named:
 - column form: an event control on a member of a `ref` formal whose actual is an
   automatic record of a subroutine; a module, static or procedural-block record
   works, and so does an element of a column.
+- column form, as a queue, dynamic or associative element: while all the
+  leaves of the record, one per member cell, fit 4,096, every copy,
+  comparison, pattern and `%p` of an element is per cell, so its C grows with
+  the member size (`ki_simb_big_arrays_3/column_elements.sv`: 16.6 MB at
+  1,000 cells, 47.6 MB at 4,000; 450 KB at 4,096, where each member array
+  is one item). Making every such member array one item at any size breaks
+  transfers between an element and a module record kept one leaf per cell
+  (`ki_record_shapes/shapes_pk.sv`, "pairs a member array with a scalar
+  leaf"), which would need the leaf and item forms paired.
 - column form: a queue, dynamic or associative element compared with a
   record variable (`q[0] == r`): a module or static record rejects ("has
   incompatible leaf layouts", or with a member array above 4,096 cells

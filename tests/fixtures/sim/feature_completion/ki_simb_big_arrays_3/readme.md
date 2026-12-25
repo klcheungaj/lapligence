@@ -9,7 +9,9 @@ numbers refer to `docs/specification/SystemVerilog-1800-2009.txt`.
   elements, with member arrays of N = 5000 cells, above the 4,096 cells of
   `LLG_DENSE_FIXED_ARRAY_CELLS`, so each member array of an element is one
   item stored on use; the suite also runs it with `-G N=20`, where each cell
-  is a leaf. Elements are created from a module record, a static block
+  is a leaf, and generates it with `-G N=4096`, where one leaf per cell
+  would pass the 4,096 leaves of a record, so each member array of 16 or
+  more cells is one dense item. Elements are created from a module record, a static block
   record, an automatic record and a function result (`push_back`,
   `push_front`, `insert`, element writes, `new[3](d)`, associative writes),
   read back into each, passed to a function, compared, printed with `%p`,

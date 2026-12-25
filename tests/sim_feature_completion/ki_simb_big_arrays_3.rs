@@ -16,6 +16,35 @@ fn finish(fixture: &str, at: &str, time: u32) -> String {
     format!("INFO: {fixture}.sv:{at}: [SIM-001] (tb @ {time} ns) $finish called\n")
 }
 
+/// Bytes of generated C (model.c and the files it is split into) of
+/// `fixture` generated with `args`.
+fn generated_c_size(fixture: &str, args: &[&str]) -> u64 {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "tests/fixtures/sim/feature_completion/ki_simb_big_arrays_3/{fixture}.sv"
+    ));
+    let directory = sim_harness::TempDir::new("simb-big-arrays-3-size").expect("scratch");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
+    command
+        .arg(&source)
+        .args(["--top", "tb", "--gen-only"])
+        .args(args)
+        .arg("--out-dir")
+        .arg(directory.path());
+    let output = sim_harness::run_command(&mut command, Duration::from_secs(120))
+        .expect("generate the model");
+    assert!(output.status.success(), "{output:?}");
+    std::fs::read_dir(directory.path().join("sim/tb"))
+        .expect("model directory")
+        .map(|entry| entry.expect("model directory entry"))
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("model") && name.ends_with(".c")
+        })
+        .map(|entry| entry.metadata().expect("model file").len())
+        .sum()
+}
+
 /// Column-form records with member arrays of 5000 cells as container
 /// elements, each member array one item stored on use, and the same source
 /// with 20 cells, one leaf per cell: copies to and from module, static block
@@ -35,6 +64,10 @@ fn column_records_are_container_elements_at_any_member_size() {
         &[],
         &["-G", "N=20"],
     );
+    // At 4,096 cells a member array fits the dense limit, but one leaf per
+    // cell would pass the leaf limit of a record: each moves as one.
+    let size = generated_c_size("column_elements", &["-G", "N=4096"]);
+    assert!(size < 1_000_000, "{size}");
 }
 
 /// Elements of a two-dimensional event array above the dense limit, kept on
@@ -95,25 +128,12 @@ fn vpi_event_array_models_do_not_grow_with_the_array() {
         &[],
         &["--vpi"],
     );
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/sim/feature_completion/ki_simb_big_arrays_3/vpi_event_scale.sv");
-    let mut sizes = Vec::new();
-    for elements in ["4097", "1048576", "16777217"] {
-        let directory = sim_harness::TempDir::new("simb-big-arrays-3-scale").expect("scratch");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_llg"));
-        command
-            .arg(&source)
-            .args(["--top", "tb", "--vpi", "--gen-only", "-G"])
-            .arg(format!("N={elements}"))
-            .arg("--out-dir")
-            .arg(directory.path());
-        let output = sim_harness::run_command(&mut command, Duration::from_secs(120))
-            .expect("generate the event array model");
-        assert!(output.status.success(), "{output:?}");
-        let model =
-            std::fs::read_to_string(directory.path().join("sim/tb/model.c")).expect("model source");
-        sizes.push(model.len());
-    }
+    let sizes = ["4097", "1048576", "16777217"].map(|elements| {
+        generated_c_size(
+            "vpi_event_scale",
+            &["--vpi", "-G", &format!("N={elements}")],
+        )
+    });
     assert!(sizes.iter().all(|size| *size < 100_000), "{sizes:?}");
     assert!(
         sizes.iter().all(|size| size.abs_diff(sizes[0]) < 256),
