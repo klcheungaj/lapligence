@@ -570,6 +570,16 @@ static void sampled_domain_clock_signal_changed(const llg_clock_signal_t* users,
 static void sampled_clock_gates_latch(sv4_t* signal, sv4_t old, sv4_t value);
 static void assertion_inputs_changed(const uint32_t* positions, uint32_t count);
 
+/* The assertions whose `disable iff` condition is `signal`, by ascending
+ * position (registration order), found through g.assertion_disable_index:
+ * a change of the condition visits only them. */
+typedef struct {
+    const sv4_t* signal;
+    uint32_t* positions;
+    uint32_t count;
+    uint32_t capacity;
+} llg_assertion_disable_t;
+
 typedef struct llg_assertion_attempt {
     struct llg_assertion_attempt* next;
     /* 1 means the consequent is due on the next matching clock edge. */
@@ -1446,6 +1456,10 @@ typedef struct {
     // The followed domains of every watched image and cell image (owned;
     // llg_sampled_register_domain_inputs).
     struct llg_sampled_domain** sampled_domain_readers;
+    // Every disable iff condition's assertions (owned records), by signal.
+    llg_assertion_disable_t** assertion_disables;
+    size_t assertion_disable_count;
+    llg_address_index_t assertion_disable_index;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

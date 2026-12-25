@@ -394,6 +394,14 @@ static void free_assertions(void) {
     g.async_aborts_tail = NULL;
     // The condition watches end with the other watches (free_value_watches).
     value_watch_disable = 0;
+    for (size_t index = 0; index < g.assertion_disable_count; index++) {
+        free(g.assertion_disables[index]->positions);
+        free(g.assertion_disables[index]);
+    }
+    free(g.assertion_disables);
+    g.assertion_disables = NULL;
+    g.assertion_disable_count = 0;
+    address_index_release(&g.assertion_disable_index);
     free(g.sequence_endpoints);
     g.sequence_endpoints = NULL;
     g.sequence_endpoint_count = 0;

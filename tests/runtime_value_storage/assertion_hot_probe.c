@@ -992,6 +992,61 @@ static void exercise_followed_domains(void) {
     sv4_destroy(&follow_wide);
 }
 
+/* 100K assertions, most with a disable iff condition of their own, every
+ * hundredth on one shared condition and some on none: each condition's
+ * change visits only the assertions it disables, in registration order. A
+ * walk of every assertion per change would make the loop below quadratic. */
+static void exercise_disable_index(void) {
+    enum { CONDITIONS_MANY = 100000u, CONDITIONS_SPREAD = 100u };
+    llg_rt_init();
+    sv4_t clock = sv4_zero(1, 0);
+    sv4_t shared = sv4_zero(1, 0);
+    sv4_t* own = (sv4_t*)calloc(CONDITIONS_MANY, sizeof(*own));
+    CHECK(own != NULL);
+    size_t conditions = 1;
+    for (uint32_t index = 0; index < CONDITIONS_MANY; index++) {
+        own[index] = sv4_zero(1, 0);
+        sv4_t* disable = index % CONDITIONS_SPREAD == 0 ? &shared : index % CONDITIONS_SPREAD == 1 ? NULL : &own[index];
+        conditions += disable == &own[index];
+        llg_concurrent_assertion_t* assertion =
+            assertion_record_new(&clock, LLG_EV_POSEDGE, disable, LLG_ASSERTION_ASSERT, 1, "probe");
+        assertion_disable_watch(assertion);
+        g.assertion_state[index] = LLG_ASSERTION_BATCH_SETTLED_BITS;
+    }
+    CHECK(g.assertion_count == CONDITIONS_MANY && g.assertion_disable_count == conditions);
+    const llg_assertion_disable_t* entry = (const llg_assertion_disable_t*)address_index_find(
+        &g.assertion_disable_index, &shared, offsetof(llg_assertion_disable_t, signal));
+    CHECK(entry && entry->count == CONDITIONS_MANY / CONDITIONS_SPREAD);
+    for (uint32_t index = 0; index < entry->count; index++)
+        CHECK(entry->positions[index] == index * CONDITIONS_SPREAD);
+    /* A watched signal that disables nothing changes nothing. */
+    assertion_disable_signal_changed(&clock);
+    CHECK(g.assertion_state[2] == LLG_ASSERTION_BATCH_SETTLED_BITS);
+    for (uint32_t index = 0; index < CONDITIONS_MANY; index++) {
+        if (index % CONDITIONS_SPREAD < 2) continue;
+        sv4_replace(&own[index], sv4_from_u64(index & 1u, 1, 0));
+        assertion_disable_signal_changed(&own[index]);
+        CHECK(!(g.assertion_state[index] & LLG_ASSERTION_BATCH_SETTLED_BITS));
+        if (index + 1u < CONDITIONS_MANY)
+            CHECK(g.assertion_state[index + 1u] == LLG_ASSERTION_BATCH_SETTLED_BITS);
+    }
+    CHECK(g.assertion_state[0] == LLG_ASSERTION_BATCH_SETTLED_BITS &&
+          g.assertion_state[1] == LLG_ASSERTION_BATCH_SETTLED_BITS);
+    sv4_replace(&shared, sv4_from_u64(1, 1, 0));
+    assertion_disable_signal_changed(&shared);
+    for (uint32_t index = 0; index < CONDITIONS_MANY; index += CONDITIONS_SPREAD) {
+        CHECK(!(g.assertion_state[index] & LLG_ASSERTION_BATCH_SETTLED_BITS));
+        CHECK(g.assertion_state[index + 1u] == LLG_ASSERTION_BATCH_SETTLED_BITS);
+    }
+    llg_rt_cleanup();
+    CHECK(g.assertion_disables == NULL && g.assertion_disable_count == 0);
+    CHECK(g.assertion_disable_index.count == 0);
+    for (uint32_t index = 0; index < CONDITIONS_MANY; index++) sv4_destroy(&own[index]);
+    free(own);
+    sv4_destroy(&shared);
+    sv4_destroy(&clock);
+}
+
 static void exercise_shared_actions(void) {
     sv4_t clock = sv4_zero(1, 0);
     for (int variant = 0; variant < 4; variant++) {
@@ -1035,6 +1090,7 @@ int main(void) {
     exercise_batch_refusals();
     exercise_settled_members();
     exercise_followed_domains();
+    exercise_disable_index();
     exercise_shared_actions();
     CHECK(value_test_live() == 0);
     puts("assertion hot parts: OK");

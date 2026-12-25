@@ -1126,7 +1126,7 @@ static LLG_OUTLYING int32_t assertion_register_property(const assertion_entry_t*
             "invalid concurrent property assertion registration");
     llg_concurrent_assertion_t* assertion =
         assertion_record_new(clock, edge, row->disable, kind, 0, "concurrent property assertion");
-    assertion_disable_watch(row->disable);
+    assertion_disable_watch(assertion);
     assertion->pass_desc = row->pass_desc;
     assertion->fail_desc = row->fail_desc;
     assertion->pass_record = row->pass_record;

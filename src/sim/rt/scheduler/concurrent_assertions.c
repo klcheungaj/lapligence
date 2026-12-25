@@ -410,29 +410,65 @@ static void end_assertion_attempts(llg_concurrent_assertion_t* assertion, int32_
  * condition is a hidden signal written only by its own process, which runs
  * after the check that saw a change of what the condition reads (codegen):
  * so its publication is one change per check, and a condition that holds
- * discards the attempts of the assertions it disables. */
+ * discards the attempts of the assertions it disables, in registration
+ * order. Other watched signals (coverage) have no entry. */
 static LLG_OUTLYING void assertion_disable_signal_changed(sv4_t* signal) {
-    for (llg_concurrent_assertion_t* assertion = g.assertions; assertion;
-         assertion = assertion->next) {
+    const llg_assertion_disable_t* entry = (const llg_assertion_disable_t*)address_index_find(
+        &g.assertion_disable_index, signal, offsetof(llg_assertion_disable_t, signal));
+    if (!entry) return;
+    for (uint32_t index = 0; index < entry->count; index++) {
+        const uint32_t position = entry->positions[index];
         // A batch member's next edge reads the condition again.
-        if (assertion->hot->disable == signal && assertion->hot->batched) {
-            uint8_t* bits = &g.assertion_state[assertion->hot - g.assertion_hot];
-            *bits = (uint8_t)(*bits & ~LLG_ASSERTION_BATCH_SETTLED_BITS);
-        }
-        if (assertion->hot->disable == signal && sv4_to_bool(*signal)) {
+        if (g.assertion_hot[position].batched)
+            g.assertion_state[position] =
+                (uint8_t)(g.assertion_state[position] & ~LLG_ASSERTION_BATCH_SETTLED_BITS);
+        if (sv4_to_bool(*signal)) {
             assertion_events_enter();
-            end_assertion_attempts(assertion, 0);
+            end_assertion_attempts(g.assertion_hot[position].record, 0);
             assertion_events_leave();
         }
     }
 }
 
 /* The condition's row carries a value watch, so its publications reach
- * assertion_disable_signal_changed through value_watch_notify. */
-static LLG_OUTLYING void assertion_disable_watch(sv4_t* disable) {
+ * assertion_disable_signal_changed through value_watch_notify; the
+ * assertion, the newest registered, joins its condition's entry. */
+static LLG_OUTLYING void assertion_disable_watch(const llg_concurrent_assertion_t* assertion) {
+    sv4_t* disable = assertion->hot->disable;
     if (!disable) return;
     value_watch_disable = 1;
     (void)llg_value_watch_add(disable);
+    llg_assertion_disable_t* entry = (llg_assertion_disable_t*)address_index_find(
+        &g.assertion_disable_index, disable, offsetof(llg_assertion_disable_t, signal));
+    if (!entry) {
+        size_t at = g.assertion_disable_count;
+        if ((at & (at - 1u)) == 0) {
+            llg_assertion_disable_t** grown = (llg_assertion_disable_t**)llg_checked_malloc(
+                at ? at * 2u : 1u, sizeof(*grown), "assertion disable conditions");
+            if (at) memcpy(grown, g.assertion_disables, at * sizeof(*grown));
+            free(g.assertion_disables);
+            g.assertion_disables = grown;
+        }
+        entry = (llg_assertion_disable_t*)llg_checked_calloc(1, sizeof(*entry),
+                                                              "assertion disable condition");
+        entry->signal = disable;
+        g.assertion_disables[at] = entry;
+        g.assertion_disable_count = at + 1u;
+        address_index_insert(&g.assertion_disable_index, entry,
+                             offsetof(llg_assertion_disable_t, signal));
+    }
+    if (entry->count == entry->capacity) {
+        const uint32_t grown = entry->capacity > UINT32_MAX / 2u ? UINT32_MAX
+                               : entry->capacity                ? entry->capacity * 2u
+                                                                : 4u;
+        uint32_t* positions =
+            (uint32_t*)llg_checked_malloc(grown, sizeof(*positions), "assertion disable condition");
+        if (entry->count) memcpy(positions, entry->positions, entry->count * sizeof(*positions));
+        free(entry->positions);
+        entry->positions = positions;
+        entry->capacity = grown;
+    }
+    entry->positions[entry->count++] = (uint32_t)(assertion->hot - g.assertion_hot);
 }
 
 static void assertion_abort_attempts(llg_concurrent_assertion_t* assertion) {
@@ -1591,7 +1627,7 @@ static LLG_OUTLYING int32_t assertion_register_predicate(const assertion_entry_t
         return assertion_registration_refused("invalid concurrent assertion registration");
     llg_concurrent_assertion_t* assertion =
         assertion_record_new(clock, edge, row->disable, kind, 0, "concurrent assertion");
-    assertion_disable_watch(row->disable);
+    assertion_disable_watch(assertion);
     assertion->antecedent = row->antecedent;
     assertion->consequent = row->consequent;
     // The entry marks the clock for changes in a turn (dependencies.c).
@@ -1734,7 +1770,7 @@ static LLG_OUTLYING int32_t assertion_register_batched(const assertion_entry_t* 
     llg_concurrent_assertion_t* assertion = assertion_record_new(
         batch->clock, batch->edge, row->disable, row->kind, 1, "concurrent assertion");
     batch->registered++;
-    assertion_disable_watch(row->disable);
+    assertion_disable_watch(assertion);
     // The record evaluates nothing itself: its visits read the values the
     // batch handed over.
     assertion->antecedent =
@@ -1834,7 +1870,7 @@ static LLG_OUTLYING int32_t assertion_register_sequence(const assertion_entry_t*
             "invalid concurrent sequence assertion registration");
     llg_concurrent_assertion_t* assertion =
         assertion_record_new(clock, edge, row->disable, kind, 0, "concurrent sequence assertion");
-    assertion_disable_watch(row->disable);
+    assertion_disable_watch(assertion);
     assertion->pass_desc = row->pass_desc;
     assertion->fail_desc = row->fail_desc;
     assertion->pass_record = row->pass_record;
