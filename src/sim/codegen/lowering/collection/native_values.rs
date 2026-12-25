@@ -965,9 +965,9 @@ impl Codegen<'_> {
         owner: NodeId,
     ) -> Option<NodeId> {
         let this = self.node(owner).name == "this";
-        self.node(select).children.iter().copied().find(|child| {
-            matches!(self.kind(*child), NodeKind::Expr(ExprKind::HierPath { .. }))
-                && (this || self.receiver_native_values.contains_key(child))
+        self.select_path_child(select, |child| {
+            matches!(self.kind(child), NodeKind::Expr(ExprKind::HierPath { .. }))
+                && (this || self.receiver_native_values.contains_key(&child))
         })
     }
 
@@ -1067,11 +1067,9 @@ impl Codegen<'_> {
                 // The frontend can name a record member array by a detached
                 // array node; the captured select path then gives its owner.
                 // The path child of a select names an explicit handle.
-                let aliased = self
-                    .node(node)
-                    .children
-                    .iter()
-                    .find_map(|child| self.receiver_native_values.get(child).map(|_| *child));
+                let aliased = self.select_path_child(node, |child| {
+                    self.receiver_native_values.contains_key(&child)
+                });
                 let rooted = match self.db.array_select_path(node) {
                     Some(_) if aliased.is_some() => aliased
                         .map(|child| self.native_path_of(child))
@@ -1586,6 +1584,24 @@ impl Codegen<'_> {
                         container: *target,
                     },
                 )));
+            }
+            (LeafValue::Container(source), NativeEndpointLeaf::Slot(target, slot)) if nba => {
+                // The member array is an item of the value tree: the copy is
+                // taken now and finds the item again when it commits.
+                self.require_persistent_native(path, *target)?;
+                return Ok(IrStmt::Block(vec![
+                    IrStmt::Container(Box::new(IrContainerStmt::NbaLocate {
+                        root: IrValueItemRoot::Value(*target),
+                        items: slot.items.clone(),
+                        selects: Vec::new(),
+                    })),
+                    IrStmt::Container(Box::new(IrContainerStmt::ContainerNonblocking {
+                        target: None,
+                        src: *source,
+                        delay: None,
+                    })),
+                    IrStmt::Container(Box::new(IrContainerStmt::NbaLocateEnd)),
+                ]));
             }
             (LeafValue::Container(source), NativeEndpointLeaf::Slot(target, slot)) => {
                 return Ok(IrStmt::Container(Box::new(

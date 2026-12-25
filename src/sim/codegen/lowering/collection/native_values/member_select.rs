@@ -356,12 +356,9 @@ impl Codegen<'_> {
                 }
                 // A member array through an explicit handle (`h.r.arr[k]`)
                 // is named by the select's path child (see `native_path_of`).
-                let aliased = self
-                    .node(node)
-                    .children
-                    .iter()
-                    .find(|child| self.receiver_native_values.contains_key(*child))
-                    .copied();
+                let aliased = self.select_path_child(node, |child| {
+                    self.receiver_native_values.contains_key(&child)
+                });
                 let (root, mut steps) = match self.db.array_select_path(node) {
                     Some(_) if aliased.is_some() => {
                         let (value, path) = self.native_path_of(aliased?).ok().flatten()?;
@@ -392,13 +389,22 @@ impl Codegen<'_> {
 
     /// A queue, dynamic or associative member of a container record element
     /// that a run-time index selects (`afq[k][i]` of
-    /// `logic [7:0] afq[int][2][$]`), named whole: the element node, the
-    /// member's path with each run-time index at the lowest index of its
-    /// dimension, and the run-time indices, outermost first.
+    /// `logic [7:0] afq[int][2][$]`), or that is nested in a cell of a
+    /// member array the element holds in one item of its own
+    /// (`arr[1].big[4].q`; at least
+    /// [`crate::sim::ir::LLG_RECORD_COLUMN_MIN_CELLS`] cells), named whole:
+    /// the element node, the member's path with each run-time index at the
+    /// lowest index of its dimension, the run-time indices, outermost first,
+    /// and the member's type (`IrContainerElement::Container`).
     pub(in crate::sim::codegen) fn element_member_run_select(
         &self,
         node: NodeId,
-    ) -> Option<(NodeId, Vec<AggregatePathPart>, Vec<NodeId>)> {
+    ) -> Option<(
+        NodeId,
+        Vec<AggregatePathPart>,
+        Vec<NodeId>,
+        IrContainerElement,
+    )> {
         if !matches!(
             self.kind(node),
             NodeKind::Expr(ExprKind::ArraySelect { .. } | ExprKind::BitSelect { .. })
@@ -409,9 +415,7 @@ impl Codegen<'_> {
         let (SelectRoot::Element(selection), steps) = self.selected_steps(node)? else {
             return None;
         };
-        if !steps.iter().any(|step| matches!(step, SelectStep::Run(_))) {
-            return None;
-        }
+        let run_time = steps.iter().any(|step| matches!(step, SelectStep::Run(_)));
         let mut level = self.container_element_type(selection.container, selection.depth())?;
         let (mut path, mut indices, mut used) = (Vec::new(), Vec::new(), 0);
         loop {
@@ -453,7 +457,21 @@ impl Codegen<'_> {
                 _ => return None,
             }
         }
-        Some((self.selected_element_node(node)?, path, indices))
+        // A member named with constant indices has an item path of its own
+        // unless a member-array slot holds it (`element_member_container_parts`).
+        if !run_time {
+            let (_, _, leaves) = self
+                .element_leaves(selection.container, selection.depth())
+                .ok()?;
+            if !leaves
+                .fixed
+                .iter()
+                .any(|leaf| path.len() > leaf.path.len() && path.starts_with(&leaf.path))
+            {
+                return None;
+            }
+        }
+        Some((self.selected_element_node(node)?, path, indices, level))
     }
 
     /// The array nested in a member-array cell of a native value that

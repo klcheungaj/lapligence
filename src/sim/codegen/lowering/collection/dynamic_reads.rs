@@ -589,16 +589,12 @@ impl Codegen<'_> {
             node = match self.kind(node) {
                 // A member array is a detached array node, named by the
                 // select's path child (`c.fa` in `c.fa[i]`, `c.r.arr` in
-                // `c.r.arr[1]`).
-                NodeKind::Expr(ExprKind::ArraySelect { base, indices })
+                // `c.r.arr[1]` and `c.r.arr[1][2]`).
+                NodeKind::Expr(ExprKind::ArraySelect { base, .. })
                     if !matches!(self.kind(*base), NodeKind::Expr(_)) =>
                 {
-                    let path_child = self.node(node).children.iter().copied().find(|child| {
-                        !indices.contains(child)
-                            && matches!(
-                                self.kind(*child),
-                                NodeKind::Expr(ExprKind::HierPath { .. })
-                            )
+                    let path_child = self.select_path_child(node, |child| {
+                        matches!(self.kind(child), NodeKind::Expr(ExprKind::HierPath { .. }))
                     });
                     match path_child {
                         Some(child) => child,

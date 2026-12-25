@@ -6,6 +6,7 @@
 //! record endpoint through a lexical native temporary of the element type, so
 //! module records, native roots, patterns and calls share the SIM-003
 //! transfers. Copies are deep except for handles (SV 7.5-7.10, 8.4).
+use super::member_select::{SelectRoot, SelectStep};
 use super::*;
 use crate::sim::ir::{
     IrElementItem, IrElementItemValue, IrInsideArray, IrValueItemRoot, IrValueSlot,
@@ -149,8 +150,10 @@ struct StagedMember {
     mutated: bool,
     /// The first node naming the member.
     node: NodeId,
-    /// A member a run-time index selects is its select's own: `path` holds
-    /// the lowest index of each run-time dimension.
+    /// A member a run-time index selects, or one nested in a member-array
+    /// cell the element holds in one item (`element_member_run_select`), is
+    /// its select's own: `path` holds the lowest index of each run-time
+    /// dimension.
     run_time: bool,
     /// An array nested in a member-array cell of a native value
     /// (`value_slot_member`), named by `node` (also `element`); `path` is
@@ -219,6 +222,28 @@ fn record_element(element: &IrContainerElement) -> bool {
         element,
         IrContainerElement::Aggregate { .. } | IrContainerElement::FixedArray { .. }
     )
+}
+
+/// The width of the packed image an array cell holds for one row cell of
+/// type `cell`: an integral value, or a record or fixed array whose every
+/// leaf is integral and has bits of its own (no union), stored with its first
+/// item in the leading bits. `None` for any other cell.
+fn image_cell_width(cell: &IrContainerElement) -> Option<u32> {
+    match cell {
+        IrContainerElement::Packed { width, .. } => Some(*width),
+        IrContainerElement::Aggregate { .. } | IrContainerElement::FixedArray { .. }
+            if cell.is_bit_stream() =>
+        {
+            cell.fixed_packed_width()
+        }
+        _ => None,
+    }
+}
+
+/// Whether a row of `cell` cells moves cell by cell between a fixed-array
+/// item and an array variable.
+fn row_cell(cell: &IrContainerElement) -> bool {
+    matches!(cell, IrContainerElement::Real { .. }) || image_cell_width(cell).is_some()
 }
 
 impl Codegen<'_> {
@@ -347,7 +372,7 @@ impl Codegen<'_> {
 
     /// Element shape, type descriptor and declaration-order leaves of a
     /// container's record element; container members are listed apart.
-    fn element_leaves(
+    pub(super) fn element_leaves(
         &self,
         container: usize,
         depth: usize,
@@ -762,7 +787,8 @@ impl Codegen<'_> {
     }
 
     /// The cell count and leaf of a fixed-array element of container
-    /// storage whose cells are integral or real; `None` for other elements.
+    /// storage whose cells are integral, real or integral records; `None`
+    /// for other elements.
     fn fixed_element_row(&self, selection: &ElementSelection) -> Option<(u64, IrContainerElement)> {
         let IrContainerElement::FixedArray {
             dimensions,
@@ -771,10 +797,7 @@ impl Codegen<'_> {
         else {
             return None;
         };
-        if !matches!(
-            *element,
-            IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
-        ) {
+        if !row_cell(&element) {
             return None;
         }
         let total = dimensions
@@ -836,11 +859,12 @@ impl Codegen<'_> {
             ));
         }
         let matches = match leaf {
-            IrContainerElement::Packed { width, .. } => {
-                !storage.real && !storage.is_net() && storage.elem_width == *width
-            }
             IrContainerElement::Real { .. } => storage.real,
-            _ => false,
+            _ => {
+                !storage.real
+                    && !storage.is_net()
+                    && image_cell_width(leaf) == Some(storage.elem_width)
+            }
         };
         if !matches || storage.total != total {
             return Err(crate::sim::codegen::error::located(
@@ -938,7 +962,8 @@ impl Codegen<'_> {
     }
 
     /// The whole fixed-array variable `source` into native value `value`
-    /// of an unpacked-array type with integral or real cells.
+    /// of an unpacked-array type with integral, real or integral record
+    /// cells.
     pub(in crate::sim::codegen) fn native_row_from_array(
         &mut self,
         path: &str,
@@ -953,10 +978,7 @@ impl Codegen<'_> {
         else {
             return Ok(None);
         };
-        if !matches!(
-            *element,
-            IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
-        ) {
+        if !row_cell(&element) {
             return Ok(None);
         }
         let total = dimensions
@@ -999,6 +1021,16 @@ impl Codegen<'_> {
             *element,
             IrContainerElement::Packed { .. } | IrContainerElement::Real { .. }
         ) {
+            if image_cell_width(&element).is_some() {
+                // Only a whole array variable holds the records' images.
+                return Err(crate::sim::codegen::error::located(
+                    &self.source_location(source),
+                    format!(
+                        "an unpacked array of integral records from `{}` as a whole value in `{path}` is not supported; assign it to an array variable first",
+                        self.message_text(source, "this source")
+                    ),
+                ));
+            }
             return Ok(None);
         }
         let array = self.row_activation_array(&dimensions, &element)?;
@@ -2009,6 +2041,94 @@ impl Codegen<'_> {
         Ok(Some((name, leaf.ty)))
     }
 
+    /// Every scalar leaf of the sub-record or member array that `node`
+    /// selects with constant indices inside a record element of container
+    /// storage (`q[i].e`, `a["k"].r.e[1]`), read in place in declaration
+    /// order with paths relative to `node`. `None` for other operands, an
+    /// operand with side effects (each read evaluates the element locator)
+    /// and a selection holding a container or a member array the element
+    /// keeps in one item.
+    pub(in crate::sim::codegen) fn element_member_leaf_reads(
+        &mut self,
+        path: &str,
+        node: NodeId,
+    ) -> Result<Option<LeafReads>, String> {
+        if !self.side_effect_free(node) {
+            return Ok(None);
+        }
+        let Some((_, selection, prefix, _)) = self.element_subrecord(node) else {
+            return self.element_member_run_leaf_reads(path, node);
+        };
+        let (_, _, leaves) = self.element_leaves(selection.container, selection.depth())?;
+        let overlaps =
+            |leaf: &[AggregatePathPart]| leaf.starts_with(&prefix) || prefix.starts_with(leaf);
+        if leaves.fixed.iter().any(|leaf| overlaps(&leaf.path))
+            || leaves.containers.iter().any(|leaf| overlaps(&leaf.path))
+        {
+            return Ok(None);
+        }
+        let mut reads = Vec::new();
+        for leaf in leaves.scalars {
+            if !leaf.path.starts_with(&prefix) {
+                continue;
+            }
+            let name = self.element_access(path, &selection, &leaf, false)?;
+            reads.push((
+                leaf.path[prefix.len()..].to_vec(),
+                element_leaf_value(name, leaf.ty),
+            ));
+        }
+        Ok((!reads.is_empty()).then_some(reads))
+    }
+
+    /// [`Self::element_member_leaf_reads`] for a selection with a run-time
+    /// index below the element (`q[i].e[k]`): every leaf is read through the
+    /// selection's locator, which finds the selected cell at each read.
+    fn element_member_run_leaf_reads(
+        &mut self,
+        path: &str,
+        node: NodeId,
+    ) -> Result<Option<LeafReads>, String> {
+        let Some((SelectRoot::Element(_), steps)) = self.selected_steps(node) else {
+            return Ok(None);
+        };
+        if !steps.iter().any(|step| matches!(step, SelectStep::Run(_))) {
+            return Ok(None);
+        }
+        let Some(descriptor) = self.query_descriptor(node).cloned() else {
+            return Ok(None);
+        };
+        let element = lower_container_element(&descriptor)?;
+        let mut leaves = NativeLeaves::default();
+        collect_native_leaves(
+            &descriptor,
+            &element,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut leaves,
+        )?;
+        if !leaves.fixed.is_empty() || !leaves.containers.is_empty() || leaves.scalars.is_empty() {
+            return Ok(None);
+        }
+        let (receiver, items) = self.element_member_run_locator(path, node, false)?;
+        let mut reads = Vec::with_capacity(leaves.scalars.len());
+        for leaf in leaves.scalars {
+            let name = format!("_llg_access_{}", self.model.native_accesses.len());
+            self.model
+                .native_accesses
+                .push(crate::sim::ir::IrNativeAccess {
+                    name: name.clone(),
+                    receiver: receiver.clone(),
+                    kind: IrNativeAccessKind::ElementItem { ty: leaf.ty },
+                    site: None,
+                    item_path: [items.as_slice(), leaf.items.as_slice()].concat(),
+                    function: self.cur_fn_ir,
+                });
+            reads.push((leaf.path, element_leaf_value(name, leaf.ty)));
+        }
+        Ok(Some(reads))
+    }
+
     /// Every leaf of the whole record element named by `node`, read in
     /// declaration order with paths relative to the element; `None` when
     /// `node` is not a whole record element of container storage. Each read
@@ -2142,7 +2262,7 @@ impl Codegen<'_> {
             .map(|(_, path)| path)
             .or_else(|| {
                 self.element_member_run_select(node)
-                    .map(|(_, path, _)| path)
+                    .map(|(_, path, ..)| path)
             })
             .map(|path| unstaged_member_error(&path))
     }
@@ -2237,7 +2357,7 @@ impl Codegen<'_> {
         }
         // `afq[k][i]`: a run-time index selects the member; the element's
         // selector and the indices are read before it is bound.
-        if let Some((element, path, indices)) = self.element_member_run_select(node) {
+        if let Some((element, path, indices, _)) = self.element_member_run_select(node) {
             if let Some(member) = out
                 .iter_mut()
                 .find(|member| member.run_time && member.node == node)
@@ -3176,14 +3296,32 @@ impl Codegen<'_> {
             let leaf = leaves
                 .containers
                 .into_iter()
-                .find(|leaf| leaf.path == member.path)
-                .ok_or("staged element member has no container")?;
+                .find(|leaf| leaf.path == member.path);
+            // A member nested in a member-array slot has no leaf of its own.
+            let (element, kind, items) = match leaf {
+                Some(leaf) => (leaf.element, leaf.kind, leaf.items),
+                None => {
+                    let nested = member
+                        .run_time
+                        .then(|| self.element_member_run_select(member.node))
+                        .flatten()
+                        .map(|(.., nested)| nested);
+                    let Some(IrContainerElement::Container { element, .. }) = &nested else {
+                        return Err("staged element member has no container".to_owned());
+                    };
+                    let kind = nested
+                        .as_ref()
+                        .and_then(IrContainerElement::nested_kind)
+                        .ok_or("staged element member has no container")?;
+                    ((**element).clone(), kind, Vec::new())
+                }
+            };
             let typed = Self::descriptor_at_path(&record, &member.path);
             let ir = self.model.containers.len();
             self.model.containers.push(IrContainer {
                 c_name: format!("S_llg_container_{ir}"),
-                element: leaf.element.clone(),
-                kind: leaf.kind.clone(),
+                element,
+                kind,
                 initial_size: None,
                 activation: true,
                 class_field: None,
@@ -3219,7 +3357,7 @@ impl Codegen<'_> {
                         self.element_member_run_locator(path, member.node, member.mutated)?;
                     (IrValueItemRoot::Element(locator), items)
                 }
-                false => (locator(self, member.mutated)?, leaf.items.clone()),
+                false => (locator(self, member.mutated)?, items),
             };
             let bind = IrStmt::Container(Box::new(IrContainerStmt::BindElement {
                 root,

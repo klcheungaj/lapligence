@@ -131,6 +131,35 @@ pub(super) fn item_path_untyped(root: &str, path: &[u32]) -> String {
     item
 }
 
+/// The cell type of the fixed-array item `items` of `root`.
+pub(super) fn fixed_item_cell<'a>(
+    model: &'a IrModel,
+    root: &IrValueItemRoot,
+    items: &[u32],
+) -> Result<&'a IrContainerElement, String> {
+    let value = match root {
+        IrValueItemRoot::Value(value) => model
+            .native_values
+            .get(*value)
+            .and_then(|value| model.native_types.get(value.ty))
+            .ok_or("native value is out of bounds")?,
+        IrValueItemRoot::Element(element) => element
+            .located_value(model)
+            .map_err(|error| error.to_string())?,
+        IrValueItemRoot::AssocDefault(container) => {
+            &model
+                .containers
+                .get(*container)
+                .ok_or("container index is out of bounds")?
+                .element
+        }
+    };
+    match crate::sim::ir::native_leaf_type(value, items) {
+        Some(IrContainerElement::FixedArray { element, .. }) => Ok(element),
+        _ => Err("native item path does not name a fixed array".to_owned()),
+    }
+}
+
 impl Frame<'_, '_> {
     /// Type of native value `index`.
     pub(super) fn native_value_type(&self, index: usize) -> Result<&IrContainerElement, String> {

@@ -348,9 +348,23 @@ impl Frame<'_, '_> {
                 let IrFixedValue::ValueItems { root, items, .. } = src.as_ref() else {
                     return Err("dense fixed-array assignment needs a native item source".into());
                 };
+                let cells = native_values::fixed_item_cell(self.ctx.model, root, items)?;
+                let packed = matches!(cells, IrContainerElement::Packed { .. });
                 let item = self.value_item_root(root, items, false)?;
                 let item = self.scalar("llg_value_t*", item);
                 let total = self.ctx.model.array(dst.array).total;
+                if !packed {
+                    // A record cell takes its items' packed image.
+                    let base = self.dense_array_base(dst.array)?;
+                    self.store_or_queue(
+                        *nba,
+                        format!(
+                            "llg_dense_cells_assign_items({base}, {total}ULL, {item}, {});",
+                            u8::from(*nba)
+                        ),
+                    );
+                    return Ok(());
+                }
                 let cell = self.cell_address(dst.array, "_llg_n")?;
                 let store = if *nba {
                     format!("llg_nba_after({cell}, {item}->value.items[_llg_n].value.packed, 0)")
