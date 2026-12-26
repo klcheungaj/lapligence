@@ -130,3 +130,27 @@ elements in each array."
 operators (== and !=), if, due to unknown or high-impedance bits in the
 operands, the relation is ambiguous, then the result shall be a 1-bit
 unknown value (x)."
+
+## `%p` of task records with queue members in slots (`task_record_pattern_queues`)
+
+`%p` of a whole subroutine record or class record property (`%p s`,
+`%p h.m`) whose member array of 16 or more cells, held in one slot of the
+record, has queue or dynamic-array members was rejected as "a record with a
+queue, dynamic or associative member is not supported in this context", and
+`%p` of such a member array alone (`%p s.big`, `%p h.m.big`, also of two
+levels) as "its storage cannot be read as one value here": the arrays nested
+in its cells have no storage of their own to read in place. Both now print
+from a copy of the member array made where the argument is read, as `%p` of
+one of its cells already did. The fixture prints through `$display`,
+`$write` and `$sformatf`, in a static and an automatic task; a 2-cell member
+array, a record without such a member array and a module record's member
+array are the boundary.
+
+21.2.1.7 (L36387-36388): "The %p format specifier may be used to print
+aggregate expressions such as unpacked structures, arrays, and unions. For
+unpacked structure data types, it shall print the value as an assignment
+pattern with named elements."
+
+21.2.1.7 (L36390, L36401): "For unpacked array data types, it shall print
+the value as an assignment pattern which may include the use of index
+labels."

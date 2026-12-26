@@ -56,3 +56,14 @@ fn task_record_member_array_equality() {
         &[],
     );
 }
+
+/// `%p` of whole subroutine records and class record properties whose
+/// member arrays held in one slot have queue or dynamic-array members, and
+/// of such member arrays alone.
+#[test]
+fn task_record_pattern_queues() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_16/task_record_pattern_queues.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "task_record_pattern_queues", expected, &[], &[]);
+}

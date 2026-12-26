@@ -4146,6 +4146,16 @@ impl Codegen<'_> {
             },
         };
         let in_place = setup.is_none();
+        // Neither has an array nested in a cell of a member array held in
+        // one slot.
+        if in_place
+            && self.endpoint_leaves(&endpoint)?.iter().any(|(_, leaf)| {
+                matches!(leaf, NativeEndpointLeaf::Slot(_, slot)
+                    if super::aggregates::element_nests_container(&slot.element))
+            })
+        {
+            return Ok(None);
+        }
         let reads = self.endpoint_leaf_reads(&endpoint, setup)?;
         // An array nested in a member-array cell has no storage of its own to
         // read in place; it is read from a copy made before the expression.

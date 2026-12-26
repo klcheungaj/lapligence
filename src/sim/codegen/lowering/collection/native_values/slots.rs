@@ -25,6 +25,30 @@ impl Codegen<'_> {
             .map(|leaf| (value, leaf.clone())))
     }
 
+    /// A lexical container holding a copy of the member array that `node`
+    /// names whole in the slot of a native value (`%p s.big`), with the
+    /// statements that declare and fill it; `None` for other nodes.
+    pub(in crate::sim::codegen) fn native_slot_copy(
+        &mut self,
+        node: NodeId,
+    ) -> Result<Option<(usize, Vec<IrStmt>)>, String> {
+        let Some((value, slot)) = self.native_slot_of(node)? else {
+            return Ok(None);
+        };
+        let temporary = self.fixed_leaf_temporary(&slot);
+        Ok(Some((
+            temporary,
+            vec![
+                IrStmt::Container(Box::new(IrContainerStmt::Declare(temporary))),
+                IrStmt::Container(Box::new(IrContainerStmt::ValueItemToContainer {
+                    root: IrValueItemRoot::Value(value),
+                    items: slot.items,
+                    container: temporary,
+                })),
+            ],
+        )))
+    }
+
     /// `r.big = source` (or `<=`) where `lhs` names a member array a native
     /// value holds in its own slot; `None` for other targets.
     pub(super) fn lower_native_slot_assignment(

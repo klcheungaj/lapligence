@@ -116,6 +116,19 @@ impl Codegen<'_> {
             if let Some(container) = self.container_of(node) {
                 return Ok(pattern(IrPatternSource::Container(container.ir)));
             }
+            // A member array a native value holds in one slot prints from
+            // a copy made where the argument is read.
+            if !self.deferred_display_args {
+                if let Some((copy, statements)) = self.native_slot_copy(node)? {
+                    let text = pattern(IrPatternSource::Container(copy));
+                    return Ok(match text {
+                        IrDisplayArg::Text(text) => {
+                            IrDisplayArg::Text(Self::string_after_statements(statements, text))
+                        }
+                        text => text,
+                    });
+                }
+            }
             if self.container_call_prelude.is_some()
                 && !self.deferred_display_args
                 && self.side_effect_free(node)
