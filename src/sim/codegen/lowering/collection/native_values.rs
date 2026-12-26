@@ -184,6 +184,29 @@ fn holds_record(element: &IrContainerElement) -> bool {
     }
 }
 
+/// The leaves `other` of a whole array beside the cell leaves `reads` of a
+/// one-dimensional array, keyed as `reads` are: equal paths, or one cell
+/// each, which pair left to right (SV 7.6) when their indices differ.
+fn paired_cells(reads: &LeafReads, other: LeafReads) -> Option<LeafReads> {
+    if other.len() != reads.len() {
+        return None;
+    }
+    if other.iter().zip(reads).all(|((a, _), (b, _))| a == b) {
+        return Some(other);
+    }
+    let cell = |path: &[AggregatePathPart]| matches!(path, [AggregatePathPart::Index(_)]);
+    if !reads.iter().all(|(path, _)| cell(path)) || !other.iter().all(|(path, _)| cell(path)) {
+        return None;
+    }
+    Some(
+        reads
+            .iter()
+            .zip(other)
+            .map(|((path, _), (_, value))| (path.clone(), value))
+            .collect(),
+    )
+}
+
 /// The scalar leaves of a column-form value whose member arrays up to the
 /// dense limit have one leaf per cell (a larger one moves as one).
 fn column_cell_leaves(element: &IrContainerElement) -> u64 {
@@ -4162,10 +4185,15 @@ impl Codegen<'_> {
             return Ok(None);
         };
         let layout = self.native_layout_of_value(value)?;
+        // A member array of strings or handles is no record either; it is
+        // read the same way.
+        let slot_cells = |element: &IrContainerElement| {
+            holds_record(element) || element.is_string() || element.is_handle()
+        };
         Ok(layout
             .fixed
             .iter()
-            .any(|leaf| leaf.path == prefix && holds_record(&leaf.element))
+            .any(|leaf| leaf.path == prefix && slot_cells(&leaf.element))
             .then_some(NativeEndpoint::Value { value, prefix }))
     }
 
@@ -4219,6 +4247,121 @@ impl Codegen<'_> {
         setup.push(IrStmt::NativeValueDeclare(value));
         setup.push(self.native_assign_into(path, &endpoint, &descriptor, node, false)?);
         self.endpoint_leaf_reads(&endpoint, Some(setup)).map(Some)
+    }
+
+    /// The leaves of `other`, a whole fixed-array variable (`iarr` beside
+    /// `s.ib`, `h.ca` beside `s.ib`), read from a copy of it made in `setup`
+    /// when they pair with `reads`, the leaves of a member array of native
+    /// storage. `None` for other operands.
+    fn array_variable_reads(
+        &mut self,
+        path: &str,
+        reads: &LeafReads,
+        other: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<LeafReads>, String> {
+        let other = self.p30_unwrap_cast(other);
+        let Some((copy, statements)) = self.fixed_variable_value(path, other)? else {
+            return self.packed_array_reads(path, reads, other, setup);
+        };
+        let endpoint = NativeEndpoint::Value {
+            value: copy,
+            prefix: Vec::new(),
+        };
+        let mut staged = statements;
+        let read = self.endpoint_leaf_reads(&endpoint, Some(&mut staged))?;
+        let Some(read) = paired_cells(reads, read) else {
+            return Ok(None);
+        };
+        setup.append(&mut staged);
+        Ok(Some(read))
+    }
+
+    /// The leaves of `other`, an unpacked array of integral cells held as
+    /// one packed value (an automatic array of a subroutine), as the bits
+    /// of its value that each packed leaf of `reads` names; the value is
+    /// captured once in `setup`. `None` for other operands.
+    fn packed_array_reads(
+        &mut self,
+        path: &str,
+        reads: &LeafReads,
+        other: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<LeafReads>, String> {
+        let Some(descriptor) = self.query_descriptor(other).cloned() else {
+            return Ok(None);
+        };
+        let Some(width) = Self::fixed_descriptor_width(&descriptor) else {
+            return Ok(None);
+        };
+        let TypeShape::FixedArray { dimensions, .. } = &descriptor.shape else {
+            return Ok(None);
+        };
+        let [(left, right)] = dimensions[..] else {
+            return Ok(None);
+        };
+        if self.fixed_value_width(other) != Some(width)
+            || reads.len() as u64 != u64::from(left.abs_diff(right)) + 1
+        {
+            return Ok(None);
+        }
+        let step = if right >= left { 1 } else { -1 };
+        let mut slices = Vec::with_capacity(reads.len());
+        for ((leaf_path, read), position) in reads.iter().zip(0i64..) {
+            let (LeafValue::Packed(read), [AggregatePathPart::Index(_)]) = (read, &leaf_path[..])
+            else {
+                return Ok(None);
+            };
+            // Cells pair left to right (SV 7.6), whatever their indices.
+            let Ok(declared) = i32::try_from(i64::from(left) + step * position) else {
+                return Ok(None);
+            };
+            let cell = [AggregatePathPart::Index(declared)];
+            let Some((member, lsb)) = Self::fixed_descriptor_path(&descriptor, &cell) else {
+                return Ok(None);
+            };
+            if Self::fixed_descriptor_width(&member) != Some(read.width) {
+                return Ok(None);
+            }
+            slices.push((leaf_path.clone(), lsb, read.width));
+        }
+        let value = self.lower_expr(path, other)?;
+        if value.is_real() || value.width != width {
+            return Ok(None);
+        }
+        let name = format!("_llg_native_fixed_{}", self.native_copy_sequence);
+        self.native_copy_sequence += 1;
+        let captured = IrExpr::new(
+            IrExprKind::LocalRead(name.clone()),
+            value.width,
+            value.signed,
+            None,
+        );
+        setup.push(IrStmt::DeclLocal {
+            name,
+            width: value.width,
+            signed: value.signed,
+            init: Some(Box::new(value)),
+            two_state: false,
+        });
+        Ok(Some(
+            slices
+                .into_iter()
+                .map(|(leaf_path, lsb, member_width)| {
+                    let bits = IrExpr::new(
+                        IrExprKind::PartSel {
+                            base: Box::new(captured.clone()),
+                            left: i64::from(lsb) + i64::from(member_width) - 1,
+                            right: i64::from(lsb),
+                        },
+                        member_width,
+                        false,
+                        None,
+                    );
+                    (leaf_path, LeafValue::Packed(bits))
+                })
+                .collect(),
+        ))
     }
 
     /// Every leaf of `endpoint` read in declaration order; a fixed member
@@ -4407,12 +4550,20 @@ impl Codegen<'_> {
         // storage compares leaf by leaf through a copy.
         let paired = match (paired, one_sided) {
             (Some(paired), _) => Some(paired),
-            (None, Some(reads)) if left_read => self
-                .integral_record_reads(path, right, &mut setup)?
-                .map(|other| (reads, other)),
-            (None, Some(reads)) => self
-                .integral_record_reads(path, left, &mut setup)?
-                .map(|other| (other, reads)),
+            (None, Some(reads)) => {
+                let other = if left_read { right } else { left };
+                let read = match self.integral_record_reads(path, other, &mut setup)? {
+                    Some(read) => Some(read),
+                    None => self.array_variable_reads(path, &reads, other, &mut setup)?,
+                };
+                read.map(|other| {
+                    if left_read {
+                        (reads, other)
+                    } else {
+                        (other, reads)
+                    }
+                })
+            }
             (None, None) => None,
         };
         let Some((left, right)) = paired else {

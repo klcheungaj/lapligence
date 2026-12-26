@@ -1635,7 +1635,22 @@ impl Codegen<'_> {
         cell: &IrContainerElement,
         site: NodeId,
     ) -> Result<Option<(usize, u64, Vec<IrStmt>)>, String> {
-        if cell.is_packed() || !row_cell(cell) {
+        if cell.is_packed() {
+            return Ok(None);
+        }
+        self.fixed_cells_value(path, source, cell, site)
+    }
+
+    /// [`Self::fixed_array_value`] for cells of any type a row moves cell
+    /// by cell, packed cells included.
+    pub(super) fn fixed_cells_value(
+        &mut self,
+        path: &str,
+        source: NodeId,
+        cell: &IrContainerElement,
+        site: NodeId,
+    ) -> Result<Option<(usize, u64, Vec<IrStmt>)>, String> {
+        if !row_cell(cell) {
             return Ok(None);
         }
         let Some(descriptor) = self.query_descriptor(source).cloned() else {
@@ -1687,6 +1702,51 @@ impl Codegen<'_> {
                 })),
             ],
         )))
+    }
+
+    /// A lexical value of the type of `source`, a whole one-dimensional
+    /// fixed-array variable: a fixed view (a class property, an array of
+    /// strings or handles) or an array of packed or real cells, with the
+    /// statements that declare it and copy the cells into it. `None` for
+    /// other sources.
+    pub(super) fn fixed_variable_value(
+        &mut self,
+        path: &str,
+        source: NodeId,
+    ) -> Result<Option<(usize, Vec<IrStmt>)>, String> {
+        let Some(descriptor) = self.query_descriptor(source).cloned() else {
+            return Ok(None);
+        };
+        let element = match &descriptor.shape {
+            TypeShape::FixedArray { dimensions, .. } if dimensions.len() == 1 => {
+                lower_container_element(&descriptor)?
+            }
+            _ => return Ok(None),
+        };
+        let IrContainerElement::FixedArray { element: cell, .. } = &element else {
+            return Ok(None);
+        };
+        let Some(view) = self.whole_fixed_view(source) else {
+            let cell = (**cell).clone();
+            return Ok(self
+                .fixed_cells_value(path, source, &cell, source)?
+                .map(|(value, _, statements)| (value, statements)));
+        };
+        if !self.view_holds(view, &element) {
+            return Ok(None);
+        }
+        let leaves = self.type_leaves(&element, &descriptor)?;
+        let value = self.leaves_temporary(element, descriptor, leaves, source);
+        let mut statements = vec![
+            IrStmt::NativeValueDeclare(value),
+            IrStmt::Container(Box::new(IrContainerStmt::ContainerToValueItem {
+                container: view,
+                root: IrValueItemRoot::Value(value),
+                items: Vec::new(),
+            })),
+        ];
+        statements.extend(self.element_items_to_companions(value)?);
+        Ok(Some((value, statements)))
     }
 
     /// `t = v[k]` or `t = q.pop_back()`: a whole fixed-array element of

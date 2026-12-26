@@ -38,3 +38,21 @@ fn nested_element_arguments() {
     );
     sim_cli::run_case_backend_parity(SUITE, "nested_element_arguments", expected, &[], &[]);
 }
+
+/// Whole member arrays of strings, handles, ints, reals and four-state
+/// vectors in subroutine records and class record properties compared with
+/// each other, with a module record's member array and with fixed-array
+/// variables of a module, a task and a class.
+#[test]
+fn task_record_member_array_equality() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_16/task_record_member_array_equality.out"
+    );
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "task_record_member_array_equality",
+        expected,
+        &[],
+        &[],
+    );
+}

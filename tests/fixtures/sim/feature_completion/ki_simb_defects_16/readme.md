@@ -98,3 +98,35 @@ default, as an invalid index does (7.4.6 L8235-8237, quoted above).
 13.5.1 (L19086-19087): "Pass by value is the default mechanism for passing
 arguments to subroutines. This argument passing mechanism works by copying
 each argument into the subroutine area."
+
+## Member arrays of strings and integral cells in equalities (`task_record_member_array_equality`)
+
+A whole member array of 16 or more strings or handles of a subroutine record
+or class record property is held in one slot of the record, as one of
+records is; in an equality (`s.sb == r.sb`, `h.m.sb == s.sb`) it was
+rejected as an unsupported hierarchical reference, and beside a module
+record's or a module's array of strings (`s.sb == ms.sb`, `s.sb == sarr`)
+as needing record or array variables on both sides. It now compares as one
+copy of its cells, as a member array of records does. A member array of
+integral or real cells, held one leaf per cell, compared with a fixed-array
+variable that is no record (`s.ib == iarr`, `h.ca == s.ib`, `s.ib == la` of
+an automatic array, `s.rb == rarr`) was rejected as needing "record
+variables on both sides"; the variable is now copied into a value of its
+type, or read bit by bit when it is held as one packed value, and its cells
+pair with the member's left to right, also when the ranges run in opposite
+directions (`int idn[19:0]` beside `int iarr[20]`).
+
+11.2.2 (L14177-14179): "If the two operands of a comparison operator are
+aggregate expressions, they shall be of equivalent type as defined in 6.22.2.
+Assignment compatibility of aggregate expressions is defined in 6.22.3 and,
+for arrays, in 7.6."
+
+7.6 (L8436-8437): "Assignment shall be done by assigning each element of the
+source array to the corresponding element of the target array.
+Correspondence between elements is determined by the left-to-right order of
+elements in each array."
+
+11.4.5 (L14794-14795): "For the logical equality and logical inequality
+operators (== and !=), if, due to unknown or high-impedance bits in the
+operands, the relation is ambiguous, then the result shall be a 1-bit
+unknown value (x)."

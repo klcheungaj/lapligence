@@ -742,6 +742,11 @@ array whose cells are packed record images or reals (`d = la`, `q = arr[1:2]`:
 an element copy, rejected as not supported; a whole module array copies,
 `d = arr`, `rq = r2`,
 [ki_simb_defects_15](../tests/fixtures/sim/feature_completion/ki_simb_defects_15/readme.md));
+a whole member array of integral or real cells of a subroutine record, held
+one leaf per cell, assigned from an array variable (`s.ib = iarr`,
+`s.ib = la`, `s.rb = rarr`: "native record assignment ... has no record
+source"; such arrays compare with array variables,
+[ki_simb_defects_16](../tests/fixtures/sim/feature_completion/ki_simb_defects_16/readme.md));
 sub-record, member-array or handle selects of a native call
 result (`f(...).inner`; scalar members such as `f(...).s` work); native outputs
 bound inside an expression (call them as a statement instead); record ports
