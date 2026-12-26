@@ -1656,13 +1656,14 @@ void llg_fixed_array_items_source(llg_fixed_array_t* result, const llg_value_t* 
     }
 }
 
-void llg_fixed_array_items_store(llg_value_t* item, const llg_fixed_array_t* array) {
+void llg_fixed_array_items_store(llg_value_t* item, const llg_fixed_array_t* array,
+                                 uint64_t origin) {
     if (!item || !array ||
         (item->desc->kind != LLG_VALUE_FIXED_ARRAY && item->desc->kind != LLG_VALUE_FIXED_CELLS) ||
-        item->desc->item_count != array->total)
+        origin > array->total || item->desc->item_count > array->total - origin)
         fixed_bad_state("invalid native fixed array item");
-    for (uint64_t i = 0; i < array->total; ++i) {
-        const sv4_t* cell = llg_fixed_array_peek_read(array, i);
+    for (uint64_t i = 0; i < item->desc->item_count; ++i) {
+        const sv4_t* cell = llg_fixed_array_peek_read(array, origin + i);
         uint32_t low = llg_sv4_width(*cell);
         fixed_item_store(llg_value_item_at(item, (size_t)i), *cell, &low);
     }

@@ -67,3 +67,20 @@ fn task_record_pattern_queues() {
     );
     sim_cli::run_case_backend_parity(SUITE, "task_record_pattern_queues", expected, &[], &[]);
 }
+
+/// Dynamic arrays and queues from fixed arrays of records and reals that
+/// are no whole module array: subroutine arrays, constant slices, rows, a
+/// module record's member array, `new[]` initializers and concatenations.
+#[test]
+fn record_array_sources_to_container() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_16/record_array_sources_to_container.out"
+    );
+    sim_cli::run_case_backend_parity(
+        SUITE,
+        "record_array_sources_to_container",
+        expected,
+        &[],
+        &[],
+    );
+}

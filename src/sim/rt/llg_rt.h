@@ -189,7 +189,8 @@ void llg_fixed_array_dense_source(llg_fixed_array_t*, const sv4_t*, uint64_t, ui
  * or records of them. dense_cells_assign_items writes each cell blocking
  * (`llg_ba`) or, with `nba`, zero-delay nonblocking (`llg_nba_after`). */
 void llg_fixed_array_items_source(llg_fixed_array_t*, const llg_value_t*, sv4_t);
-void llg_fixed_array_items_store(llg_value_t*, const llg_fixed_array_t*);
+/* Cells origin.. of the array into every item of a fixed-array value. */
+void llg_fixed_array_items_store(llg_value_t*, const llg_fixed_array_t*, uint64_t);
 void llg_dense_cells_items_store(llg_value_t*, const sv4_t*, uint64_t);
 void llg_dense_cells_assign_items(sv4_t*, uint64_t, const llg_value_t*, int32_t);
 /* A descriptor stream operand holding the `cell_width`-bit cells of a

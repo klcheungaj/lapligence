@@ -60,6 +60,6 @@ fn dynamic_record_array_from_fixed_rejects() {
     sim_cli::reject_case(
         SUITE,
         "neg_dynamic_from_record_array",
-        "neg_dynamic_from_record_array.sv:12:9: [CODEGEN-001] element copy of this unpacked array into a dynamic array or queue in `tb` is not supported",
+        "neg_dynamic_from_record_array.sv:13:9: [CODEGEN-001] element copy of this unpacked array into a dynamic array or queue in `tb` is not supported",
     );
 }

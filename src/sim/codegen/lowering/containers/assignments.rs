@@ -763,29 +763,49 @@ impl<'a> Codegen<'a> {
             // stays four-state: the runtime size check reports X or Z bits
             // where a two-state conversion would size the array from 0s
             // (S07-D17).
-            let size = ir_to_storage(self.lower_expr(path, size)?, 64, true, false)?;
-            let initializer = initializer
-                .map(|node| {
-                    self.container_of(node)
-                        .filter(|source| {
-                            matches!(
-                                self.model.containers[source.ir].kind,
-                                IrContainerKind::Dynamic
-                            )
-                        })
-                        .map(|source| source.ir)
-                        .ok_or_else(|| {
-                            format!(
-                                "dynamic-array new[] initializer in `{path}` must be a compatible dynamic array"
-                            )
-                        })
-                })
-                .transpose()?;
-            return Ok(IrStmt::Container(Box::new(IrContainerStmt::DynamicNew {
+            let mut size = ir_to_storage(self.lower_expr(path, size)?, 64, true, false)?;
+            let mut statements = Vec::new();
+            let initializer = match initializer {
+                Some(node) => match self.container_of(node).filter(|source| {
+                    matches!(
+                        self.model.containers[source.ir].kind,
+                        IrContainerKind::Dynamic
+                    )
+                }) {
+                    Some(source) => Some(source.ir),
+                    // Any array assignment-compatible with the target (SV
+                    // 7.5.1) is copied into a temporary first, after the
+                    // size is evaluated.
+                    None => {
+                        let name = format!("_llg_new_size_{}", node.0);
+                        statements.push(IrStmt::DeclLocal {
+                            name: name.clone(),
+                            width: size.width,
+                            signed: size.signed,
+                            two_state: false,
+                            init: Some(Box::new(size.clone())),
+                        });
+                        size =
+                            IrExpr::new(IrExprKind::LocalRead(name), size.width, size.signed, None);
+                        let temporary = self.container_temporary_like(dst.ir);
+                        statements.push(IrStmt::Container(Box::new(IrContainerStmt::Declare(
+                            temporary,
+                        ))));
+                        statements.push(self.lower_container_into(path, node, temporary, node)?);
+                        Some(temporary)
+                    }
+                },
+                None => None,
+            };
+            statements.push(IrStmt::Container(Box::new(IrContainerStmt::DynamicNew {
                 container: dst.ir,
                 size,
                 initializer,
             })));
+            return Ok(match statements.len() {
+                1 => statements.remove(0),
+                _ => IrStmt::Block(statements),
+            });
         }
         if let Some((src, start, count)) = self.fixed_view_slice(path, rhs)? {
             return self.lower_slice_into(path, dst.ir, src, start, count);

@@ -154,3 +154,45 @@ pattern with named elements."
 21.2.1.7 (L36390, L36401): "For unpacked array data types, it shall print
 the value as an assignment pattern which may include the use of index
 labels."
+
+## Containers from other fixed arrays of records and reals (`record_array_sources_to_container`)
+
+A dynamic array or queue assigned from a fixed array of records of integral
+members or of reals copied only from a whole module array variable. The
+arrays of a static and an automatic task (`d = la`), constant slices
+(`q = arr[1:2]`, `rq = r3[0:1]`), rows (`d = a2[1]`), a member array of a
+module record (`d = s.m`, also of 20 cells) and concatenation items of
+these kinds were rejected as "element copy of this unpacked array into a
+dynamic array or queue ... is not supported", and a `new[]` initializer
+that is no dynamic array (`d = new[3](arr)`, also of `int` cells) as
+"dynamic-array new[] initializer ... must be a compatible dynamic array".
+A row or constant slice is now stored from its first cell of the array's
+storage, as a whole array is; the other sources are assigned to an array
+of their shape first, and a `new[]` initializer is copied into a temporary
+dynamic array after the size is evaluated. The fixture covers records with
+4-state members, initializers that truncate and pad, and sources of 800
+and 1000 cells. Slices at a run-time position of reals, and of record
+arrays wider than the runtime's largest bit-stream, are still rejected
+(`ki_audit/neg_real_array_to_queue`,
+`ki_simb_defects_14/neg_dynamic_from_record_array`). Elements pair from
+the left bound of a descending range (decision S07-D21); the
+trusted commercial simulator rejects a slice as a `new[]` initializer, so
+the fixture's initializers are whole arrays.
+
+7.6 (L8436-8441): "Assignment shall be done by assigning each element of
+the source array to the corresponding element of the target array.
+Correspondence between elements is determined by the left-to-right order of
+elements in each array. [...] If the target of the assignment is a queue or
+dynamic array, it shall be resized to have the same number of elements as
+the source expression and assignment shall then follow the same
+left-to-right element correspondence as described above."
+
+7.5.1 (L8345-8346): "The optional initialization expression is used to
+initialize the dynamic array. When present, it shall be an array that is
+assignment-compatible with the left-hand-side dynamic array."
+
+7.5.1 (L8351-8353): "The size argument need not match the size of the
+initialization array. When the initialization array’s size is greater, it
+is truncated to match the size argument; when it is smaller, the
+initialized array is padded with default values to attain the specified
+size."

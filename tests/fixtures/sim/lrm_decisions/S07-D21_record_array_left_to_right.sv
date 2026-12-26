@@ -1,7 +1,9 @@
 // Decision S07-D21: an assignment between a fixed-size array and a dynamic
 // array or queue pairs their elements from the left bound for every element
 // type, records included: with `p_t rev[2:0]`, `d = rev` gives d[0] = rev[2]
-// and `rev = d` gives rev[2] = d[0], as for integers, reals and strings.
+// and `rev = d` gives rev[2] = d[0], as for integers, reals and strings. A
+// slice, a subroutine's array, a `new[]` initializer and a concatenation
+// item pair the same way.
 //
 // IEEE 1800-2009 7.6 (SystemVerilog-1800-2009.txt L8436-8441): "Assignment
 // shall be done by assigning each element of the source array to the
@@ -29,6 +31,12 @@ module tb;
   p_t pq[$];
   s_t srev[1:0];
   s_t sd[];
+  task automatic t_local();
+    p_t lr[1:0];
+    lr[1].a = 4; lr[0].a = 6;
+    pd = lr;
+    $display("local %0d %0d", pd[0].a, pd[1].a);
+  endtask
   initial begin
     ia[2] = 2; ia[0] = 10;
     id = ia;
@@ -52,6 +60,13 @@ module tb;
     srev = sd;
     $display("dynamic to string record srev[1] %0d %s srev[0] %0d %s", srev[1].a, srev[1].s,
              srev[0].a, srev[0].s);
+    pq = rev[1:0];
+    $display("slice %0d %0d", pq[0].a, pq[1].a);
+    pd = new[2](rev);
+    $display("new %0d %0d", pd[0].a, pd[1].a);
+    pq = {rev, rev[0]};
+    $display("concatenation %0d %0d %0d %0d", pq[0].a, pq[1].a, pq[2].a, pq[3].a);
+    t_local();
     $finish;
   end
 endmodule

@@ -2313,6 +2313,7 @@ impl Codegen<'_> {
                         } else {
                             IrStmt::Container(Box::new(IrContainerStmt::FixedToValueItem {
                                 array,
+                                origin: 0,
                                 root,
                                 items,
                             }))
@@ -4557,10 +4558,16 @@ impl Codegen<'_> {
             _ => None,
         };
         // A record held as one packed value beside a record of native
-        // storage compares leaf by leaf through a copy.
+        // storage compares leaf by leaf through a copy, unless it is a
+        // container element's image, which compares as one value.
         let paired = match (paired, one_sided) {
             (Some(paired), _) => Some(paired),
             (None, Some(reads)) => {
+                if let Some(result) =
+                    self.record_image_comparison(path, op, left_node, right_node)?
+                {
+                    return Ok(Some(result));
+                }
                 let other = if left_read { right } else { left };
                 let read = match self.integral_record_reads(path, other, &mut setup)? {
                     Some(read) => Some(read),

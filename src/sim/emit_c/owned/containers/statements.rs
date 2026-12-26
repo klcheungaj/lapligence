@@ -1363,14 +1363,26 @@ pub(super) fn render(
                 format!("    llg_value_item_from_{kind}({item}, &{target});\n")
             }
         }
-        IrContainerStmt::FixedToValueItem { array, root, items } => {
+        IrContainerStmt::FixedToValueItem {
+            array,
+            origin,
+            root,
+            items,
+        } => {
             if let IrValueItemRoot::Value(value) = root {
                 frame.note_ref_store(*value)?;
             }
             let item = frame.value_item_root(root, items, true)?;
-            let total = frame.ctx.model.array(*array).total;
+            // One storage cell per item cell, from `origin`.
+            let total =
+                super::super::native_values::fixed_item_cells(frame.ctx.model, root, items)?;
+            // A whole array (`origin` 0) keeps its plain cell loop.
+            let cell = match origin {
+                0 => "_llg_n".to_owned(),
+                _ => format!("{origin}ULL + _llg_n"),
+            };
             if frame.ctx.model.array(*array).real {
-                let source = frame.real_column_cell(*array, "_llg_n")?;
+                let source = frame.real_column_cell(*array, &cell)?;
                 let element = fixed_item_element(&item, total, "_llg_n", true);
                 format!(
                     "    for (uint64_t _llg_n = 0; _llg_n < {total}ULL; ++_llg_n) {element}.value.real = *{source};\n"
@@ -1382,17 +1394,20 @@ pub(super) fn render(
                 )
             {
                 // A record cell holds its items' packed image.
-                let cells = frame.dense_array_base(*array)?;
+                let cells = match (frame.dense_array_base(*array)?, origin) {
+                    (base, 0) => base,
+                    (base, _) => format!("({base}) + {origin}ULL"),
+                };
                 format!("    llg_dense_cells_items_store({item}, {cells}, {total}ULL);\n")
             } else if !frame.ctx.model.array(*array).sparse() {
                 // Dense cells hold the items' own type (SV 7.6 equivalence).
-                let source = frame.cell_address(*array, "_llg_n")?;
+                let source = frame.cell_address(*array, &cell)?;
                 format!(
                     "    for (uint64_t _llg_n = 0; _llg_n < {total}ULL; ++_llg_n) (void)llg_value_item_set_packed(&({item})->value.items[_llg_n], *{source});\n"
                 )
             } else {
                 let source = frame.fixed_array_address(*array)?;
-                format!("    llg_fixed_array_items_store({item}, {source});\n")
+                format!("    llg_fixed_array_items_store({item}, {source}, {origin}ULL);\n")
             }
         }
         IrContainerStmt::RealColumnAssign {

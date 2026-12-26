@@ -75,9 +75,11 @@ index.
 The reverse direction is rejected as an element copy instead of as a
 bit-stream cast ("bit-stream cast destination requires a packed container
 element"); since simb-defects-15 a whole module array copies (`d = arr`,
-`ki_simb_defects_15`), and `neg_dynamic_from_record_array` keeps the
-rejection of the form still not supported, a fixed array of records local
-to a subroutine (`d = la`).
+`ki_simb_defects_15`), since simb-defects-16 so do a subroutine's array, a
+constant slice and a row (`d = la`, `ki_simb_defects_16`), and
+`neg_dynamic_from_record_array` keeps the rejection of the form still not
+supported, a slice at a run-time position of an array wider than the
+runtime's largest bit-stream (`d = big[k+:2]`).
 
 7.6 (L8421-8425): "A fixed-size unpacked array, dynamic array or queue, or a
 slice of such an array, shall be assignment compatible with any other such

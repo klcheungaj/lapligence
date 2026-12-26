@@ -500,8 +500,8 @@ fn closing_audit_container_forms_are_located_limits() {
         SUITE,
         "neg_concat_real_array_item",
         "CODEGEN-001",
-        Some("7:10"),
-        "resizable container assignment in `tb` from `r` is not supported",
+        Some("9:10"),
+        "resizable container assignment in `tb` from `r[k+:1]` is not supported",
     );
     sim_cli::reject_case_with_id(
         SUITE,
@@ -535,7 +535,7 @@ fn closing_audit_container_forms_are_located_limits() {
         SUITE,
         "neg_real_array_to_queue",
         "CODEGEN-001",
-        Some("7:10"),
+        Some("9:10"),
         "element copy of this unpacked array into a dynamic array or queue in `tb` is not supported",
     );
     sim_cli::reject_case_with_id(

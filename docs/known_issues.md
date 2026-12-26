@@ -736,12 +736,13 @@ lowers once per cell, [ki_simb_defects_13](../tests/fixtures/sim/feature_complet
 an unpacked array of integral records as a whole
 value into a container element from anything but an array variable (a conditional operator
 or a function result, "assign it to an array variable first": only the variable holds the records'
-images); a dynamic array or queue of integral records from a fixed array of them
-local to a procedural block or subroutine, or from a row or slice of a fixed
-array whose cells are packed record images or reals (`d = la`, `q = arr[1:2]`:
-an element copy, rejected as not supported; a whole module array copies,
-`d = arr`, `rq = r2`,
-[ki_simb_defects_15](../tests/fixtures/sim/feature_completion/ki_simb_defects_15/readme.md));
+images); a dynamic array or queue of integral records or reals from a slice
+at a run-time position of a fixed array of reals, or of one of records wider
+than the runtime's largest bit-stream (`rq = r3[k+:2]`, `d = big[k+:2]`: an
+element copy, rejected as not supported; whole arrays, constant slices, rows,
+arrays of subroutines and `new[]` initializers copy, `d = la`,
+`q = arr[1:2]`, `d = new[3](arr)`,
+[ki_simb_defects_16](../tests/fixtures/sim/feature_completion/ki_simb_defects_16/readme.md));
 a whole member array of integral or real cells of a subroutine record, held
 one leaf per cell, assigned from an array variable (`s.ib = iarr`,
 `s.ib = la`, `s.rb = rarr`: "native record assignment ... has no record
@@ -2888,14 +2889,17 @@ Storage slots in the descriptor, as unpacked members have
 
 ### Symptom
 
-As an item of an unpacked array concatenation (SV 10.10): a dense fixed array
-of reals, events or rows (an item of a queue of fixed arrays); an array of
+As an item of an unpacked array concatenation (SV 10.10): a slice at a
+run-time position of a fixed array of reals (`{r[k+:1], 3.0}`; a whole array
+and a constant slice work, `ki_simb_defects_16`), a fixed array of events or
+rows (an item of a queue of fixed arrays); an array of
 rows into a queue of queues (`qq = {m, q}` with `int m[2][2]`); an item of a
 run-time size into a fixed target of two dimensions (`m = {rows, r2}` with
 `int rows[$][2]`) or a real fixed target, also when the target is a
 fixed-array element of a container. A whole fixed array of reals assigned to
-a queue or dynamic array works (`rq = r2`, `ki_simb_defects_15`); a slice of
-it rejects (`rq = r3[0:1]`). A queue or dynamic array that is an element of
+a queue or dynamic array works (`rq = r2`, `ki_simb_defects_15`), and so does
+a constant slice of it (`rq = r3[0:1]`, `ki_simb_defects_16`); a slice at a
+run-time position rejects (`rq = r3[k+:2]`). A queue or dynamic array that is an element of
 a container is an item that works (`{qq[1], 0}`, also into a queue of
 queues), and so is an item of a run-time size into a fixed-array element of
 packed cells (`fa[1] = {q, 0}` with `int fa[int][3]`).

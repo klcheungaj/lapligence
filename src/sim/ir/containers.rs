@@ -1155,10 +1155,13 @@ pub enum IrContainerStmt {
         items: Vec<u32>,
         container: usize,
     },
-    /// Store every cell of descriptor or real `array` in the fixed-array item
-    /// at `items` of `root`, element for element; the source never grows code.
+    /// Store the cells of descriptor or real `array` from storage position
+    /// `origin` (a row or slice; 0 for the whole array) in the fixed-array
+    /// item at `items` of `root`, one per item cell, element for element;
+    /// the source never grows code.
     FixedToValueItem {
         array: usize,
+        origin: u64,
         root: IrValueItemRoot,
         items: Vec<u32>,
     },
@@ -1243,6 +1246,22 @@ impl IrValueItemRoot {
         total: u64,
         string_return: Option<bool>,
     ) -> Result<(), IrValidationError> {
+        if self.fixed_item_cells(model, items, string_return)? == total {
+            return Ok(());
+        }
+        Err(IrValidationError::new(
+            "container value",
+            "native item path does not name a fixed array of this size",
+        ))
+    }
+
+    /// The cell count of the fixed array that `items` names.
+    pub(in crate::sim) fn fixed_item_cells(
+        &self,
+        model: &super::CheckedModel<'_>,
+        items: &[u32],
+        string_return: Option<bool>,
+    ) -> Result<u64, IrValidationError> {
         let mut item = Some(self.element(model, string_return)?);
         for step in items {
             item = match item {
@@ -1254,15 +1273,10 @@ impl IrValueItemRoot {
             };
         }
         match item {
-            Some(IrContainerElement::FixedArray { dimensions, .. })
-                if dimensions
-                    .iter()
-                    .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)) + 1)
-                    .product::<u64>()
-                    == total =>
-            {
-                Ok(())
-            }
+            Some(IrContainerElement::FixedArray { dimensions, .. }) => Ok(dimensions
+                .iter()
+                .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)) + 1)
+                .product::<u64>()),
             _ => Err(IrValidationError::new(
                 "container value",
                 "native item path does not name a fixed array of this size",
@@ -2264,7 +2278,12 @@ impl IrContainerStmt {
                     )),
                 }
             }
-            Self::FixedToValueItem { array, root, items } => {
+            Self::FixedToValueItem {
+                array,
+                origin,
+                root,
+                items,
+            } => {
                 let storage = model.arrays.get(*array).ok_or_else(|| {
                     IrValidationError::new("container value", "array index is out of bounds")
                 })?;
@@ -2274,7 +2293,17 @@ impl IrContainerStmt {
                         "native fixed-array store needs variable storage",
                     ));
                 }
-                root.fixed_item(model, items, storage.total, string_return)
+                let cells = root.fixed_item_cells(model, items, string_return)?;
+                if origin
+                    .checked_add(cells)
+                    .is_none_or(|end| end > storage.total)
+                {
+                    return Err(IrValidationError::new(
+                        "container value",
+                        "native fixed-array store reads past the end of its array",
+                    ));
+                }
+                Ok(())
             }
             Self::ValueItemToContainer {
                 root,

@@ -1042,6 +1042,7 @@ impl Codegen<'_> {
         Ok(Some(IrStmt::Container(Box::new(
             IrContainerStmt::FixedToValueItem {
                 array,
+                origin: 0,
                 root,
                 items: Vec::new(),
             },
@@ -1078,6 +1079,7 @@ impl Codegen<'_> {
         Ok(Some(IrStmt::Container(Box::new(
             IrContainerStmt::FixedToValueItem {
                 array,
+                origin: 0,
                 root: IrValueItemRoot::Value(value),
                 items: Vec::new(),
             },
@@ -1130,6 +1132,7 @@ impl Codegen<'_> {
             fill,
             IrStmt::Container(Box::new(IrContainerStmt::FixedToValueItem {
                 array: ir,
+                origin: 0,
                 root: IrValueItemRoot::Value(value),
                 items: Vec::new(),
             })),
@@ -1576,7 +1579,12 @@ impl Codegen<'_> {
                 root,
                 items,
             },
-            Row::Array(array) => IrContainerStmt::FixedToValueItem { array, root, items },
+            Row::Array(array) => IrContainerStmt::FixedToValueItem {
+                array,
+                origin: 0,
+                root,
+                items,
+            },
         })));
         setup.extend(self.element_items_to_companions(value)?);
         Ok(Some(value))
@@ -1594,9 +1602,15 @@ impl Codegen<'_> {
         dst: usize,
         rhs: NodeId,
     ) -> Result<Option<IrStmt>, String> {
-        if !matches!(self.kind(rhs), NodeKind::Expr(ExprKind::Cast { .. }))
-            || !self.db.is_implicit_conversion(rhs)
-        {
+        // An implicit conversion (`d = arr`), or a fixed array standing for
+        // its elements (a concatenation item, a `new[]` initializer).
+        let converted = match self.kind(rhs) {
+            NodeKind::Expr(ExprKind::Cast { .. }) => self.db.is_implicit_conversion(rhs),
+            _ => self
+                .query_descriptor(rhs)
+                .is_some_and(|descriptor| matches!(descriptor.shape, TypeShape::FixedArray { .. })),
+        };
+        if !converted {
             return Ok(None);
         }
         let storage = &self.model.containers[dst];
@@ -1609,8 +1623,11 @@ impl Codegen<'_> {
             return Ok(None);
         }
         let source = self.p30_unwrap_cast(rhs);
-        let Some((value, _, mut statements)) = self.fixed_array_value(path, source, &cell, rhs)?
-        else {
+        let copied = match self.fixed_array_value(path, source, &cell, rhs)? {
+            Some((value, _, statements)) => Some((value, statements)),
+            None => self.fixed_source_value(path, source, &cell, rhs)?,
+        };
+        let Some((value, mut statements)) = copied else {
             return Ok(None);
         };
         statements.push(IrStmt::Container(Box::new(
@@ -1621,6 +1638,123 @@ impl Codegen<'_> {
             },
         )));
         Ok(Some(IrStmt::Block(statements)))
+    }
+
+    /// [`Self::fixed_array_value`] for any other one-dimensional fixed-array
+    /// source of such cells: a row or slice (`arr[1:2]`, `a2[1]`), an array
+    /// of a subroutine, a member array of a module record or a
+    /// concatenation. The source is assigned to a lexical array of its shape,
+    /// as to a fixed-array variable, which then fills the value; `None` for
+    /// a source that fixed-array assignment does not take.
+    fn fixed_source_value(
+        &mut self,
+        path: &str,
+        source: NodeId,
+        cell: &IrContainerElement,
+        site: NodeId,
+    ) -> Result<Option<(usize, Vec<IrStmt>)>, String> {
+        if cell.is_packed() || !row_cell(cell) {
+            return Ok(None);
+        }
+        let Some(descriptor) = self.query_descriptor(source).cloned() else {
+            return Ok(None);
+        };
+        if !matches!(&descriptor.shape, TypeShape::FixedArray { dimensions, .. } if dimensions.len() == 1)
+        {
+            return Ok(None);
+        }
+        let element = lower_container_element(&descriptor)?;
+        let IrContainerElement::FixedArray {
+            dimensions,
+            element: source_cell,
+        } = &element
+        else {
+            return Ok(None);
+        };
+        if !cell.compatible_with(source_cell) {
+            return Ok(None);
+        }
+        // A member array of a module record moves leaf by leaf.
+        if let Some((endpoint @ NativeEndpoint::Module(_), _)) = self.native_endpoint(source)? {
+            let leaves = self.type_leaves(&element, &descriptor)?;
+            let value = self.leaves_temporary(element, descriptor, leaves, site);
+            let target = NativeEndpoint::Value {
+                value,
+                prefix: Vec::new(),
+            };
+            let copy = self.native_transfer(path, &target, &endpoint, false)?;
+            return Ok(Some((value, vec![IrStmt::NativeValueDeclare(value), copy])));
+        }
+        let cells: u64 = dimensions
+            .iter()
+            .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)) + 1)
+            .product();
+        // A constant row or slice of array storage of the cells' own image
+        // stores from its first storage cell, as a whole array does.
+        if let Ok(view) = self.fixed_memory_view(path, source) {
+            let storage = &self.model.arrays[view.array];
+            let matches = match source_cell.as_ref() {
+                IrContainerElement::Real { .. } => storage.real,
+                record => {
+                    !storage.real
+                        && !storage.is_net()
+                        && image_cell_width(record) == Some(storage.elem_width)
+                }
+            };
+            if matches && view.selectors.is_empty() && view.total == cells {
+                let leaves = self.type_leaves(&element, &descriptor)?;
+                let value = self.leaves_temporary(element, descriptor, leaves, site);
+                return Ok(Some((
+                    value,
+                    vec![
+                        IrStmt::NativeValueDeclare(value),
+                        IrStmt::Container(Box::new(IrContainerStmt::FixedToValueItem {
+                            array: view.array,
+                            origin: view.origin,
+                            root: IrValueItemRoot::Value(value),
+                            items: Vec::new(),
+                        })),
+                    ],
+                )));
+            }
+        }
+        // A record of integral members is one packed image per cell.
+        let image = match source_cell.as_ref() {
+            IrContainerElement::Real { shortreal } => IrContainerElement::Real {
+                shortreal: *shortreal,
+            },
+            record => match image_cell_width(record) {
+                Some(width) => IrContainerElement::Packed {
+                    width,
+                    signed: false,
+                    two_state: false,
+                },
+                None => return Ok(None),
+            },
+        };
+        let array = self.row_activation_array(dimensions, &image)?;
+        let ir = array.ir;
+        // A source fixed-array assignment rejects stays the element copy
+        // the caller reports.
+        let Ok(Some(fill)) = self.lower_fixed_into_lexical(path, array, source) else {
+            return Ok(None);
+        };
+        let leaves = self.type_leaves(&element, &descriptor)?;
+        let value = self.leaves_temporary(element, descriptor, leaves, site);
+        Ok(Some((
+            value,
+            vec![
+                IrStmt::FixedArrayDeclare(ir),
+                fill,
+                IrStmt::NativeValueDeclare(value),
+                IrStmt::Container(Box::new(IrContainerStmt::FixedToValueItem {
+                    array: ir,
+                    origin: 0,
+                    root: IrValueItemRoot::Value(value),
+                    items: Vec::new(),
+                })),
+            ],
+        )))
     }
 
     /// A lexical value of the type of whole one-dimensional fixed-array
@@ -1697,6 +1831,7 @@ impl Codegen<'_> {
                 IrStmt::NativeValueDeclare(value),
                 IrStmt::Container(Box::new(IrContainerStmt::FixedToValueItem {
                     array,
+                    origin: 0,
                     root: IrValueItemRoot::Value(value),
                     items: Vec::new(),
                 })),

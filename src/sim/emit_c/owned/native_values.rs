@@ -137,6 +137,33 @@ pub(super) fn fixed_item_cell<'a>(
     root: &IrValueItemRoot,
     items: &[u32],
 ) -> Result<&'a IrContainerElement, String> {
+    match fixed_item(model, root, items)? {
+        IrContainerElement::FixedArray { element, .. } => Ok(element),
+        _ => unreachable!("fixed_item names fixed arrays"),
+    }
+}
+
+/// The cell count of the fixed-array item at `items` of `root`.
+pub(super) fn fixed_item_cells(
+    model: &IrModel,
+    root: &IrValueItemRoot,
+    items: &[u32],
+) -> Result<u64, String> {
+    match fixed_item(model, root, items)? {
+        IrContainerElement::FixedArray { dimensions, .. } => Ok(dimensions
+            .iter()
+            .map(|(left, right)| i64::from(*left).abs_diff(i64::from(*right)) + 1)
+            .product()),
+        _ => unreachable!("fixed_item names fixed arrays"),
+    }
+}
+
+/// The fixed-array item at `items` of `root`.
+fn fixed_item<'a>(
+    model: &'a IrModel,
+    root: &IrValueItemRoot,
+    items: &[u32],
+) -> Result<&'a IrContainerElement, String> {
     let value = match root {
         IrValueItemRoot::Value(value) => model
             .native_values
@@ -155,7 +182,7 @@ pub(super) fn fixed_item_cell<'a>(
         }
     };
     match crate::sim::ir::native_leaf_type(value, items) {
-        Some(IrContainerElement::FixedArray { element, .. }) => Ok(element),
+        Some(array @ IrContainerElement::FixedArray { .. }) => Ok(array),
         _ => Err("native item path does not name a fixed array".to_owned()),
     }
 }

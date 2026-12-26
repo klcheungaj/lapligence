@@ -82,9 +82,11 @@ writes them nonblocking (decision S07-D5; its output is llg's, since some
 simulators reject nonblocking writes to dynamic arrays).
 
 A fixed array of integral records local to a procedural block or subroutine
-(`d = la`, `ki_simb_defects_14/neg_dynamic_from_record_array`), and a row or
-slice of a fixed array of such records or reals (`q = arr[1:2]`,
-`ki_audit/neg_real_array_to_queue`), are still rejected as not supported.
+(`d = la`), and a row or constant slice of a fixed array of such records or
+reals (`q = arr[1:2]`), copy since simb-defects-16 (`ki_simb_defects_16`);
+slices at a run-time position of some of them are still rejected
+(`ki_simb_defects_14/neg_dynamic_from_record_array`,
+`ki_audit/neg_real_array_to_queue`).
 How elements pair on a descending range is decision S07-D21.
 
 7.6 (L8421-8424): "A fixed-size unpacked array, dynamic array or queue, or a
