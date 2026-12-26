@@ -28,3 +28,13 @@ fn task_record_runtime_index() {
     );
     sim_cli::run_case_backend_parity(SUITE, "task_record_runtime_index", expected, &[], &[]);
 }
+
+/// Record elements of nested dynamic arrays, queues and associative arrays
+/// passed whole as input arguments of functions and tasks.
+#[test]
+fn nested_element_arguments() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_16/nested_element_arguments.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "nested_element_arguments", expected, &[], &[]);
+}

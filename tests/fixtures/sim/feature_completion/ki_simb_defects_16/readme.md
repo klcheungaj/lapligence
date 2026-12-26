@@ -81,3 +81,20 @@ expressions can also be compared with equality or inequality operators."
 aggregate expressions such as unpacked structures, arrays, and unions. For
 unpacked structure data types, it shall print the value as an assignment
 pattern with named elements."
+
+## Record elements of nested containers as arguments (`nested_element_arguments`)
+
+A record element of a nested dynamic array, queue or associative array of
+dynamic arrays whose members are all integral (`f(dd[1][1])` with
+`p_t dd[][]`) was rejected as an input actual with "nested container access
+in tb requires a scalar value": such a record travels as one packed value,
+and only an element of a one-level container read as its packed image. A
+nested one now reads the same way, each member through the element's
+indices. Records with queue or string members (`g(cd[1][2])`) already passed
+as native values and are covered beside them. The reads of `dd[1][5]`, past
+the inner array's end, and of `ad[6][0]`, under a missing key, give the
+default, as an invalid index does (7.4.6 L8235-8237, quoted above).
+
+13.5.1 (L19086-19087): "Pass by value is the default mechanism for passing
+arguments to subroutines. This argument passing mechanism works by copying
+each argument into the subroutine area."

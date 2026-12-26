@@ -425,9 +425,14 @@ impl<'a> Codegen<'a> {
             } else if element.is_packed() {
                 IrContainerExpr::GetNested { container, indices }
             } else {
-                return Err(format!(
-                    "nested container access in {path} requires a scalar value"
-                ));
+                // A nested record element of integral members reads as its
+                // packed image, as a one-level one does.
+                return self
+                    .record_element_image(path, node)?
+                    .map(Some)
+                    .ok_or_else(|| {
+                        format!("nested container access in {path} requires a scalar value")
+                    });
             };
             let (width, signed) = if element.is_real() {
                 (0, false)
