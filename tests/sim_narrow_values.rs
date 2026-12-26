@@ -735,6 +735,36 @@ fn unknown_operands_follow_the_four_state_tables() {
     );
 }
 
+/// The exact branch computes trees from both planes of their leaves on the
+/// compact backend (`emit_c/owned/narrow/xforms.rs`) and calls the four-state
+/// routines on the legacy one: every operator with an in-line form, at 1, 32,
+/// 33, 63 and 64 bits, unsigned and signed, in a printed temporary, a
+/// condition, blocking (also two-state), combinational and nonblocking stores
+/// and a function's local, with and without the VPI catalog.
+#[test]
+fn unknown_operands_take_the_inline_forms() {
+    let expected = include_str!("fixtures/sim/narrow_values/unknown_forms.out");
+    for extra in [&[][..], &["--vpi"]] {
+        sim_cli::run_case_backend_parity(SUITE, "unknown_forms", expected, extra, &[]);
+    }
+    let source = include_str!("fixtures/sim/narrow_values/unknown_forms.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "unknown-forms")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    for form in [
+        "LLG_NX_MUX_A(",
+        "LLG_NX_BIT(",
+        "LLG_NX_WINDOW(",
+        "LLG_NX_TRUE(",
+    ] {
+        assert!(model.contains(form), "{form} missing");
+    }
+    // A bit select and a shift at a run-time index or count call no routine.
+    assert!(!model.contains("sv4_bit_select_value"), "{model}");
+    assert!(!model.contains("sv4_shl_to("), "{model}");
+}
+
 #[test]
 fn shapes_selects_and_conversions() {
     sim_cli::run_case_backend_parity(

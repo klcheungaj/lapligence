@@ -537,6 +537,390 @@ static void range_kernels(void) {
     }
 }
 
+/* The in-line exact forms (value/narrow.h LLG_NX_*), composed exactly as
+ * emit_c/owned/narrow/xforms.rs composes them, against the exact routines
+ * on operands with X and Z: both planes and the shape. */
+typedef struct {
+    uint64_t a, b;
+    uint32_t w;
+    int32_t s;
+} planes_t;
+
+/* Operand planes of pattern `k`: known, sparse or dense unknown bits, all X,
+ * all Z, one Z bit, an X sign bit, or one unknown bit in a random value. */
+static planes_t unknown_planes(uint32_t w, int32_t s, uint32_t k) {
+    uint64_t m = width_mask(w), a, b;
+    switch (k % 8u) {
+    case 0:
+        a = next_random();
+        b = 0;
+        break;
+    case 1:
+        a = next_random();
+        b = next_random() & next_random() & next_random();
+        break;
+    case 2:
+        a = next_random();
+        b = next_random();
+        break;
+    case 3:
+        a = m;
+        b = m;
+        break;
+    case 4:
+        a = 0;
+        b = m;
+        break;
+    case 5:
+        a = 0;
+        b = UINT64_C(1) << (next_random() % w);
+        break;
+    case 6:
+        a = UINT64_C(1) << (w - 1u);
+        b = a;
+        break;
+    default:
+        b = (k & 8u) ? UINT64_C(1) << (next_random() % w) : 0;
+        a = (next_random() & m) | ((k & 16u) ? b : 0);
+        break;
+    }
+    planes_t p = {a & m, b & m, w, s};
+    return p;
+}
+
+static sv4_t from_planes(planes_t p) {
+    return sv4_from_masks(p.a & ~p.b, p.a & p.b, ~p.a & p.b, p.w, (int8_t)p.s);
+}
+
+/* The exact result `exact` (consumed) must have the shape `w`, `s` and the
+ * planes `a`, `b` of the form. */
+static void expect_form(const char* op, sv4_t exact, uint64_t a, uint64_t b, uint32_t w,
+                        int32_t s, planes_t x, planes_t y) {
+    ++checks;
+    llg_sv4_vpi_word_t word = llg_sv4_vpi_word(exact, 0);
+    if (llg_sv4_width(exact) != w || (llg_sv4_signed(exact) != 0) != (s != 0) ||
+        word.aval != a || word.bval != b) {
+        if (failures++ < 40)
+            fprintf(stderr,
+                    "narrow_differential: form %s: x %" PRIx64 "/%" PRIx64 " (%u/%d) y %" PRIx64
+                    "/%" PRIx64 " (%u/%d): exact %" PRIx64 "/%" PRIx64 " (%u/%d), form %" PRIx64
+                    "/%" PRIx64 " (%u/%d)\n",
+                    op, x.a, x.b, x.w, x.s, y.a, y.b, y.w, y.s, (uint64_t)word.aval,
+                    (uint64_t)word.bval, llg_sv4_width(exact), llg_sv4_signed(exact) != 0, a, b,
+                    w, s);
+    }
+    sv4_destroy(&exact);
+}
+
+/* `resized` of the emitter on one plane: truncation, or extension by `sign`. */
+static uint64_t form_resized(uint64_t v, uint32_t from, uint32_t to, int32_t sign) {
+    if (from > to)
+        return LLG_NV_TRUNC(v, to);
+    return sign && from < to ? LLG_NV_SXT(v, from, to) : v;
+}
+
+/* The M and K words of an operand (value/narrow.h), with the shorter forms
+ * the emitter uses when it knows the operand holds no Z (`nz`). */
+static uint64_t form_may(planes_t p, int32_t nz) {
+    return nz ? p.a : LLG_NX_M(p.a, p.b);
+}
+
+static uint64_t form_ones(planes_t p, int32_t nz) {
+    return nz ? LLG_NX_KNZ(p.a, p.b) : LLG_NX_K(p.a, p.b);
+}
+
+static int32_t holds_no_z(planes_t p) {
+    return (p.b & ~p.a) == 0;
+}
+
+/* The forms that read M or K words, once for each way the emitter may know
+ * the operands: as possibly holding Z, and as holding none when they do not. */
+static void truth_forms(planes_t x, planes_t y, planes_t ex, planes_t ey, uint32_t cw,
+                        int32_t cs) {
+    sv4_t X = from_planes(x), Y = from_planes(y);
+    for (int32_t fx = 0; fx <= holds_no_z(x); ++fx) {
+        for (int32_t fy = 0; fy <= holds_no_z(y); ++fy) {
+#define FORM(name, exact, a, b, w, s) expect_form(name, exact, (a), (b), (w), (s), x, y)
+            /* Bitwise operators read the extended operands' words. */
+            uint64_t mx = form_may(ex, fx), my = form_may(ey, fy);
+            uint64_t kx = form_ones(ex, fx), ky = form_ones(ey, fy);
+            uint64_t r = mx & my;
+            FORM("and", sv4_and(X, Y), r, LLG_NX_AND_B(r, ex.b, ey.b), cw, cs);
+            r = mx | my;
+            FORM("or", sv4_or(X, Y), r, LLG_NX_OR_B(r, kx, ky), cw, cs);
+            /* Logical operators read the operands as they are. */
+            mx = form_may(x, fx);
+            my = form_may(y, fy);
+            kx = form_ones(x, fx);
+            ky = form_ones(y, fy);
+            r = LLG_NX_LAND_A(mx, my);
+            FORM("logand", sv4_logand(X, Y), r, LLG_NX_LAND_B(r, kx, ky), 1, 0);
+            r = LLG_NX_LOR_A(mx, my);
+            FORM("logor", sv4_logor(X, Y), r, LLG_NX_LOR_B(r, kx, ky), 1, 0);
+            r = LLG_NX_LIMPL_A(kx, my);
+            FORM("logimpl", sv4_logimpl(X, Y), r, LLG_NX_LIMPL_B(r, mx, ky), 1, 0);
+            uint64_t q = LLG_NX_LEQV_B(kx, mx, ky, my);
+            FORM("logequiv", sv4_logequiv(X, Y), LLG_NX_LEQV_A(q, kx, ky), q, 1, 0);
+#undef FORM
+        }
+    }
+    sv4_destroy(&X);
+    sv4_destroy(&Y);
+}
+
+static void unary_truth_forms(planes_t x, int32_t nz) {
+    uint32_t w = x.w;
+    uint64_t m = form_may(x, nz), k = form_ones(x, nz), r, q;
+    sv4_t X = from_planes(x);
+    planes_t none = {0, 0, 0, 0};
+#define FORM(name, exact, a, b, rw, rs) expect_form(name, exact, (a), (b), (rw), (rs), x, none)
+    r = LLG_NX_LNOT_A(k);
+    FORM("lognot", sv4_lognot(X), r, LLG_NX_AND_ANY(r, x.b), 1, 0);
+    FORM("red_nor", sv4_reduce_nor(X), r, LLG_NX_AND_ANY(r, x.b), 1, 0);
+    FORM("red_or", sv4_reduce_or(X), LLG_NX_ROR_A(m), LLG_NX_LNOT_B(k, x.b), 1, 0);
+    r = LLG_NX_RAND_A(m, w);
+    FORM("red_and", sv4_reduce_and(X), r, LLG_NX_AND_ANY(r, x.b), 1, 0);
+    q = LLG_NX_AND_ANY(LLG_NX_RAND_A(m, w), x.b);
+    FORM("red_nand", sv4_reduce_nand(X), LLG_NX_RNAND_A(m, q, w), q, 1, 0);
+    FORM("two_state", sv4_to_two_state(X), k, 0, w, x.s);
+    /* A condition is true when its reduction or is a known 1 (12.4). */
+    {
+        sv4_t any = sv4_reduce_or(X);
+        llg_sv4_vpi_word_t word = llg_sv4_vpi_word(any, 0);
+        ++checks;
+        if (LLG_NX_TRUE(k) != (word.aval == 1 && word.bval == 0))
+            fail("true", w, x.s, x.a, 0, 0, x.b, "differs from the truth of the value");
+        sv4_destroy(&any);
+    }
+#undef FORM
+    sv4_destroy(&X);
+}
+
+static void binary_forms(planes_t x, planes_t y) {
+    uint32_t cw = x.w > y.w ? x.w : y.w;
+    int32_t cs = x.s && y.s;
+    uint64_t xa = form_resized(x.a, x.w, cw, cs), xb = form_resized(x.b, x.w, cw, cs);
+    uint64_t ya = form_resized(y.a, y.w, cw, cs), yb = form_resized(y.b, y.w, cw, cs);
+    planes_t ex = {xa, xb, cw, cs}, ey = {ya, yb, cw, cs};
+    uint64_t unknown = LLG_NX_U(x.b, y.b), u = LLG_NX_U(xb, yb), r, q;
+    sv4_t X = from_planes(x), Y = from_planes(y);
+#define FORM(name, exact, a, b, w, s) expect_form(name, exact, (a), (b), (w), (s), x, y)
+    q = LLG_NX_ARITH_B(unknown, cw);
+    FORM("add", sv4_add(X, Y), LLG_NV_ADD(xa, ya, cw) | q, q, cw, cs);
+    FORM("sub", sv4_sub(X, Y), LLG_NV_SUB(xa, ya, cw) | q, q, cw, cs);
+    FORM("mul", sv4_mul(X, Y), LLG_NV_MUL(xa, ya, cw) | q, q, cw, cs);
+    if (!cs && !y.b && ya) {
+        FORM("div", sv4_div(X, Y), LLG_NV_DIV(xa, ya) | q, q, cw, cs);
+        FORM("mod", sv4_mod(X, Y), LLG_NV_MOD(xa, ya) | q, q, cw, cs);
+    }
+    truth_forms(x, y, ex, ey, cw, cs);
+    FORM("xor", sv4_xor(X, Y), LLG_NX_XOR_A(xa, ya, u), u, cw, cs);
+    FORM("xnor", sv4_xnor(X, Y), LLG_NX_XNOR_A(xa, ya, u, cw), u, cw, cs);
+    r = LLG_NX_EQ_A(xa, ya, u);
+    FORM("eq", sv4_eq(X, Y), r, LLG_NX_AND_ANY(r, u), 1, 0);
+    FORM("wild_eq", sv4_wild_eq(X, Y), r, LLG_NX_WEQ_B(r, xb, yb), 1, 0);
+    q = LLG_NX_NE_A(xa, ya, u);
+    FORM("neq", sv4_neq(X, Y), q, q & r, 1, 0);
+    q = LLG_NX_WNE_A(xa, xb, ya, yb);
+    FORM("wild_neq", sv4_wild_neq(X, Y), q, q & r, 1, 0);
+    FORM("case_eq", sv4_case_eq(X, Y), LLG_NX_SAME(xa, xb, ya, yb), 0, 1, 0);
+    FORM("case_neq", sv4_case_neq(X, Y), LLG_NX_SAME(xa, xb, ya, yb) ^ UINT64_C(1), 0, 1, 0);
+    q = LLG_NX_ANY(unknown);
+    FORM("lt", sv4_lt(X, Y), (cs ? LLG_NV_SLT(xa, ya, cw) : LLG_NV_LT(xa, ya)) | q, q, 1, 0);
+    FORM("le", sv4_le(X, Y), (cs ? LLG_NV_SLE(xa, ya, cw) : LLG_NV_LE(xa, ya)) | q, q, 1, 0);
+    FORM("gt", sv4_gt(X, Y), (cs ? LLG_NV_SGT(xa, ya, cw) : LLG_NV_GT(xa, ya)) | q, q, 1, 0);
+    FORM("ge", sv4_ge(X, Y), (cs ? LLG_NV_SGE(xa, ya, cw) : LLG_NV_GE(xa, ya)) | q, q, 1, 0);
+    if (x.w + y.w <= 64)
+        FORM("concat", sv4_concat(X, Y), LLG_NV_CONCAT(x.a, y.a, y.w),
+             LLG_NV_CONCAT(x.b, y.b, y.w), x.w + y.w, 0);
+    /* Shifts of `x` by `y` as a run-time count, which may be unknown. */
+    {
+        uint32_t w = x.w;
+        q = LLG_NX_ARITH_B(y.b, w);
+        FORM("shl_v", sv4_shl(X, Y), LLG_NV_SHLV(x.a, y.a, w) | q, LLG_NV_SHLV(x.b, y.a, w) | q, w,
+             x.s);
+        FORM("shr_v", sv4_shr(X, Y), LLG_NV_SHRV(x.a, y.a, w) | q, LLG_NV_SHRV(x.b, y.a, w) | q, w,
+             x.s);
+        if (x.s)
+            FORM("ashr_v", sv4_ashr(X, Y), LLG_NV_ASHRV(x.a, y.a, w) | q,
+                 LLG_NV_ASHRV(x.b, y.a, w) | q, w, x.s);
+    }
+    /* Constant shifts: the count is a known literal. */
+    {
+        uint64_t c = next_random() % 70u;
+        sv4_t C = known(c, 32, 0);
+        uint32_t w = x.w;
+        int32_t out = c >= w;
+        FORM("shl", sv4_shl(X, C), out ? 0 : LLG_NV_SHL(x.a, c, w), out ? 0 : LLG_NV_SHL(x.b, c, w),
+             w, x.s);
+        FORM("shr", sv4_shr(X, C), out ? 0 : LLG_NV_SHR(x.a, c), out ? 0 : LLG_NV_SHR(x.b, c), w,
+             x.s);
+        if (x.s)
+            FORM("ashr", sv4_ashr(X, C), LLG_NV_ASHR(x.a, c < 63 ? c : 63, w),
+                 LLG_NV_ASHR(x.b, c < 63 ? c : 63, w), w, x.s);
+        sv4_destroy(&C);
+    }
+    /* A conditional with the selector `x`: the alternatives are resized to
+     * their common shape by its sign. */
+    {
+        planes_t p = unknown_planes(y.w, y.s, (uint32_t)next_random());
+        planes_t o = unknown_planes(1 + (uint32_t)(next_random() % 64u), (int32_t)(next_random() & 1u),
+                                    (uint32_t)next_random());
+        uint32_t mw = p.w > o.w ? p.w : o.w;
+        int32_t ms = p.s && o.s;
+        uint64_t pa = form_resized(p.a, p.w, mw, ms), pb = form_resized(p.b, p.w, mw, ms);
+        uint64_t oa = form_resized(o.a, o.w, mw, ms), ob = form_resized(o.b, o.w, mw, ms);
+        sv4_t P = from_planes(p), O = from_planes(o);
+        for (int32_t nz = 0; nz <= holds_no_z(x); ++nz) {
+            uint64_t s1 = LLG_NX_SEL1(form_ones(x, nz));
+            uint64_t sx = LLG_NX_SELX(s1, form_may(x, nz));
+            FORM("mux", sv4_mux(X, P, O), LLG_NX_MUX_A(s1, sx, pa, pb, oa, ob),
+                 LLG_NX_MUX_B(s1, sx, pa, pb, oa, ob), mw, ms);
+        }
+        sv4_destroy(&P);
+        sv4_destroy(&O);
+    }
+    /* Selects of `x` at the run-time index `y`, which may be unknown, out of
+     * range or negative. */
+    {
+        uint64_t at = y.s ? LLG_NV_SEXT(y.a, y.w) : y.a;
+        uint64_t ok = (uint64_t)(y.b == 0) & LLG_NV_BELOW(at, x.w);
+        uint64_t low = at & (UINT64_C(0) - ok);
+        FORM("bit_v", sv4_bit_select_value(X, Y), LLG_NX_BIT(x.a >> low, ok),
+             LLG_NX_BIT(x.b >> low, ok), 1, 0);
+        for (uint32_t width = 1; width <= x.w; width += width < 3 ? 1 : 7) {
+            for (int32_t negative = 0; negative < 2; ++negative) {
+                uint64_t valid = (uint64_t)(y.b == 0);
+                if ((!y.s && y.w == 64) || (y.s && negative))
+                    valid &= (at >> 63) ^ UINT64_C(1);
+                uint64_t from = negative ? at - (width - 1u) : at;
+                uint64_t in = LLG_NX_WINDOW_IN(from, valid & LLG_NV_BELOW(from + (width - 1u),
+                                                                       x.w + width - 1u),
+                                               x.w, width);
+                FORM(negative ? "idx_v-" : "idx_v+", sv4_idx_part_select_value(X, Y, width, negative),
+                     LLG_NX_WINDOW(x.a, from, in, width), LLG_NX_WINDOW(x.b, from, in, width), width,
+                     0);
+            }
+        }
+    }
+#undef FORM
+    sv4_destroy(&X);
+    sv4_destroy(&Y);
+}
+
+static void unary_forms(planes_t x, uint32_t to, int32_t ts) {
+    uint32_t w = x.w;
+    sv4_t X = from_planes(x);
+    planes_t none = {0, 0, 0, 0};
+    uint64_t q;
+#define FORM(name, exact, a, b, rw, rs) expect_form(name, exact, (a), (b), (rw), (rs), x, none)
+    q = LLG_NX_ARITH_B(x.b, w);
+    FORM("neg", sv4_neg(X), LLG_NV_NEG(x.a, w) | q, q, w, x.s);
+    FORM("bitneg", sv4_bitneg(X), LLG_NX_NOT_A(x.a, x.b, w), x.b, w, x.s);
+    for (int32_t nz = 0; nz <= holds_no_z(x); ++nz)
+        unary_truth_forms(x, nz);
+    q = LLG_NX_ANY(x.b);
+    FORM("red_xor", sv4_reduce_xor(X), q | LLG_NV_RXOR(x.a), q, 1, 0);
+    FORM("red_xnor", sv4_reduce_xnor(X), q | LLG_NV_RXNOR(x.a), q, 1, 0);
+    /* Casts extend by the source's sign, resizes by the target's. */
+    FORM("cast", sv4_cast(X, to, (int8_t)ts), form_resized(x.a, w, to, x.s),
+         form_resized(x.b, w, to, x.s), to, ts);
+    FORM("resize", sv4_resize(X, to, (int8_t)ts), form_resized(x.a, w, to, ts),
+         form_resized(x.b, w, to, ts), to, ts);
+    {
+        uint32_t count = 1 + (uint32_t)(next_random() % w);
+        uint32_t low = (uint32_t)(next_random() % (w - count + 1u));
+        FORM("part", sv4_part_select(X, (int64_t)low + count - 1, low),
+             LLG_NV_PART(x.a, low, count), LLG_NV_PART(x.b, low, count), count, 0);
+        uint32_t copies = 1 + (uint32_t)(next_random() % (64u / w));
+        uint64_t multiplier = 0;
+        for (uint32_t i = 0; i < copies; ++i)
+            multiplier |= UINT64_C(1) << (i * w);
+        FORM("repeat", sv4_repeat(X, copies), LLG_NV_REPEAT(x.a, multiplier),
+             LLG_NV_REPEAT(x.b, multiplier), copies * w, 0);
+    }
+#undef FORM
+    sv4_destroy(&X);
+}
+
+/* Operands whose bit `i` holds the pair `(i + turn) % (n * n)` of the first
+ * `n` values 0, 1, X, Z: over `n * n` turns every bit position meets every
+ * pair (all 16, or the 9 without Z). */
+static void pair_operands(uint32_t w, int32_t s, uint32_t n, uint32_t turn, planes_t* x,
+                          planes_t* y) {
+    static const uint64_t a[4] = {0, 1, 1, 0}, b[4] = {0, 0, 1, 1};
+    planes_t p = {0, 0, w, s}, q = {0, 0, w, s};
+    for (uint32_t i = 0; i < w; ++i) {
+        uint32_t pair = (i + turn) % (n * n);
+        p.a |= a[pair / n] << i;
+        p.b |= b[pair / n] << i;
+        q.a |= a[pair % n] << i;
+        q.b |= b[pair % n] << i;
+    }
+    *x = p;
+    *y = q;
+}
+
+#if LLG_SV4_USE_GMP
+/* A bit of a wide base at a run-time index: the slices of both planes at a
+ * clamped index (the model selects forms only on the compact backend). */
+static void wide_bit_forms(void) {
+    for (uint32_t pw = 65; pw <= 300; pw += 47) {
+        for (uint32_t round = 0; round < 40; ++round) {
+            uint64_t bits[5] = {0}, x[5] = {0}, z[5] = {0};
+            for (uint32_t i = 0; i < 5; ++i) {
+                bits[i] = next_random();
+                x[i] = round % 3 == 0 ? 0 : next_random() & next_random();
+                z[i] = round % 4 == 0 ? 0 : next_random() & next_random() & ~x[i];
+            }
+            sv4_t base = sv4_from_limbs(bits, x, z, pw, 0);
+            planes_t y = unknown_planes(9, (int32_t)(round & 1u), round);
+            sv4_t Y = from_planes(y);
+            uint64_t at = y.s ? LLG_NV_SEXT(y.a, y.w) : y.a;
+            uint64_t ok = (uint64_t)(y.b == 0) & LLG_NV_BELOW(at, pw);
+            uint64_t low = at & (UINT64_C(0) - ok);
+            planes_t none = {0, 0, pw, 0};
+            expect_form("wide_bit_v", sv4_bit_select_value(base, Y),
+                        LLG_NX_BIT(LLG_NV_SLICE_A(&base, pw, low, 1), ok),
+                        LLG_NX_BIT(LLG_NV_SLICE_B(&base, pw, low, 1), ok), 1, 0, none, y);
+            sv4_destroy(&Y);
+            sv4_destroy(&base);
+        }
+    }
+}
+#endif
+
+static void forms(void) {
+    for (uint32_t w = 1; w <= 64; ++w) {
+        for (int32_t s = 0; s < 2; ++s) {
+            for (uint32_t n = 3; n <= 4; ++n) {
+                for (uint32_t turn = 0; turn < n * n; ++turn) {
+                    planes_t x, y;
+                    pair_operands(w, s, n, turn, &x, &y);
+                    unary_forms(x, w, s);
+                    binary_forms(x, y);
+                }
+            }
+            for (uint32_t k = 0; k < 160; ++k) {
+                planes_t x = unknown_planes(w, s, k);
+                unary_forms(x, 1 + (uint32_t)(next_random() % 64u), (int32_t)(next_random() & 1u));
+                uint32_t wy = (k & 1u) ? w : 1 + (uint32_t)(next_random() % 64u);
+                int32_t sy = (k & 2u) ? s : (int32_t)(next_random() & 1u);
+                planes_t y = unknown_planes(wy, sy, (uint32_t)next_random());
+                /* Small known counts and indices as well. */
+                if (k % 5u == 0) {
+                    y.a = (next_random() % (w + 3u)) & width_mask(wy);
+                    y.b = 0;
+                }
+                binary_forms(x, y);
+            }
+        }
+    }
+#if LLG_SV4_USE_GMP
+    wide_bit_forms();
+#endif
+}
+
 int main(void) {
     for (uint32_t w = 1; w <= 64; ++w) {
         for (int32_t s = 0; s < 2; ++s) {
@@ -565,6 +949,7 @@ int main(void) {
     }
     wide_slices();
     range_kernels();
+    forms();
     if (failures) {
         fprintf(stderr, "narrow_differential: %" PRIu64 " of %" PRIu64 " checks failed\n", failures,
                 checks);

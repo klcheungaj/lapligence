@@ -1099,7 +1099,10 @@ impl<'a, 'm> Frame<'a, 'm> {
             // the default's, are put into the temporary, which copies no
             // descriptor. A statement, not a conditional operator (see
             // `Frame::real_cell_read`).
-            let value = self.reserve(target.width, target.signed);
+            let mut value = self.reserve(target.width, target.signed);
+            // Every path puts the target's shape: a narrow tree reads the
+            // temporary as storage (`narrow.rs`).
+            value.shaped = true;
             let put = self.put_words(&value, &target.binding.address);
             if target.valid == "1" {
                 self.line(put);

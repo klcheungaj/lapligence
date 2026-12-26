@@ -6,6 +6,9 @@ use crate::sim::ir::{LLG_OUTLINE_MIN_RUN_WEIGHT, LLG_OUTLINE_RUN_WEIGHT};
 /// Weight of [`increment`]: the assignment, its lvalue and three expression
 /// nodes.
 const INCREMENT_WEIGHT: usize = 5;
+/// Once in each addition's text: the test of its narrow tree, whose exact
+/// branch may call no routine (`narrow/xforms.rs`).
+const ADDITION: &str = "LLG_NV_EXACT(";
 
 fn signal(name: &str) -> IrSignal {
     IrSignal::new(
@@ -118,7 +121,7 @@ fn bodies_up_to_one_run_are_emitted_unchanged() {
     let count = LLG_OUTLINE_RUN_WEIGHT / INCREMENT_WEIGHT;
     let source = render(1, increments(count, 1));
     assert!(!source.contains("_llg_run_"));
-    assert_eq!(body(&source, "p_run0").matches("sv4_add").count(), count);
+    assert_eq!(body(&source, "p_run0").matches(ADDITION).count(), count);
 }
 
 #[test]
@@ -131,7 +134,7 @@ fn long_bodies_split_into_runs_of_at_most_the_run_weight() {
     for index in 0..3 {
         let name = format!("p_run0_llg_run_{index}");
         let text = helper(&source, &name);
-        assert_eq!(text.matches("sv4_add").count(), per_run, "{name}");
+        assert_eq!(text.matches(ADDITION).count(), per_run, "{name}");
         // Statement order is kept: each run starts with the next step.
         assert!(text.contains(&format!("{}ULL", seen + 1)), "{name}");
         seen += per_run;
@@ -144,7 +147,7 @@ fn long_bodies_split_into_runs_of_at_most_the_run_weight() {
     // The 7-statement tail is too light to leave the body.
     const { assert!(7 * INCREMENT_WEIGHT < LLG_OUTLINE_MIN_RUN_WEIGHT) };
     assert!(!source.contains("p_run0_llg_run_3"));
-    assert_eq!(main.matches("sv4_add").count(), count - seen);
+    assert_eq!(main.matches(ADDITION).count(), count - seen);
     assert!(main.contains(&format!("{}ULL", seen + 1)));
 }
 
@@ -186,11 +189,11 @@ fn suspensions_and_body_locals_never_enter_a_run() {
     }
     // Statements reading the body's `x` stay in the body; the block with its
     // own `x` leaves it.
-    let inline_reads = main.matches("sv4_add").count();
+    let inline_reads = main.matches(ADDITION).count();
     assert_eq!(inline_reads, per_run);
     assert_eq!(
         helper(&source, "p_run0_llg_run_2")
-            .matches("sv4_add")
+            .matches(ADDITION)
             .count(),
         per_run - 1
     );

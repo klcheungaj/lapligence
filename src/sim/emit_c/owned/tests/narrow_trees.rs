@@ -61,10 +61,19 @@ fn binary(op: IrBinOp, a: IrExpr, b: IrExpr, width: u32, signed: bool) -> IrExpr
     )
 }
 
+use crate::sim::value_backend::ValueBackend;
+
 fn rendered(expr: &IrExpr) -> String {
+    rendered_on(expr, ValueBackend::Compact)
+}
+
+/// The rendering on `backend`: the legacy one keeps the exact routines in a
+/// tree's exact branch, the compact one computes it in line when it can
+/// (`narrow/xforms.rs`).
+fn rendered_on(expr: &IrExpr, backend: ValueBackend) -> String {
     let model = model();
     let ctx = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Compact,
+        value_backend: backend,
         model: &model,
         effects: &crate::sim::execution::EffectSummaries::new(&model),
         func: None,
@@ -91,13 +100,30 @@ fn a_tree_is_one_native_expression_and_one_exact_rendering() {
         number(3, 8),
         8,
     );
-    let body = rendered(&expr);
+    let body = rendered_on(&expr, ValueBackend::Legacy);
     assert_eq!(
         body,
         "    if (LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | LLG_NV_B(&G_b, 8, 0)) != 0)) {\n    \
          sv4_and_to(&_llg_t[0], &G_a, &G_b);\n    \
          llg_nv_put(&_llg_t[1], 3ULL, 8, 0);\n    \
          sv4_add_to(&_llg_t[0], &_llg_t[0], &_llg_t[1]);\n    \
+         sv4_destroy(&_llg_t[1]);\n    \
+         } else {\n    \
+         llg_nv_put(&_llg_t[0], LLG_NV_ADD(LLG_NV_AND(LLG_NV_A(&G_a, 8, 0), LLG_NV_A(&G_b, 8, 0)), 3ULL, 8), 8, 0);\n    \
+         }\n    \
+         sv4_destroy(&_llg_t[0]);\n"
+    );
+    // On the compact backend the exact branch computes both planes in line:
+    // each node fills two scratch words, its second from its first; the
+    // sum's operand holds no Z (an operator's result), its constant is known.
+    assert_eq!(
+        rendered(&expr),
+        "    if (LLG_NV_EXACT((LLG_NV_B(&G_a, 8, 0) | LLG_NV_B(&G_b, 8, 0)) != 0)) {\n    \
+         llg_class_words[0] = (LLG_NX_M(LLG_NV_A(&G_a, 8, 0), LLG_NV_B(&G_a, 8, 0)) & LLG_NX_M(LLG_NV_A(&G_b, 8, 0), LLG_NV_B(&G_b, 8, 0)));\n    \
+         llg_class_words[1] = LLG_NX_AND_B(llg_class_words[0], LLG_NV_B(&G_a, 8, 0), LLG_NV_B(&G_b, 8, 0));\n    \
+         llg_class_words[3] = LLG_NX_ARITH_B(LLG_NX_U(llg_class_words[1], 0ULL), 8);\n    \
+         llg_class_words[2] = (LLG_NV_ADD(llg_class_words[0], 3ULL, 8) | llg_class_words[3]);\n    \
+         llg_nv_put4(&_llg_t[0], llg_class_words[2], llg_class_words[3], 8, 0);\n    \
          } else {\n    \
          llg_nv_put(&_llg_t[0], LLG_NV_ADD(LLG_NV_AND(LLG_NV_A(&G_a, 8, 0), LLG_NV_A(&G_b, 8, 0)), 3ULL, 8), 8, 0);\n    \
          }\n"
@@ -270,16 +296,26 @@ fn a_deep_chain_is_cut_into_trees_of_bounded_nesting() {
         assert!(deepest <= 20, "{deepest}: {line}");
         assert!(line.matches("LLG_NV_").count() <= 3 * super::super::narrow::NARROW_TREE_MAX_NODES);
     }
-    // Every operand is still rendered exactly once in each form.
+    // Every operand is still rendered exactly once in each branch: in line
+    // in a tree of leaves, by the routines in one reading the temporary of
+    // the tree before it.
     assert_eq!(body.matches("LLG_NV_XOR(").count(), 200);
-    assert_eq!(body.matches("sv4_xor_to(").count(), 200);
+    let inline = body.matches("LLG_NX_XOR_A(").count();
+    assert!(inline > 0, "{body}");
+    assert_eq!(body.matches("sv4_xor_to(").count() + inline, 200);
 }
 
 #[test]
 fn a_condition_tests_the_value_word_without_building_a_value() {
+    for backend in [ValueBackend::Legacy, ValueBackend::Compact] {
+        condition_on(backend);
+    }
+}
+
+fn condition_on(backend: ValueBackend) {
     let model = model();
     let ctx = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Compact,
+        value_backend: backend,
         model: &model,
         effects: &crate::sim::execution::EffectSummaries::new(&model),
         func: None,
@@ -301,9 +337,20 @@ fn a_condition_tests_the_value_word_without_building_a_value() {
         )),
         "{body}"
     );
-    // The exact branch still builds the value and takes its truth.
-    assert_eq!(body.matches("sv4_lt_to(").count(), 1);
-    assert!(body.contains(&format!("{condition} = sv4_to_bool(_llg_t[0]);")));
+    if backend == ValueBackend::Legacy {
+        // The exact branch builds the value and takes its truth.
+        assert_eq!(body.matches("sv4_lt_to(").count(), 1);
+        assert!(body.contains(&format!("{condition} = sv4_to_bool(_llg_t[0]);")));
+    } else {
+        // It computes the comparison in line, a result without Z.
+        assert!(!body.contains("sv4_lt_to("), "{body}");
+        assert!(
+            body.contains(&format!(
+                "{condition} = LLG_NX_TRUE(LLG_NX_KNZ(llg_class_words[0], llg_class_words[1]));"
+            )),
+            "{body}"
+        );
+    }
     // A plain read needs no tree: its truth is its known-one bits, read in
     // place.
     let mut frame = Frame::new(&ctx);
@@ -321,9 +368,15 @@ fn a_condition_tests_the_value_word_without_building_a_value() {
 
 #[test]
 fn a_whole_target_conversion_joins_the_tree() {
+    for backend in [ValueBackend::Legacy, ValueBackend::Compact] {
+        conversion_on(backend);
+    }
+}
+
+fn conversion_on(backend: ValueBackend) {
     let model = model();
     let ctx = RCtx {
-        value_backend: crate::sim::value_backend::ValueBackend::Compact,
+        value_backend: backend,
         model: &model,
         effects: &crate::sim::execution::EffectSummaries::new(&model),
         func: None,
@@ -354,6 +407,18 @@ fn a_whole_target_conversion_joins_the_tree() {
     frame.discard(value);
     let body = frame.body().into_owned();
     assert!(frame.slots.iter().all(|live| !live));
+    if backend == ValueBackend::Compact {
+        // In line: the zero extension keeps the sum's words, which hold no
+        // Z, and the two-state conversion keeps their known ones.
+        assert!(!body.contains("sv4_"), "{body}");
+        assert!(
+            body.contains(
+                "llg_nv_put4(&_llg_t[0], LLG_NX_KNZ(llg_class_words[0], llg_class_words[1]), 0ULL, 16, 1);"
+            ),
+            "{body}"
+        );
+        return;
+    }
     let exact = body.find("sv4_add_to(").unwrap();
     let cast = body
         .find("sv4_cast_to(&_llg_t[0], &_llg_t[0], 16, 1);")
@@ -417,13 +482,18 @@ fn a_select_typed_signed_gives_its_descriptor_that_sign() {
         )
     };
     let body = rendered(&slice(true));
+    assert!(
+        body.contains("llg_nv_put4(&_llg_t[0], llg_class_words[0], llg_class_words[1], 7, 1);"),
+        "{body}"
+    );
+    let body = rendered_on(&slice(true), ValueBackend::Legacy);
     let exact = body
         .find("sv4_part_select_to(&_llg_t[0], &G_a, 6, 0);")
         .unwrap();
     let sign = body.find("llg_sv4_set_signed(&_llg_t[0], 1);").unwrap();
     assert!(exact < sign, "{body}");
     assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0, 7), 7, 1);"));
-    let body = rendered(&slice(false));
+    let body = rendered_on(&slice(false), ValueBackend::Legacy);
     assert!(!body.contains("llg_sv4_set_signed"), "{body}");
     assert!(body.contains("llg_nv_put(&_llg_t[0], LLG_NV_PART(LLG_NV_A(&G_a, 8, 0), 0, 7), 7, 0);"));
 }
@@ -459,17 +529,19 @@ fn bit(base: IrExpr, idx: IrExpr) -> IrExpr {
 /// keeps the arguments before a nested call in stack slots per site).
 #[test]
 fn exact_bit_selects_pass_their_index_without_a_nested_call() {
-    let body = rendered(&bit(read(0), number(5, 8)));
+    let body = rendered_on(&bit(read(0), number(5, 8)), ValueBackend::Legacy);
     assert!(
         body.contains("sv4_bit_select_to(&_llg_t[0], &G_a, 5ULL);"),
         "{body}"
     );
-    let body = rendered(&bit(
-        read(0),
-        binary(IrBinOp::BitAnd, read(1), number(7, 8), 8, false),
-    ));
+    let index = binary(IrBinOp::BitAnd, read(1), number(7, 8), 8, false);
+    let body = rendered_on(&bit(read(0), index.clone()), ValueBackend::Legacy);
     assert!(body.contains("sv4_bit_select_value_to(&_llg_t["), "{body}");
     assert!(!body.contains("sv4_to_index("), "{body}");
+    // In line on the compact backend at an index that is a leaf: no call.
+    let body = rendered(&bit(read(0), read(1)));
+    assert!(!body.contains("sv4_"), "{body}");
+    assert!(body.contains("LLG_NX_BIT("), "{body}");
 }
 
 /// The native conditional names its selector twice: a selector that holds

@@ -3,8 +3,10 @@
 //! A *narrow tree* is a maximal subtree of pure operators whose operands and
 //! results are 1 to 64 bits wide. It is rendered twice, behind one test: with no X or
 //! Z in any leaf, its value is one C expression on the leaves' value words
-//! (`rt/value/narrow.h`); otherwise the exact four-state rendering (this module off)
-//! runs. The exact routines define each operation; an operator that yields X for known
+//! (`rt/value/narrow.h`); otherwise its exact branch runs. That branch computes the
+//! value from both planes of the leaves when every operator and leaf has an in-line
+//! form ([`xforms`]), and otherwise is the exact four-state rendering (this module
+//! off). The exact routines define each operation; an operator that yields X for known
 //! operands (a run-time select out of range) adds its condition to the test. Leaves are
 //! constants, storage read in place, or other pure operands evaluated into temporaries
 //! first, which both branches read; such a leaf is taken only where the exact path
@@ -18,6 +20,10 @@
 
 use super::wide::{wide_width, Wide};
 use super::*;
+
+mod xforms;
+#[cfg(test)]
+pub(super) use xforms::audit;
 
 /// Most operator nodes of one native expression. A tree is one C expression,
 /// so this bounds the expression a C compiler parses and optimizes at once;
@@ -167,6 +173,9 @@ pub(super) enum Op<'e> {
     Convert {
         a: Box<Plan<'e>>,
         sign: bool,
+        /// X and Z become 0 (`IrExprKind::ToTwoState`); nothing for known
+        /// operands.
+        two_state: bool,
     },
 }
 
@@ -254,6 +263,16 @@ pub(super) struct NarrowLeaf {
     signed: bool,
 }
 
+/// A leaf as the native rendering read it: its descriptor address, whether
+/// it is a temporary (whose shape only its exact routine defines), and
+/// whether it is a two-state cell (no unknown plane to read).
+struct XLeaf {
+    key: usize,
+    address: String,
+    temporary: bool,
+    two_state: bool,
+}
+
 /// A consumer of a narrow value by its words (`rt/value/class.h`): the C
 /// statement `prefix` A-word `, ` B-word `suffix`, for a value of the
 /// consumer's static shape; and the same consumer's descriptor entry, the
@@ -331,6 +350,9 @@ pub(super) struct Tree {
     leaves: Vec<NarrowLeaf>,
     /// Scratch words the tree's wide operators took (`wide.rs`).
     scratch: u32,
+    /// Every leaf the native rendering read, for the in-line exact forms
+    /// (`xforms.rs`).
+    xleaves: Vec<XLeaf>,
     /// C lines the known branch runs before it reads the native expression:
     /// each wide operator, comparison and reduction is a statement of its
     /// own over constants and loads that writes its scratch words, so no
@@ -771,6 +793,7 @@ impl<'m> Frame<'_, 'm> {
                         Op::Convert {
                             a: Box::new(a),
                             sign,
+                            two_state: false,
                         },
                         own,
                         expr,
@@ -786,6 +809,7 @@ impl<'m> Frame<'_, 'm> {
                     Op::Convert {
                         a: Box::new(a),
                         sign: own.signed,
+                        two_state: false,
                     },
                     own,
                     expr,
@@ -800,6 +824,7 @@ impl<'m> Frame<'_, 'm> {
                     Op::Convert {
                         a: Box::new(a),
                         sign: false,
+                        two_state: true,
                     },
                     shape,
                     expr,
@@ -1031,7 +1056,7 @@ impl<'m> Frame<'_, 'm> {
     ) -> Result<Value, String> {
         let mut tree = Tree::default();
         let native = self.narrow_render(plan, &mut tree)?;
-        self.narrow_rendered_value(expr, plan.shape(), tree, native, converted)
+        self.narrow_rendered_value(expr, plan, tree, native, converted)
     }
 
     /// [`Self::narrow_value`] of a tree of `shape` already rendered into
@@ -1039,16 +1064,20 @@ impl<'m> Frame<'_, 'm> {
     fn narrow_rendered_value(
         &mut self,
         expr: &IrExpr,
-        shape: Shape,
+        plan: &Plan<'_>,
         mut tree: Tree,
         native: Option<String>,
         converted: Option<(Shape, bool)>,
     ) -> Result<Value, String> {
+        let shape = plan.shape();
         let condition = tree.exact_test();
         let value = match (&native, &condition) {
             (Some(_), Some(condition)) => {
                 self.line(format!("if ({condition}) {{"));
-                let value = self.narrow_exact_value(expr, &mut tree, converted)?;
+                let value = match self.narrow_xform(plan, &mut tree) {
+                    Some(xform) => self.xform_value(expr, xform, shape, &mut tree, converted)?,
+                    None => self.narrow_exact_value(expr, &mut tree, converted)?,
+                };
                 self.line("} else {");
                 value
             }
@@ -1103,7 +1132,14 @@ impl<'m> Frame<'_, 'm> {
                 self.line(format!("{result} = ({native}) != 0;"));
             }
         }
-        if native.is_none() || condition.is_some() {
+        let xform = match (&native, &condition) {
+            (Some(_), Some(_)) => self.narrow_xform(&plan, &mut tree),
+            _ => None,
+        };
+        if let Some(xform) = xform {
+            let truth = self.xform_truth(expr, xform, plan.shape(), &mut tree)?;
+            self.line(format!("{result} = {truth};"));
+        } else if native.is_none() || condition.is_some() {
             let value = self.narrow_exact_value(expr, &mut tree, None)?;
             self.line(format!("{result} = {};", value.truth()));
             self.discard(value);
@@ -1153,6 +1189,7 @@ impl<'m> Frame<'_, 'm> {
                 Op::Convert {
                     a: Box::new(plan),
                     sign: source.signed,
+                    two_state: false,
                 },
                 target,
                 expr,
@@ -1228,13 +1265,8 @@ impl<'m> Frame<'_, 'm> {
             }
             return Ok(true);
         }
-        let value = self.narrow_rendered_value(
-            expr,
-            plan.shape(),
-            tree,
-            native,
-            Some((target, two_state)),
-        )?;
+        let value =
+            self.narrow_rendered_value(expr, &plan, tree, native, Some((target, two_state)))?;
         self.line(consumer.descriptor_call(&value.address()));
         self.discard(value);
         Ok(true)
@@ -1269,6 +1301,7 @@ impl<'m> Frame<'_, 'm> {
                 Op::Convert {
                     a: Box::new(plan),
                     sign: source.signed,
+                    two_state: false,
                 },
                 target,
                 expr,
@@ -1323,7 +1356,16 @@ impl<'m> Frame<'_, 'm> {
         let native = self.narrow_render(plan, &mut tree)?;
         let shape = plan.shape();
         let condition = tree.exact_test();
-        if native.is_none() || condition.is_some() {
+        let xform = match (&native, &condition) {
+            (Some(_), Some(_)) => self.narrow_xform(plan, &mut tree),
+            _ => None,
+        };
+        if let (Some(xform), Some(condition)) = (xform, &condition) {
+            self.line(format!("if ({condition}) {{"));
+            let (a, b) = self.xform_planes(expr, xform, shape, &mut tree, converted)?;
+            self.line(consumer.call(&a, &b));
+            self.line("} else {");
+        } else if native.is_none() || condition.is_some() {
             if let (Some(_), Some(condition)) = (&native, &condition) {
                 self.line(format!("if ({condition}) {{"));
             }
@@ -1400,7 +1442,7 @@ impl<'m> Frame<'_, 'm> {
         let planned =
             value.width == shape.width && value.signed == shape.signed && value.fill.is_none();
         let address = value.address();
-        let temporary = value.slot.is_some() && value.borrowed_address.is_none();
+        let temporary = value.slot.is_some() && value.borrowed_address.is_none() && !value.shaped;
         // A borrowed element read is no plain leaf: the exact branch reads
         // its cell through the same pointer instead of indexing again.
         if value.slot.is_some() || self.narrow_plain_leaf(expr).is_none() {
@@ -1441,9 +1483,16 @@ impl<'m> Frame<'_, 'm> {
                     IrExprKind::Const(constant) => Shape::new(constant.width, constant.signed),
                     _ => self.narrow_plain_leaf(expr).unwrap_or(Shape::of(expr)),
                 };
-                let Some((address, _)) = self.narrow_leaf_address(expr, shape, tree)? else {
+                let Some((address, temporary)) = self.narrow_leaf_address(expr, shape, tree)?
+                else {
                     return Ok(None);
                 };
+                tree.xleaves.push(XLeaf {
+                    key: key(expr),
+                    address: address.clone(),
+                    temporary,
+                    two_state: false,
+                });
                 if *known {
                 } else if constant_low {
                     tree.unknown_call(format!(
@@ -1477,6 +1526,12 @@ impl<'m> Frame<'_, 'm> {
                     return Ok(None);
                 };
                 let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
+                tree.xleaves.push(XLeaf {
+                    key: key(expr),
+                    address: address.clone(),
+                    temporary,
+                    two_state: self.two_state_cells.contains(&address),
+                });
                 if temporary {
                     tree.unknown(format!("LLG_NV_TB({arguments})"));
                 } else if !self.two_state_cells.contains(&address) {
@@ -1731,7 +1786,7 @@ impl<'m> Frame<'_, 'm> {
                     None => return Ok(None),
                 }
             }
-            Op::Convert { a, sign } => {
+            Op::Convert { a, sign, .. } => {
                 let from = a.shape();
                 let a = operand!(a);
                 resized(&a, from, shape, *sign)
@@ -1753,7 +1808,7 @@ fn operands_mut<'a, 'e>(op: &'a mut Op<'e>, shape: Shape) -> Vec<(&'a mut Plan<'
         // Wide operands bound their own nesting (`wide.rs`).
         Op::WideCompare(..) | Op::WideReduce(..) => Vec::new(),
         Op::Unary(_, a) => vec![(a.as_mut(), OPERATOR_PARENS)],
-        Op::Convert { a, sign } => {
+        Op::Convert { a, sign, .. } => {
             let edge = resize(a.shape(), shape, *sign);
             vec![(a.as_mut(), edge)]
         }

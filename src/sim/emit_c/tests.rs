@@ -351,7 +351,11 @@ fn plain_net_driver_converts_two_state_select() {
         "{rendered}"
     );
     assert!(!body.contains("llg_net_store_bits_v("), "{rendered}");
-    assert!(rendered.contains("sv4_to_two_state"), "{rendered}");
+    // On the compact backend in line: the signal's known ones, no unknown
+    // bit (`narrow/xforms.rs`).
+    assert!(!rendered.contains("sv4_to_two_state"), "{rendered}");
+    assert!(rendered.contains(", LLG_NX_K(LLG_NV_A("), "{rendered}");
+    assert!(rendered.contains("), 0ULL, 4, 0);"), "{rendered}");
 }
 
 #[test]

@@ -97,8 +97,9 @@ struct Value {
     /// The value was already converted for a two-state target (X and Z are
     /// 0), together with its cast to the target: `convert` adds nothing.
     two_state: bool,
-    /// Borrowed storage that keeps the value's shape (`narrow.rs`): a narrow
-    /// one is tested by its words in place (`Value::truth`).
+    /// The descriptor keeps the value's shape (`narrow.rs`): borrowed
+    /// storage, or a temporary that only puts of that shape fill. A narrow
+    /// borrowed one is tested by its words in place (`Value::truth`).
     shaped: bool,
 }
 
@@ -1343,6 +1344,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             value.signed = signed;
             value.fill = None;
             value.two_state = false;
+            value.shaped = false;
             value
         } else {
             let result = self.value(code, width, signed);

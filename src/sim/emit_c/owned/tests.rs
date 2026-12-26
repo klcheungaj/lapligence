@@ -19,6 +19,7 @@ mod frame_scopes;
 mod instance_sharing;
 mod narrow_owners;
 mod narrow_trees;
+mod narrow_xforms;
 mod net_storage;
 mod outline;
 mod repeated_values;

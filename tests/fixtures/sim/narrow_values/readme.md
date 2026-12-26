@@ -48,6 +48,46 @@ known, then with X or Z in an operand, a shift count, an index and a selector.
   2-state value, any unknown or high-impedance bits shall be converted to
   zeros." (`two`.)
 
+`unknown_forms.sv` prints, at 1, 32, 33, 63 and 64 bits, every operator the
+exact branch of a tree computes from both planes of its leaves on the compact
+backend (`src/sim/emit_c/owned/narrow/xforms.rs`; the legacy backend calls the
+four-state routines, and both print the expected output), with X and Z in
+operands, selectors, shift counts and indices, and the values reach a printed
+temporary, a condition, blocking (also two-state), combinational and
+nonblocking stores and a function's local. The clauses of `unknown_operands.sv`
+above apply (11.4.2, 11.4.4, 11.4.5, 11.4.8, 11.4.10, 11.4.11, 11.5.1,
+6.11.2), and:
+
+- 11.4.5 L14797-14800: "For the case equality and case inequality operators
+  (=== and !==), the comparison shall be done just as it is in the procedural
+  case statement (see 12.5). Bits that are x or z shall be included in the
+  comparison and shall match for the result to be considered equal. The
+  result of these operators shall always be a known value, either 1 or 0."
+  (`ceq`, `cne`.)
+- 11.4.6 L14825-14828: "The wildcard equality operator (==?) and inequality
+  operator (!=?) treat X and Z values in a given bit position of their right
+  operand as a wildcard. X and Z values in the left operand are not treated as
+  wildcards. A wildcard bit matches any bit value (0, 1, Z, or X) in the
+  corresponding bit of the left operand being compared against it. Any other
+  bits are compared as for the logical equality and logical inequality
+  operators." (`weq`, `wne`.)
+- 11.4.7 L14845-14847: "The result of the evaluation of a logical operation
+  shall be 1 (defined as true), 0 (defined as false), or, if the result is
+  ambiguous, the unknown value (x)." (`land`, `lor`, `impl`, `eqv`.)
+- 11.4.9 L14995-14998: "The unary reduction operators shall perform a bitwise
+  operation on a single operand to produce a single-bit result."
+  (`rand` ... `rxnor`.)
+- 6.24.1 L7302-7303: "If the casting type is a constant expression with a
+  positive integral value, the expression in parentheses shall be padded or
+  truncated to the size specified." (`cast`, `scast`, `ncast`, `s8cast`.)
+- 11.5.1 L15786-15788 (quoted above): `idx` and `nidx` read an 8-bit vector
+  at index 0 with `-: 2`, partly below the vector, and `widx` a 100-bit one.
+
+The expected output is that of a trusted commercial simulator. The fixture
+avoids two cases where its output departs from those clauses: an indexed part
+select wider than a one-bit vector, and a conditional with an X or Z selector
+stored into a two-state variable.
+
 `shapes_and_selects.sv` checks widths and signs at the edges of the lowering.
 
 - 11.6.1 L16015: "i op j, where op is: ... max(L(i),L(j))"; 11.8.1

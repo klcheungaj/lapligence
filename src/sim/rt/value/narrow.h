@@ -5,8 +5,10 @@
  * A tree of 1- to 64-bit operands is evaluated by the exact 4-state routines
  * (sv4_*), which define every operation, unless no operand has X or Z (and
  * every temporary has the planned shape); then the LLG_NV_* macros evaluate it as one
- * C expression. Each macro takes and yields a value's A-plane word, canonical for
- * its static width (zero above), as a `uint64_t` rvalue; widths, signs and constant
+ * C expression; with X or Z, the LLG_NX_* forms below compute what the routines
+ * would for a tree whose operators all have one. Each LLG_NV_* macro takes and
+ * yields a value's A-plane word, canonical for its static width (zero above), as a
+ * `uint64_t` rvalue; widths, signs and constant
  * shifts are literals the compiler folds. The macros use each value argument once
  * (leaf arguments are storage reads or literals; the exceptions say so), and on
  * the compact backend they hold no call and no branch: an unoptimized build gives
@@ -222,5 +224,98 @@ static inline uint64_t llg_nv_parity(uint64_t x) {
 #define LLG_NV_CONCAT(hi, lo, lo_w) (((hi) << (lo_w)) | (lo))
 #define LLG_NV_REPEAT(a, k) ((a) * (k))
 #define LLG_NV_PART(a, low, w) (((a) >> (low)) & LLG_NV_MASK(w))
+
+
+
+/* In-line exact forms (emit_c/owned/narrow/xforms.rs): the exact branch of a
+ * tree, run when a leaf holds X or Z, on both planes of canonical operands of
+ * the planned shapes (A and B words, B the unknown plane: X is A=1 B=1, Z is
+ * A=0 B=1). Each form yields one word, the A or B word the compact backend's
+ * routine gives for those operands (value_gmp/), which stays the definition.
+ * Operands may be named several times: they are leaf reads, literals or the
+ * scratch words each operator node writes, the second often from the first
+ * (`r`, `x` below). No call and no branch, as above; the generated model
+ * never selects a form on the legacy backend.
+ *
+ * Most forms read an operand's M word, the bits that may be 1 (1, X or Z),
+ * and its K word, the bits known to be 1. An operand that holds no Z (a
+ * literal, a two-state leaf or an operator's result; xforms.rs knows which)
+ * has its A word as M word and the shorter LLG_NX_KNZ. */
+#define LLG_NX_M(a, b) ((a) | (b))
+#define LLG_NX_K(a, b) ((a) & ~(b))
+#define LLG_NX_KNZ(a, b) ((a) ^ (b))
+/* The unknown bits of either operand. */
+#define LLG_NX_U(xb, yb) ((xb) | (yb))
+#define LLG_NX_ANY(b) ((uint64_t)((b) != 0))
+/* `r` where some bit of `b` is unknown, else 0. */
+#define LLG_NX_AND_ANY(r, b) ((r) & LLG_NX_ANY(b))
+/* Arithmetic: every bit is X when any operand bit is unknown; the A word is
+ * the native result ORed with this B word. */
+#define LLG_NX_ARITH_B(u, w) ((UINT64_C(0) - LLG_NX_ANY(u)) & LLG_NV_MASK(w))
+#define LLG_NX_NOT_A(a, b, w) (((a) ^ LLG_NV_MASK(w)) | (b))
+/* Truth of a value from its K and M words: true with a known 1 bit, false
+ * when no bit may be 1, else unknown. */
+#define LLG_NX_ONE(k) ((uint64_t)((k) != 0))
+#define LLG_NX_ZERO(m) ((uint64_t)((m) == 0))
+#define LLG_NX_UNKNOWN(k, m) ((uint64_t)((k) == 0) & (uint64_t)((m) != 0))
+#define LLG_NX_TRUE(k) ((k) != 0)
+/* Reductions of a `w`-bit operand: logical not is reduction nor, whose B
+ * word is reduction or's. */
+#define LLG_NX_LNOT_A(k) ((uint64_t)((k) == 0))
+#define LLG_NX_LNOT_B(k, b) LLG_NX_AND_ANY(LLG_NX_LNOT_A(k), b)
+#define LLG_NX_ROR_A(m) ((uint64_t)((m) != 0))
+#define LLG_NX_RAND_A(m, w) ((uint64_t)((m) == LLG_NV_MASK(w)))
+#define LLG_NX_RNAND_A(m, x, w) ((uint64_t)((m) != LLG_NV_MASK(w)) | (x))
+/* Bitwise operators on operands extended to one width `w`: AND is 0 where
+ * an operand is known 0, OR is 1 where one is known 1, and the other bits
+ * where an operand may be 1 are X when one is unknown. */
+#define LLG_NX_AND_B(r, xb, yb) ((r) & LLG_NX_U(xb, yb))
+#define LLG_NX_OR_B(r, kx, ky) ((r) & ~((kx) | (ky)))
+#define LLG_NX_XOR_A(xa, ya, x) (((xa) ^ (ya)) | (x))
+#define LLG_NX_XNOR_A(xa, ya, x, w) (((xa) ^ (ya) ^ LLG_NV_MASK(w)) | (x))
+/* Comparisons of operands extended to one width: equality is X unless a
+ * known bit differs (`u` LLG_NX_U); case equality compares both planes; a
+ * wildcard comparison ignores the right operand's unknown bits. */
+#define LLG_NX_EQ_A(xa, ya, u) ((uint64_t)((((xa) ^ (ya)) & ~(u)) == 0))
+#define LLG_NX_NE_A(xa, ya, u) ((uint64_t)((((xa) ^ (ya)) | (u)) != 0))
+#define LLG_NX_SAME(xa, xb, ya, yb) ((uint64_t)(((xa) == (ya)) & ((xb) == (yb))))
+#define LLG_NX_WEQ_B(r, xb, yb) LLG_NX_AND_ANY(r, (xb) & ~(yb))
+#define LLG_NX_WNE_A(xa, xb, ya, yb) ((uint64_t)(((((xa) ^ (ya)) | (xb)) & ~(yb)) != 0))
+/* Logical operators: three-valued on the operands' truth (K and M words). */
+#define LLG_NX_LAND_A(mx, my) (LLG_NX_ROR_A(mx) & LLG_NX_ROR_A(my))
+#define LLG_NX_LAND_B(r, kx, ky) ((r) & (LLG_NX_LNOT_A(kx) | LLG_NX_LNOT_A(ky)))
+#define LLG_NX_LOR_A(mx, my) LLG_NX_ROR_A((mx) | (my))
+#define LLG_NX_LOR_B(r, kx, ky) ((r) & LLG_NX_LNOT_A((kx) | (ky)))
+#define LLG_NX_LIMPL_A(kx, my) (LLG_NX_LNOT_A(kx) | LLG_NX_ROR_A(my))
+#define LLG_NX_LIMPL_B(r, mx, ky) ((r) & LLG_NX_ROR_A(mx) & LLG_NX_LNOT_A(ky))
+#define LLG_NX_LEQV_B(kx, mx, ky, my) (LLG_NX_UNKNOWN(kx, mx) | LLG_NX_UNKNOWN(ky, my))
+#define LLG_NX_LEQV_A(x, kx, ky) ((x) | (uint64_t)(LLG_NX_ONE(kx) == LLG_NX_ONE(ky)))
+/* Selects at a run-time index (11.5.1): `v` the base's word shifted to the
+ * selected bit and `ok` 1 when the index is known and inside the base, else
+ * the bit is X. A window of `w` bits from bit `low` (a 64-bit two's
+ * complement word) of a base of `bw` bits: `in` marks the result bits inside
+ * the base when `any` (the index is valid and the window overlaps the base),
+ * the others are X. Shifts stay below 64 whatever the index. */
+#define LLG_NX_BIT(v, ok) (((v) & (ok)) | ((ok) ^ UINT64_C(1)))
+#define LLG_NX_WINDOW_SHR(low) ((low) & (((low) >> 63) - UINT64_C(1)) & 63u)
+#define LLG_NX_WINDOW_SHL(low) ((UINT64_C(0) - (low)) & (UINT64_C(0) - ((low) >> 63)) & 63u)
+#define LLG_NX_MIN64(x) ((x) ^ (((x) ^ UINT64_C(64)) & (UINT64_C(0) - (uint64_t)((x) > 64u))))
+#define LLG_NX_WINDOW_IN(low, any, bw, w)                                                   \
+    (~((UINT64_C(1) << LLG_NX_WINDOW_SHL(low)) - UINT64_C(1)) &                             \
+     (UINT64_MAX >> ((UINT64_C(64) - LLG_NX_MIN64((uint64_t)(bw) - (low))) & 63u)) &        \
+     LLG_NV_MASK(w) & (UINT64_C(0) - (any)))
+#define LLG_NX_WINDOW(v, low, in, w)                                                        \
+    (((((v) >> LLG_NX_WINDOW_SHR(low)) << LLG_NX_WINDOW_SHL(low)) & (in)) |                 \
+     (LLG_NV_MASK(w) & ~(in)))
+/* Conditional operator: `s1` all ones when the selector is true (from its K
+ * word), `sx` when it is unknown (from `s1` and its M word); an unknown one
+ * merges the alternatives, equal known bits kept. */
+#define LLG_NX_SEL1(k) (UINT64_C(0) - LLG_NX_ONE(k))
+#define LLG_NX_SELX(s1, m) (~(s1) & (UINT64_C(0) - LLG_NX_ROR_A(m)))
+#define LLG_NX_MUX_U(aa, ab, ba, bb) (((aa) ^ (ba)) | (ab) | (bb))
+#define LLG_NX_MUX_A(s1, sx, aa, ab, ba, bb)                                                \
+    (((ba) ^ (((aa) ^ (ba)) & (s1))) | (LLG_NX_MUX_U(aa, ab, ba, bb) & (sx)))
+#define LLG_NX_MUX_B(s1, sx, aa, ab, ba, bb)                                                \
+    (((bb) ^ (((ab) ^ (bb)) & (s1))) | (LLG_NX_MUX_U(aa, ab, ba, bb) & (sx)))
 
 #endif
