@@ -85,7 +85,11 @@ native expression only behind a test of every operand's unknown plane and
 descriptor shape, and
 `narrow_differential_probe.c` (`facade_compare_narrow_*`) compares each macro
 with its exact routine at widths 1 to 64 on the legacy backend and both
-compact kernels. `value/class.h` (included before it) names the value
+compact kernels. Its `LLG_NX_*` forms compute both planes of a result for
+operands with X or Z, which only models of the compact backend use
+(`emit_c/owned/narrow/xforms.rs`); the probe compares each with its routine
+on every pair of bit values at every width and sign, in its general form and
+in the shorter one for operands without Z. `value/class.h` (included before it) names the value
 classes of `emit_c::owned::value_class` and holds the kernels that move a
 narrow value as its two VPI words (A = value or X, B = X or Z): the leaf
 accessors, `llg_nv_store_words` (into a descriptor that keeps its static

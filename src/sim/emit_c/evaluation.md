@@ -137,8 +137,24 @@ expression, width, sign); }`. The test reads the unknown plane of every leaf
 (and the range of every run-time select index), so the native expression runs
 only for known operands, where it is the exact routine's value; the exact
 branch is rendered with the lowering off and reads the temporaries of the
-tree's general leaves, so nothing is evaluated or rendered a third time. Both
-branches fill the same temporary: a tree adds no slot. A condition
+tree's general leaves, so nothing is evaluated or rendered a third time. On
+the compact backend only (the legacy one keeps the routines), a tree whose
+every operator and leaf has an in-line form (`owned/narrow/xforms.rs`, the
+`LLG_NX_*` macros) computes its exact branch from both planes of its leaves
+instead: each operator node writes its A and B words into two class scratch
+words (`llg_class_words`, at most `WIDE_TREE_MAX_WORDS` a tree, no C local),
+the second often from the first, and the root's words go where the native
+word goes (a store by words, a condition's `LLG_NX_TRUE`, `llg_nv_put4` into
+the temporary). The choice is static per tree, and the routines remain the
+definition. Leaves are storage, locals, formals, cells and the temporaries
+of cell reads, which every path fills with the target's shape
+(`Value::shaped`); a leaf that is another tree's temporary (whose shape is
+its routine's), an indexed select of a wide base, a wide comparison or
+reduction, a power or a streaming cast keeps the routines for the tree. Most
+forms read an operand's may-be-one and known-one words, shorter for an
+operand the emitter knows holds no Z (a literal, a two-state leaf, an
+operator's result, or made of those by selects, shifts, joins and
+conversions). Both branches fill the same temporary: a tree adds no slot. A condition
 (`Frame::condition`) assigns its C `int` in both branches instead: the
 native one tests the value word and builds no value. An assignment to a
 whole packed target and a local's initializer pass the target's shape
@@ -181,8 +197,9 @@ width and sign with the planned ones (`LLG_NV_TB`): the native expression
 runs only on leaves of exactly the planned shapes. Widths, signs and bounds are plain integers; constant
 values, low bits and shift counts are `ULL` literals, which instance sharing
 turns into record operands of generated bodies. Add an operator there
-together with its macro and a case in
-`tests/runtime_value_storage/narrow_differential_probe.c`.
+together with its macro, its in-line form (or none, in `xforms.rs`) and
+cases in `tests/runtime_value_storage/narrow_differential_probe.c` (a form's
+on every pair of bit values).
 
 Wide trees (`owned/wide.rs`, module docs) extend the same form to values of
 65 to `CLASS_WIDE_MAX_BITS` bits: bitwise, `+`, `-`, constant shifts,

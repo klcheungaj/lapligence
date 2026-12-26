@@ -3,8 +3,8 @@
 //! arithmetic following IEEE 1800-2009 11.6 and 11.8, independent of the simulator's evaluator. A
 //! second model compares each narrow result, with known or X/Z operands, against the same operation
 //! on operands widened past 64 bits, which only the exact wide routines compute.
-//! `tests/runtime_value_storage/narrow_differential_probe.c` checks the macros against those
-//! routines.
+//! `tests/runtime_value_storage/narrow_differential_probe.c` checks the macros and the in-line
+//! forms of the compact backend's exact branch against those routines.
 
 use std::fmt::Write as _;
 

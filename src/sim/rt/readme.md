@@ -14,8 +14,9 @@ packed operands by address, so generated frames hold no per-call-site
 returned-descriptor temporaries; the returning forms remain for runtime code.
 Operators on operands of at most 64 bits also have native forms on the value
 words (`value/narrow.h`), which a generated model evaluates when no operand
-has an X or Z bit; the exact routines remain the definition and the only code
-for unknown operands ([facade contract](value/facade.md)).
+has an X or Z bit, and forms on both planes for unknown operands, which a
+compact-backend model evaluates for trees of operators that have one; the
+exact routines remain the definition ([facade contract](value/facade.md)).
 Proven non-escaping locals register caller-owned scope nodes and cells in
 coroutine frames or frame-less functions' C scopes. Escaping and unproven cells
 keep heap owners. [Retainer and lifetime rules](scheduler/readme.md#frame-resident-cells)

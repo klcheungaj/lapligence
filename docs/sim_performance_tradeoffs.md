@@ -1876,6 +1876,59 @@ processes or clock edges, at the cost of a few bytes per object.
   bytes. Five alternating rounds on one CPU, outputs identical:
   `tb06` 1.06x, `tb08` 1.02-1.04x over the locals change above.
 
+### Narrow trees with X or Z computed in line
+
+- **Trade-off:** the exact branch of a narrow tree, taken when a leaf holds
+  X or Z, called a four-state routine per operator through temporaries
+  (descriptor copies, shape tests, limb loops for at most 64 bits). In the
+  core testbenches that branch runs over 300 million times a run, about
+  1,560 times a clock cycle. Inlining the routines does not help: with
+  `inline` the core testbenches ran 0.90x to 0.98x, forced inline 0.89x to
+  0.90x with 45% more text.
+- **Decision:** on the compact backend a tree whose operators and leaves all
+  have a form computes that branch from both planes of its leaves
+  ([evaluation](../src/sim/emit_c/evaluation.md), `owned/narrow/xforms.rs`,
+  `LLG_NX_*` in `rt/value/narrow.h`). Each node writes its A and B words into
+  two class scratch words, so no C local is added and an unoptimized frame
+  does not grow with the number of statements (nested conditionals add a
+  fixed 96 to 160 bytes to the statement-kinds fixture's frame at -O0 and
+  about 160 at GCC -O3), and the root goes to the store's words entry, the
+  condition or the temporary. Forms read an operand's may-be-one (`A | B`) and known-one
+  (`A & ~B`) words, which are `A` and `A ^ B` for an operand the emitter knows
+  holds no Z (a literal, a two-state leaf, an operator's result). C operators
+  per node, general and without Z: AND 5 and 3 (`M & M`, then
+  `r & (Bx | By)`), OR 10 and 6 (`M | M`, then `r & ~(Kx | Ky)`), XOR 3,
+  XNOR 4, NOT 2,
+  arithmetic 4 or 5 besides the native operation, a condition's truth 3 and
+  2. Covered: arithmetic, bitwise, reduction, equality, relational, logical
+  and conditional operators, constant and run-time shifts, bit and indexed
+  part selects at run-time indices, division and remainder by a nonzero
+  constant, joins, parts and conversions, with element reads of cells as
+  leaves. The choice is static per tree: a leaf that is another tree's
+  temporary, an indexed select of a wide base, a wide comparison or
+  reduction keeps the routines, and so does the legacy backend, a
+  development reference. The routines stay the definition:
+  `narrow_differential_probe.c` checks every form on all 16 pairs of bit
+  values (and the 9 without Z) at every width and sign and on random
+  operands, on the legacy, portable and GMP kernels, and a test-only audit
+  runs a fixture model that compares each form with the routines.
+  - Not taken: OR from its known ones kept in a third scratch word, 9
+    operators instead of 10 for a general operand at the cost of a store.
+- **Evidence:** release builds, alternating rounds on one CPU per core,
+  outputs identical, base the tree before this change: the core testbench
+  1.24x (5 of 5), the top-level one around it 1.12x (5 of 5), a long run of
+  the core 1.23x (one round each), a fourth 1.08x (4 of 5), a 3-second one
+  0.98x (2 of 5, 1.05x by its fastest round); the core testbenches' peak RSS
+  is 0.8 to 1.3 MB lower. Their generated C grows 4.1% to 4.5%, executable
+  text shrinks 31% to 32%, and the core's calls to the routines go from
+  15,193 sites to 4,625. The forms take 99.65% and 99.45% of the exact
+  branches the two core testbenches run; signal reads held in a temporary
+  take most of the rest. One of the 19 perf rows keeps its executable; in
+  the four that moved most the exact branches run at most 96 times (the code
+  moved, not the work): `prio_mux.sv` moved +6.3%, +3.7% and +0.8% in three
+  passes and `many_processes.sv` registers +2.0% and +2.2%, within the
+  spread of their rounds; the rest move -6.5% to +1.5%.
+
 ### Released heap value scopes kept for reuse
 
 - **Trade-off:** a heap value scope is two allocations, the node and its
