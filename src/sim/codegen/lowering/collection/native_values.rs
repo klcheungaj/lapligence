@@ -722,6 +722,11 @@ impl Codegen<'_> {
     /// A fresh lexical value of the same type as `node`, for caller-side
     /// transfers. The caller declares it with `NativeValueDeclare`.
     pub(in super::super) fn native_temporary(&mut self, node: NodeId) -> Result<usize, String> {
+        if self.native_layout(node)?.is_none() {
+            if let Some(value) = self.integral_record_temporary(node)? {
+                return Ok(value);
+            }
+        }
         let layout = self.native_layout(node)?.ok_or_else(|| {
             self.locate_error(
                 node,
@@ -3445,6 +3450,15 @@ impl Codegen<'_> {
             let source = self.p30_unwrap_cast(rhs);
             if let Some(select) = self.native_record_select(path, source)? {
                 let Some((target, _)) = self.native_endpoint(lhs)? else {
+                    // A record of integral members held as one packed value
+                    // takes the selected element's leaves.
+                    let mut statements = Vec::new();
+                    let value =
+                        self.native_record_select_value(path, &select, source, &mut statements)?;
+                    if let Some(write) = self.native_into_fixed(path, lhs, &value, nba)? {
+                        statements.push(write);
+                        return Ok(Some(IrStmt::Block(statements)));
+                    }
                     return Err(format!(
                         "a run-time selected record in `{path}` needs a native record target"
                     ));
@@ -3476,6 +3490,11 @@ impl Codegen<'_> {
             // A record element or pop into a fixed record held as one packed
             // value (a procedural-block local).
             if op == Operation::Assignment {
+                if let Some((source, _)) = self.native_endpoint(self.p30_unwrap_cast(rhs))? {
+                    if let Some(write) = self.native_into_fixed(path, lhs, &source, nba)? {
+                        return Ok(Some(write));
+                    }
+                }
                 return self.container_record_to_fixed(path, lhs, rhs, nba);
             }
             return Ok(None);
@@ -3496,6 +3515,53 @@ impl Codegen<'_> {
         }
         self.native_assign_into(path, &target, &descriptor, rhs, nba)
             .map(Some)
+    }
+
+    /// Store record `source` of native storage into `destination`, a whole
+    /// record variable of integral members held as one packed value; `None`
+    /// for other destinations. A selection below a native value is copied
+    /// into a temporary of its type first.
+    fn native_into_fixed(
+        &mut self,
+        path: &str,
+        destination: NodeId,
+        source: &NativeEndpoint,
+        nba: bool,
+    ) -> Result<Option<IrStmt>, String> {
+        let Some(descriptor) = self.query_descriptor(destination).cloned() else {
+            return Ok(None);
+        };
+        if Self::fixed_descriptor_width(&descriptor).is_none()
+            || self.fixed_value_width(destination) != Self::fixed_descriptor_width(&descriptor)
+        {
+            return Ok(None);
+        }
+        let mut statements = Vec::new();
+        let value = match source {
+            NativeEndpoint::Value { value, prefix } if prefix.is_empty() => *value,
+            _ => {
+                let Some(value) = self.integral_record_temporary(destination)? else {
+                    return Ok(None);
+                };
+                let target = NativeEndpoint::Value {
+                    value,
+                    prefix: Vec::new(),
+                };
+                statements.push(IrStmt::NativeValueDeclare(value));
+                statements.push(self.native_transfer(path, &target, source, false)?);
+                value
+            }
+        };
+        let Some(mut write) =
+            self.native_fixed_destination(path, destination, &descriptor, value)?
+        else {
+            return Ok(None);
+        };
+        if let IrStmt::Assign { nba: write_nba, .. } = &mut write {
+            *write_nba = nba;
+        }
+        statements.push(write);
+        Ok(Some(IrStmt::Block(statements)))
     }
 
     /// A native `ref` formal aliases a whole subroutine record, or binds a
@@ -4044,6 +4110,9 @@ impl Codegen<'_> {
                 Some(select) => Some(self.native_record_select_value(path, &select, node, setup)?),
                 None => None,
             },
+            // Without a statement to copy it in first, such an element has
+            // no leaves to read in place.
+            None if self.native_record_select(path, node)?.is_some() => return Ok(None),
             None => None,
         };
         let endpoint = match selected {
@@ -4117,6 +4186,38 @@ impl Codegen<'_> {
             value,
             prefix: Vec::new(),
         };
+        self.endpoint_leaf_reads(&endpoint, Some(setup)).map(Some)
+    }
+
+    /// The leaves of `node`, a record of integral members held as one packed
+    /// value, beside a record of native storage: its value fills a
+    /// temporary in `setup`. `None` for other operands.
+    fn integral_record_reads(
+        &mut self,
+        path: &str,
+        node: NodeId,
+        setup: &mut Vec<IrStmt>,
+    ) -> Result<Option<LeafReads>, String> {
+        if self.native_path_of(node).ok().flatten().is_some()
+            || self.native_record_select(path, node)?.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(descriptor) = self.query_descriptor(node).cloned() else {
+            return Ok(None);
+        };
+        if self.fixed_value_width(node) != Self::fixed_descriptor_width(&descriptor) {
+            return Ok(None);
+        }
+        let Some(value) = self.integral_record_temporary(node)? else {
+            return Ok(None);
+        };
+        let endpoint = NativeEndpoint::Value {
+            value,
+            prefix: Vec::new(),
+        };
+        setup.push(IrStmt::NativeValueDeclare(value));
+        setup.push(self.native_assign_into(path, &endpoint, &descriptor, node, false)?);
         self.endpoint_leaf_reads(&endpoint, Some(setup)).map(Some)
     }
 
@@ -4277,6 +4378,11 @@ impl Codegen<'_> {
             self.compared_leaf_reads(path, left, &mut setup)?,
             self.compared_leaf_reads(path, right, &mut setup)?,
         );
+        let one_sided = match &reads {
+            (Some(reads), None) | (None, Some(reads)) => Some(reads.clone()),
+            _ => None,
+        };
+        let left_read = reads.0.is_some();
         let paired = match reads {
             (Some(left), Some(right)) => Some((left, right)),
             // Scalar members of native values compare as scalars.
@@ -4296,6 +4402,18 @@ impl Codegen<'_> {
                 .array_beside_slot(path, &reads, right, left, &mut setup)?
                 .map(|array| (array, reads)),
             _ => None,
+        };
+        // A record held as one packed value beside a record of native
+        // storage compares leaf by leaf through a copy.
+        let paired = match (paired, one_sided) {
+            (Some(paired), _) => Some(paired),
+            (None, Some(reads)) if left_read => self
+                .integral_record_reads(path, right, &mut setup)?
+                .map(|other| (reads, other)),
+            (None, Some(reads)) => self
+                .integral_record_reads(path, left, &mut setup)?
+                .map(|other| (other, reads)),
+            (None, None) => None,
         };
         let Some((left, right)) = paired else {
             if let Some(result) = self.record_image_comparison(path, op, left_node, right_node)? {

@@ -467,6 +467,30 @@ impl Codegen<'_> {
         Ok(self.leaves_temporary(element, descriptor, leaves, site))
     }
 
+    /// A lexical native value of the type of `node`, an unpacked structure
+    /// of integral members (which has no native layout of its own: its
+    /// variables hold one packed image), for one transfer of a record a
+    /// run-time index selects. `None` for other types. The caller declares
+    /// it with `NativeValueDeclare`.
+    pub(super) fn integral_record_temporary(
+        &mut self,
+        node: NodeId,
+    ) -> Result<Option<usize>, String> {
+        let Some(descriptor) = self.query_descriptor(node).cloned() else {
+            return Ok(None);
+        };
+        if !matches!(&descriptor.shape, TypeShape::Aggregate(layout) if layout.kind == AggregateKind::UnpackedStruct)
+            || Self::fixed_descriptor_width_bits(&descriptor).is_none()
+        {
+            return Ok(None);
+        }
+        let element = lower_container_element(&descriptor)?;
+        let leaves = self.type_leaves(&element, &descriptor)?;
+        Ok(Some(
+            self.leaves_temporary(element, descriptor, leaves, node),
+        ))
+    }
+
     /// A lexical native value of type `element` (`descriptor`) with the
     /// leaves `leaves`, for one transfer at `site`. The caller declares it
     /// with `NativeValueDeclare`.

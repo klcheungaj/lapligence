@@ -45,3 +45,39 @@ result of reading from an array with an invalid index shall return the
 default uninitialized value for the array element type. Writing to an array
 with an invalid index shall perform no operation."
 
+## Run-time indices into member arrays of task records (`task_record_runtime_index`)
+
+`%p` of a cell of a member array of a subroutine record or class record
+property selected by a run-time index (`%p s.big[k - 4]`, `%p s.sm[k]`,
+`$sformatf("%p", s.big[k])`) was rejected as "runtime index into a native
+record array member is not supported", and so were whole-cell copies and
+displays through a class record property (`e = h.m.big[k]`,
+`h.m.big[k] = e`). A cell of records of integral members read into or written
+from a record variable held as one packed value (`p = s.pb[k]`,
+`s.pb[k] = p`, also `r.rows[i] = x` of a module record's 4-cell member array,
+formerly `ki_audit/neg_record_rows_runtime_index`), or compared with one
+(`s.pb[k] === p`, also at a constant index), was rejected as needing a
+native record target or "record variables on both sides", or as "not
+supported below 16 cells". The selected cell is now copied into a temporary
+of its type before the statement, element by element under the index, as an
+assignment of it to a record of native storage already was; a packed record
+beside it is copied into such a temporary too. Members of a cell selected at
+run time (`s.big[k].q.size()`, `s.big[k].s = "zz"`) already worked and are
+covered here as well.
+
+An index that selects no cell reads the default and writes nothing
+(decision S07-D1, `lrm_decisions/S07-D1_member_array_invalid_index`): some
+simulators stop the run with a fatal error at such a read or write of a
+record array with queue members.
+
+7.4.6 (L8213): "A single element of a packed or unpacked array can be
+selected using an indexed name."
+
+11.2.2 (L14174-14175): "Aggregate expressions can be copied in an
+assignment, through a port, or as an argument to a subroutine. Aggregate
+expressions can also be compared with equality or inequality operators."
+
+21.2.1.7 (L36387-36388): "The %p format specifier may be used to print
+aggregate expressions such as unpacked structures, arrays, and unions. For
+unpacked structure data types, it shall print the value as an assignment
+pattern with named elements."

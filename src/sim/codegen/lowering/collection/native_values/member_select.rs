@@ -1069,7 +1069,16 @@ impl Codegen<'_> {
             return Ok(None);
         }
         let select_path = self.db.array_select_path(select);
+        // A member array through an explicit handle (`h.m.big[k]`) is named
+        // by the select's path child (see `native_path_of`).
+        let aliased = self.select_path_child(select, |child| {
+            self.receiver_native_values.contains_key(&child)
+        });
         let value_root = match &select_path {
+            Some(_) if aliased.is_some() => aliased
+                .map(|child| self.native_path_of(child))
+                .transpose()?
+                .flatten(),
             Some((owner, members)) => {
                 let members = members.iter().cloned().map(AggregatePathPart::Member);
                 match self.native_roots.get(owner) {

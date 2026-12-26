@@ -6915,6 +6915,14 @@ fn s07_d1_multidim_native_invalid_index() {
 }
 
 #[test]
+fn s07_d1_member_array_invalid_index() {
+    run_decision(
+        "S07-D1_member_array_invalid_index",
+        include_str!("fixtures/sim/lrm_decisions/S07-D1_member_array_invalid_index.out"),
+    );
+}
+
+#[test]
 fn s07_d2_multidim_native_pattern_format() {
     run_decision(
         "S07-D2_multidim_native_pattern_format",

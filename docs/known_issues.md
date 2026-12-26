@@ -2392,10 +2392,6 @@ limits apply to the form named:
 - column form: a task or virtual-interface method that waits on a record `ref`
   formal bound to an element holding native members rejects
   ([waited `ref` formals](#waited-ref-formals-with-unobservable-actuals)).
-- per-cell form, below 16 cells: a whole record of packed members assigned to
-  or read from an element of a member array at a run-time index
-  (`r.rows[i] = x`; a record with a string member works). The column form
-  has none of these limits.
 - per-cell form, below 16 cells: a record element selected at run time as a `ref`
   actual lowers the call once per element, so only statement calls can take it and
   a call site has at most 256 branches (`neg_record_ref_element_select_value`,
@@ -2456,11 +2452,14 @@ The record above, `rec_t a, b; initial b = a;` and `--gen-only`, then measure
 and `neg_record_ref_element_select_product.sv`; in
 `tests/fixtures/sim/feature_completion/ki_audit/`:
 `neg_record_call_member_select.sv`, `neg_record_queue_row_select.sv`,
-`neg_record_member_array_event_write.sv`, `neg_record_rows_runtime_index.sv` and
+`neg_record_member_array_event_write.sv` and
 `neg_record_ref_member_wait_automatic.sv`. Forms formerly listed here that
-run: `record_member_forms.sv`, and a record of integral members read whole
+run: `record_member_forms.sv`, a record of integral members read whole
 from a queue element into a fixed-array cell (`fa[2] = q[0]`,
-`tests/fixtures/sim/feature_completion/ki_simb_defects_14/record_array_from_container.sv`).
+`tests/fixtures/sim/feature_completion/ki_simb_defects_14/record_array_from_container.sv`),
+and a whole record of packed members assigned to or read from a cell of a
+member array at a run-time index (`r.rows[i] = x`,
+`tests/fixtures/sim/feature_completion/ki_simb_defects_16/task_record_runtime_index.sv`).
 
 ## Gate and UDP array elements are lowered one by one
 

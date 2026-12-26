@@ -299,13 +299,6 @@ fn dense_member_record_forms_are_located_limits() {
     );
     sim_cli::reject_case_with_id(
         SUITE,
-        "neg_record_rows_runtime_index",
-        "CODEGEN-001",
-        Some("13:5"),
-        "a whole record with a member array selected at a run-time index is not supported below 16 cells",
-    );
-    sim_cli::reject_case_with_id(
-        SUITE,
         "neg_record_ref_member_wait_automatic",
         "CODEGEN-001",
         Some("13:5"),

@@ -17,3 +17,14 @@ fn slot_member_bit_writes() {
     sim_cli::run_case_backend_parity(SUITE, "slot_member_bit_writes", expected, &[], &[]);
 }
 
+/// Cells of member arrays of subroutine records and class record properties
+/// selected by a run-time index: `%p` of a whole cell, member reads and
+/// writes, whole-cell copies to and from native and packed records, and
+/// comparisons; a module record's 4-cell member array as the boundary.
+#[test]
+fn task_record_runtime_index() {
+    let expected = include_str!(
+        "../fixtures/sim/feature_completion/ki_simb_defects_16/task_record_runtime_index.out"
+    );
+    sim_cli::run_case_backend_parity(SUITE, "task_record_runtime_index", expected, &[], &[]);
+}
