@@ -61,7 +61,8 @@ structure and union definitions in both optimizer modes; it stays within what
 C11 guarantees (63 levels; MSVC refuses the 65th, C1046).
 
 `deep_frame_overlays.sv` is the frame that goes past that limit: in an
-automatic task, 40 pairs of sibling blocks whose variables live across a
+automatic task, 40 pairs of sibling blocks whose 65-bit variables (wide
+enough to keep frame cells; narrower locals are C values) live across a
 delay, the second block of each pair holding the next pair, overlay 80
 definitions, so the frame names the structs past the limit (`fin_002e` checks
 both modes and runs it). Each first block adds `s + i` to `s`, each second
