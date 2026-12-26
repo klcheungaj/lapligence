@@ -63,14 +63,18 @@ pub(in crate::sim::emit_c) fn persistent_returns(model: &IrModel, out: &mut Stri
 
 /// A plain subprogram's C source, and for a randomize feed function the
 /// number of its callers' temporaries it uses (`model::rand_feed_temps`).
+/// A plain function. `active_locals`: `Frame::active_locals` (a function only
+/// members run, `execution::MemberFunctions`).
 pub(in crate::sim::emit_c) fn function<'a, 'm>(
     ctx: &'a RCtx<'m>,
     function: &IrFunc,
     names: &'a StorageNames<'m>,
     outline: bool,
+    active_locals: bool,
 ) -> Result<(String, usize), String> {
     let mut frame = Frame::new(ctx);
     frame.storage_names = Some(names);
+    frame.active_locals = active_locals;
     if outline {
         frame.enable_outlining(&function.c_name, true);
     }
@@ -937,11 +941,23 @@ fn render_function<'m>(
                 binding.address,
                 round_shortreal(name, formal.shortreal)
             ));
-        } else if coroutine {
-            frame.line(format!("sv4_copy({}, &{name});", binding.address));
         } else {
-            // Plain functions borrow packed inputs by address.
-            frame.line(format!("sv4_copy({}, {name});", binding.address));
+            // Plain functions borrow packed inputs by address. The caller
+            // converted the actual to the formal's type.
+            let source = if coroutine {
+                format!("&{name}")
+            } else {
+                name.clone()
+            };
+            frame.line(if frame.word_cell(&binding.address, binding.width) {
+                let shape = format!("{}, {}", binding.width, u8::from(binding.signed));
+                format!(
+                    "llg_nv_store_words({0}, LLG_NV_A({source}, {shape}), LLG_NV_B({source}, {shape}), {shape});",
+                    binding.address
+                )
+            } else {
+                format!("sv4_copy({}, {source});", binding.address)
+            });
         }
     }
     // Shared output cells are owned by the function scope, so they outlive
@@ -1179,7 +1195,8 @@ fn render_function<'m>(
                     ));
                 } else {
                     // As for a plain return: copy, a queued NBA may retain the cell.
-                    frame.line(format!("sv4_copy(_llg_result, {});", binding.address));
+                    let source = frame.local_read_address(&binding.address, ty.width());
+                    frame.line(format!("sv4_copy(_llg_result, {source});"));
                 }
             }
         }
@@ -1218,7 +1235,8 @@ fn render_function<'m>(
         } else {
             // A queued selected NBA may still retain this return cell. Copy
             // instead of moving its payload before that NBA commits.
-            frame.line(format!("sv4_copy(_llg_result, {});", binding.address));
+            let source = frame.local_read_address(&binding.address, ty.width());
+            frame.line(format!("sv4_copy(_llg_result, {source});"));
             frame.end_frame_scopes();
             frame.line("return;");
         }
@@ -1347,6 +1365,7 @@ pub(in crate::sim::emit_c) fn coroutine_process<'a, 'm>(
     names: &'a StorageNames<'m>,
     outline: bool,
     domain_member: bool,
+    active_locals: bool,
 ) -> Result<CoroutineProcessBody, String> {
     coroutine_process_unlocated(
         ctx,
@@ -1358,6 +1377,7 @@ pub(in crate::sim::emit_c) fn coroutine_process<'a, 'm>(
         names,
         outline,
         domain_member,
+        active_locals,
     )
     .map_err(|error| locate_at_origin(process.origin(), error))
 }
@@ -1373,6 +1393,7 @@ fn coroutine_process_unlocated<'a, 'm>(
     names: &'a StorageNames<'m>,
     outline: bool,
     domain_member: bool,
+    active_locals: bool,
 ) -> Result<CoroutineProcessBody, String> {
     let mut frame = Frame::new_coframe(
         ctx,
@@ -1388,6 +1409,7 @@ fn coroutine_process_unlocated<'a, 'm>(
     frame.instance_payloads =
         super::super::model::sharing::generate_iteration(process.label()) || process.port_link();
     frame.domain_member = domain_member;
+    frame.active_locals = active_locals;
     let (source, layout, net_batches) = render_process(ctx, process, execution, frame, true)?;
     Ok((
         source,
@@ -1422,15 +1444,16 @@ const MEMBER_DESCRIPTION: &str = "__llg_member_description__";
 /// instances reads its instance record through `context`. The root of a
 /// group (`execution::MemberFusion`) evaluates `fused` once the runtime has
 /// fused its group (`llg_comb_fused`), and `evaluation.body`, which reads the
-/// absorbed members' outputs, before.
+/// absorbed members' outputs, before. `active_locals`: `Frame::active_locals`.
 pub(in crate::sim::emit_c) fn member_function<'a, 'm>(
     ctx: &'a RCtx<'m>,
     process: &IrProcess,
     evaluation: &crate::sim::execution::MemberEvaluation<'_>,
     fused: Option<&[IrStmt]>,
     names: &'a StorageNames<'m>,
+    active_locals: bool,
 ) -> Result<(String, super::net_batches::ProcessTables), String> {
-    member_function_unlocated(ctx, process, evaluation, fused, names)
+    member_function_unlocated(ctx, process, evaluation, fused, names, active_locals)
         .map_err(|error| locate_at_origin(process.origin(), error))
 }
 
@@ -1440,9 +1463,11 @@ fn member_function_unlocated<'a, 'm>(
     evaluation: &crate::sim::execution::MemberEvaluation<'_>,
     fused: Option<&[IrStmt]>,
     names: &'a StorageNames<'m>,
+    active_locals: bool,
 ) -> Result<(String, super::net_batches::ProcessTables), String> {
     let mut frame = Frame::new(ctx);
     frame.storage_names = Some(names);
+    frame.active_locals = active_locals;
     frame.instance_payloads =
         super::super::model::sharing::generate_iteration(process.label()) || process.port_link();
     frame.comb_outputs = Some(Default::default());

@@ -132,6 +132,28 @@ borrowed in place. `--vpi` and `--wave` builds print the same.
   `rxi`, `m`, `big`: an array of more than 4096 cells, `arr`: a function's
   automatic array.)
 
+`cell_reads.sv` reads whole elements of 1 to 64 bits through run-time,
+out-of-range and unknown indices in the lanes of a generate loop, bodies their
+siblings share, which put the cell's words (or the default) into a temporary
+instead of copying the descriptor, and tests signals, elements and locals
+holding known, X and Z bits as conditions, whose truth is read from their
+words (`src/sim/emit_c/storage.md`, "Narrow owners"). A value with a known 1
+bit is true, X and Z bits alone are not; an ambiguous selector merges both
+arms. The two-state array is read only through known indices (the expected
+output is that of a trusted commercial simulator, which reads a two-state
+array through an index with X or Z bits as if they were 0).
+
+- 12.4 L17129-17130: "If the cond_predicate expression evaluates to true (that
+  is, has a nonzero known value), the first statement shall be executed. If it
+  evaluates to false (that is, has a zero value or the value is x or z), the
+  first statement shall not execute." (`if`, `loc`, `two`, `while`, `hits`.)
+- 11.4.11 L15149-15150: "If cond_predicate evaluates to an ambiguous value (x
+  or z), then both the first expression and the second expression shall be
+  evaluated, and their results shall be combined bit by bit using Table 11-20"
+  (`mux=01xx`).
+- 7.4.6 L8235-8237 (quoted above): the lanes' reads at index 5 and through
+  `3'bx01` are the elements' defaults.
+
 `narrow_wakeups.sv` counts the wakeups of narrow variables written with X, Z
 and known values by blocking, nonblocking and element writes.
 

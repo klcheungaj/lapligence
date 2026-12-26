@@ -45,11 +45,12 @@ fn zero_resume_cells_survive_finish_until_runtime_unwind() {
     sim_cli::run_case("frame_cells", "finish", "finish 7 0.5\n", "", &[]);
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("finish", &options);
-        // The cells stay in the frame; owning nothing, they register no node
-        // the runtime would have to unwind.
-        assert!(source
-            .lines()
-            .any(|line| line.contains("F->_llg_cell_") && line.contains("= (sv4_t){0};")));
+        // Owning nothing, the cells register no node the runtime would have
+        // to unwind, and in a block without a resume point they are pooled C
+        // locals of the process (`Frame::plain_frame_cell`).
+        assert!(source.contains("    sv4_t _llg_pv_0 = {0};"));
+        assert!(source.contains("    double _llg_pd_0 = 0.0;"));
+        assert!(!source.contains("F->_llg_cell_"));
         assert!(!source.contains("llg_value_scope_t _llg_cell_scope_"));
     }
 }
@@ -154,6 +155,110 @@ fn static_effect_site_keeps_stack_cells() {
         let source = render("static_effect_site", &options);
         assert!(source.contains("if (llg_static_init_variable) llg_rt_static_effect("));
         assert!(source.contains("    sv4_t _llg_cell_"));
+    }
+}
+
+/// The C text of the definition of `function` in `source`.
+fn definition<'a>(source: &'a str, function: &str) -> &'a str {
+    let head = format!(" {function}(");
+    let start = source
+        .lines()
+        .scan(0, |offset, line| {
+            let at = *offset;
+            *offset += line.len() + 1;
+            Some((at, line))
+        })
+        .find(|(_, line)| line.contains(&head) && line.ends_with('{'))
+        .map(|(at, _)| at)
+        .unwrap_or_else(|| panic!("no definition of {function}"));
+    let end = source[start..]
+        .find("\n}\n")
+        .map_or(source.len(), |end| start + end);
+    &source[start..end]
+}
+
+/// Bodies that run only in the Active region store their unobserved locals in
+/// line (`Frame::active_locals`): a clock domain member (process 1), a
+/// combinational member (process 4), a function only a member calls and a
+/// function nothing calls. A function that the initial process, a `$strobe`
+/// argument or a task also calls keeps the runtime's store, whose region rules
+/// hold in any region. Expected output: a trusted commercial simulator's.
+#[test]
+fn active_region_bodies_store_unobserved_locals_in_line() {
+    sim_cli::run_case(
+        "frame_cells",
+        "active_locals",
+        "rev 80 23\nshow 42\n\
+         c0 sr7=00 sum=0080 lead=8 bump=02 twice=00\n\
+         c1 sr7=00 sum=00e4 lead=8 bump=27 twice=00\n\
+         c2 sr7=00 sum=01b6 lead=8 bump=4c twice=c8\n\
+         c3 sr7=00 sum=01c4 lead=8 bump=71 twice=a4\n\
+         c4 sr7=00 sum=026d lead=8 bump=96 twice=1c\n\
+         c5 sr7=00 sum=02ca lead=8 bump=bb twice=52\n\
+         c6 sr7=00 sum=03c5 lead=8 bump=e0 twice=ba\n\
+         c7 sr7=80 sum=03e5 lead=0 bump=05 twice=f6\n\
+         c8 sr7=64 sum=03f9 lead=1 bump=2a twice=40\n\
+         c9 sr7=d2 sum=0407 lead=0 bump=4f twice=28\n\
+         strobe 50\n",
+        "",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("active_locals", &options);
+        for function in [
+            "fn_tb_lzc8",
+            "fn_tb_unused_sum",
+            "p_tb_proc_1",
+            "p_tb_proc_4",
+        ] {
+            let body = definition(&source, function);
+            assert!(body.contains("llg_nv_store_words("), "{function}:\n{body}");
+            assert!(!body.contains("llg_ba_local"), "{function}:\n{body}");
+        }
+        for function in ["fn_tb_rev8", "fn_tb_inc8", "fn_tb_dbl8"] {
+            let body = definition(&source, function);
+            assert!(body.contains("llg_ba_local_v("), "{function}:\n{body}");
+        }
+    }
+}
+
+/// With an asynchronous `accept_on` in the model every changing store to a
+/// local re-evaluates its condition, so a function only a clock domain member
+/// calls keeps the runtime's store. Expected output: a trusted commercial
+/// simulator's.
+#[test]
+fn asynchronous_aborts_keep_the_runtime_store_of_member_locals() {
+    sim_cli::run_case(
+        "frame_cells",
+        "active_locals_abort",
+        "c0 q=80\nc1 q=64\nc2 q=d2\nc3 q=0e\nc4 q=a9\nc5 q=5d\nc6 q=fb\nc7 q=20\n\
+         c8 q=94\nc9 q=72\nfails 1 kept 0\n",
+        "",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("active_locals_abort", &options);
+        assert!(definition(&source, "fn_tb_rev8").contains("llg_ba_local_v("));
+    }
+}
+
+/// The variables of a clock domain member's block are static: they keep
+/// their values between turns, so they are module storage, not local cells
+/// stored in line. Expected output: a trusted commercial simulator's.
+#[test]
+fn static_block_variables_of_a_member_keep_their_storage() {
+    sim_cli::run_case(
+        "frame_cells",
+        "static_block_vars",
+        "c0 q=xx\nc1 q=01\nc2 q=05\nc3 q=0d\nc4 q=09\n",
+        "",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("static_block_vars", &options);
+        // `cnt` and `last` are instance storage (`_ls`), published by `llg_ba_from`.
+        assert!(source.matches("llg_ba_from(&_ls").count() >= 2, "{source}");
+        assert!(!source.contains("llg_nv_store_words(&_ls"), "{source}");
     }
 }
 

@@ -304,10 +304,19 @@ fn a_condition_tests_the_value_word_without_building_a_value() {
     // The exact branch still builds the value and takes its truth.
     assert_eq!(body.matches("sv4_lt_to(").count(), 1);
     assert!(body.contains(&format!("{condition} = sv4_to_bool(_llg_t[0]);")));
-    // A plain read needs no tree.
+    // A plain read needs no tree: its truth is its known-one bits, read in
+    // place.
     let mut frame = Frame::new(&ctx);
-    frame.condition(&read(0)).unwrap();
-    assert!(!frame.body().contains("LLG_NV_"));
+    let condition = frame.condition(&read(0)).unwrap();
+    let body = frame.body();
+    assert!(
+        body.contains(&format!(
+            "{condition} = ((LLG_NV_A(&G_a, 8, 0) & ~LLG_NV_B(&G_a, 8, 0)) != 0);"
+        )),
+        "{body}"
+    );
+    assert!(!body.contains("LLG_NV_EXACT"), "{body}");
+    assert!(!body.contains("sv4_to_bool("), "{body}");
 }
 
 #[test]

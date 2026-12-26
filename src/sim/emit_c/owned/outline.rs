@@ -785,6 +785,7 @@ impl Frame<'_, '_> {
         let mut helper = Frame::new(self.ctx);
         helper.storage_names = self.storage_names;
         helper.cell_eligibility = self.cell_eligibility.clone();
+        helper.active_locals = self.active_locals;
         helper.slots = self.slots.clone();
         helper.updates.bound = self.updates.bound;
         helper.batch_owner = self.batch_owner.as_ref().map(|_| name.clone());

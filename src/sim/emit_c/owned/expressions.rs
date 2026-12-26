@@ -741,6 +741,7 @@ impl Frame<'_, '_> {
             borrowed_address: None,
             truth: true,
             two_state: false,
+            shaped: false,
         })
     }
 

@@ -1,0 +1,12 @@
+0 lead=0010 if=1 and=1 or=1 mux=0101 loc=0011 two=0 while=2
+0 lane0 11 21 1fffffffc f000000000000001 0 1 lane1 22 22 1fffffffd xxxxxxxxxxxxxxxx 0 1
+1 lead=1x00 if=1 and=1 or=1 mux=0101 loc=0011 two=1 while=4
+1 lane0 22 22 1fffffffd f000000000000002 1 2 lane1 0X 23 1fffffffe f000000000000001 1 1
+2 lead=x000 if=X and=0 or=x mux=01xx loc=1100 two=1 while=0
+2 lane0 0X 23 1fffffffe f000000000000003 0 2 lane1 Z0 24 1ffffffff f000000000000002 0 2
+3 lead=0z00 if=X and=x or=x mux=01xx loc=1100 two=1 while=0
+3 lane0 Z0 24 1ffffffff f000000000000004 1 3 lane1 xx 00 xxxxxxxxx f000000000000003 1 2
+4 lead=0000 if=0 and=0 or=1 mux=0110 loc=1100 two=1 while=0
+4 lane0 xx 00 xxxxxxxxx xxxxxxxxxxxxxxxx x 3 lane1 xx 00 xxxxxxxxx xxxxxxxxxxxxxxxx x 2
+5 lead=zzzz if=X and=x or=1 mux=01xx loc=1100 two=1 while=0
+5 lane0 xx 00 xxxxxxxxx xxxxxxxxxxxxxxxx x 3 lane1 xx 00 xxxxxxxxx xxxxxxxxxxxxxxxx x 2

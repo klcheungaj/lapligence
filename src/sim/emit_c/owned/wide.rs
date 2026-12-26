@@ -654,6 +654,7 @@ impl<'m> Frame<'_, 'm> {
             borrowed_address: Some("&llg_class_view".to_owned()),
             truth: false,
             two_state,
+            shaped: false,
         };
         Ok(Some((view, exact)))
     }

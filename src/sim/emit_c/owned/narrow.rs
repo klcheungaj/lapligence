@@ -264,16 +264,17 @@ pub(super) struct NarrowLeaf {
 pub(super) struct WordsConsumer {
     prefix: String,
     suffix: String,
-    descriptor: Descriptor,
+    descriptor: DescriptorEntry,
 }
 
-/// How a [`WordsConsumer`] takes a descriptor.
+/// How a [`WordsConsumer`] takes a value that is a descriptor.
 #[derive(Clone)]
-enum Descriptor {
-    /// The entry `.0` address `.1`.
-    Entry(String, String),
-    /// The word entry, with the words of a descriptor of this shape.
-    Words(Shape),
+enum DescriptorEntry {
+    /// An entry of its own, around the descriptor's address.
+    Call(String, String),
+    /// The words entry, with the words of a descriptor of the consumer's
+    /// static shape read in place.
+    Words(String),
 }
 
 impl WordsConsumer {
@@ -281,16 +282,16 @@ impl WordsConsumer {
         Self {
             prefix,
             suffix,
-            descriptor: Descriptor::Entry(descriptor.0, descriptor.1),
+            descriptor: DescriptorEntry::Call(descriptor.0, descriptor.1),
         }
     }
-    /// A consumer with only a word entry: a descriptor of the consumer's
-    /// shape (`width`, `signed`) passes its words, read in place.
-    pub(super) fn by_words(prefix: String, suffix: String, width: u32, signed: bool) -> Self {
+    /// A consumer without a descriptor entry: a descriptor's value, which has
+    /// the shape `width`, `signed`, is handed over by its words.
+    pub(super) fn words_only(prefix: String, suffix: String, width: u32, signed: bool) -> Self {
         Self {
             prefix,
             suffix,
-            descriptor: Descriptor::Words(Shape::new(width, signed)),
+            descriptor: DescriptorEntry::Words(format!("{width}, {}", u8::from(signed))),
         }
     }
     pub(super) fn call(&self, a: &str, b: &str) -> String {
@@ -302,18 +303,15 @@ impl WordsConsumer {
     /// keep in a stack slot of their own at every site while a tree of words
     /// is computed.
     fn stages_native(&self) -> bool {
-        matches!(self.descriptor, Descriptor::Words(_))
+        matches!(self.descriptor, DescriptorEntry::Words(_))
     }
     pub(super) fn descriptor_call(&self, address: &str) -> String {
         match &self.descriptor {
-            Descriptor::Entry(prefix, suffix) => format!("{prefix}{address}{suffix}"),
-            Descriptor::Words(shape) => {
-                let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
-                self.call(
-                    &format!("LLG_NV_A({arguments})"),
-                    &format!("LLG_NV_B({arguments})"),
-                )
-            }
+            DescriptorEntry::Call(prefix, suffix) => format!("{prefix}{address}{suffix}"),
+            DescriptorEntry::Words(shape) => self.call(
+                &format!("LLG_NV_A({address}, {shape})"),
+                &format!("LLG_NV_B({address}, {shape})"),
+            ),
         }
     }
 }
@@ -984,6 +982,7 @@ impl<'m> Frame<'_, 'm> {
             slot: None,
             truth: false,
             two_state: false,
+            shaped: false,
         })
     }
 
@@ -1394,8 +1393,10 @@ impl<'m> Frame<'_, 'm> {
         shape: Shape,
         tree: &mut Tree,
     ) -> Result<Option<(String, bool)>, String> {
-        // A leaf that is itself a tree is evaluated natively.
-        let value = self.operand(expr)?;
+        // A leaf that is itself a tree is evaluated natively. A word cell is
+        // read by its words in place (`Frame::word_cell`); the exact branch
+        // reads it again as an operand.
+        let value = self.word_operand(expr)?;
         let planned =
             value.width == shape.width && value.signed == shape.signed && value.fill.is_none();
         let address = value.address();

@@ -125,6 +125,7 @@ feature_completion/sim_007/record_event_nba.sv	mixed-assignments	20:3
 feature_completion/sim_007/record_member_select_nba.sv	mixed-assignments	21:3
 feature_completion/sim_007/record_queue_event_nba.sv	mixed-assignments	7:5
 force/Force_Advanced_Contexts.sv	mixed-assignments	32:3
+frame_cells/static_block_vars.sv	mixed-assignments	9:5
 group1_repairs/packed_selection_capture.sv	mixed-assignments	5:3
 group1_repairs/subaggregate_types.sv	mixed-assignments	8:5
 group1_repairs/subarray_order.sv	mixed-assignments	11:5

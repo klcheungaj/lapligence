@@ -68,22 +68,24 @@ endmodule
         ExecutionAnalysisOptions::default(),
     );
 
-    // Narrow cells own nothing: they stay in the frame without a scope node.
-    assert!(
-        c.lines()
-            .any(|line| line.contains("F->_llg_cell_") && line.contains("= (sv4_t){0};")),
-        "{c}"
-    );
+    // Narrow cells own nothing: without a resume point in their block they
+    // are pooled C locals (`Frame::plain_frame_cell`), named by their
+    // address, without a scope node.
+    assert!(c.contains("llg_nv_put(&_llg_pv_0, 20ULL, 32, 1);"), "{c}");
+    assert!(c.contains("llg_nv_put(&_llg_pv_1, 22ULL, 32, 1);"), "{c}");
+    assert!(!c.contains("F->_llg_cell_"), "{c}");
+    assert!(!c.contains("sv4_t* _llg_local_"), "{c}");
     assert!(!c.contains("llg_value_scope_t _llg_cell_scope_"), "{c}");
     assert!(
         c.contains("llg_value_scope_t* _llg_frame_base = llg_value_scope_mark();"),
         "{c}"
     );
-    assert!(c.matches("sv4_t* _llg_local_").count() >= 2, "{c}");
 }
 
+/// A cell whose block has a resume point is a pooled frame field, one whose
+/// block has none a pooled C local.
 #[test]
-fn resume_free_nested_scope_uses_c_pointer_locals_and_frame_cells() {
+fn nested_scope_cells_are_c_locals_or_frame_fields_by_resume_points() {
     let c = render_source_with_execution_options(
         "narrow_nested_scope.sv",
         r#"
@@ -102,13 +104,9 @@ endmodule
         ExecutionAnalysisOptions::default(),
     );
 
-    assert!(c.matches("sv4_t* _llg_local_").count() >= 2, "{c}");
-    assert!(
-        c.lines()
-            .any(|line| line.contains("_llg_local_") && line.contains("= F->")),
-        "{c}"
-    );
-    assert!(c.matches("= (sv4_t){0};").count() >= 2, "{c}");
+    assert!(c.contains("llg_nv_put(&F->_llg_qv_0, 1ULL, 32, 1);"), "{c}");
+    assert!(c.contains("llg_nv_put(&_llg_pv_1, 2ULL, 32, 1);"), "{c}");
+    assert!(c.contains("    sv4_t _llg_qv_0;\n"), "{c}");
     assert!(!c.contains("llg_value_scope_register("), "{c}");
 }
 

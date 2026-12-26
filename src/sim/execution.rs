@@ -9,6 +9,7 @@ mod combinational;
 mod domains;
 mod effects;
 mod fusion;
+mod member_functions;
 mod recursion;
 
 pub use analysis::{
@@ -21,6 +22,7 @@ pub use combinational::{CombinationalOrder, MemberEvaluation};
 pub use domains::ClockDomains;
 pub(in crate::sim) use effects::{EffectSummaries, NestedEffects};
 pub use fusion::{Kept, MemberCensus, MemberFusion, Outcome};
+pub use member_functions::MemberFunctions;
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -221,6 +223,8 @@ pub struct ExecutionModel {
     combinational: CombinationalOrder,
     /// Taken from the lowered processes like `combinational`.
     domains: ClockDomains,
+    /// Taken from the processes' operations whenever their effects are.
+    member_functions: MemberFunctions,
 }
 
 impl ExecutionModel {
@@ -270,12 +274,14 @@ impl ExecutionModel {
             summaries,
         )
         .map_err(analysis_validation_error)?;
+        let member_functions = MemberFunctions::of(&ir, &processes, &domains, &combinational);
         let model = Self {
             ir,
             processes,
             analysis,
             combinational,
             domains,
+            member_functions,
         };
         model.validate_operations()?;
         Ok(model)
@@ -301,6 +307,11 @@ impl ExecutionModel {
     /// The members of clock domains.
     pub fn domains(&self) -> &ClockDomains {
         &self.domains
+    }
+
+    /// The functions only members run.
+    pub fn member_functions(&self) -> &MemberFunctions {
+        &self.member_functions
     }
 
     /// Recompute coroutine mechanisms after frame sizing selects arena callees.
@@ -381,6 +392,12 @@ impl ExecutionModel {
             summaries,
         )
         .map_err(analysis_validation_error)?;
+        self.member_functions = MemberFunctions::of(
+            &self.ir,
+            &self.processes,
+            &self.domains,
+            &self.combinational,
+        );
         self.validate_operations()
     }
 

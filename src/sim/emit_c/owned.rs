@@ -97,6 +97,9 @@ struct Value {
     /// The value was already converted for a two-state target (X and Z are
     /// 0), together with its cast to the target: `convert` adds nothing.
     two_state: bool,
+    /// Borrowed storage that keeps the value's shape (`narrow.rs`): a narrow
+    /// one is tested by its words in place (`Value::truth`).
+    shaped: bool,
 }
 
 impl Value {
@@ -118,11 +121,27 @@ impl Value {
             format!("sv4_to_real({})", self.code)
         }
     }
+    /// The known-one and unknown words of a narrow `shaped` value, read in
+    /// place: what `sv4_to_bool` and `sv4_is_unknown` test, without copying
+    /// the descriptor or testing its width.
+    fn truth_words(&self) -> Option<(String, String)> {
+        if !self.shaped || self.fill.is_some() || !(1..=u64::BITS).contains(&self.width) {
+            return None;
+        }
+        let address = self.borrowed_address.as_ref()?;
+        let arguments = format!("{address}, {}, {}", self.width, u8::from(self.signed));
+        Some((
+            format!("(LLG_NV_A({arguments}) & ~LLG_NV_B({arguments}))"),
+            format!("LLG_NV_B({arguments})"),
+        ))
+    }
     fn truth(&self) -> String {
         if self.truth {
             self.code.clone()
         } else if self.width == 0 {
             format!("llg_real_to_bool({})", self.code)
+        } else if let Some((ones, _)) = self.truth_words() {
+            format!("({ones} != 0)")
         } else {
             format!("sv4_to_bool({})", self.code)
         }
@@ -130,6 +149,8 @@ impl Value {
     fn unknown_truth(&self) -> String {
         if self.width == 0 {
             "0".to_owned()
+        } else if let Some((ones, unknown)) = self.truth_words() {
+            format!("({ones} == 0 && {unknown} != 0)")
         } else {
             format!("(!sv4_to_bool({0}) && sv4_is_unknown({0}))", self.code)
         }
@@ -351,6 +372,9 @@ pub(super) struct Frame<'a, 'm> {
     /// they never hold X or Z or another shape: a narrow tree reads them
     /// without testing their unknown plane.
     two_state_cells: BTreeSet<String>,
+    /// Per open lexical block, the pooled local cells it declared
+    /// (`Frame::plain_frame_cell`), released when it ends.
+    block_cells: Vec<Vec<usize>>,
     stack_cells: String,
     /// A cell on the C stack is registered in a value scope
     /// (`Frame::frame_cell`): the frame must end it before it returns.
@@ -412,6 +436,13 @@ pub(super) struct Frame<'a, 'm> {
     /// point, `domain_resume` once the control is rendered.
     pub(super) domain_member: bool,
     pub(super) domain_resume: Option<u32>,
+    /// The body runs only in the Active region, as a clock domain member's
+    /// turn or a combinational member's settle pass (or a run outlined from
+    /// one), in a model without an asynchronous abort
+    /// (`IrAssertion::asynchronous_abort`): the region rules and the abort
+    /// re-evaluation of `llg_ba_local` do nothing there, so a blocking store
+    /// to an unobserved local cell is a plain store in line.
+    pub(super) active_locals: bool,
     /// Rendering the exact branch of a narrow tree (`narrow.rs`): nothing
     /// inside it is lowered again.
     narrow_exact: u32,
@@ -689,6 +720,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             comb_outputs: None,
             domain_member: false,
             domain_resume: None,
+            active_locals: false,
             narrow_exact: 0,
             narrow_leaves: Vec::new(),
             postponed_reader: false,
@@ -730,6 +762,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             cell_eligibility: frame_cells::CellEligibility::default(),
             unobserved_cells: BTreeSet::new(),
             two_state_cells: BTreeSet::new(),
+            block_cells: Vec::new(),
             stack_cells: String::new(),
             stack_cell_owners: false,
             recursive_targets: BTreeSet::new(),
@@ -1242,6 +1275,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             borrowed_address: None,
             truth: false,
             two_state: false,
+            shaped: false,
         }
     }
     fn value(&mut self, code: String, width: u32, signed: bool) -> Value {
@@ -1255,6 +1289,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 borrowed_address: None,
                 truth: false,
                 two_state: false,
+                shaped: false,
             };
         }
         let value = self.reserve(width, signed);
@@ -1494,7 +1529,29 @@ impl<'a, 'm> Frame<'a, 'm> {
         }
         Err(pending(&format!("opaque address {address}")))
     }
+    /// The put of the words of the narrow storage at `address`, which keeps
+    /// the shape of `value` (`narrow.rs`), into `value`, a fresh temporary of
+    /// that shape: a fresh temporary is empty or narrow (`Frame::discard`),
+    /// so the put replaces it without a call that takes the address.
+    fn put_words(&self, value: &Value, address: &str) -> String {
+        let shape = format!("{}, {}", value.width, u8::from(value.signed));
+        let b = if self.two_state_cells.contains(address) {
+            "0ULL".to_owned()
+        } else {
+            format!("LLG_NV_B({address}, {shape})")
+        };
+        format!(
+            "llg_nv_put4(&{}, LLG_NV_A({address}, {shape}), {b}, {shape});",
+            value.code
+        )
+    }
     fn read_binding(&mut self, binding: &Binding) -> Value {
+        if self.word_cell(&binding.address, binding.width) {
+            let value = self.reserve(binding.width, binding.signed);
+            let put = self.put_words(&value, &binding.address);
+            self.line(put);
+            return value;
+        }
         let code = if binding.width == 0 {
             format!("*({})", binding.address)
         } else {
@@ -1513,16 +1570,24 @@ impl<'a, 'm> Frame<'a, 'm> {
         let pointer = self.name("local");
         let address = if self.cell_eligibility.permits(name) {
             let ty = if width == 0 { "double" } else { "sv4_t" };
+            let pooled =
+                self.cell_owns_nothing(width) && self.layout.storage() == FrameStorage::CoFrame;
             let cell = if self.cell_owns_nothing(width) {
                 self.plain_frame_cell(ty)
             } else {
                 self.frame_cell(ty, (width == 0).then_some("NULL"))
             };
-            let address = self.declare_named_cached(
-                if width == 0 { "double*" } else { "sv4_t*" },
-                &pointer,
-                cell,
-            );
+            // A pooled cell is named by its own address: a pointer per local
+            // would be a C local of its own at every declaration.
+            let address = if pooled {
+                cell
+            } else {
+                self.declare_named_cached(
+                    if width == 0 { "double*" } else { "sv4_t*" },
+                    &pointer,
+                    cell,
+                )
+            };
             if width != 0 {
                 self.unobserved_cells.insert(address.clone());
             }
@@ -1581,7 +1646,9 @@ impl<'a, 'm> Frame<'a, 'm> {
             if width == 0 {
                 self.line(format!("*({address}) = {};", value.code));
             } else {
-                self.line(format!("sv4_move({address}, &{});", value.code));
+                let store =
+                    self.move_into_local(&address, width, signed, &format!("&{}", value.code));
+                self.line(store);
             }
             self.discard(value);
         }

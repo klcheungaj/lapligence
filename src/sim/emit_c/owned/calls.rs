@@ -160,6 +160,7 @@ impl Frame<'_, '_> {
                         borrowed_address: None,
                         truth: false,
                         two_state: false,
+                        shaped: false,
                     })),
                     Some(destination),
                 )
