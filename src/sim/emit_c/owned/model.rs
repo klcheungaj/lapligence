@@ -1365,6 +1365,7 @@ pub(in crate::sim::emit_c) fn coroutine_process<'a, 'm>(
     names: &'a StorageNames<'m>,
     outline: bool,
     domain_member: bool,
+    skip_reads: Option<&[IrDependency]>,
     active_locals: bool,
 ) -> Result<CoroutineProcessBody, String> {
     coroutine_process_unlocated(
@@ -1377,6 +1378,7 @@ pub(in crate::sim::emit_c) fn coroutine_process<'a, 'm>(
         names,
         outline,
         domain_member,
+        skip_reads,
         active_locals,
     )
     .map_err(|error| locate_at_origin(process.origin(), error))
@@ -1393,6 +1395,7 @@ fn coroutine_process_unlocated<'a, 'm>(
     names: &'a StorageNames<'m>,
     outline: bool,
     domain_member: bool,
+    skip_reads: Option<&[IrDependency]>,
     active_locals: bool,
 ) -> Result<CoroutineProcessBody, String> {
     let mut frame = Frame::new_coframe(
@@ -1409,6 +1412,7 @@ fn coroutine_process_unlocated<'a, 'm>(
     frame.instance_payloads =
         super::super::model::sharing::generate_iteration(process.label()) || process.port_link();
     frame.domain_member = domain_member;
+    frame.domain_skip_reads = skip_reads.map(<[IrDependency]>::to_vec);
     frame.active_locals = active_locals;
     let (source, layout, net_batches) = render_process(ctx, process, execution, frame, true)?;
     Ok((

@@ -17,7 +17,11 @@ use crate::sim::ir::IrValidationError;
 /// effect summaries before the backend sees the model.
 pub fn run(model: &mut ExecutionModel, cfg: &OptConfig) -> Result<(), IrValidationError> {
     passes::run_execution(model, cfg);
-    model.refresh_effects()
+    model.refresh_effects()?;
+    if cfg.skip_idle {
+        model.mark_skippable_members();
+    }
+    Ok(())
 }
 
 #[cfg(test)]

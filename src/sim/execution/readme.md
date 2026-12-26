@@ -113,6 +113,23 @@ signals here, `WaitAny` or a signal suspension there), so a pass that merges
 combinational processes leaves membership alone as long as the storage walk
 still reports their reads.
 
+`execution/domain_skip.rs` finds the members whose idle turns the runtime
+may skip (`ExecutionModel::mark_skippable_members`, run by `opt::run` after
+the last effect refresh when `OptConfig::skip_idle` is on;
+`ClockDomains::skip_reads`), on the operations the model runs: a statement
+and called functions that read only signals, fixed array cells, locals and
+constants and do nothing a skipped turn would drop, storage whose every
+writer is an assignment the storage walk reports, and targets no other
+process assigns; the rule is the module docs. The read set it names is what
+those bodies read (whole, or over the bit ranges of lowering's read walk,
+`IrProcess::member_reads`, a hint only, where they read a signal only
+through constant selects; an array through its contents marker when that
+costs no running store, else cell by cell when it is small; nothing that no
+writer stores into) and what the statement assigns. It changes no IR;
+`codegen/lowering/array_markers.rs` keeps the contents markers the sets
+name, the emitter names the set at the member's join and the runtime does
+the rest (`rt/scheduler/readme.md`, Clock domains).
+
 `execution/member_functions.rs` finds the plain functions only members run
 (`ExecutionModel::member_functions`), again after each effect refresh: a
 function that is no task, method, dispatch target, interface method or DPI

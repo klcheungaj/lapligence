@@ -39,6 +39,7 @@ fn folded(value: IrExpr) -> i128 {
             identities: false,
             prune_branches: false,
             unused_storage: false,
+            skip_idle: false,
         },
     );
     let IrStmt::Assign { rhs, .. } = &model.processes[0].body[0] else {

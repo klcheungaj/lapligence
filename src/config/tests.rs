@@ -711,6 +711,7 @@ json_file = "out/lint.json"
 [simulator]
 stop_policy = "exit"
 optimize = false
+skip_idle = false
 pulse_reject = 40
 pulse_error = 80
 pulse_style = "ondetect"
@@ -795,6 +796,7 @@ runtime_cache = "../cache"
         }
     );
     assert_eq!(config.simulator.optimize, Some(false));
+    assert_eq!(config.simulator.skip_idle, Some(false));
     assert_eq!(config.simulator.plusargs, Some(vec!["+seed=1".to_owned()]));
     assert_eq!(config.simulator.pulse_reject, Some(40));
     assert_eq!(config.simulator.pulse_error, Some(80));

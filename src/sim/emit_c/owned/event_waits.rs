@@ -61,6 +61,29 @@ impl Frame<'_, '_> {
         ))
     }
 
+    /// Name what a member whose idle turns may be skipped reads and writes,
+    /// right before its join (`llg_domain_skip_reads`). A storage this frame
+    /// cannot name keeps the member running every turn.
+    fn domain_skip_reads(&mut self, reads: &[IrDependency]) {
+        let mut entries = Vec::with_capacity(reads.len());
+        for dependency in reads {
+            match self.dependency(dependency) {
+                Ok(entry) => entries.push(entry),
+                Err(_) => return,
+            }
+        }
+        let owner = "LLG_CO_OWNER(ch, llg_proc_t)";
+        if entries.is_empty() {
+            self.line(format!("llg_domain_skip_reads({owner}, NULL, 0);"));
+        } else {
+            self.line(format!(
+                "llg_domain_skip_reads({owner}, (const llg_wait_dependency_t[]){{ {} }}, {});",
+                entries.join(", "),
+                entries.len()
+            ));
+        }
+    }
+
     pub(super) fn wait_events(&mut self, specs: &[(IrWaitSrc, IrEdge)]) -> Result<(), String> {
         // A clock domain member's one event control is a list of signals
         // (src/sim/execution/domains.rs); its arm joins the domain, and the
@@ -78,6 +101,9 @@ impl Frame<'_, '_> {
                 );
             }
             self.domain_resume = self.pending_sites.front().map(|site| site.resume);
+            if let Some(reads) = self.domain_skip_reads.take() {
+                self.domain_skip_reads(&reads);
+            }
             "llg_domain_join"
         } else {
             "llg_arm"

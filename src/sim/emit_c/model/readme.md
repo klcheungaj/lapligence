@@ -69,7 +69,11 @@ event control with `llg_domain_join_edge`, `llg_domain_join_any` or
 `llg_domain_join_any_events` (`owned/event_waits.rs`) and ends each turn with
 `LLG_CO_SUSPEND_AT` of that control's resume point instead of looping back to
 it (`owned/model.rs`, the statement counters in front of the control repeated
-there), so only members' bodies differ, and instance sharing never merges a
+there). A member whose idle turns may be skipped (`ClockDomains::skip_reads`)
+names its read set right before the join with `llg_domain_skip_reads`, each
+storage rendered as a wait dependency (`Frame::dependency`; one that does not
+render leaves the call out and the member running every turn). So only
+members' bodies differ, and instance sharing never merges a
 member's body with another process's. Generated identifiers are standard C (never
 `$`, checked by the all-fixture lint).
 

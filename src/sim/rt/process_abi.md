@@ -176,7 +176,8 @@ LLG_CO_AWAIT_RETRY(co, ch, 7,
 Every value read by a retry expression must be a global or frame field.
 
 A clock domain member arms its one event control only once
-(`llg_domain_join_*`, which joins its domain). Each turn resumes it at that
+(`llg_domain_join_*`, which joins its domain; a member that may skip idle
+turns calls `llg_domain_skip_reads` right before it). Each turn resumes it at that
 control, and it ends the turn with `LLG_CO_SUSPEND_AT(co, n)`, `n` being the
 control's resume point: PENDING with no arm and no waiter of its own, the
 domain keeping the wait (Clock domains in `scheduler/readme.md`).

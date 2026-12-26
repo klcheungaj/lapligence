@@ -26,7 +26,7 @@ fn flagged(source: &str) -> (Vec<String>, Vec<String>) {
             .unwrap();
     crate::sim::opt::run(&mut execution, &options.optimization).unwrap();
     let (model, processes) = execution.optimization_parts();
-    super::mark_contents_markers(model, Some(&*processes));
+    super::mark_contents_markers(model, Some(&*processes), std::iter::empty());
     let names = |flag: fn(&crate::sim::ir::IrArray) -> bool| {
         let mut names = model
             .arrays

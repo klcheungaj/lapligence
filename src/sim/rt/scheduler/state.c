@@ -91,10 +91,16 @@ typedef struct {
 typedef struct {
     llg_wait_subscription_t node;  // first: comb_published finds the fanout from it
     uint32_t first;                // its readers in llg_comb_t.readers
+    // Their count (LLG_COMB_READERS), with LLG_COMB_DOMAIN_READERS set while
+    // a subscribed clock domain member reads the storage (domains.c,
+    // "Skipping idle turns"): the fanout keeps its size.
     uint32_t count;
     // The storage's plain-store fact (plain_store_learn).
     uint64_t quiet;
 } llg_comb_fanout_t;
+
+#define LLG_COMB_READERS 0x7fffffffu
+#define LLG_COMB_DOMAIN_READERS 0x80000000u
 
 // The combinational members and those waiting to run (combinational.c).
 typedef struct {
@@ -367,6 +373,9 @@ static void address_index_release(llg_address_index_t* index) {
     *index = (llg_address_index_t){0};
 }
 
+// The state byte of a clock domain member that may skip (domains.c).
+enum { LLG_DOMAIN_SKIP_RUN = 1u, LLG_DOMAIN_SKIP_SUBSCRIBED = 2u };
+
 // The clock domains (domains.c).
 typedef struct {
     // The domain whose turn runs its members, else NULL.
@@ -376,6 +385,48 @@ typedef struct {
     // By the first signal of the list: one domain of those whose list
     // starts with it (llg_domain_t.same_key links the others).
     llg_address_index_t index;
+    // Skipping idle turns (domains.c): the state of each member that may skip
+    // (by skip id), the member whose read set llg_domain_skip_reads took last
+    // (until it joins), the read sets until the first turn of any domain
+    // builds their readers, then the readers by fanout, the fanouts of
+    // storage no combinational member reads with that storage (`fanout_keys`),
+    // and by skip id the fanouts its member reads (`fanout_first`, one more
+    // entry than members). A fanout's index is its place among the
+    // combinational fanouts the build found (`n_comb_fanouts`), or that
+    // count plus its place in `fanouts`; by index, `reader_first` places its
+    // readers (one more entry than fanouts) and `fanout_active` counts their
+    // subscribed members. `member_fanouts` holds an index per read set entry,
+    // LLG_DOMAIN_SKIP_NONE for a storage its member named before.
+    struct llg_domain_skip* skips;
+    // By skip id: LLG_DOMAIN_SKIP_RUN when the member's next turn runs (a
+    // mark or a turn that was not idle set it), LLG_DOMAIN_SKIP_SUBSCRIBED
+    // while it is subscribed.
+    uint8_t* skip_state;
+    uint32_t n_skips;
+    uint32_t skip_capacity;
+    const llg_proc_t* reads_owner;
+    struct llg_domain_entry* entries;
+    size_t n_entries;
+    size_t entry_capacity;
+    int32_t built;
+    llg_comb_reader_t* readers;
+    llg_comb_fanout_t* fanouts;
+    const void** fanout_keys;
+    uint32_t n_fanouts;
+    uint32_t n_comb_fanouts;
+    uint32_t* reader_first;
+    uint32_t* fanout_active;
+    uint32_t* member_fanouts;
+    uint32_t* fanout_first;
+#ifdef LLG_DOMAIN_SKIP_REPORT
+    // Test builds: the turns of members that may skip, the skipped ones, and
+    // the turns every member ran.
+    uint64_t skip_turns;
+    uint64_t skipped;
+    uint64_t member_turns;
+    uint64_t untracked_turns;
+    uint64_t parked_turns;
+#endif
 } llg_domains_t;
 
 typedef struct llg_sampled_value {

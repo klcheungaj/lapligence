@@ -239,6 +239,14 @@ pub struct IrProcess {
     /// T0-D2), and only such a procedure joins a clock domain
     /// (`execution/domains.rs`).
     pub(in crate::sim) armed: bool,
+    /// What the statement after an armed procedure's event control reads,
+    /// called functions included (the always_comb read walk), when the model
+    /// is generated to skip idle clock domain turns (`OptConfig::skip_idle`);
+    /// `None` otherwise or when the walk failed. A hint, not validated: only
+    /// `execution/domain_skip.rs` reads it, for the bit ranges of storage the
+    /// body reads through constant selects, and ignores a name a later pass
+    /// renamed.
+    pub(in crate::sim) member_reads: Option<Vec<IrDependency>>,
     /// The continuous driver this process is, if it is one: the driver a
     /// release re-establishes (IEEE 1800-2009 10.6.2). A port connection
     /// link's constants come from the instance's connection (selected
@@ -345,6 +353,7 @@ impl IrProcess {
             origin,
             callback_host: false,
             armed: false,
+            member_reads: None,
             continuous: None,
         }
     }

@@ -106,6 +106,7 @@ pub(super) struct RawRule {
 pub(super) struct RawSimulator {
     pub stop_policy: Option<String>,
     pub optimize: Option<bool>,
+    pub skip_idle: Option<bool>,
     pub pulse_reject: Option<u64>,
     pub pulse_error: Option<u64>,
     pub pulse_style: Option<String>,

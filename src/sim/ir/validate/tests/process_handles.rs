@@ -33,6 +33,7 @@ fn process_model(body: Vec<IrStmt>) -> IrModel {
         },
         callback_host: false,
         armed: false,
+        member_reads: None,
         continuous: None,
     });
     model.spawns.push("proc".to_string());

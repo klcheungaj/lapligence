@@ -76,6 +76,9 @@ pub(crate) struct DriverOptions {
     pub runtime_cache: Option<PathBuf>,
     pub gen_only: bool,
     pub no_opt: bool,
+    /// Clock domain members skip the turns that provably change nothing
+    /// (`--[no-]skip-idle`, `simulator.skip_idle`; default: `!no_opt`).
+    pub skip_idle: bool,
     /// Emit the VPI object catalog (`--vpi`, `--vpi-port-delays`, or any
     /// `--dpi-lib`).
     pub vpi: bool,
@@ -475,6 +478,7 @@ pub(crate) fn resolve(
     }
     // A linked application (`--dpi-lib`) may be a VPI application.
     let vpi = cli.vpi || cli.vpi_port_delays || !dpi_libraries.is_empty();
+    let no_opt = !cli.optimize.or(config.simulator.optimize).unwrap_or(true);
 
     Ok(DriverOptions {
         top: cli.top.or_else(|| config.compile.top.clone()),
@@ -545,7 +549,12 @@ pub(crate) fn resolve(
         gen_only: cli.dpi_import_lib.is_none()
             && cli.gen_only.or(config.build.gen_only).unwrap_or(false),
         dpi_import_lib: cli.dpi_import_lib,
-        no_opt: !cli.optimize.or(config.simulator.optimize).unwrap_or(true),
+        no_opt,
+        // An optimization: off with the others unless asked for.
+        skip_idle: cli
+            .skip_idle
+            .or(config.simulator.skip_idle)
+            .unwrap_or(!no_opt),
         vpi,
         vpi_port_delays: cli.vpi_port_delays,
         stop_policy: cli
@@ -1510,6 +1519,33 @@ files = ["a.sv"]
         assert!(options.index_checks);
         let options = resolve_no_env(cli(&["--no-index-checks", "x.sv"]), None).unwrap();
         assert!(!options.index_checks);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn skip_idle_follows_optimization_unless_set() {
+        let dir = temp("skip-idle");
+        assert!(resolve_no_env(cli(&["x.sv"]), None).unwrap().skip_idle);
+        assert!(
+            !resolve_no_env(cli(&["--no-opt", "x.sv"]), None)
+                .unwrap()
+                .skip_idle
+        );
+        let options = resolve_no_env(cli(&["--no-opt", "--skip-idle", "x.sv"]), None).unwrap();
+        assert!(options.no_opt && options.skip_idle);
+        let cfg = config(&dir, "schema_version = 1\n[simulator]\nskip_idle = false\n");
+        let options = resolve_no_env(cli(&["x.sv"]), Some(&cfg)).unwrap();
+        assert!(!options.no_opt && !options.skip_idle);
+        assert!(
+            resolve_no_env(cli(&["--skip-idle", "x.sv"]), Some(&cfg))
+                .unwrap()
+                .skip_idle
+        );
+        assert!(
+            !resolve_no_env(cli(&["--no-skip-idle", "x.sv"]), None)
+                .unwrap()
+                .skip_idle
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -340,6 +340,7 @@ fn resolve_simulator(raw: &RawSimulator) -> Result<SimulatorConfig, ConfigError>
     Ok(SimulatorConfig {
         stop_policy,
         optimize: raw.optimize,
+        skip_idle: raw.skip_idle,
         pulse_reject,
         pulse_error,
         pulse_style,

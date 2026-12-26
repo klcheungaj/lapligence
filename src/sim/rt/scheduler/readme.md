@@ -350,6 +350,33 @@ check stays out of release builds), and a member's turn must wake no process
 and leave no change record open at the re-arm
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#clock-domains)).
 
+Idle member turns (`simulator.skip_idle`, domains.c "Skipping idle turns",
+where the rule and the tunables are): a member the model may skip names its
+read set before it joins (`llg_domain_skip_reads`), and a domain with such a
+member runs `domain_run_skipping` instead of `domain_run`. At the first such
+turn (every member has joined) `domain_skip_build` gives each storage named a
+domain reader entry (`llg_comb_reader_t` in `g.domains.readers`, reader index
+= skip id) on its combinational fanout, or on a fanout of its own whose
+subscription stands at the row's tail without the row's `comb` flag while one
+of its readers is subscribed (`domain_fanout_link`; a storage no subscribed
+member reads keeps no row and its plain stores). The readers and the count of
+subscribed ones stand beside the fanouts (by `domain_fanout_index`), so a
+fanout keeps its size; while one is subscribed, the fanout's
+`LLG_COMB_DOMAIN_READERS` bit makes the marking walks of `combinational.c`
+(`comb_mark_readers*`) end with `domain_mark_readers*`, so every path that marks combinational readers (publication, plain stores,
+nonblocking commits) also sets a reader's `run` flag. A subscribed member
+whose flag is clear skips its turn; one that runs clears it first, and a
+turn that holds a shadow or queues an update (`g.nba_sequence` moved) sets it
+again. Members probe unsubscribed, subscribe when enough turns were idle and
+park when they skip too little, with a per-domain retry at a fixed interval;
+a skipped turn reads only the member's state byte (`skip_state`) and still
+takes its zero-delay pass and its process name, and a run with a process step
+limit skips nothing. An array a member reads is named by its contents marker,
+whose record every changed cell fires, or cell by cell. With `LLG_CO_DEBUG`
+the turn a member would skip runs and must leave the member in place, hold or queue nothing and mark nothing
+(`domain_skip_oracle`); test builds may set the tunables and
+`LLG_DOMAIN_SKIP_REPORT` (`tests/sim_domains.rs`).
+
 Waiters see a change at a check, not at each write (T1-D11, `dependencies.c`
 "Checks"). During a process turn and an NBA commit (`change_defer_active`) the
 first write of a storage something waits on opens one change record

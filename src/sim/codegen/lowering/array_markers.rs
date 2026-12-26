@@ -4,9 +4,12 @@
 //! A reader of a cell at a constant index waits on the cell itself, as on a
 //! variable. Only a reader of the array as a whole needs a marker that every
 //! cell write toggles: a wait, sensitivity, force or monitor source naming
-//! [`IrDependency::ArrayContents`] (a run-time index, a whole-array read), or a
-//! virtual-interface handle, which reaches the marker of whatever instance's
-//! member it binds. Such an array keeps it
+//! [`IrDependency::ArrayContents`] (a run-time index, a whole-array read) or
+//! the read set of a clock domain member that may skip its idle turns
+//! (`execution/domain_skip.rs`; the cells such a set names change no settling
+//! order, since it wakes no waiter), or a virtual-interface handle, which
+//! reaches the marker of whatever instance's member it binds. Such an array
+//! keeps it
 //! ([`crate::sim::ir::IrArray::contents_marker`]); every other array has none,
 //! so a write of one of its cells publishes nothing array-wide. An array
 //! whose cells a dependency names ([`IrDependency::ArrayElement`]), or a
@@ -52,14 +55,27 @@ impl StorageRefs for ArrayReaders {
 /// Set [`crate::sim::ir::IrArray::contents_marker`] and
 /// [`crate::sim::ir::IrArray::cell_waits`] for every array of `model`, whose
 /// process bodies are `execution` once the processes are lowered (module
-/// docs).
-pub(super) fn mark_contents_markers(model: &mut IrModel, execution: Option<&[ExecutionProcess]>) {
+/// docs), and `skips` names the read sets of the clock domain members.
+pub(super) fn mark_contents_markers<'a>(
+    model: &mut IrModel,
+    execution: Option<&[ExecutionProcess]>,
+    skips: impl IntoIterator<Item = &'a IrDependency>,
+) {
     let mut readers = ArrayReaders {
         names: SignalNames::new(&model.signals),
         contents: vec![false; model.arrays.len()],
         cells: vec![false; model.arrays.len()],
     };
     walk_storage_references(model, execution, &mut readers);
+    // A member's read set wakes no waiter, so the cells it watches keep their
+    // settling order: only the arrays it watches as a whole need a marker.
+    for dependency in skips {
+        if let IrDependency::ArrayContents(array) = dependency {
+            if let Some(flag) = readers.contents.get_mut(*array) {
+                *flag = true;
+            }
+        }
+    }
     for interface in &model.virtual_interfaces {
         let slots = interface
             .instances

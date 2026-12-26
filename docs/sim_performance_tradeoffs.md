@@ -2276,6 +2276,58 @@ processes or clock edges, at the cost of a few bytes per object.
   and +1.6% aligned, `scheduler` at ten times its size +1.1% and +0.7%,
   `wide_values` +0.9% and +0.3%, `scheduler` -0.9% and +0.7%.
 
+### Idle member turns
+
+- **Trade-off:** on the idle-heavy testbenches most clock domain member turns
+  change nothing: the member's inputs did not change since a turn that
+  issued no update, so the turn computes the same values again (a census of
+  `tb01`, `tb06`, `tb08` and eight more found 77-90% such turns on eight of
+  them). Skipping such a turn needs to know that nothing it reads changed,
+  which costs a mark per change of its inputs; a member that is rarely idle
+  would pay the marks for nothing, and a write path that does not mark makes
+  a skip wrong.
+- **Decision:** an optimization option, on by default and off under
+  `--no-opt` (`simulator.skip_idle`, `--[no-]skip-idle`; a generation-time
+  choice, so off gives the same model as before). A static rule
+  (`src/sim/execution/domain_skip.rs`) admits only members whose statement and
+  called functions read nothing but storage, array cells, locals and
+  constants, do nothing a skipped turn would drop (time, sampled values,
+  random streams, prints, assertions, coverage, `unique`/`priority`
+  checks...), store only into targets no other process assigns, and read
+  only storage whose every writer is an assignment the storage walk reports;
+  a model with VPI, DPI exports, switch networks, randomization, SDF or
+  checker free variables admits none. The member's read set (signals whole
+  or over constant bit ranges; an array through its contents marker when the
+  array keeps one anyway or only `initial` procedures store it, else cell by
+  cell for dense arrays of at most `WATCHED_CELLS` = 64 cells; nothing that no
+  writer stores into, nor what the member alone stores into) is named at its
+  join. The runtime (`domains.c`, "Skipping idle turns") puts a domain reader
+  on each storage's combinational fanout, or on a fanout of its own, so every
+  path that marks combinational readers also sets the member's run flag; a
+  subscribed member with a clear flag whose last turn held no shadow and
+  queued no update skips, touching one state byte. The readers stand beside
+  the fanouts and a fanout carries one flag bit, because a combinational
+  fanout grown from 48 to 64 bytes cost a narrow-register row 1-2% with the
+  option off; a fanout of its own takes a row only while one of its readers
+  is subscribed, so storage only parked members read keeps its plain stores. Adaptive subscription:
+  members probe `LLG_DOMAIN_SKIP_PROBE` (32) turns, subscribe when at least
+  one turn in `LLG_DOMAIN_SKIP_MIN_PARTS` (4) was idle, park when a window
+  skips less, and parked members probe again every `LLG_DOMAIN_SKIP_RETRY`
+  (1024) domain turns. `LLG_CO_DEBUG` runs every turn it would skip and
+  aborts if it changes anything.
+- **Evidence:** release models over dev, one CPU, 5 alternating rounds on a
+  quiet machine: tb06 1.53x (paired 1.56x), tb08 1.49x, tb01 1.54x, tb19
+  1.03x; peak RSS +8% on tb06 (the read sets of 2487 members: readers, rows
+  and side arrays), unchanged on the others. Outputs are the same with the
+  option on and off, and with every skipped turn rerun under `LLG_CO_DEBUG`,
+  on the 38 design testbenches; with it off the fixture corpus generates the
+  same models as before, and the 94 fixtures with skip sites give the same
+  outputs and waveforms on and off. The members of the narrow and wide
+  register rows and the assertion row never idle and park after their probe;
+  the narrow row stays 3-4% slower (2-3 points of it with the option off, from
+  the layout of the changed marking walks), and rows without skip sites move
+  by up to 2.6% for the same reason.
+
 ### Narrow expressions evaluated natively
 
 - **Trade-off:** every packed operation was one out-of-line runtime call on

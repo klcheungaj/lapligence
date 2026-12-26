@@ -28,7 +28,7 @@ macro_rules! usage_error {
 /// Usage printed when `llg` is run without arguments. `llg` never discovers
 /// `llg.toml`, so there is nothing else to run from.
 pub(crate) const USAGE: &str = "usage: llg [generate options] [build options] <file.sv>... [-- <plusargs>...]
-generate: --config <file>  --top <module>  --edition <v2001|sv2009>  --compilation-units <separate|merged>  --delay-select <min|typ|max>  --timescale <unit>/<precision>  --include-dir <path>  --define <NAME[=VALUE]>  --param-override <NAME=VALUE>  --define-system-task <prototype>  --libmap <file>  --libfile [<library>=]<file>  --library-order <library>[,<library>...]  --default-library <library>  --gen-only  --no-gen-only  --no-opt  --opt  --vpi  --vpi-port-delays
+generate: --config <file>  --top <module>  --edition <v2001|sv2009>  --compilation-units <separate|merged>  --delay-select <min|typ|max>  --timescale <unit>/<precision>  --include-dir <path>  --define <NAME[=VALUE]>  --param-override <NAME=VALUE>  --define-system-task <prototype>  --libmap <file>  --libfile [<library>=]<file>  --library-order <library>[,<library>...]  --default-library <library>  --gen-only  --no-gen-only  --no-opt  --opt  --[no-]skip-idle  --vpi  --vpi-port-delays
 lint:     --lint-only  --no-lint-only  --lint-json [<path>]  -Werror  -Wno-error  # lint always runs
 wave:     --wave-tasks  --no-wave-tasks  --wave <file.vcd|file.fst>  --wave-depth <N>  --no-wave  --wave-deltas  --no-wave-deltas  # off by default
 build:    --generator <backend>  --launcher <program>  --dpi-lib <path>...  --dpi-import-lib <path>  --cc <program>  --cflags <flags>  --model-opt-level <O0|O1|O2|O3|Os>  --[no-]model-lto  --[no-]model-pgo  --cmake <program>  --build-jobs <N>
@@ -111,6 +111,9 @@ pub(crate) struct Cli {
     pub runtime_cache: Option<PathBuf>,
     pub gen_only: Option<bool>,
     pub optimize: Option<bool>,
+    /// `--[no-]skip-idle`: clock domain members skip the turns that provably
+    /// change nothing (default: on with optimization).
+    pub skip_idle: Option<bool>,
     /// `--vpi`: emit the VPI object catalog for run-time applications.
     pub vpi: bool,
     /// `--vpi-port-delays`: keep every port separate so a VPI application
@@ -189,6 +192,7 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<Cli, i32> {
     let mut runtime_cache: Option<PathBuf> = None;
     let mut gen_only: Option<bool> = None;
     let mut optimize: Option<bool> = None;
+    let mut skip_idle: Option<bool> = None;
     let mut vpi = false;
     let mut vpi_port_delays = false;
     let mut stop_policy: Option<StopPolicy> = None;
@@ -291,6 +295,10 @@ Options:
       --no-gen-only          Build and run (overrides llg.toml gen_only)
       --no-opt               Disable simulator optimization passes
       --opt                  Enable simulator optimization passes (overrides llg.toml)
+      --no-skip-idle         Run every turn of a clock domain member, also one
+                              that provably changes nothing (default: skipped
+                              when optimization is on)
+      --skip-idle            Skip those turns (overrides llg.toml and --no-opt)
       --vpi                  Keep the VPI object catalog for an application loaded
                               with LLG_VPI_PLUGIN (implied by --dpi-lib and by
                               --define-system-task call sites)
@@ -704,6 +712,8 @@ Options:
             "--no-gen-only" => gen_only = Some(false),
             "--no-opt" => optimize = Some(false),
             "--opt" => optimize = Some(true),
+            "--skip-idle" => skip_idle = Some(true),
+            "--no-skip-idle" => skip_idle = Some(false),
             "--vpi" => vpi = true,
             "--vpi-port-delays" => vpi_port_delays = true,
             "--stop-policy" => match it.next() {
@@ -859,6 +869,7 @@ Options:
         runtime_cache,
         gen_only,
         optimize,
+        skip_idle,
         vpi,
         vpi_port_delays,
         stop_policy,

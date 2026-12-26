@@ -3345,6 +3345,14 @@ llg_co_arm_t llg_domain_join_edge(llg_proc_t* self, sv4_t* sig, int32_t posedge)
 llg_co_arm_t llg_domain_join_any(llg_proc_t* self, sv4_t** sigs, int32_t n);
 llg_co_arm_t llg_domain_join_any_events(llg_proc_t* self, const llg_event_spec_t* specs,
                                         int32_t n);
+// A member whose idle turns may be skipped (simulator.skip_idle,
+// src/sim/execution/domain_skip.rs) names, right before its join, the `n`
+// packed or real storages its turn reads or writes, each with storage that
+// stays put for the whole run and no change-marker value; a turn runs only
+// when one of them changed since the last turn or that turn was not idle.
+// Copies everything.
+LLG_INTERNAL void llg_domain_skip_reads(llg_proc_t* self, const llg_wait_dependency_t* deps,
+                                        int32_t n);
 // An implicit or process-evaluated event control's dependency wait: unlike
 // llg_arm_any_dependencies (a wait condition's), an occurrence while the
 // process is suspended is withheld and resume() resensitizes it (SV 9.7).

@@ -256,6 +256,7 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
         runtime_cache,
         gen_only,
         no_opt,
+        skip_idle,
         vpi,
         vpi_port_delays,
         stop_policy,
@@ -418,10 +419,13 @@ fn generate_and_build(options: DriverOptions, reporter: &mut Reporter) -> Next {
     }
 
     // 3. Reuse the validated owned semantic database.
-    let optimization = if no_opt {
-        sim::opt::OptConfig::none()
-    } else {
-        sim::opt::OptConfig::default()
+    let optimization = sim::opt::OptConfig {
+        skip_idle,
+        ..if no_opt {
+            sim::opt::OptConfig::none()
+        } else {
+            sim::opt::OptConfig::default()
+        }
     };
     let value_config = match sim::value_backend::ValueConfig::from_env() {
         Ok(config) => config,

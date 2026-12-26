@@ -6,6 +6,7 @@
 
 mod analysis;
 mod combinational;
+mod domain_skip;
 mod domains;
 mod effects;
 mod fusion;
@@ -309,6 +310,14 @@ impl ExecutionModel {
         &self.domains
     }
 
+    /// Find the clock domain members whose idle turns may be skipped
+    /// (`OptConfig::skip_idle`, `execution/domain_skip.rs`), on the operations
+    /// the model runs.
+    pub(crate) fn mark_skippable_members(&mut self) {
+        let skips = domain_skip::skippable(&mut self.ir, &mut self.processes, &self.domains);
+        self.domains.set_skips(skips);
+    }
+
     /// The functions only members run.
     pub fn member_functions(&self) -> &MemberFunctions {
         &self.member_functions
@@ -376,6 +385,12 @@ impl ExecutionModel {
 
     pub(crate) fn optimization_parts(&mut self) -> (&mut IrModel, &mut [ExecutionProcess]) {
         (&mut self.ir, &mut self.processes)
+    }
+
+    /// The model, its processes and its clock domains, for decisions that read what the
+    /// processes and the domains' read sets name.
+    pub(crate) fn storage_parts(&mut self) -> (&mut IrModel, &[ExecutionProcess], &ClockDomains) {
+        (&mut self.ir, &self.processes, &self.domains)
     }
 
     pub(crate) fn refresh_effects(&mut self) -> Result<(), IrValidationError> {

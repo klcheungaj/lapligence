@@ -25,6 +25,9 @@ pub struct ClockDomains {
     /// By lowered process (`ExecutionProcess::semantic_process`).
     members: Vec<bool>,
     count: usize,
+    /// The members whose idle turns may be skipped, by lowered process, with
+    /// the storage the runtime watches for each (`execution/domain_skip.rs`).
+    skips: HashMap<usize, Vec<IrDependency>>,
 }
 
 /// What an effect walk of a statement covers.
@@ -50,6 +53,26 @@ impl ClockDomains {
         self.count
     }
 
+    /// What member `process` reads and writes, when its idle turns may be
+    /// skipped (`OptConfig::skip_idle`).
+    pub fn skip_reads(&self, process: &ExecutionProcess) -> Option<&[IrDependency]> {
+        self.skips.get(&process.semantic_process).map(Vec::as_slice)
+    }
+
+    /// How many members may skip their idle turns.
+    pub fn skippable(&self) -> usize {
+        self.skips.len()
+    }
+
+    /// Every dependency of the members' read sets.
+    pub fn skip_dependencies(&self) -> impl Iterator<Item = &IrDependency> {
+        self.skips.values().flatten()
+    }
+
+    pub(super) fn set_skips(&mut self, skips: HashMap<usize, Vec<IrDependency>>) {
+        self.skips = skips;
+    }
+
     /// The members of `processes`. `effects` gives the effects of a
     /// statement, where a call of a function that keeps nothing between
     /// calls counts as its body.
@@ -62,7 +85,10 @@ impl ClockDomains {
         // An application may read, write, force or watch any variable and
         // call back between two processes' turns.
         if ir.vpi_catalog {
-            return Self { members, count: 0 };
+            return Self {
+                members,
+                ..Self::default()
+            };
         }
         let candidates = processes
             .iter()
@@ -70,7 +96,10 @@ impl ClockDomains {
             .map(|process| process.semantic_process)
             .collect::<Vec<_>>();
         if candidates.is_empty() {
-            return Self { members, count: 0 };
+            return Self {
+                members,
+                ..Self::default()
+            };
         }
         let access = Access::of(ir, processes, &candidates);
         let mut count = 0;
@@ -80,7 +109,11 @@ impl ClockDomains {
                 count += 1;
             }
         }
-        Self { members, count }
+        Self {
+            members,
+            count,
+            skips: HashMap::new(),
+        }
     }
 }
 
@@ -129,7 +162,7 @@ fn candidate(
 /// coverage counter in front of it only counts), is evaluated by the
 /// runtime from the signals alone (no `iff`, no expression), and is never
 /// refreshed by the process after a suspension.
-fn waits_on_edges_first(operations: &[IrStmt]) -> Option<&[IrStmt]> {
+pub(super) fn waits_on_edges_first(operations: &[IrStmt]) -> Option<&[IrStmt]> {
     let wait = operations
         .iter()
         .position(|operation| !operation.is_statement_hit())?;

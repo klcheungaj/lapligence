@@ -199,3 +199,84 @@ fn a_member_turn_charges_one_step_of_its_budget() {
         );
     }
 }
+
+/// How many joins of the model name a read set, the members whose idle
+/// turns may be skipped (`OptConfig::skip_idle`).
+fn skip_sites(source: &str) -> usize {
+    source.matches("llg_domain_skip_reads(").count()
+}
+
+/// The turns skipped and the turns of members that may skip, from the
+/// report of a model built with `LLG_DOMAIN_SKIP_REPORT`.
+fn skipped_turns(output: &std::process::Output) -> Option<(u64, u64)> {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let line = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("clock domain skips: "))?;
+    let (skipped, turns) = line.strip_suffix(" turns")?.split_once(" of ")?;
+    Some((skipped.parse().ok()?, turns.parse().ok()?))
+}
+
+#[test]
+fn idle_member_turns_are_skipped_unless_an_input_is_hidden_or_shared() {
+    const FINISH: &str = "INFO: skip.sv:144:5: [SIM-001] (tb @ 1 us) $finish called\n";
+    let expected = include_str!("fixtures/sim/domains/skip.out");
+    sim_cli::run_case(SUITE, "skip", expected, FINISH, &[]);
+    sim_cli::run_case_with_args(SUITE, "skip", expected, FINISH, &[], &["--no-skip-idle"]);
+    assert_eq!(members("skip"), 26);
+
+    // Read sets only with the option, which `--no-opt` turns off, and none
+    // with the VPI catalog.
+    assert_eq!(
+        skip_sites(&render("skip", &OptConfig::default(), false)),
+        16
+    );
+    let off = OptConfig {
+        skip_idle: false,
+        ..OptConfig::default()
+    };
+    assert_eq!(skip_sites(&render("skip", &off, false)), 0);
+    assert_eq!(skip_sites(&render("skip", &OptConfig::none(), false)), 0);
+    assert_eq!(skip_sites(&render("skip", &OptConfig::default(), true)), 0);
+
+    // Keep any sanitizer or debug flags of the surrounding run.
+    let flags = |extra: &str| match std::env::var("LLG_CFLAGS") {
+        Ok(flags) if !flags.trim().is_empty() => format!("{flags} {extra}"),
+        _ => extra.to_owned(),
+    };
+    // The default tunables skip most turns of the run; with LLG_CO_DEBUG and
+    // a short probe and retry, members subscribe, skip and park again and
+    // again, and every skipped turn runs and must change nothing.
+    for extra in [
+        "-DLLG_DOMAIN_SKIP_REPORT",
+        "-DLLG_DOMAIN_SKIP_REPORT -DLLG_CO_DEBUG -DLLG_DOMAIN_SKIP_PROBE=4 -DLLG_DOMAIN_SKIP_RETRY=8",
+        "-DLLG_DOMAIN_SKIP_REPORT -DLLG_CO_DEBUG -DLLG_DOMAIN_SKIP_PROBE=2 -DLLG_DOMAIN_SKIP_RETRY=1",
+    ] {
+        let cflags = flags(extra);
+        for &optimized in crate::sim_harness::optimizer_modes() {
+            let output = sim_cli::invoke_with_env(
+                SUITE,
+                "skip",
+                optimized,
+                &[],
+                &[("LLG_CFLAGS", cflags.as_str())],
+                &[],
+            );
+            let seen = sim_cli::observed_output(&output);
+            assert!(output.status.success(), "{extra} optimized={optimized}: {seen}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected,
+                "{extra} optimized={optimized}: {seen}"
+            );
+            match skipped_turns(&output) {
+                // `--no-opt` leaves skipping off.
+                None => assert!(!optimized, "{extra}: no skip report: {seen}"),
+                Some((skipped, turns)) => {
+                    assert!(optimized, "{extra}: skipped with --no-opt: {seen}");
+                    assert!(2 * skipped > turns && skipped <= turns, "{extra}: {seen}");
+                }
+            }
+        }
+    }
+}

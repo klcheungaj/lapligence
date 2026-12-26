@@ -12,6 +12,9 @@
 //!   labels whose only jump was pruned are stripped.
 //! - `unused_storage`: signals neither read nor written get `omit = true`; indices are
 //!   never remapped.
+//! - `skip_idle`: clock domain members whose turns can be skipped while nothing they read
+//!   changed (`execution/domain_skip.rs`); it changes no IR, only what the emitter tells the
+//!   runtime.
 
 use std::collections::HashSet;
 
@@ -164,6 +167,9 @@ pub struct OptConfig {
     pub prune_branches: bool,
     /// Omit signal storage that is neither read nor written anywhere.
     pub unused_storage: bool,
+    /// Skip a clock domain member's turn when it provably changes nothing
+    /// (`simulator.skip_idle`, `--skip-idle`/`--no-skip-idle`).
+    pub skip_idle: bool,
 }
 
 impl Default for OptConfig {
@@ -173,6 +179,7 @@ impl Default for OptConfig {
             identities: true,
             prune_branches: true,
             unused_storage: true,
+            skip_idle: true,
         }
     }
 }
@@ -185,6 +192,7 @@ impl OptConfig {
             identities: false,
             prune_branches: false,
             unused_storage: false,
+            skip_idle: false,
         }
     }
 }

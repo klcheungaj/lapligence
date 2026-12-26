@@ -13,7 +13,8 @@
 // back to back is one valid Active-region order (4.7 leaves it open). Only
 // designs with members reach this code, so every function here is out of line
 // (a turn's functions in the warm placement class, the rest LLG_OUTLYING) and
-// other processes keep their code and layout.
+// other processes keep their code and layout. A member the model may skip
+// runs its turn only when it can change something ("Skipping idle turns").
 
 // A member of a domain and its name, which never changes, so that a turn reads
 // the name it records from one sequential array, not from the member's record.
@@ -43,7 +44,27 @@ typedef struct llg_domain {
     llg_proc_t* carrier;
     // The serial of the newest change record when the carrier armed.
     uint64_t armed_at;
+    // Beside `members` once a member that may skip joined, else NULL: by
+    // member, its skip id while it probes or is subscribed, else
+    // LLG_DOMAIN_SKIP_NONE (`skip`), and its skip id for good (`ids`).
+    // `skipping` members have an id in `skip`; `parked` members wait for
+    // the `retry` turns of the domain left before they probe again.
+    uint32_t* skip;
+    uint32_t* ids;
+    uint32_t skipping;
+    uint32_t parked;
+    uint32_t retry;
+    // The turns of the domain since the first that could skip.
+    uint64_t turns;
 } llg_domain_t;
+
+// The window of a member that may skip its idle turns ("Skipping idle
+// turns"): the domain turn it began at, and the idle turns (probing) or the
+// turns that ran (subscribed) since.
+typedef struct llg_domain_skip {
+    uint64_t start;
+    uint32_t count;
+} llg_domain_skip_t;
 
 typedef struct {
     llg_co_frame_t co;
@@ -56,6 +77,9 @@ static const llg_co_desc_t domain_desc = {
     domain_turn, "clock domain", sizeof(llg_domain_frame_t), NULL, 0, 0};
 
 static void report_zero_delay_loop(void); // scheduler.c
+static void domain_skip_grow(llg_domain_t* d, uint32_t capacity);
+static void domain_skip_join(llg_domain_t* d, const llg_proc_t* self, uint32_t index);
+static void domain_skip_subscribe(uint32_t id, uint32_t delta);
 
 LLG_CO_INLINE llg_domain_t* domain_of(llg_proc_t* carrier) {
     return ((llg_domain_frame_t*)LLG_CO_ROOT(&carrier->chain))->domain;
@@ -206,9 +230,12 @@ static LLG_COLD LLG_OUTLYING llg_co_arm_t domain_join(llg_proc_t* self,
         if (d->count) memcpy(members, d->members, d->count * sizeof(*members));
         free(d->members);
         d->members = members;
+        if (d->skip) domain_skip_grow(d, capacity);
         d->capacity = capacity;
     }
+    uint32_t index = d->count;
     d->members[d->count++] = (llg_domain_member_t){self, self->name};
+    if (d->skip || g.domains.reads_owner == self) domain_skip_join(d, self, index);
     self->domain_member = 1;
     process_status_set(self, LLG_PROCESS_WAITING);
     return LLG_CO_ARM_SUSPEND;
@@ -250,11 +277,26 @@ static LLG_WARM LLG_NOINLINE void domain_wake(llg_proc_t* carrier, uint64_t seri
     enqueue_region(carrier, LLG_REGION_ACTIVE);
 }
 
+// No skip id: the member runs every turn.
+#define LLG_DOMAIN_SKIP_NONE UINT32_MAX
+
 // Member `index` ended: it leaves the domain.
 LLG_CO_INLINE void domain_leave(llg_domain_t* d, uint32_t index) {
     llg_proc_t* p = d->members[index].proc;
-    memmove(&d->members[index], &d->members[index + 1],
-            (size_t)(d->count - index - 1u) * sizeof(*d->members));
+    size_t after = (size_t)(d->count - index - 1u);
+    memmove(&d->members[index], &d->members[index + 1], after * sizeof(*d->members));
+    if (d->skip) {
+        uint32_t id = d->skip[index];
+        if (id != LLG_DOMAIN_SKIP_NONE) {
+            if (g.domains.skip_state[id] & LLG_DOMAIN_SKIP_SUBSCRIBED)
+                domain_skip_subscribe(id, UINT32_MAX);
+            d->skipping--;
+        } else if (d->ids[index] != LLG_DOMAIN_SKIP_NONE) {
+            d->parked--;
+        }
+        memmove(&d->skip[index], &d->skip[index + 1], after * sizeof(*d->skip));
+        memmove(&d->ids[index], &d->ids[index + 1], after * sizeof(*d->ids));
+    }
     d->count--;
     if (index < d->woken) d->woken--;
     p->domain_member = 0;
@@ -281,20 +323,71 @@ LLG_CO_INLINE void domain_prefetch(llg_proc_t* p) {
         LLG_PREFETCH(root + (uintptr_t)i * LLG_DOMAIN_PREFETCH_LINE_BYTES);
 }
 
-// The turn of the carrier: the turn of each woken member, as
-// run_region_queue runs one, which has taken the carrier's pass of the
-// zero-delay limit, made the carrier current and opened the deferral of the
-// turn. A member's turn leaves both as that loop leaves a turn's. A member
-// stays in the Active region and its status stays waiting from its join on:
-// only a process handle reads the status, and a member gives none away
-// (process control keeps a process out of every domain).
+// The turn of member `index`, as run_region_queue runs one, which has taken
+// the carrier's pass of the zero-delay limit, made the carrier current and
+// opened the deferral of the turn. A member's turn leaves both as that loop
+// leaves a turn's. A member stays in the Active region and its status stays
+// waiting from its join on: only a process handle reads the status, and a
+// member gives none away (process control keeps a process out of every
+// domain). Returns whether the member is still at `index`; one that ended
+// has left the domain.
+LLG_CO_INLINE int32_t domain_member_turn(llg_domain_t* d, uint32_t index) {
+    llg_proc_t* p = d->members[index].proc;
+#ifdef LLG_CO_DEBUG
+    if (p->queued || p->deferred_flush || p->vpi_enter || p->suspended ||
+        p->wait.kind != W_NONE || p->status != LLG_PROCESS_WAITING)
+        domain_misuse(p, "is woken in a state its domain cannot run");
+    const llg_proc_t* active_tail = g.process_queues[LLG_REGION_ACTIVE].tail;
+    uint32_t comb_pending = g.comb.pending_count;
+#endif
+#ifdef LLG_DOMAIN_SKIP_REPORT
+    g.domains.member_turns++;
+    if (!d->ids || d->ids[index] == LLG_DOMAIN_SKIP_NONE) g.domains.untracked_turns++;
+    else if (d->skip[index] == LLG_DOMAIN_SKIP_NONE) g.domains.parked_turns++;
+#endif
+    g.current = p;
+    g.process_turn_active = 1;
+    change_defer_active = 1;
+    llg_co_status_t status = llg_co_run(&p->chain);
+    change_defer_active = 0;
+    g.process_turn_active = 0;
+    g.current = NULL;
+    change_check();
+#ifdef LLG_CO_DEBUG
+    // Rule 5 of the qualification: nothing a member does wakes a process.
+    if (g.process_queues[LLG_REGION_ACTIVE].tail != active_tail ||
+        g.comb.pending_count != comb_pending)
+        domain_misuse(p, "woke a process in its domain's turn");
+#endif
+    if (LLG_CO_UNLIKELY(g.deferred_stop || g.suspended))
+        domain_misuse(p, "stopped the simulation in its domain's turn");
+    if (LLG_CO_LIKELY(status == LLG_CO_PENDING)) {
+#ifdef LLG_CO_DEBUG
+        if (p->wait.kind != W_NONE || p->status != LLG_PROCESS_WAITING)
+            domain_misuse(p, "suspended outside its event control");
+#endif
+        return 1;
+    }
+    if (status == LLG_CO_CALLED) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "coroutine anchor escaped llg_co_run");
+        abort();
+    }
+    // An ended member is retired as the scheduler retires a process.
+    domain_leave(d, index);
+    if (status == LLG_CO_DONE || p->chain.exiting == LLG_EXIT_COMPLETE) {
+        proc_complete(p);
+        proc_retire_completed(p);
+    }
+    return 0;
+}
+
+// The turn of the carrier: the turn of each woken member, in order.
 LLG_CO_INLINE void domain_run(llg_domain_t* d) {
     g.domains.running = d;
     d->current = 0;
     for (uint32_t k = 1; k < LLG_DOMAIN_PREFETCH_DISTANCE && k < d->woken; k++)
         domain_prefetch(d->members[k].proc);
     while (d->current < d->woken && !g.finish) {
-        llg_proc_t* p = d->members[d->current].proc;
         const char* name = d->members[d->current].name;
         if (d->current + LLG_DOMAIN_PREFETCH_DISTANCE < d->woken)
             domain_prefetch(d->members[d->current + LLG_DOMAIN_PREFETCH_DISTANCE].proc);
@@ -304,56 +397,520 @@ LLG_CO_INLINE void domain_run(llg_domain_t* d) {
             break;
         }
         g.last_process_name = name;
-#ifdef LLG_CO_DEBUG
-        if (p->queued || p->deferred_flush || p->vpi_enter || p->suspended ||
-            p->wait.kind != W_NONE || p->status != LLG_PROCESS_WAITING)
-            domain_misuse(p, "is woken in a state its domain cannot run");
-        const llg_proc_t* active_tail = g.process_queues[LLG_REGION_ACTIVE].tail;
-        uint32_t comb_pending = g.comb.pending_count;
-#endif
-        g.current = p;
-        g.process_turn_active = 1;
-        change_defer_active = 1;
-        llg_co_status_t status = llg_co_run(&p->chain);
-        change_defer_active = 0;
-        g.process_turn_active = 0;
-        g.current = NULL;
-        change_check();
-#ifdef LLG_CO_DEBUG
-        // Rule 5 of the qualification: nothing a member does wakes a process.
-        if (g.process_queues[LLG_REGION_ACTIVE].tail != active_tail ||
-            g.comb.pending_count != comb_pending)
-            domain_misuse(p, "woke a process in its domain's turn");
-#endif
-        if (LLG_CO_UNLIKELY(g.deferred_stop || g.suspended))
-            domain_misuse(p, "stopped the simulation in its domain's turn");
-        if (LLG_CO_LIKELY(status == LLG_CO_PENDING)) {
-#ifdef LLG_CO_DEBUG
-            if (p->wait.kind != W_NONE || p->status != LLG_PROCESS_WAITING)
-                domain_misuse(p, "suspended outside its event control");
-#endif
-            d->current++;
-            continue;
-        }
-        if (status == LLG_CO_CALLED) {
-            llg_msg(LLG_MSG_INTERNAL, NULL, "coroutine anchor escaped llg_co_run");
-            abort();
-        }
-        // An ended member is retired as the scheduler retires a process.
-        domain_leave(d, d->current);
-        if (status == LLG_CO_DONE || p->chain.exiting == LLG_EXIT_COMPLETE) {
-            proc_complete(p);
-            proc_retire_completed(p);
-        }
+        if (domain_member_turn(d, d->current)) d->current++;
     }
     g.domains.running = NULL;
     // A domain left without members sleeps for good.
     if (d->count) domain_arm_carrier(d);
 }
 
+// ── Skipping idle turns ─────────────────────────────────────────────────────
+//
+// A member the model may skip (simulator.skip_idle, execution/domain_skip.rs)
+// names what its turn reads and writes right before it joins
+// (llg_domain_skip_reads): packed and real storage only, which every write
+// of the runtime either publishes through the storage's row or stores under
+// the plain-store rule of combinational.c, whose stores mark the readers of
+// the storage's fanout. Every member joins before any write of the run
+// (T0-D2), so the first turn of any domain gives each storage named a
+// domain reader entry on its combinational fanout, or on a fanout of its own
+// where no combinational member reads it (domain_skip_build). A change of
+// the storage sets the reader's `run` flag while one reader of the fanout is
+// subscribed (the fanout's LLG_COMB_DOMAIN_READERS), as it marks the
+// combinational readers; the readers and the count of subscribed ones stand
+// beside the fanout, which keeps its size. A fanout of its own has a
+// subscription on the storage's row only while one of its readers is
+// subscribed, standing at the tail of the row as theirs does
+// (domain_fanout_link): a storage only unsubscribed members read keeps no
+// row, and its stores stay the plain stores they are without members that
+// may skip.
+//
+// A subscribed member whose flag is clear skips its turn: nothing it reads
+// or writes changed since its last turn began, and that turn was idle (it
+// held no nonblocking shadow and queued no update: g.nba_sequence stayed),
+// so the turn would compute what the last one did and change nothing; its
+// blocking stores reach only storage it reads, whose change sets the flag.
+// The model leaves out every member with an input outside its storage (time,
+// sampled values, random streams), an effect (prints, assertions, coverage),
+// a target another process writes or storage with a writer that does not
+// mark. A skipped turn changes nothing, so it changes no order; it still
+// takes its pass of the zero-delay limit and its process name. A run with a
+// process step limit (LLG_PROCESS_STEP_LIMIT) counts every turn, so then no
+// turn is skipped. With LLG_CO_DEBUG a turn that would be skipped runs, and
+// must change nothing (the oracle).
+//
+// Subscription adapts to the member, so that a busy member costs no marks:
+// one starts unsubscribed and counts its idle turns for LLG_DOMAIN_SKIP_PROBE
+// turns of its domain; when at least one in LLG_DOMAIN_SKIP_MIN_PARTS was
+// idle it subscribes (its next turn runs), else it parks. A subscribed member
+// counts the turns it runs, and when one ends a window in which it skipped
+// fewer than that share of the turns, it parks too; a skipped turn touches
+// only the member's state byte (skip_state, which marks set), so a run of
+// skipped members costs a load each (domain_skip_run). A parked member runs
+// every turn like any member and costs no mark; the parked members of a
+// domain probe again at most LLG_DOMAIN_SKIP_RETRY turns of the domain after
+// it parked the first of them, so a member busy for a while skips again soon
+// after it falls idle, and one busy for good keeps the probe's bookkeeping
+// on about one turn in LLG_DOMAIN_SKIP_RETRY / LLG_DOMAIN_SKIP_PROBE (32 with
+// the defaults). A test build may set the tunables (-D), for example a probe
+// of four turns and a retry after eight, so that a short run subscribes,
+// skips and parks, and with LLG_DOMAIN_SKIP_REPORT prints at the end how
+// many turns it skipped and how many member turns ran.
+#ifndef LLG_DOMAIN_SKIP_PROBE
+#define LLG_DOMAIN_SKIP_PROBE 32u
+#endif
+#ifndef LLG_DOMAIN_SKIP_MIN_PARTS
+#define LLG_DOMAIN_SKIP_MIN_PARTS 4u
+#endif
+#ifndef LLG_DOMAIN_SKIP_RETRY
+#define LLG_DOMAIN_SKIP_RETRY 1024u
+#endif
+
+// A subscribed member's first turn runs, so a window needs a second.
+_Static_assert(LLG_DOMAIN_SKIP_PROBE >= 2u && LLG_DOMAIN_SKIP_PROBE <= UINT16_MAX,
+               "a window of 2 to 65535 turns");
+_Static_assert(LLG_DOMAIN_SKIP_MIN_PARTS >= 1u && LLG_DOMAIN_SKIP_MIN_PARTS <= UINT16_MAX,
+               "a share of a window");
+_Static_assert(LLG_DOMAIN_SKIP_RETRY >= 1u && LLG_DOMAIN_SKIP_RETRY <= UINT32_MAX,
+               "a retry interval");
+
+
+// One storage of a member's read set until the build.
+typedef struct llg_domain_entry {
+    const void* key;
+    uint32_t id;
+    uint32_t lsb;
+    uint32_t width;
+    // Its place in the order the members named it.
+    uint32_t at;
+} llg_domain_entry_t;
+
+LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_domain_skip_reads(llg_proc_t* self,
+                                                              const llg_wait_dependency_t* deps,
+                                                              int32_t n) {
+    llg_domains_t* domains = &g.domains;
+    if (!self || n < 0 || (n && !deps)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "invalid clock domain read set");
+        abort();
+    }
+    // A member that joins after the readers were built runs every turn.
+    if (domains->built) return;
+    for (int32_t i = 0; i < n; i++) {
+        const llg_wait_dependency_t* dependency = &deps[i];
+        if ((dependency->sig == NULL) == (dependency->real == NULL) ||
+            (dependency->value && dependency->value != dependency->sig)) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "clock domain read set names no plain storage");
+            abort();
+        }
+    }
+    if (domains->n_skips == domains->skip_capacity) {
+        uint32_t capacity = domains->skip_capacity ? domains->skip_capacity * 2u : 64u;
+        if (domains->skip_capacity > UINT32_MAX / 4u)
+            llg_fatal_allocation("clock domain skips", domains->skip_capacity, 2);
+        llg_domain_skip_t* skips = (llg_domain_skip_t*)llg_checked_malloc(
+            capacity, sizeof(*skips), "clock domain skips");
+        uint8_t* state = (uint8_t*)llg_checked_malloc(capacity, sizeof(*state), "clock domain skips");
+        if (domains->n_skips) {
+            memcpy(skips, domains->skips, domains->n_skips * sizeof(*skips));
+            memcpy(state, domains->skip_state, domains->n_skips * sizeof(*state));
+        }
+        free(domains->skips);
+        free(domains->skip_state);
+        domains->skips = skips;
+        domains->skip_state = state;
+        domains->skip_capacity = capacity;
+    }
+    uint32_t id = domains->n_skips++;
+    // It probes from its first turn (domain_skip_join sets the window).
+    domains->skips[id] = (llg_domain_skip_t){0u, 0u};
+    domains->skip_state[id] = LLG_DOMAIN_SKIP_RUN;
+    // Entries are numbered in 32 bits (llg_domain_entry_t.at).
+    if ((size_t)n > UINT32_MAX - 1u - domains->n_entries)
+        llg_fatal_allocation("clock domain read sets", domains->n_entries, (size_t)n);
+    if (domains->n_entries + (size_t)n > domains->entry_capacity) {
+        size_t capacity = domains->entry_capacity ? domains->entry_capacity : 1024u;
+        while (capacity < domains->n_entries + (size_t)n) {
+            if (capacity > SIZE_MAX / 2u / sizeof(llg_domain_entry_t))
+                llg_fatal_allocation("clock domain read sets", capacity, 2);
+            capacity *= 2u;
+        }
+        llg_domain_entry_t* entries = (llg_domain_entry_t*)llg_checked_malloc(
+            capacity, sizeof(*entries), "clock domain read sets");
+        if (domains->n_entries)
+            memcpy(entries, domains->entries, domains->n_entries * sizeof(*entries));
+        free(domains->entries);
+        domains->entries = entries;
+        domains->entry_capacity = capacity;
+    }
+    for (int32_t i = 0; i < n; i++) {
+        const llg_wait_dependency_t* dependency = &deps[i];
+        const void* key = dependency->sig ? (const void*)dependency->sig
+                                          : (const void*)dependency->real;
+        uint32_t width = dependency->sig ? dependency->width : 0u;
+        if (width && (dependency->lsb >= llg_sv4_width(*dependency->sig) ||
+                      width > llg_sv4_width(*dependency->sig) - dependency->lsb)) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "invalid packed-prefix clock domain read");
+            abort();
+        }
+        size_t at = domains->n_entries++;
+        domains->entries[at] =
+            (llg_domain_entry_t){key, id, width ? dependency->lsb : 0u, width, (uint32_t)at};
+    }
+    domains->reads_owner = self;
+}
+
+// The fanout of the combinational members that read `key` (comb_build_fanouts),
+// whose subscription stands behind every other on its row, or NULL.
+static llg_comb_fanout_t* domain_comb_fanout(const void* key) {
+    llg_wait_source_t* row = wait_source_find(key);
+    llg_comb_fanout_t* fanout = NULL;
+    for (llg_wait_subscription_t* node = row ? row->head : NULL; node; node = node->next)
+        if (node->wait == &g.comb.sentinel) fanout = (llg_comb_fanout_t*)(void*)node;
+    return fanout;
+}
+
+// By storage, then by member and bits: no two distinct entries tie.
+static int32_t domain_entry_compare(const void* left, const void* right) {
+    const llg_domain_entry_t* first = (const llg_domain_entry_t*)left;
+    const llg_domain_entry_t* second = (const llg_domain_entry_t*)right;
+    uintptr_t first_key = (uintptr_t)first->key, second_key = (uintptr_t)second->key;
+    if (first_key != second_key) return first_key < second_key ? -1 : 1;
+    if (first->id != second->id) return first->id < second->id ? -1 : 1;
+    if (first->lsb != second->lsb) return first->lsb < second->lsb ? -1 : 1;
+    if (first->width != second->width) return first->width < second->width ? -1 : 1;
+    return first->at < second->at ? -1 : first->at > second->at;
+}
+
+static LLG_COLD LLG_OUTLYING void domain_skip_grow(llg_domain_t* d, uint32_t capacity) {
+    uint32_t* skip = (uint32_t*)llg_checked_malloc(capacity, sizeof(*skip), "clock domain skips");
+    uint32_t* ids = (uint32_t*)llg_checked_malloc(capacity, sizeof(*ids), "clock domain skips");
+    for (uint32_t i = 0; i < capacity; i++) skip[i] = ids[i] = LLG_DOMAIN_SKIP_NONE;
+    if (d->skip) {
+        memcpy(skip, d->skip, d->count * sizeof(*skip));
+        memcpy(ids, d->ids, d->count * sizeof(*ids));
+    }
+    free(d->skip);
+    free(d->ids);
+    d->skip = skip;
+    d->ids = ids;
+}
+
+// Member `self` joined `d` at `index`: it probes from its first turn if it
+// named its read set.
+static LLG_COLD LLG_OUTLYING void domain_skip_join(llg_domain_t* d, const llg_proc_t* self,
+                                                   uint32_t index) {
+    llg_domains_t* domains = &g.domains;
+    if (!d->skip) domain_skip_grow(d, d->capacity);
+    if (domains->reads_owner != self) return;
+    domains->reads_owner = NULL;
+    uint32_t id = domains->n_skips - 1u;
+    d->skip[index] = d->ids[index] = id;
+    domains->skips[id].start = d->turns + 1u;
+    d->skipping++;
+}
+
+// Whether entry `at` of the sorted `entries`, of the storage whose entries
+// begin at `first`, is a reader: a member that names the same bits of one
+// storage twice reads them once.
+LLG_CO_INLINE int32_t domain_entry_reads(const llg_domain_entry_t* entries, size_t first,
+                                         size_t at) {
+    const llg_domain_entry_t* entry = &entries[at];
+    const llg_domain_entry_t* last = &entries[at - (at > first)];
+    return at == first || last->id != entry->id || last->lsb != entry->lsb ||
+           last->width != entry->width;
+}
+
+// Give every storage a member read set names its domain readers, at the
+// first turn of any domain: every member has joined.
+static LLG_COLD LLG_OUTLYING void domain_skip_build(void) {
+    llg_domains_t* domains = &g.domains;
+    llg_comb_t* comb = &g.comb;
+    domains->built = 1;
+    size_t n = domains->n_entries;
+    llg_domain_entry_t* entries = domains->entries;
+    domains->member_fanouts = (uint32_t*)llg_checked_calloc(
+        n ? n : 1u, sizeof(*domains->member_fanouts), "clock domain read sets");
+    domains->fanout_first = (uint32_t*)llg_checked_calloc(
+        (size_t)domains->n_skips + 1u, sizeof(*domains->fanout_first), "clock domain read sets");
+    // Entries were named member by member, in id order.
+    for (size_t i = 0; i < n; i++) domains->fanout_first[entries[i].id + 1u] = (uint32_t)i + 1u;
+    for (uint32_t id = 1; id <= domains->n_skips; id++)
+        if (domains->fanout_first[id] < domains->fanout_first[id - 1u])
+            domains->fanout_first[id] = domains->fanout_first[id - 1u];
+    llg_sort(entries, n, sizeof(*entries), domain_entry_compare);
+    // Storage no combinational member reads gets a fanout of its own.
+    size_t own = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (i && entries[i].key == entries[i - 1u].key) continue;
+        if (!domain_comb_fanout(entries[i].key)) own++;
+    }
+    if (own > UINT32_MAX - 1u - (size_t)comb->n_fanouts)
+        llg_fatal_allocation("clock domain fanouts", own, 1);
+    domains->fanouts = (llg_comb_fanout_t*)llg_checked_calloc(
+        own ? own : 1u, sizeof(*domains->fanouts), "clock domain fanouts");
+    domains->fanout_keys = (const void**)llg_checked_calloc(
+        own ? own : 1u, sizeof(*domains->fanout_keys), "clock domain fanouts");
+    domains->n_comb_fanouts = comb->n_fanouts;
+    size_t n_all = (size_t)comb->n_fanouts + own;
+    domains->reader_first = (uint32_t*)llg_checked_calloc(
+        n_all + 1u, sizeof(*domains->reader_first), "clock domain fanouts");
+    domains->fanout_active = (uint32_t*)llg_checked_calloc(
+        n_all ? n_all : 1u, sizeof(*domains->fanout_active), "clock domain fanouts");
+    comb->sentinel.kind = W_COMB;
+    // Each storage's fanout and the count of its readers, then their places.
+    for (size_t first = 0, end; first < n; first = end) {
+        const void* key = entries[first].key;
+        llg_comb_fanout_t* fanout = domain_comb_fanout(key);
+        uint32_t at;
+        if (fanout) {
+            at = (uint32_t)(fanout - comb->fanouts);
+        } else {
+            // Linked once a reader subscribes (domain_skip_subscribe).
+            domains->fanout_keys[domains->n_fanouts] = key;
+            domains->fanouts[domains->n_fanouts].node.wait = &comb->sentinel;
+            at = domains->n_comb_fanouts + domains->n_fanouts++;
+        }
+        uint32_t count = 0;
+        for (end = first; end < n && entries[end].key == key; end++) {
+            const llg_domain_entry_t* entry = &entries[end];
+            // A member that names one storage twice subscribes to it once.
+            int32_t again = end > first && entries[end - 1u].id == entry->id;
+            domains->member_fanouts[entry->at] = again ? LLG_DOMAIN_SKIP_NONE : at;
+            count += domain_entry_reads(entries, first, end);
+        }
+        domains->reader_first[at + 1u] = count;
+    }
+    for (size_t i = 0; i < n_all; i++) domains->reader_first[i + 1u] += domains->reader_first[i];
+    domains->readers = (llg_comb_reader_t*)llg_checked_calloc(
+        n_all && domains->reader_first[n_all] ? domains->reader_first[n_all] : 1u,
+        sizeof(*domains->readers), "clock domain readers");
+    for (size_t first = 0, end; first < n; first = end) {
+        // The first entry of a storage names its fanout.
+        uint32_t k = domains->reader_first[domains->member_fanouts[entries[first].at]];
+        for (end = first; end < n && entries[end].key == entries[first].key; end++) {
+            const llg_domain_entry_t* entry = &entries[end];
+            if (domain_entry_reads(entries, first, end))
+                domains->readers[k++] = (llg_comb_reader_t){entry->id, entry->lsb, entry->width};
+        }
+    }
+#ifdef LLG_DOMAIN_SKIP_REPORT
+    fprintf(stderr, "clock domain read sets: %zu entries, %u members, %u fanouts of their own\n",
+            n, domains->n_skips, domains->n_fanouts);
+#endif
+    free(domains->entries);
+    domains->entries = NULL;
+    domains->n_entries = domains->entry_capacity = 0;
+}
+
+// The subscription of the fanout of its own at `own` in `fanouts`, which a
+// reader takes, on the row of its storage: behind every other subscriber, as
+// a combinational member's (comb_build_fanouts); the row's `comb` flag
+// orders the marks of members, which readers of a domain do not need. A
+// write of the storage looks its row up, or (a nonblocking shadow) sees a
+// row created since it found none (nba_shadow_row), so every later change
+// marks.
+static void domain_fanout_link(uint32_t own) {
+    llg_comb_fanout_t* fanout = &g.domains.fanouts[own];
+    llg_wait_source_t* row = wait_source_get(g.domains.fanout_keys[own]);
+    llg_wait_subscription_t** tail = &row->head;
+    while (*tail) tail = &(*tail)->next;
+    fanout->node.source = row;
+    wait_subscription_insert(&fanout->node, tail);
+}
+
+// Member `id` takes (`delta` 1) or leaves (`delta` UINT32_MAX) the fanouts
+// of what it reads. A fanout of its own is linked when its first reader
+// subscribes and unlinked when its last one leaves, which frees a row
+// nothing else holds.
+static void domain_skip_subscribe(uint32_t id, uint32_t delta) {
+    llg_domains_t* domains = &g.domains;
+    for (uint32_t k = domains->fanout_first[id]; k < domains->fanout_first[id + 1u]; k++) {
+        uint32_t at = domains->member_fanouts[k];
+        if (at == LLG_DOMAIN_SKIP_NONE) continue;
+        uint32_t active = domains->fanout_active[at] += delta;
+        if (active != (delta == 1u ? 1u : 0u)) continue;
+        uint32_t comb = domains->n_comb_fanouts;
+        llg_comb_fanout_t* fanout =
+            at < comb ? &g.comb.fanouts[at] : &domains->fanouts[at - comb];
+        if (delta == 1u) {
+            fanout->count |= LLG_COMB_DOMAIN_READERS;
+            if (at >= comb) domain_fanout_link(at - comb);
+        } else {
+            fanout->count &= LLG_COMB_READERS;
+            if (at >= comb) wait_subscription_unlink(&fanout->node);
+        }
+    }
+    if (delta == 1u) domains->skip_state[id] |= LLG_DOMAIN_SKIP_SUBSCRIBED;
+    else domains->skip_state[id] = (uint8_t)(domains->skip_state[id] & ~LLG_DOMAIN_SKIP_SUBSCRIBED);
+}
+
+// The member at `index` of `d` runs every turn until its domain's retry.
+static void domain_skip_park(llg_domain_t* d, uint32_t index) {
+    d->skip[index] = LLG_DOMAIN_SKIP_NONE;
+    d->skipping--;
+    if (!d->parked++) d->retry = LLG_DOMAIN_SKIP_RETRY;
+}
+
+// Member `id`, at `index` of `d`, ran the last turn of a window: it
+// subscribes, stays subscribed or parks.
+static LLG_WARM LLG_NOINLINE void domain_skip_window(llg_domain_t* d, uint32_t index,
+                                                     uint32_t id) {
+    llg_domain_skip_t* w = &g.domains.skips[id];
+    uint64_t span = d->turns - w->start + 1u;
+    int32_t subscribed = (g.domains.skip_state[id] & LLG_DOMAIN_SKIP_SUBSCRIBED) != 0;
+    // A probing member counts its idle turns, a subscribed one those that ran.
+    uint64_t hits = subscribed ? span - w->count : w->count;
+    int32_t enough = hits * LLG_DOMAIN_SKIP_MIN_PARTS >= span;
+    w->start = d->turns + 1u;
+    w->count = 0;
+    if (subscribed) {
+        if (enough) return;
+        domain_skip_subscribe(id, UINT32_MAX);
+        domain_skip_park(d, index);
+    } else if (enough) {
+        // What it reads may have changed while it was unsubscribed.
+        g.domains.skip_state[id] |= LLG_DOMAIN_SKIP_RUN;
+        domain_skip_subscribe(id, 1u);
+    } else {
+        domain_skip_park(d, index);
+    }
+}
+
+// The parked members of `d` probe again.
+static LLG_COLD LLG_OUTLYING void domain_skip_retry(llg_domain_t* d) {
+    for (uint32_t i = 0; i < d->count; i++) {
+        uint32_t id = d->ids[i];
+        if (id == LLG_DOMAIN_SKIP_NONE || d->skip[i] != LLG_DOMAIN_SKIP_NONE) continue;
+        d->skip[i] = id;
+        g.domains.skip_state[id] = LLG_DOMAIN_SKIP_RUN;
+        g.domains.skips[id] = (llg_domain_skip_t){d->turns + 1u, 0u};
+        d->skipping++;
+    }
+    d->parked = 0;
+}
+
+#ifdef LLG_CO_DEBUG
+// The oracle: the turn member `index` skips runs, and must change nothing.
+static void domain_skip_oracle(llg_domain_t* d, uint32_t index, uint32_t id) {
+    llg_proc_t* p = d->members[index].proc;
+    uint64_t sequence = g.nba_sequence;
+    if (!domain_member_turn(d, index) || g.nba_sequence != sequence ||
+        (g.domains.skip_state[id] & LLG_DOMAIN_SKIP_RUN))
+        domain_misuse(p, "skipped a turn that changes something");
+}
+#endif
+
+// Skip the run of members from `index` on that skip their turns now, as
+// domain_run_skipping would one by one: each takes its pass of the zero-delay
+// limit (the carrier's counts for member 0) and leaves its name. A skipped
+// turn writes nothing of the member's. Returns the first member that does
+// not skip; sets `*tripped` when the limit stops the run there. With
+// LLG_CO_DEBUG the run is empty: every turn goes through the oracle.
+LLG_CO_INLINE uint32_t domain_skip_run(llg_domain_t* d, uint32_t index, int32_t* tripped) {
+    *tripped = 0;
+#ifdef LLG_CO_DEBUG
+    (void)d;
+    return index;
+#else
+    const uint8_t* state = g.domains.skip_state;
+    uint64_t passes = g.region_passes;
+    const uint64_t limit = g.zero_loop_limit;
+    uint32_t k = index;
+    for (; k < d->woken; k++) {
+        uint32_t id = d->skip[k];
+        if (id == LLG_DOMAIN_SKIP_NONE || state[id] != LLG_DOMAIN_SKIP_SUBSCRIBED) break;
+        if (k) {
+            if (passes >= limit) {
+                *tripped = 1;
+                break;
+            }
+            passes++;
+        }
+    }
+#ifdef LLG_DOMAIN_SKIP_REPORT
+    g.domains.skip_turns += k - index;
+    g.domains.skipped += k - index;
+#endif
+    g.region_passes = passes;
+    if (k > index) g.last_process_name = d->members[k - 1u].name;
+    return k;
+#endif
+}
+
+// domain_run for a domain with members that may skip.
+static LLG_WARM LLG_NOINLINE void domain_run_skipping(llg_domain_t* d) {
+    llg_domains_t* domains = &g.domains;
+    if (LLG_CO_UNLIKELY(!domains->built)) domain_skip_build();
+    d->turns++;
+    if (d->parked && !--d->retry) domain_skip_retry(d);
+    if (!d->skipping || llg_process_steps_limited) {
+        domain_run(d);
+        return;
+    }
+    domains->running = d;
+    d->current = 0;
+    while (d->current < d->woken && !g.finish) {
+        int32_t tripped;
+        uint32_t index = domain_skip_run(d, d->current, &tripped);
+        d->current = index;
+        if (tripped) {
+            report_zero_delay_loop();
+            break;
+        }
+        if (index == d->woken) break;
+        // The member at `index` runs (or, with LLG_CO_DEBUG, may skip); the
+        // root frame of the next one is requested if it will run too.
+        uint32_t ahead = index + 1u;
+        if (ahead < d->woken) {
+            uint32_t later = d->skip[ahead];
+            if (later == LLG_DOMAIN_SKIP_NONE ||
+                domains->skip_state[later] != LLG_DOMAIN_SKIP_SUBSCRIBED)
+                domain_prefetch(d->members[ahead].proc);
+        }
+        if (index && !consume_limit(&g.region_passes, g.zero_loop_limit)) {
+            report_zero_delay_loop();
+            break;
+        }
+        g.last_process_name = d->members[index].name;
+        uint32_t id = d->skip[index];
+        if (id == LLG_DOMAIN_SKIP_NONE) {
+            if (domain_member_turn(d, index)) d->current++;
+            continue;
+        }
+        uint8_t* state = &domains->skip_state[id];
+#ifdef LLG_DOMAIN_SKIP_REPORT
+        domains->skip_turns++;
+#endif
+        if (*state == LLG_DOMAIN_SKIP_SUBSCRIBED) {
+#ifdef LLG_CO_DEBUG
+            domain_skip_oracle(d, index, id);
+#endif
+#ifdef LLG_DOMAIN_SKIP_REPORT
+            domains->skipped++;
+#endif
+            d->current++;
+            continue;
+        }
+        *state = (uint8_t)(*state & ~LLG_DOMAIN_SKIP_RUN);
+        uint64_t sequence = g.nba_sequence;
+        if (!domain_member_turn(d, index)) continue;
+        int32_t idle = g.nba_sequence == sequence;
+        if (!idle) domains->skip_state[id] |= LLG_DOMAIN_SKIP_RUN;
+        llg_domain_skip_t* w = &domains->skips[id];
+        w->count += (domains->skip_state[id] & LLG_DOMAIN_SKIP_SUBSCRIBED) ? 1u : (uint32_t)idle;
+        if (d->turns - w->start + 1u >= LLG_DOMAIN_SKIP_PROBE) domain_skip_window(d, index, id);
+        d->current++;
+    }
+    domains->running = NULL;
+    // A domain left without members sleeps for good.
+    if (d->count) domain_arm_carrier(d);
+}
+
 static LLG_WARM LLG_NOINLINE llg_co_status_t domain_turn(llg_co_frame_t* co, llg_co_chain_t* ch) {
     (void)ch;
-    domain_run(((llg_domain_frame_t*)co)->domain);
+    llg_domain_t* d = ((llg_domain_frame_t*)co)->domain;
+    if (LLG_CO_UNLIKELY(d->skip != NULL)) domain_run_skipping(d);
+    else domain_run(d);
     return LLG_CO_PENDING;
 }
 
@@ -370,9 +927,36 @@ static LLG_OUTLYING void domains_release(void) {
         wait_payload_release(&carrier->wait);
         free_proc_record(carrier);
         free(d->members);
+        free(d->skip);
+        free(d->ids);
         free(d->specs);
         free(d);
     }
     address_index_release(&g.domains.index);
-    g.domains.running = NULL;
+    llg_domains_t* domains = &g.domains;
+#ifdef LLG_DOMAIN_SKIP_REPORT
+    if (domains->n_skips) {
+        fprintf(stderr, "clock domain skips: %" PRIu64 " of %" PRIu64 " turns\n",
+                domains->skipped, domains->skip_turns);
+        fprintf(stderr,
+                "clock domain member turns run: %" PRIu64 " (%" PRIu64 " without a read set, %" PRIu64
+                " parked)\n",
+                domains->member_turns, domains->untracked_turns, domains->parked_turns);
+    }
+#endif
+    for (uint32_t i = 0; i < domains->n_fanouts; i++) {
+        llg_comb_fanout_t* fanout = &domains->fanouts[i];
+        if (fanout->node.prev_link) wait_subscription_unlink(&fanout->node);
+    }
+    free(domains->skips);
+    free(domains->skip_state);
+    free(domains->entries);
+    free(domains->readers);
+    free(domains->fanouts);
+    free(domains->fanout_keys);
+    free(domains->reader_first);
+    free(domains->fanout_active);
+    free(domains->member_fanouts);
+    free(domains->fanout_first);
+    *domains = (llg_domains_t){0};
 }

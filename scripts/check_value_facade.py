@@ -46,6 +46,8 @@ METADATA = {
     'rt/scheduler/combinational.c': ('dependency', 'entry', 'first', 'last', 'net', 'reader',
                                      'second'),
     'rt/scheduler/concurrent_assertions.c': ('local',),
+    # Clock domain read set entries and their readers: the bits a member reads.
+    'rt/scheduler/domains.c': ('dependency', 'entry', 'first', 'last', 'second'),
     'rt/scheduler/dependencies.c': ('dependency', 'single'),
     'rt/scheduler/file_io.c': ('target',),
     'rt/scheduler/force.c': ('part',),

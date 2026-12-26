@@ -297,6 +297,9 @@ pub struct LintRunConfig {
 pub struct SimulatorConfig {
     pub stop_policy: Option<StopPolicy>,
     pub optimize: Option<bool>,
+    /// Whether clock domain members skip the turns that provably change
+    /// nothing (`OptConfig::skip_idle`).
+    pub skip_idle: Option<bool>,
     /// Module path reject and error limits in percent of each delay.
     pub pulse_reject: Option<u8>,
     pub pulse_error: Option<u8>,

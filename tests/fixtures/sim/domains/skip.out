@@ -1,0 +1,30 @@
+5: sum=0 net=0 gate=0 bus=0 real=0 en=x call=0 pipe=0 acc=2 cnt=5 stage=4 late=0 past=0 forced=0 arr=22 w=5 ram=0 seen=0 fifo=0 big=0 pick=dd rom=2 filled=31
+10: sum=3 net=0 gate=0 bus=0 real=0 en=x call=6 pipe=0 acc=2 cnt=10 stage=4 late=0 past=0 forced=0 arr=22 w=5 ram=0 seen=0 fifo=0 big=0 pick=dd rom=2 filled=31
+15: sum=3 net=0 gate=0 bus=0 real=0 en=x call=6 pipe=3 acc=2 cnt=15 stage=7 late=0 past=0 forced=0 arr=22 w=5 ram=0 seen=3 fifo=0 big=0 pick=dd rom=2 filled=31
+20: sum=10 net=7 gate=0 bus=0 real=0 en=x call=6 pipe=3 acc=9 cnt=20 stage=7 late=0 past=0 forced=0 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+25: sum=10 net=7 gate=0 bus=0 real=0 en=x call=6 pipe=10 acc=9 cnt=25 stage=7 late=0 past=0 forced=0 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+a is 3 with en
+30: sum=10 net=3 gate=1 bus=0 real=0 en=7 call=6 pipe=10 acc=9 cnt=30 stage=7 late=0 past=0 forced=0 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+a is 3 with en
+a is 3 with en
+a is 3 with en
+a is 3 with en
+a is 3 with en
+35: sum=10 net=3 gate=1 bus=0 real=0 en=7 call=6 pipe=10 acc=9 cnt=35 stage=7 late=0 past=1 forced=0 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+a is 3 with en
+a is 3 with en
+a is 3 with en
+a is 3 with en
+40: sum=10 net=7 gate=0 bus=0 real=0 en=7 call=6 pipe=10 acc=9 cnt=40 stage=7 late=0 past=1 forced=0 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+45: sum=10 net=7 gate=0 bus=0 real=5 en=7 call=6 pipe=10 acc=9 cnt=45 stage=7 late=0 past=0 forced=0 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+50: sum=16 net=7 gate=0 bus=0 real=5 en=7 call=18 pipe=10 acc=9 cnt=50 stage=7 late=0 past=0 forced=0 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+55: sum=16 net=7 gate=0 bus=0 real=5 en=7 call=18 pipe=16 acc=9 cnt=55 stage=13 late=0 past=0 forced=1 arr=22 w=5 ram=3 seen=3 fifo=0 big=1 pick=dd rom=2 filled=31
+60: sum=10 net=1 gate=0 bus=0 real=5 en=7 call=18 pipe=16 acc=3 cnt=60 stage=13 late=0 past=0 forced=1 arr=22 w=5 ram=9 seen=9 fifo=7 big=8 pick=dd rom=2 filled=31
+65: sum=10 net=1 gate=0 bus=0 real=5 en=7 call=18 pipe=10 acc=3 cnt=65 stage=13 late=0 past=0 forced=1 arr=22 w=5 ram=9 seen=9 fifo=7 big=8 pick=dd rom=2 filled=31
+70: sum=10 net=1 gate=0 bus=10 real=5 en=7 call=18 pipe=10 acc=3 cnt=70 stage=13 late=0 past=0 forced=1 arr=22 w=5 ram=9 seen=9 fifo=7 big=8 pick=dd rom=2 filled=31
+75: sum=10 net=1 gate=0 bus=10 real=5 en=7 call=18 pipe=10 acc=3 cnt=75 stage=13 late=1 past=0 forced=1 arr=55 w=5 ram=9 seen=9 fifo=7 big=8 pick=aa rom=2 filled=31
+80: sum=5 net=1 gate=0 bus=10 real=5 en=7 call=8 pipe=10 acc=3 cnt=80 stage=13 late=1 past=0 forced=1 arr=55 w=5 ram=9 seen=9 fifo=7 big=8 pick=aa rom=4 filled=31
+85: sum=5 net=1 gate=0 bus=10 real=5 en=7 call=8 pipe=5 acc=3 cnt=85 stage=8 late=1 past=0 forced=1 arr=55 w=5 ram=9 seen=9 fifo=7 big=8 pick=aa rom=4 filled=31
+90: sum=5 net=1 gate=0 bus=10 real=5 en=7 call=8 pipe=5 acc=3 cnt=90 stage=8 late=1 past=0 forced=1 arr=55 w=5 ram=9 seen=9 fifo=7 big=8 pick=aa rom=4 filled=41
+95: sum=5 net=1 gate=0 bus=10 real=5 en=7 call=8 pipe=5 acc=3 cnt=95 stage=8 late=1 past=0 forced=1 arr=55 w=5 ram=9 seen=9 fifo=7 big=8 pick=aa rom=4 filled=41
+100: sum=5 net=1 gate=0 bus=10 real=5 en=7 call=8 pipe=5 acc=3 cnt=100 stage=8 late=1 past=0 forced=1 arr=55 w=5 ram=9 seen=9 fifo=7 big=8 pick=aa rom=4 filled=41

@@ -86,3 +86,35 @@ step budget, a policy the standard does not have) the ninth step, the last
 loop step of the second turn at 15 ns, stops the run with the
 nonconvergence error naming the process, after the first two lines. 1
 member.
+
+`skip.sv`: idle member turns (`simulator.skip_idle`, on by default with
+optimization) over 100 cycles. Fifteen members of the testbench and one in
+each of four instances of a module (one shared body) read storage that one
+kind of writer changes now and then: a continuous assignment, a net of two
+drivers, a gate, the low bits of a vector whose high bits change every
+cycle, a real variable, a register of another member, a private and a
+static block variable read back, a function call, a module port, and array
+cells at a run-time index: of a memory only the testbench writes, of one a
+member writes and a continuous assignment reads as well (so it keeps its
+contents marker anyway), of a four-cell one a member writes (watched cell by
+cell), through a function, and of an array a whole-array assignment
+rewrites; one counts every cycle. They watch what they read and assign
+(not `idx`, which nothing writes) and skip the turns where none of it
+changed (`sim_domains` counts the turns skipped, and in a `LLG_CO_DEBUG`
+model each skipped turn runs and must change nothing). Ten members may not
+skip and run every turn: a `$time` condition, `$past`, a print, a variable a
+`force` changes, an array a task's output argument fills, the reader of a
+65-cell array a member writes that nothing else watches (a marker would cost
+every write, and it has more cells than a member watches one by one), the
+three writers of memories whose cells the testbench also stores, and `w`,
+which the testbench also updates before the edge in one time step. 16.9.3
+L22804-22806: "$past is evaluated in the current occurrence of (posedge clk)
+and returns the value of b sampled at the previous occurrence of (posedge
+clk)."; 10.6.2 L13390-13392: "When released, then if the variable is not
+driven by a continuous assignment [...] the variable shall not immediately
+change value and shall maintain its current value until the next procedural
+assignment to the variable is executed."; 4.6 L3443 (above) for `w`: the
+member's update is executed after the testbench's and is the one that
+stays. 29 members, 19 of which may skip; the model names their read sets at
+16 joins. Every expected value is the reference's, and the same with
+`--no-skip-idle`; so are the waveforms.

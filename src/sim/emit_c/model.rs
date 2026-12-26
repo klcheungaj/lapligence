@@ -9,7 +9,7 @@ use super::names::{
 };
 use super::EmitError;
 use crate::sim::execution::{
-    CallMechanism, CoroutineId, ExecutionAnalysis, ExecutionModel, ExecutionProcess,
+    CallMechanism, ClockDomains, CoroutineId, ExecutionAnalysis, ExecutionModel, ExecutionProcess,
     SuspensionOperation,
 };
 use crate::sim::ir::{
@@ -493,7 +493,7 @@ fn render_coroutine_processes(
                     executable,
                     index,
                     execution.analysis(),
-                    execution.domains().is_member(executable),
+                    execution.domains(),
                     tables,
                     upper_bounds,
                 )?);
@@ -525,13 +525,12 @@ fn render_coroutine_processes(
                     artifacts.push(None);
                     continue;
                 }
-                let domain_member = domains.is_member(executable);
                 let artifact = render_coroutine_process(
                     model,
                     executable,
                     index,
                     analysis,
-                    domain_member,
+                    domains,
                     tables,
                     upper_bounds,
                 )?;
@@ -626,10 +625,11 @@ fn render_coroutine_process(
     executable: &ExecutionProcess,
     index: usize,
     analysis: &ExecutionAnalysis,
-    domain_member: bool,
+    domains: &ClockDomains,
     tables: RenderTables<'_, '_>,
     upper_bounds: &BTreeMap<usize, usize>,
 ) -> Result<Option<CoroutineArtifact>, String> {
+    let domain_member = domains.is_member(executable);
     let ctx = RCtx {
         value_backend: tables.backend,
         model,
@@ -655,6 +655,7 @@ fn render_coroutine_process(
         tables.names,
         tables.policy.outlines(&location),
         domain_member,
+        domains.skip_reads(executable),
         domain_member && !tables.asynchronous_aborts,
     )?;
     Ok(Some(CoroutineArtifact {

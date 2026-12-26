@@ -2537,6 +2537,21 @@ impl<'a> Codegen<'a> {
             )
         {
             process.set_armed(true);
+            if self.member_reads {
+                if let NodeKind::Stmt(StmtKind::EventControl {
+                    body: Some(body), ..
+                }) = self.kind(stmt)
+                {
+                    let body = *body;
+                    // A read the walk cannot express leaves the process
+                    // without a read set, and so unskippable.
+                    process.member_reads = self
+                        .with_interface_reads(path, body, true, |cg| {
+                            cg.collect_read_signals(path, body)
+                        })
+                        .ok();
+                }
+            }
         }
         self.model.processes.push(process);
         if is_final {

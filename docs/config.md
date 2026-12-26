@@ -181,6 +181,7 @@ server, accepted and ignored by `llg`.
 | `analysis.max_semantic_nodes` | integer | ls | size of a full analysis; default `1000000` |
 | `simulator.stop_policy` | `"resume"` \| `"exit"` | llg | `--stop-policy` |
 | `simulator.optimize` | bool | llg | `--no-opt` is `optimize = false` |
+| `simulator.skip_idle` | bool | llg | `--[no-]skip-idle`; default: `optimize` |
 | `simulator.pulse_reject`, `simulator.pulse_error` | integers 0 to 100 | llg | `--pulse-reject`, `--pulse-error` |
 | `simulator.pulse_style` | `"onevent"` \| `"ondetect"` | llg | `--pulse-style` |
 | `simulator.show_cancelled` | bool | llg | `--show-cancelled` / `--no-show-cancelled` |
@@ -437,6 +438,12 @@ severity = "error"
 - `stop_policy` (`"resume"` or `"exit"`) — `$stop` handling (`--stop-policy`,
   default `resume`).
 - `optimize` (bool) — simulator IR optimization passes; `false` is `--no-opt`.
+- `skip_idle` (bool, default: the value of `optimize`) — a clock domain member
+  passes over a turn that provably changes nothing: nothing it reads or writes
+  changed since a turn that queued no nonblocking update
+  ([feature status](sim_features.md)). Results are the same either way;
+  `false` (`--no-skip-idle`) runs every turn, for example to debug a
+  statement in a member. `--skip-idle` overrides `--no-opt`.
 - `pulse_reject`, `pulse_error` (integers 0 to 100, default 100) — the reject
   and error limits of module paths without a `PATHPULSE$` specparam, in percent
   of the path delay of each transition, truncated to whole time units

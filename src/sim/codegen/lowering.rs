@@ -794,6 +794,8 @@ fn lower_model_with(
     let lowering_stage = crate::profile::Stage::new("lowering");
     let mut cg = Codegen::new(&semantic);
     cg.dump_tasks = dump_tasks;
+    // A model with the VPI catalog has no clock domains to skip.
+    cg.member_reads = options.optimization.skip_idle && !options.vpi;
     // A dumped static function shows its result like any other variable.
     cg.vpi_return_signals =
         options.vpi || waveform.is_some() || (dump_tasks && db_dumps_waveforms(db));
@@ -1177,8 +1179,8 @@ fn finish_generation(
     crate::sim::opt::run(&mut execution, &options.optimization)
         .map_err(|error| error.to_string())?;
     // On the code the model runs: the arrays its dependencies read as a whole.
-    let (ir, processes) = execution.optimization_parts();
-    array_markers::mark_contents_markers(ir, Some(&*processes));
+    let (ir, processes, domains) = execution.storage_parts();
+    array_markers::mark_contents_markers(ir, Some(processes), domains.skip_dependencies());
     execution.validate().map_err(|error| error.to_string())?;
     drop(optimization_stage);
     let render_stage = crate::profile::Stage::new("render");
@@ -2490,6 +2492,9 @@ struct Codegen<'a> {
     /// driver waveform file); otherwise each lowers to
     /// [`IrStmt::WaveIgnored`] (decision S47-D16).
     dump_tasks: bool,
+    /// Armed procedures record what their statement reads
+    /// (`IrProcess::member_reads`, `OptConfig::skip_idle`).
+    member_reads: bool,
     /// `$dumpvars` arguments naming a variable, net or array element, checked
     /// against the finished storage catalog.
     wave_variable_targets: Vec<WaveVariableTarget>,
@@ -2999,6 +3004,7 @@ impl<'a> Codegen<'a> {
             sdf_logs: Vec::new(),
             final_procs: Vec::new(),
             dump_tasks: false,
+            member_reads: false,
             wave_variable_targets: Vec::new(),
             wave_subroutine_statics: Vec::new(),
             wave_block_records: Vec::new(),

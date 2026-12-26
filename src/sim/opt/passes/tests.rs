@@ -215,6 +215,7 @@ fn model_with(body: Vec<IrStmt>, signals: Vec<IrSignal>) -> IrModel {
             },
             callback_host: false,
             armed: false,
+            member_reads: None,
             continuous: None,
         }],
         redrives: Vec::new(),
@@ -250,6 +251,7 @@ fn fold_only() -> OptConfig {
         identities: false,
         prune_branches: false,
         unused_storage: false,
+        skip_idle: false,
     }
 }
 
@@ -259,6 +261,7 @@ fn idents_only() -> OptConfig {
         identities: true,
         prune_branches: false,
         unused_storage: false,
+        skip_idle: false,
     }
 }
 
@@ -268,6 +271,7 @@ fn prune_only() -> OptConfig {
         identities: false,
         prune_branches: true,
         unused_storage: false,
+        skip_idle: false,
     }
 }
 
@@ -277,6 +281,7 @@ fn storage_only() -> OptConfig {
         identities: false,
         prune_branches: false,
         unused_storage: true,
+        skip_idle: false,
     }
 }
 
@@ -908,6 +913,7 @@ fn prune_if_folded_nan_real_takes_then_zero_takes_else() {
         identities: false,
         prune_branches: true,
         unused_storage: false,
+        skip_idle: false,
     };
     let nan_div = IrExpr::new(
         IrExprKind::RealBin {
@@ -1883,6 +1889,7 @@ fn fold_and_identities_interleave_to_fixpoint() {
         identities: true,
         prune_branches: false,
         unused_storage: false,
+        skip_idle: false,
     };
     let mut m = model_with(vec![assign(IrLhs::Whole(0), shift())], sigs(1));
     run(&mut m, &both);

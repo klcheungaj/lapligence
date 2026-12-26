@@ -1141,6 +1141,9 @@ pub(in crate::sim) fn walk_storage_names_mut(model: &mut IrModel, f: &mut impl F
             dependency_names_mut(reads, f);
         }
         dependency_names_mut(&mut process.writes, f);
+        if let Some(reads) = &mut process.member_reads {
+            dependency_names_mut(reads, f);
+        }
         for pre in &mut process.pre_fns {
             pre_fn_names_mut(pre, f);
         }

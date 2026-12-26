@@ -1,0 +1,862 @@
+//! Clock domain members whose idle turns the runtime may skip (`OptConfig::skip_idle`).
+//!
+//! The runtime (`rt/scheduler/domains.c`, "Skipping idle turns") passes over a member's
+//! turn when nothing its read set names changed since its last turn and that turn held no
+//! nonblocking update. That is exact only when the turn computes its effects from that set
+//! alone and every write of the set reaches the runtime's marks. A member qualifies only on
+//! static facts that show both; anything unknown keeps it out:
+//!
+//! - its statement and the functions it calls read nothing but signals, cells of
+//!   fixed arrays, locals and constants and do nothing a skipped turn would drop: no
+//!   time, sampled value, random stream, runtime query, other array, container, object,
+//!   event or sequence state, foreign or virtual call, call output, print, severity task,
+//!   `unique` or `priority` check, immediate assertion or coverage counter, and a called
+//!   function stores only into its own automatic locals;
+//! - the read set is every signal those bodies read (`IrExprKind::SigRead`), whole, or as
+//!   the bit ranges lowering's read walk found (`IrProcess::member_reads`) when the bodies
+//!   read it only through constant selects; the contents of every array they read a cell
+//!   of (`IrExprKind::ArrayRead`), which then keeps a contents marker that every change of
+//!   a cell toggles (`codegen/lowering/array_markers.rs`). No signal it reads or assigns
+//!   is a net alias view or stored in a fixed array's cells, and each array is packed
+//!   model storage (no net, real, activation or bound array) whose marker costs no store
+//!   of a running model: one that keeps a marker anyway (another dependency names its
+//!   contents) or that only `initial` procedures store into. A small dense array is
+//!   watched cell by cell instead (`IrDependency::ArrayElement`, at most
+//!   [`WATCHED_CELLS`] cells); a larger one keeps the member out;
+//! - no other process or subroutine assigns what it assigns, a signal or an array it
+//!   stores cells of, so a queued update of another writer never competes with one it
+//!   would have issued;
+//! - every write of a signal or array it reads or assigns is an assignment's own target
+//!   (a nonblocking, blocking or continuous assignment), which generated code stores
+//!   through the publishing or marking paths; a call's output, a reference actual, a force or
+//!   release, a system task or file read, a virtual interface, a timing check notifier, a
+//!   UDP or clocking drive, an initializer that runs as a process or any write the storage
+//!   walk reports outside an assignment keeps the readers out;
+//! - the model has no writer the storage walk does not report: no switch network, module
+//!   path, SDF annotation, randomization, checker free variable, DPI export or VPI
+//!   application.
+//!
+//! Storage and arrays nothing stores into after the initializers never change and stay out
+//! of the set. Neither do the targets the member alone stores into, unless it reads them:
+//! only its own turns change them, and a turn it skips would store the values they hold
+//! already. The result changes no IR; the emitter names the read set at the member's join.
+
+use std::collections::{HashMap, HashSet};
+
+use super::domains::{waits_on_edges_first, ClockDomains};
+use super::ExecutionProcess;
+use crate::sim::ir::{
+    IrCallArg, IrDependency, IrExpr, IrExprKind, IrLhs, IrModel, IrProcessKind, IrStmt, IrSysFunc,
+    IrType,
+};
+use crate::sim::opt::{
+    walk_expr_mut, walk_stmts_mut, walk_storage_references, SignalNames, StorageRefs,
+};
+
+/// The members of `domains` whose idle turns may be skipped, with the read sets the
+/// runtime watches for them (what each turn reads that something else may change). Takes
+/// the read ranges lowering left on the processes. A set that names an array's contents needs the
+/// array's contents marker ([`crate::sim::ir::IrArray::contents_marker`]).
+pub(super) fn skippable(
+    ir: &mut IrModel,
+    processes: &mut [ExecutionProcess],
+    domains: &ClockDomains,
+) -> HashMap<usize, Vec<IrDependency>> {
+    let mut hints = ir
+        .processes
+        .iter_mut()
+        .map(|process| process.member_reads.take())
+        .collect::<Vec<_>>();
+    let mut skippable = HashMap::new();
+    if domains.members() == 0 || !model_admits(ir) {
+        return skippable;
+    }
+    let writers = Writers::of(ir, processes);
+    let mut functions = Functions::new(ir.funcs.len());
+    for process in processes.iter_mut() {
+        if !domains.is_member(process) {
+            continue;
+        }
+        let index = process.semantic_process;
+        let [block] = process.blocks.as_mut_slice() else {
+            continue;
+        };
+        let Some(body) = waits_on_edges_first(&block.operations).map(<[IrStmt]>::len) else {
+            continue;
+        };
+        let start = block.operations.len() - body;
+        let mut uses = Uses::default();
+        if !statements_pure(&mut block.operations[start..], &mut uses) {
+            continue;
+        }
+        let Some(called) = functions.reach(ir, &writers.names, &uses.callees) else {
+            continue;
+        };
+        for &function in &called {
+            uses.reads.extend_from_slice(functions.reads(function));
+            uses.arrays.extend_from_slice(functions.arrays(function));
+        }
+        let Some(written) = writers.assigned_by(&block.operations[start..]) else {
+            continue;
+        };
+        let hints = hints
+            .get_mut(index)
+            .and_then(Option::take)
+            .unwrap_or_default();
+        if let Some(set) = writers.read_set(ir, index, &uses, &hints, &written) {
+            skippable.insert(index, set);
+        }
+    }
+    skippable
+}
+
+/// Whether every writer of the model's signals is a statement the storage walk reports.
+fn model_admits(ir: &IrModel) -> bool {
+    !ir.vpi_catalog
+        && ir.vpi_compile_calls.is_empty()
+        && ir.switch_network.is_empty()
+        && ir.module_paths.is_empty()
+        && ir.sdf_annotations.is_empty()
+        && ir.rand_problems.is_empty()
+        && ir.free_variables.is_empty()
+        && ir
+            .funcs
+            .iter()
+            .all(|function| function.dpi_export.is_none())
+}
+
+/// Who stores into one storage as the target of an assignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Who {
+    Nobody,
+    Process(usize),
+    /// Two processes, or anything that is no process body.
+    Many,
+}
+
+impl Who {
+    fn join(self, other: Who) -> Who {
+        match (self, other) {
+            (Who::Nobody, who) | (who, Who::Nobody) => who,
+            (Who::Process(a), Who::Process(b)) if a == b => self,
+            _ => Who::Many,
+        }
+    }
+}
+
+/// The storage-walk recorder: by storage, who assigns it and whether anything else
+/// stores into it.
+struct Writers {
+    names: SignalNames,
+    /// By signal: the first signal of its C name (one storage).
+    storage: Vec<usize>,
+    assigned: Vec<Who>,
+    other: Vec<bool>,
+    /// By storage: some signal of it is a net alias member.
+    aliased: Vec<bool>,
+    /// The C names of signals stored in a fixed array's cells.
+    cells: HashSet<String>,
+    /// By array, as `assigned` and `other` by storage.
+    array_assigned: Vec<Who>,
+    array_other: Vec<bool>,
+    /// By array: some dependency names its contents, so it keeps a contents marker.
+    array_marked: Vec<bool>,
+    /// By array: an assignment outside an `initial` procedure stores its cells.
+    array_running: Vec<bool>,
+    /// By process: an `initial` procedure.
+    initial: Vec<bool>,
+    process: Option<usize>,
+    /// The signal, or the array, the assignment the walk is in names as its target root.
+    target: Option<usize>,
+    array_target: Option<usize>,
+}
+
+impl Writers {
+    fn of(ir: &IrModel, processes: &[ExecutionProcess]) -> Self {
+        let names = SignalNames::new(&ir.signals);
+        let storage = ir
+            .signals
+            .iter()
+            .enumerate()
+            .map(|(index, signal)| names.get(&signal.c_name).unwrap_or(index))
+            .collect::<Vec<_>>();
+        let cells = ir
+            .arrays
+            .iter()
+            .filter_map(|array| array.net.as_ref())
+            .flat_map(|net| net.stored.iter())
+            .filter_map(|(_, cell)| ir.signals.get(*cell))
+            .map(|signal| signal.c_name.clone())
+            .collect();
+        let mut aliased = vec![false; ir.signals.len()];
+        for (signal, record) in ir.signals.iter().enumerate() {
+            aliased[storage[signal]] |= !record.net_alias.is_empty();
+        }
+        let mut writers = Self {
+            names,
+            storage,
+            assigned: vec![Who::Nobody; ir.signals.len()],
+            other: vec![false; ir.signals.len()],
+            aliased,
+            cells,
+            array_assigned: vec![Who::Nobody; ir.arrays.len()],
+            array_other: vec![false; ir.arrays.len()],
+            array_marked: vec![false; ir.arrays.len()],
+            array_running: vec![false; ir.arrays.len()],
+            initial: ir
+                .processes
+                .iter()
+                .map(|process| process.kind() == IrProcessKind::Initial)
+                .collect(),
+            process: None,
+            target: None,
+            array_target: None,
+        };
+        walk_storage_references(ir, Some(processes), &mut writers);
+        writers
+    }
+
+    /// The storage a whole or packed-range hint names, with the bits it names (`None`:
+    /// all), when the name is current and the range lies inside the storage.
+    fn hint(&self, ir: &IrModel, dependency: &IrDependency) -> Option<(usize, Option<(u32, u32)>)> {
+        let (name, range) = match dependency {
+            IrDependency::Scalar(name) | IrDependency::Real(name) => (name, None),
+            IrDependency::PackedRange {
+                storage,
+                lsb,
+                width,
+            } => match storage.as_ref() {
+                IrDependency::Scalar(name) => (name, Some((*lsb, *width))),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let storage = self.storage[self.names.get(name)?];
+        if let Some((lsb, width)) = range {
+            let total = match ir.signals[storage].ty {
+                IrType::Packed { width, .. } => width,
+                IrType::Real { .. } => return None,
+            };
+            if width == 0 || lsb.checked_add(width).is_none_or(|end| end > total) {
+                return None;
+            }
+        }
+        Some((storage, range))
+    }
+
+    /// Whether `storage` is signal storage the runtime can watch: no net alias view and no
+    /// fixed array's cell.
+    fn watchable(&self, ir: &IrModel, storage: usize) -> bool {
+        !self.aliased[storage] && !self.cells.contains(&ir.signals[storage].c_name)
+    }
+
+    /// Whether the runtime can watch the contents of `array`: packed model storage whose
+    /// every store is an assignment's, so each change of a cell toggles its contents
+    /// marker.
+    fn array_watchable(&self, ir: &IrModel, array: usize) -> bool {
+        ir.arrays
+            .get(array)
+            .is_some_and(|record| record.is_model_storage() && !record.real && !record.is_net())
+            && !self.array_other[array]
+    }
+
+    /// How a member watches `array` it reads, if it can: through the contents marker
+    /// when the array keeps one anyway or only `initial` procedures store its cells (the
+    /// marker then costs no store after those), else cell by cell when it is dense and
+    /// has at most [`WATCHED_CELLS`] cells, whose stores then mark like any variable's.
+    fn array_watch(&self, ir: &IrModel, array: usize) -> Option<ArrayWatch> {
+        if !self.array_watchable(ir, array) {
+            return None;
+        }
+        if self.array_assigned[array] == Who::Nobody {
+            return Some(ArrayWatch::Constant);
+        }
+        if self.array_marked[array] || !self.array_running[array] {
+            return Some(ArrayWatch::Contents);
+        }
+        let record = &ir.arrays[array];
+        (!record.sparse() && record.total <= WATCHED_CELLS)
+            .then_some(ArrayWatch::Cells(record.total))
+    }
+
+    /// The dependency on all of `storage`.
+    fn whole(ir: &IrModel, storage: usize) -> IrDependency {
+        let signal = &ir.signals[storage];
+        match signal.ty {
+            IrType::Real { .. } => IrDependency::Real(signal.c_name.clone()),
+            IrType::Packed { .. } => IrDependency::Scalar(signal.c_name.clone()),
+        }
+    }
+
+    /// The storages and the arrays the assignments of `body` store into, when each is a
+    /// plain signal or a cell of a fixed array.
+    fn assigned_by(&self, body: &[IrStmt]) -> Option<Written> {
+        let mut written = Written::default();
+        let mut plain = true;
+        each_assignment(body, &mut |lhs| match assignment_root(lhs) {
+            AssignmentRoot::Signal(signal) => written.storages.push(self.storage[signal]),
+            // Else an automatic local of the body.
+            AssignmentRoot::Address(address) => {
+                if let Some(signal) = self.names.get(address) {
+                    written.storages.push(self.storage[signal]);
+                }
+            }
+            AssignmentRoot::Array(array) => written.arrays.push(array),
+            AssignmentRoot::Other => plain = false,
+        });
+        for list in [&mut written.storages, &mut written.arrays] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        plain.then_some(written)
+    }
+
+    /// The read set of member `process`: what `uses` reads (signal reads, whole or only
+    /// through constant selects, then arrays), when each is watchable storage whose every
+    /// writer is an assignment and `written` only storage and arrays the member alone
+    /// assigns. A storage read only through constant selects is watched over the ranges
+    /// `hints` give it, when they give only ranges.
+    fn read_set(
+        &self,
+        ir: &IrModel,
+        process: usize,
+        uses: &Uses,
+        hints: &[IrDependency],
+        written: &Written,
+    ) -> Option<Vec<IrDependency>> {
+        let reads = &uses.reads;
+        // By storage read: whether some read takes it whole, in first-read order.
+        let mut order = Vec::new();
+        let mut whole: HashMap<usize, bool> = HashMap::new();
+        for read in reads {
+            let storage = self.storage[read.signal];
+            if self.other[storage] || !self.watchable(ir, storage) {
+                return None;
+            }
+            whole
+                .entry(storage)
+                .and_modify(|whole| *whole |= read.whole)
+                .or_insert_with(|| {
+                    order.push(storage);
+                    read.whole
+                });
+        }
+        let mut ranges: HashMap<usize, Vec<(u32, u32)>> = HashMap::new();
+        for (storage, range) in hints.iter().filter_map(|hint| self.hint(ir, hint)) {
+            match (range, whole.get_mut(&storage)) {
+                (Some(range), Some(false)) => ranges.entry(storage).or_default().push(range),
+                (None, Some(whole)) => *whole = true,
+                _ => {}
+            }
+        }
+        let mut arrays = uses.arrays.clone();
+        arrays.sort_unstable();
+        arrays.dedup();
+        let watches = arrays
+            .iter()
+            .map(|&array| self.array_watch(ir, array))
+            .collect::<Option<Vec<_>>>()?;
+        if !written.arrays.iter().all(|&array| {
+            self.array_watchable(ir, array) && self.array_assigned[array] == Who::Process(process)
+        }) {
+            return None;
+        }
+        let mut set = Vec::with_capacity(order.len() + arrays.len());
+        for storage in order {
+            // Nothing stores into it after the initializers: it never changes.
+            if self.assigned[storage] == Who::Nobody && !self.other[storage] {
+                continue;
+            }
+            match ranges.get_mut(&storage).filter(|_| !whole[&storage]) {
+                Some(storage_ranges) => {
+                    storage_ranges.sort_unstable();
+                    storage_ranges.dedup();
+                    let name = &ir.signals[storage].c_name;
+                    set.extend(storage_ranges.iter().map(|&(lsb, width)| {
+                        IrDependency::PackedRange {
+                            storage: Box::new(IrDependency::Scalar(name.clone())),
+                            lsb,
+                            width,
+                        }
+                    }));
+                }
+                None => set.push(Self::whole(ir, storage)),
+            }
+        }
+        for (array, watch) in arrays.into_iter().zip(watches) {
+            match watch {
+                ArrayWatch::Constant => {}
+                ArrayWatch::Contents => set.push(IrDependency::ArrayContents(array)),
+                ArrayWatch::Cells(total) => {
+                    set.extend((0..total).map(|index| IrDependency::ArrayElement { array, index }))
+                }
+            }
+        }
+        let alone = written.storages.iter().all(|&storage| {
+            !self.other[storage]
+                && self.watchable(ir, storage)
+                && self.assigned[storage] == Who::Process(process)
+        });
+        alone.then_some(set)
+    }
+}
+
+/// What an assignment's target stores into.
+enum AssignmentRoot<'a> {
+    Signal(usize),
+    /// A cell of a fixed array.
+    Array(usize),
+    /// A C address: a local, or the storage a signal's name spells.
+    Address(&'a str),
+    Other,
+}
+
+fn assignment_root(lhs: &IrLhs) -> AssignmentRoot<'_> {
+    match lhs {
+        IrLhs::Whole(signal)
+        | IrLhs::Bit(signal, ..)
+        | IrLhs::Part(signal, ..)
+        | IrLhs::IdxPart(signal, ..) => AssignmentRoot::Signal(*signal),
+        IrLhs::PackedSelect { target, .. } | IrLhs::TaggedSelect { target, .. } => {
+            assignment_root(target)
+        }
+        IrLhs::WholeRef { addr, .. } => AssignmentRoot::Address(addr.trim_start_matches('&')),
+        IrLhs::ArrayElem { arr, .. } => AssignmentRoot::Array(*arr),
+        IrLhs::Ref { .. } | IrLhs::Stream { .. } => AssignmentRoot::Other,
+    }
+}
+
+/// Every assignment target in `body`, nested statements included.
+fn each_assignment(body: &[IrStmt], visit: &mut impl FnMut(&IrLhs)) {
+    for statement in body {
+        match statement.unlocated() {
+            IrStmt::Assign { lhs, .. } | IrStmt::DelayedAssign { lhs, .. } => visit(lhs),
+            IrStmt::Block(body) | IrStmt::ActivationScope { body, .. } => {
+                each_assignment(body, visit)
+            }
+            IrStmt::If { then_, els, .. } => {
+                each_assignment(then_, visit);
+                if let Some(els) = els {
+                    each_assignment(els, visit);
+                }
+            }
+            IrStmt::Case { items, .. } => {
+                for item in items {
+                    each_assignment(item.body(), visit);
+                }
+            }
+            IrStmt::While { body, .. } | IrStmt::Repeat { body, .. } => {
+                each_assignment(body, visit)
+            }
+            IrStmt::For {
+                init, incr, body, ..
+            } => {
+                each_assignment(init, visit);
+                each_assignment(incr, visit);
+                each_assignment(body, visit);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl StorageRefs for Writers {
+    fn names(&self) -> &SignalNames {
+        &self.names
+    }
+
+    fn read(&mut self, _signal: usize) {}
+
+    fn write(&mut self, signal: usize) {
+        let Some(&storage) = self.storage.get(signal) else {
+            return;
+        };
+        if self.target == Some(signal) {
+            // The assignment's own target; any further store of the statement
+            // (an output actual of a call in it) is another writer.
+            self.target = None;
+            let who = self.process.map_or(Who::Many, Who::Process);
+            self.assigned[storage] = self.assigned[storage].join(who);
+        } else {
+            self.other[storage] = true;
+        }
+    }
+
+    fn statement(&mut self, statement: &IrStmt) {
+        let root = match statement {
+            IrStmt::Assign { lhs, .. } | IrStmt::DelayedAssign { lhs, .. } => assignment_root(lhs),
+            _ => AssignmentRoot::Other,
+        };
+        (self.target, self.array_target) = match root {
+            AssignmentRoot::Signal(signal) => (Some(signal), None),
+            AssignmentRoot::Array(array) => (None, Some(array)),
+            AssignmentRoot::Address(_) | AssignmentRoot::Other => (None, None),
+        };
+    }
+
+    fn body(&mut self, process: Option<usize>) {
+        self.process = process;
+        self.target = None;
+        self.array_target = None;
+    }
+
+    fn sensitivity(&mut self, _process: Option<usize>) {
+        self.target = None;
+        self.array_target = None;
+    }
+
+    fn array_write(&mut self, array: usize) {
+        let Some(other) = self.array_other.get_mut(array) else {
+            return;
+        };
+        if self.array_target == Some(array) {
+            // The assignment's own target, as in `write`.
+            self.array_target = None;
+            let who = self.process.map_or(Who::Many, Who::Process);
+            self.array_assigned[array] = self.array_assigned[array].join(who);
+            if !self
+                .process
+                .is_some_and(|process| self.initial.get(process) == Some(&true))
+            {
+                self.array_running[array] = true;
+            }
+        } else {
+            *other = true;
+        }
+    }
+
+    fn dependency(&mut self, dependency: &IrDependency) {
+        match dependency {
+            IrDependency::ArrayContents(array) => {
+                if let Some(marked) = self.array_marked.get_mut(*array) {
+                    *marked = true;
+                }
+            }
+            IrDependency::PackedRange { storage, .. } => self.dependency(storage),
+            _ => {}
+        }
+    }
+
+    fn array_initializer(&mut self, array: usize, before_processes: bool) {
+        if !before_processes {
+            if let Some(other) = self.array_other.get_mut(array) {
+                *other = true;
+            }
+        }
+    }
+
+    fn initializer(&mut self, signal: usize, before_processes: bool) {
+        // An initializer that runs before every process is no writer.
+        if !before_processes {
+            if let Some(&storage) = self.storage.get(signal) {
+                self.other[storage] = true;
+            }
+        }
+    }
+}
+
+/// The most cells of an array that keeps no contents marker a member watches one by one:
+/// each is a reader entry of the member and a row of the cell, and each store of the
+/// cell marks.
+const WATCHED_CELLS: u64 = 64;
+
+/// How a member watches an array it reads.
+#[derive(Clone, Copy)]
+enum ArrayWatch {
+    /// Not at all: nothing stores into its cells after the initializers.
+    Constant,
+    /// Through the array's contents marker.
+    Contents,
+    /// Cell by cell, the array's cells counted.
+    Cells(u64),
+}
+
+/// What a member's assignments store into: signal storages and fixed arrays.
+#[derive(Default)]
+struct Written {
+    storages: Vec<usize>,
+    arrays: Vec<usize>,
+}
+
+/// One read of a signal by a body: `whole` unless it is the operand of a constant bit or
+/// part select.
+#[derive(Clone, Copy, Debug)]
+struct Read {
+    signal: usize,
+    whole: bool,
+}
+
+/// What a body reads and calls.
+#[derive(Default)]
+struct Uses {
+    reads: Vec<Read>,
+    /// The fixed arrays it reads cells of.
+    arrays: Vec<usize>,
+    callees: Vec<usize>,
+}
+
+/// Whether `statements` only branch, loop, declare locals, assign and call functions,
+/// with expressions that read nothing but signals, array cells, locals and constants.
+/// Their reads and the functions they call are added to `uses`.
+fn statements_pure(statements: &mut [IrStmt], uses: &mut Uses) -> bool {
+    let mut pure = true;
+    // The reads, and the operands of constant selects among them, by node address: the
+    // walk visits an operand before its select.
+    let mut reads = Vec::new();
+    let mut selected = HashSet::new();
+    walk_stmts_mut(statements, &mut |expression| {
+        if !expression_pure(expression, &mut uses.callees) {
+            pure = false;
+        }
+        match &expression.kind {
+            IrExprKind::SigRead(signal) => {
+                reads.push((*signal, std::ptr::from_ref::<IrExpr>(expression)));
+            }
+            IrExprKind::PartSel { base, .. } => {
+                selected.insert(std::ptr::from_ref::<IrExpr>(base));
+            }
+            IrExprKind::BitSel { base, idx } if matches!(idx.kind, IrExprKind::Const(_)) => {
+                selected.insert(std::ptr::from_ref::<IrExpr>(base));
+            }
+            IrExprKind::ArrayRead { arr, .. } => uses.arrays.push(*arr),
+            _ => {}
+        }
+    });
+    uses.reads
+        .extend(reads.into_iter().map(|(signal, node)| Read {
+            signal,
+            whole: !selected.contains(&node),
+        }));
+    pure && statements
+        .iter()
+        .all(|statement| statement_pure(statement, &mut uses.callees))
+}
+
+fn statement_pure(statement: &IrStmt, callees: &mut Vec<usize>) -> bool {
+    let all = |body: &[IrStmt], callees: &mut Vec<usize>| {
+        body.iter()
+            .all(|statement| statement_pure(statement, callees))
+    };
+    match statement.unlocated() {
+        IrStmt::Nop
+        | IrStmt::Label(_)
+        | IrStmt::Goto(_)
+        | IrStmt::Return { .. }
+        | IrStmt::Assign { .. }
+        | IrStmt::DelayedAssign { .. }
+        | IrStmt::DeclLocal { .. } => true,
+        IrStmt::Block(body) | IrStmt::ActivationScope { body, .. } => all(body, callees),
+        // A `unique` or `priority` violation reports at every evaluation.
+        IrStmt::If {
+            then_, els, check, ..
+        } => {
+            check.is_none()
+                && all(then_, callees)
+                && els.as_deref().is_none_or(|els| all(els, callees))
+        }
+        IrStmt::Case { items, check, .. } => {
+            check.is_none() && items.iter().all(|item| all(item.body(), callees))
+        }
+        IrStmt::While { body, .. } | IrStmt::Repeat { body, .. } => all(body, callees),
+        IrStmt::For {
+            init, incr, body, ..
+        } => all(init, callees) && all(incr, callees) && all(body, callees),
+        IrStmt::Call(call) => {
+            if call.virtual_dispatch
+                || call.virtual_call.is_some()
+                || call.receiver.is_some()
+                || !call.copyouts.is_empty()
+                || !call.temps.is_empty()
+                || !values_only(&call.args)
+            {
+                return false;
+            }
+            callees.push(call.f);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether one expression node reads nothing but storage, array cells, locals and
+/// constants; a call adds its callee to `callees`.
+fn expression_pure(expression: &IrExpr, callees: &mut Vec<usize>) -> bool {
+    match &expression.kind {
+        IrExprKind::Const(_)
+        | IrExprKind::SigRead(_)
+        | IrExprKind::LocalRead(_)
+        | IrExprKind::FormalRead(_)
+        | IrExprKind::Bin { .. }
+        | IrExprKind::Un { .. }
+        | IrExprKind::Mux { .. }
+        | IrExprKind::Concat { .. }
+        | IrExprKind::Replicate { .. }
+        | IrExprKind::Inside { .. }
+        | IrExprKind::BitSel { .. }
+        | IrExprKind::PartSel { .. }
+        | IrExprKind::IdxPartSel { .. }
+        | IrExprKind::CastToReal { .. }
+        | IrExprKind::CastToPacked { .. }
+        | IrExprKind::Resize { .. }
+        | IrExprKind::Convert { .. }
+        | IrExprKind::BitStreamCast { .. }
+        | IrExprKind::ToTwoState { .. }
+        | IrExprKind::Fill(_)
+        | IrExprKind::RealBin { .. }
+        | IrExprKind::RealUn { .. }
+        | IrExprKind::ArrayRead { .. } => true,
+        IrExprKind::SysFunc(function) => matches!(
+            function.as_ref(),
+            IrSysFunc::Math { .. }
+                | IrSysFunc::Clog2(_)
+                | IrSysFunc::Bits(_)
+                | IrSysFunc::BitQuery { .. }
+                | IrSysFunc::Rtoi(_)
+                | IrSysFunc::Itor(_)
+                | IrSysFunc::RealToBits(_)
+                | IrSysFunc::BitsToReal(_)
+                | IrSysFunc::ShortRealToBits(_)
+                | IrSysFunc::BitsToShortReal(_)
+        ),
+        IrExprKind::CallFn(call) => {
+            if call.virtual_dispatch
+                || call.virtual_call.is_some()
+                || call.receiver.is_some()
+                || call.void_x
+                || !values_only(&call.args)
+            {
+                return false;
+            }
+            callees.push(call.f);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether every actual of a call is a packed or real value passed in: the callee
+/// stores nothing through it.
+fn values_only(args: &[IrCallArg]) -> bool {
+    args.iter().all(|arg| matches!(arg, IrCallArg::Val(_)))
+}
+
+/// What each function's own body reads and calls, when it is pure in the sense of
+/// [`statements_pure`] (callees aside), found once each.
+struct Functions {
+    /// By function: `None` until walked; `Some(None)` when its body is impure.
+    bodies: Vec<Option<Option<Uses>>>,
+    /// By function: the last [`Functions::reach`] that met it.
+    seen: Vec<u32>,
+    epoch: u32,
+}
+
+impl Functions {
+    fn new(functions: usize) -> Self {
+        Self {
+            bodies: (0..functions).map(|_| None).collect(),
+            seen: vec![0; functions],
+            epoch: 0,
+        }
+    }
+
+    /// The functions `roots` call, transitively, when every one of them is pure; walks
+    /// each body once over all calls.
+    fn reach(
+        &mut self,
+        ir: &mut IrModel,
+        names: &SignalNames,
+        roots: &[usize],
+    ) -> Option<Vec<usize>> {
+        self.epoch = self.epoch.checked_add(1)?;
+        let mut reached = Vec::new();
+        let mut pending = roots.to_vec();
+        while let Some(function) = pending.pop() {
+            let seen = self.seen.get_mut(function)?;
+            if *seen == self.epoch {
+                continue;
+            }
+            *seen = self.epoch;
+            if self.bodies[function].is_none() {
+                let mut uses = Uses::default();
+                let pure = function_body_pure(ir, names, function, &mut uses);
+                self.bodies[function] = Some(pure.then_some(uses));
+            }
+            let uses = self.bodies[function].as_ref()?.as_ref()?;
+            pending.extend_from_slice(&uses.callees);
+            reached.push(function);
+        }
+        Some(reached)
+    }
+
+    /// The reads of a function [`Functions::reach`] returned.
+    fn reads(&self, function: usize) -> &[Read] {
+        self.uses(function)
+            .map_or(&[], |uses| uses.reads.as_slice())
+    }
+
+    /// The arrays a function [`Functions::reach`] returned reads cells of.
+    fn arrays(&self, function: usize) -> &[usize] {
+        self.uses(function)
+            .map_or(&[], |uses| uses.arrays.as_slice())
+    }
+
+    fn uses(&self, function: usize) -> Option<&Uses> {
+        self.bodies[function].as_ref().and_then(Option::as_ref)
+    }
+}
+
+/// Whether the body of `function` itself is pure and stores only into its own automatic
+/// locals (a plain function of the model with no static result, no foreign, exported,
+/// method or task body); its callees are added to `callees`.
+fn function_body_pure(
+    ir: &mut IrModel,
+    names: &SignalNames,
+    function: usize,
+    uses: &mut Uses,
+) -> bool {
+    let Some(func) = ir.funcs.get_mut(function) else {
+        return false;
+    };
+    if func.dpi.is_some()
+        || func.dpi_export.is_some()
+        || func.is_task
+        || func.receiver_class.is_some()
+        || func.virtual_slot.is_some()
+        || func.return_signal.is_some()
+        || !func.pre_fns.is_empty()
+    {
+        return false;
+    }
+    let mut locals = true;
+    each_assignment(&func.body, &mut |lhs| {
+        if !matches!(assignment_root(lhs), AssignmentRoot::Address(address) if names.get(address).is_none())
+        {
+            locals = false;
+        }
+    });
+    if !locals {
+        return false;
+    }
+    let mut pure = true;
+    for local in &mut func.locals {
+        if let Some(initial) = &mut local.initial {
+            walk_expr_mut(initial, &mut |expression| {
+                if !expression_pure(expression, &mut uses.callees) {
+                    pure = false;
+                }
+                match expression.kind {
+                    IrExprKind::SigRead(signal) => uses.reads.push(Read {
+                        signal,
+                        whole: true,
+                    }),
+                    IrExprKind::ArrayRead { arr, .. } => uses.arrays.push(arr),
+                    _ => {}
+                }
+            });
+        }
+    }
+    pure && statements_pure(&mut func.body, uses)
+}
+
+#[cfg(test)]
+mod tests;

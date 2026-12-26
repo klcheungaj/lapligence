@@ -16,6 +16,9 @@ continuation_20_23/layout_contexts.sv	mixed-assignments	38:5
 continuation_20_23/pattern_capture.sv	mixed-assignments	35:5
 data_type_edges/two_state_subprograms.sv	mixed-assignments	52:5
 data_types_next/string_delayed_nba.sv	mixed-assignments	7:3
+domains/skip.sv	mixed-assignments	10:3
+domains/skip.sv	mixed-assignments	80:3
+domains/skip.sv	mixed-assignments	98:3
 dynamic_ownership/selected_nba_capture.sv	mixed-assignments	5:5
 emit_value_traffic/arithmetic.sv	mixed-assignments	10:5
 feature_completion/fin_002f/cancel_vpi_statements.sv	mixed-assignments	12:3
