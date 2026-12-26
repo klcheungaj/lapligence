@@ -1028,8 +1028,9 @@ fn code_coverage_option_collects_from_time_zero() {
 /// unique-if ladder reports both true conditions, a disabled named block
 /// forming a whole fork branch ends it KILLED, the helper that a continuous
 /// assignment and a `$strobe` call keeps its loops and locals, and the
-/// automatic variable of a process without other effects stays a
-/// registered frame cell.
+/// process of an automatic variable without other effects is, apart from
+/// its counters, the C of the same design without statement coverage: its
+/// variable stays a frame cell.
 #[test]
 fn statement_counters_keep_the_shape_of_the_counted_code() {
     let expected = include_str!("../fixtures/sim/feature_completion/sim_046/statement_shapes.out");
@@ -1044,27 +1045,78 @@ fn statement_counters_keep_the_shape_of_the_counted_code() {
     });
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim/feature_completion/sim_046/statement_shapes.sv");
-    let compiled = llg::core::compile::compile_checked(&llg::core::compile::CompileOpts {
-        files: vec![path.to_string_lossy().into_owned()],
-        top: Some("tb".to_owned()),
-        ..Default::default()
-    })
-    .expect("statement_shapes compiles");
-    let db = llg::core::db::Db::from_slang(&compiled.snapshot).expect("owned database");
+    let counted = std::fs::read_to_string(&path).expect("statement_shapes source");
+    // The design without its coverage query names no statement coverage.
+    let query = "    $display(\"statements %0d/%0d\", $coverage_get(`SV_COV_STATEMENT, `SV_COV_MODULE, tb),\n             $coverage_get_max(`SV_COV_STATEMENT, `SV_COV_MODULE, tb));\n";
+    assert!(
+        counted.contains(query),
+        "the coverage query of statement_shapes.sv"
+    );
+    let uncounted = counted.replace(query, "");
+    let render = |source: &str, options: &llg::sim::opt::OptConfig| {
+        let compiled = llg::core::compile::compile_sources_checked(
+            &[llg::core::compile::OwnedSource::compilation_unit(
+                "statement_shapes.sv",
+                source,
+            )],
+            &llg::core::compile::CompileOpts {
+                top: Some("tb".to_owned()),
+                ..Default::default()
+            },
+        )
+        .expect("statement_shapes compiles");
+        let db = llg::core::db::Db::from_slang(&compiled.snapshot).expect("owned database");
+        llg::sim::codegen::generate_from_db_with_opts(&db, options)
+            .expect("statement_shapes emits")
+            .model_c
+    };
     for options in [
         llg::sim::opt::OptConfig::default(),
         llg::sim::opt::OptConfig::none(),
     ] {
-        let c = llg::sim::codegen::generate_from_db_with_opts(&db, &options)
-            .expect("statement_shapes emits")
-            .model_c;
+        let c = render(&counted, &options);
+        let plain = render(&uncounted, &options);
         assert!(c.contains("++llg_scov["), "the model counts statements");
+        assert!(!plain.contains("++llg_scov["), "{plain}");
+        let counted_process: Vec<&str> = process_printing(&c, "\"right %0d\"")
+            .into_iter()
+            .filter(|line| !line.contains("++llg_scov["))
+            .collect();
+        assert_eq!(
+            counted_process,
+            process_printing(&plain, "\"right %0d\""),
+            "{c}"
+        );
+        // `right` is read from the frame after the delay.
+        let resumed = counted_process
+            .iter()
+            .position(|line| line.contains("LLG_CO_AWAIT("))
+            .expect("the delay suspends");
         assert!(
-            c.lines()
-                .any(|line| line.contains("F->_llg_cell_") && line.contains("= (sv4_t){0};")),
-            "`right` is a frame cell"
+            counted_process[resumed..]
+                .iter()
+                .any(|line| line.contains("LLG_NV_A(&F->")),
+            "`right` is a frame cell: {c}"
         );
     }
+}
+
+/// The lines of the C function in `c` that contains `text`, from its
+/// signature to its closing brace.
+fn process_printing<'c>(c: &'c str, text: &str) -> Vec<&'c str> {
+    let lines: Vec<&str> = c.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains(text))
+        .expect("the printing statement");
+    let start = (0..at)
+        .rev()
+        .find(|&k| lines[k].starts_with("static ") && lines[k].ends_with('{'))
+        .expect("the function signature");
+    let end = (at..lines.len())
+        .find(|&k| lines[k] == "}")
+        .expect("the closing brace");
+    lines[start..=end].to_vec()
 }
 
 /// The body of database section `bit` (8 statement, 16 toggle) after its

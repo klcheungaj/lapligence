@@ -169,8 +169,11 @@ endmodule
 
     let (stdout, _warnings, model) = run_sim(sv, "tb", "taskwait").expect("simulation should run");
     assert_eq!(stdout, "go set at 2000\ntask wait done at 2000\n");
+    // The borrowed one-bit signal is tested by its words in place, as
+    // `sv4_to_bool` defines truth (`Value::truth`).
     assert!(
-        model.contains("sv4_to_bool(G_tb_go)") && model.contains("llg_arm_any_dependencies("),
+        model.contains("((LLG_NV_A(&G_tb_go, 1, 0) & ~LLG_NV_B(&G_tb_go, 1, 0)) != 0)")
+            && model.contains("llg_arm_any_dependencies("),
         "borrowed condition read and coroutine wait must both be emitted"
     );
     assert!(!model.contains(", &G_tb_go);"));

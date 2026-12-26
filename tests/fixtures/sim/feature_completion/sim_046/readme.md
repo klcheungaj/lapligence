@@ -374,8 +374,10 @@ Statement coverage (S46-D13) is collected: the design names
   second holds its block, `#1` and its display (3). Not started when the
   last display runs: `$display("second")`, `$display("unexpected")` and
   `$finish`: 21/24.
-- The generated C counts statements, and `right` stays a registered frame
-  cell (`llg_value_scope_register` on `&F->`), in both optimizer modes.
+- The generated C counts statements, and the process of `right`, without its
+  counters, is the C of the same design without the coverage query (which
+  then names no statement coverage): `right` stays a frame cell (`&F->`), in
+  both optimizer modes.
 
 ## code_database.sv
 

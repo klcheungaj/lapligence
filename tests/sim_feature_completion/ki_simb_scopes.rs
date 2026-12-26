@@ -34,9 +34,11 @@ fn render(name: &str, source: &str, vpi: bool) -> String {
 }
 
 /// Packed cells of at most 64 bits and real cells own nothing, so a proven
-/// local of those types keeps its frame cell without a scope node; a wider
-/// cell keeps its node, and so does every cell of a model with the VPI
-/// catalog, whose automatics an application can reach.
+/// local of those types keeps a frame cell without a scope node: in a
+/// coroutine a pooled frame field of its block (`Frame::plain_frame_cell`),
+/// which needs no zeroing; a wider cell keeps its zeroed, registered cell,
+/// and so does every cell of a model with the VPI catalog, whose automatics
+/// an application can reach.
 #[test]
 fn cells_that_own_nothing_register_no_node() {
     let source = r#"
@@ -67,9 +69,13 @@ endmodule
         0,
         "{plain}"
     );
-    // The copy of input `n`, `narrow`, `word` and `wide`.
-    assert_eq!(plain.matches("= (sv4_t){0};").count(), 4, "{plain}");
-    assert_eq!(plain.matches("= (double){0};").count(), 1, "{plain}");
+    // `wide`; the copy of input `n`, `narrow` and `word` are pooled frame
+    // fields (the `#1` lies in their block), `fraction` a real one.
+    assert_eq!(plain.matches("= (sv4_t){0};").count(), 1, "{plain}");
+    assert_eq!(plain.matches("    sv4_t _llg_qv_").count(), 3, "{plain}");
+    assert_eq!(plain.matches("    double _llg_qd_").count(), 1, "{plain}");
+    assert_eq!(plain.matches("F->_llg_qd_0 = 0.0;").count(), 1, "{plain}");
+    assert!(!plain.contains("= (double){0};"), "{plain}");
     let catalog = render("cells.sv", source, true);
     assert_eq!(
         catalog.matches("llg_value_scope_register(").count(),
