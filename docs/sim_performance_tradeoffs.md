@@ -818,11 +818,11 @@ processes or clock edges, at the cost of a few bytes per object.
   rebuilt at each), under the load of unrelated jobs on the host: medians of
   three alternating runs of each design testbench, six at a time on separate
   physical cores, and of five batched samples of each perf row on one CPU.
-  Design testbenches, first and second pass: `vpu` 2.21 and 2.72 times as
-  fast, `sfu_exp2` 1.22 and 1.31, `attn_block` 1.04 and 1.42, `fp_add` 1.27
-  and 1.11, `seq_top` 1.12 and 1.11, `head_post` 1.20 and 0.93, `tmac_tile`
+  Design testbenches, first and second pass: `tb22` 2.21 and 2.72 times as
+  fast, `tb15` 1.22 and 1.31, `tb28` 1.04 and 1.42, `tb16` 1.27
+  and 1.11, `tb19` 1.12 and 1.11, `tb21` 1.20 and 0.93, `tb26`
   0.88 and 1.03, with spreads of up to 49% within a pass. Profiled, the base
-  and tip `tmac_tile` make the same calls outside the nonblocking path
+  and tip `tb26` make the same calls outside the nonblocking path
   (26.7 M change records, 49.4 M dependency wakes, whose identical code took
   1.9 to 4.2 times as long in the base run as in the tip run), and its
   nonblocking work falls from 3.27 M records to 3.0 M shadow updates (0.2%
@@ -839,7 +839,7 @@ processes or clock edges, at the cost of a few bytes per object.
   times per time slot; the cause of the zero-delay rise (most likely code
   placement in the runtime's single translation unit) is not isolated and
   is an open item. Memory: a shadow is 48 bytes per variable
-  (`tb_head_post`: 14,262 shadows, 1.1 MB more `.data`; the 2,000-register
+  (`tb21`: 14,262 shadows, 1.1 MB more `.data`; the 2,000-register
   row 160 kB) and saves a 272-byte allocation per pending update; the peak
   RSS of every row stays within the 256 kB steps of its samples.
 
@@ -847,8 +847,8 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** after the variable shadows (above), the queued records of
   the design testbenches were almost all element updates of unpacked
-  arrays (`mem[i] <= d`): 14.7 M per `attn_block` run, 42.9 M per
-  `head_post` run. A shadow per cell costs 48 bytes whether or not the cell
+  arrays (`mem[i] <= d`): 14.7 M per `tb28` run, 42.9 M per
+  `tb21` run. A shadow per cell costs 48 bytes whether or not the cell
   is written; a memory written a few cells per clock does not repay it, and
   a 1 Mi-cell memory must not get a second copy.
 - **Decision:** an array of at most `LLG_NBA_ELEMENT_SHADOW_MAX_CELLS` = 256
@@ -865,30 +865,30 @@ processes or clock edges, at the cost of a few bytes per object.
   (T1-D11, T1-D18); an unknown or out-of-range index writes nothing, as before. A
   larger array keeps a record per update. The threshold comes from the
   census of the testbenches: arrays of at most 35 cells carry 99.7% of
-  `attn_block`'s element records, arrays of at most 256 cells 99.5% of
-  `vpu`'s and all of `sfu_exp2`'s and `tmac_tile`'s; the arrays above it
+  `tb28`'s element records, arrays of at most 256 cells 99.5% of
+  `tb22`'s and all of `tb15`'s and `tb26`'s; the arrays above it
   (512 to 4,096 cells) are written a few cells per clock, and a table at the
   threshold is 12 KiB.
 - **Evidence:** executed updates, counted per site in copies of the models:
-  `attn_block` 14,742,196 records before, 43,600 records and 14,698,596 cell
-  shadow updates after; `head_post` 42,920,643 before, 2,420,616 and
+  `tb28` 14,742,196 records before, 43,600 records and 14,698,596 cell
+  shadow updates after; `tb21` 42,920,643 before, 2,420,616 and
   40,500,027 after. Every output is unchanged: the fixture tree and perf
   designs in the default, `--no-opt` and `--vpi` modes (16 models change, 2
   outputs, both the intended order of the widened merge above), the design
   testbenches and the perf rows. Final pass against the base (3 alternating
   runs per testbench on separate physical cores, CPU seconds, load 3-8):
-  `head_post` 46.4 -> 39.1 s (1.19x), `sfu_exp2` 1.11x, `attn_block` 5.96
-  -> 5.43 s (1.10x, all three tip runs below all three base runs), `vpu`
-  1.07x (likewise); `fp_add`, whose model is identical, and `tmac_tile`
+  `tb21` 46.4 -> 39.1 s (1.19x), `tb15` 1.11x, `tb28` 5.96
+  -> 5.43 s (1.10x, all three tip runs below all three base runs), `tb22`
+  1.07x (likewise); `tb16`, whose model is identical, and `tb26`
   (0.19 M records) drifted from 15-17 s to 8.5 s within the pass for both
   executables, so their medians (0.88x, 0.78x) are the host's; an earlier
   pass against the previous base gave them 1.00x and 1.02x. Perf rows:
   only `fifo.sv` and `cpu.sv` change their C; every row is within the
   spread of identical executables (median of 5 batched samples between
-  -3.7% and +3.8%; the A/A pass gave -3.1% to +4.0%). Memory: `head_post`
+  -3.7% and +3.8%; the A/A pass gave -3.1% to +4.0%). Memory: `tb21`
   gets 2,711 tables of 19,298 cells (+946 KB `.bss`, +140 KB text, +0.7%),
   and its peak RSS rises by 452 kB (+0.8%: the pages of the written
-  cells); `vpu` +242 KB `.bss`, +512 kB peak RSS; `attn_block` +52 KB
+  cells); `tb22` +242 KB `.bss`, +512 kB peak RSS; `tb28` +52 KB
   `.bss`, +256 kB (one step); the rows stay within their 256 kB steps.
   The runtime grows by 1.1 KB of text in every model.
 
@@ -1513,7 +1513,7 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** a model with any concurrent assertion or sampled-value domain
   registered every packed and real signal as a value-only sampled signal, and
-  each time step copied all of them into the Preponed snapshot: `sfu` spent
+  each time step copied all of them into the Preponed snapshot: `tb08` spent
   10.7% of its samples in that copy, for 526 registrations and 2 assertions.
   Registering everything needed no dependency collector and covered every read
   of every nested expression. Registering only what is read needs an exact
@@ -1537,19 +1537,19 @@ processes or clock edges, at the cost of a few bytes per object.
   would render a sampled read after the registrations fails to generate. A
   model without sampled reads registers nothing and skips the copy.
 - **Evidence:** value-only registrations (packed and real) per model, before
-  and after: `sfu` 526 to 6, `tmac_engine` 50,404 to 830, `tmac_slice` 15,522
-  to 118, `head_post` 32,866 to 1,362, `vpu` 6,253 to 86, `attn_block` 4,993
-  to 188, `seq_top` 3,155 to 362, `tmac_tile` 11,353 to 6; the model C of
-  `tmac_engine` has 15% fewer lines. The self time of `llg_rt_run`, which
-  inlines the copy, fell from 37.5 s to 6.5 s of CPU in `sfu`, 12.0 s to 1.2 s
-  in `tmac_engine` and 19.3 s to 2.9 s in `vpu_real` (SIGPROF, one run each).
+  and after: `tb08` 526 to 6, `tb10` 50,404 to 830, `tb17` 15,522
+  to 118, `tb21` 32,866 to 1,362, `tb22` 6,253 to 86, `tb28` 4,993
+  to 188, `tb19` 3,155 to 362, `tb26` 11,353 to 6; the model C of
+  `tb10` has 15% fewer lines. The self time of `llg_rt_run`, which
+  inlines the copy, fell from 37.5 s to 6.5 s of CPU in `tb08`, 12.0 s to 1.2 s
+  in `tb10` and 19.3 s to 2.9 s in `tb11` (SIGPROF, one run each).
   CPU seconds, fixed path, medians of three alternating pairs (one for
-  `tmac_engine` and `vpu_real`) against the task's base, with the qualified
+  `tb10` and `tb11`) against the task's base, with the qualified
   case change (no testbench has one) and the value queue change (only
-  `seq_top` and `tmac_engine` use value queues) below: `sfu` 167.2 to 125.8,
-  `tmac_engine` 164.0 to 114.4, `vpu_real` 100.1 to 79.1, `head_post` 33.9 to
-  27.6, `seq_top` 11.4 to 9.2, `vpu` 10.3 to 8.1, `tmac_slice` 14.8 to 12.7,
-  `attn_block` 3.34 to 2.90, `tmac_tile` 4.38 to 4.25; same outputs, peak RSS
+  `tb19` and `tb10` use value queues) below: `tb08` 167.2 to 125.8,
+  `tb10` 164.0 to 114.4, `tb11` 100.1 to 79.1, `tb21` 33.9 to
+  27.6, `tb19` 11.4 to 9.2, `tb22` 10.3 to 8.1, `tb17` 14.8 to 12.7,
+  `tb28` 3.34 to 2.90, `tb26` 4.38 to 4.25; same outputs, peak RSS
   up to 7% lower. The perf rows are unchanged within noise (only
   `perf/values/assertions.sv` changes C).
 
@@ -1587,20 +1587,20 @@ processes or clock edges, at the cost of a few bytes per object.
   merged at the same time), the six design testbenches and the 18 perf rows;
   the reduced fixtures of `tests/fixtures/sim/plain_nets` match the
   reference (`quiet_element.sv` follows A20-D7, see its readme). Resolved groups of the design testbenches fall from 5,624 to
-  514 (`tmac_tile`), 7,664 to 716 (`tmac_slice`), 2,120 to 328
-  (`attn_block`), 2,546 to 660 (`vpu`), 987 to 479 (`seq_top`) and 27 to 0
-  (`fp_add`), and `.bss` by 0.15 to 2.0 MB. The function text of
-  `tmac_tile` shrinks by 2.5%; the file gains the dynamic symbols of the
+  514 (`tb26`), 7,664 to 716 (`tb17`), 2,120 to 328
+  (`tb28`), 2,546 to 660 (`tb22`), 987 to 479 (`tb19`) and 27 to 0
+  (`tb16`), and `.bss` by 0.15 to 2.0 MB. The function text of
+  `tb26` shrinks by 2.5%; the file gains the dynamic symbols of the
   new globals (406 kB). Per-mechanism pass, CPU seconds, medians of three
-  alternating runs on separate cores: `tmac_tile` 1.53 and `fp_add` 1.21
-  times as fast. Final pass with this and the next section: `tmac_slice`
-  1.22, `attn_block` 1.07, `vpu` 1.07, `fp_add` 1.03, `seq_top` 1.02 and
-  `tmac_tile` 0.95 times as fast, with spreads of up to 66% within a pass
+  alternating runs on separate cores: `tb26` 1.53 and `tb16` 1.21
+  times as fast. Final pass with this and the next section: `tb17`
+  1.22, `tb28` 1.07, `tb22` 1.07, `tb16` 1.03, `tb19` 1.02 and
+  `tb26` 0.95 times as fast, with spreads of up to 66% within a pass
   under the load of unrelated jobs (an A/A pass of one executable spread
   from 37 to 106 s). Perf rows, batched on one CPU: `prio_mux.sv` 14.6% and
   `rtl_datapath.sv` 14.7% (narrow) and 11.1% (wide) less CPU time; the rows
   whose C is unchanged move within their spreads. Peak RSS of every row
-  stays within its 256 kB steps (`tmac_slice` 34.6 to 32.9 MB). The
+  stays within its 256 kB steps (`tb17` 34.6 to 32.9 MB). The
   earlier compact-backend shortcut: a changing write of a one-driver wire
   costs about 1,140 instructions instead of 2,360;
   `perf/values/rtl_datapath.sv` executes 19.5% (narrow) and 19.0% (wide)
@@ -1638,7 +1638,7 @@ processes or clock edges, at the cost of a few bytes per object.
   may name), a constant driver with `z` bits, and overlapped or undriven bits.
   The writes come from the storage reference walk of the unused-storage pass,
   the one inventory of every store. The previous section's plain storage
-  keeps its sites: with it off, `tmac_tile` holds 5,624 plain groups instead
+  keeps its sites: with it off, `tb26` holds 5,624 plain groups instead
   of 514 groups and 5,110 variables, and its executable 1.14 MB more `.bss`
   and 2.6% more `.text`.
 - **Evidence:** every output is unchanged except the intended orders: the
@@ -1647,23 +1647,23 @@ processes or clock edges, at the cost of a few bytes per object.
   `--vpi`; the outputs differ only for the SB-D6 case and for the order of
   same-time timing-check reports of two `adv_010` fixtures (a trusted
   commercial simulator prints a third order). Every group of the eight
-  measured testbenches is plain (from 328 in `attn_block` to 3,405 in
-  `head_post`); their executables hold 0.04 to 1.39 MB less `.bss` and 0.1%
+  measured testbenches is plain (from 328 in `tb28` to 3,405 in
+  `tb21`); their executables hold 0.04 to 1.39 MB less `.bss` and 0.1%
   to 0.3% more `.text`. Final pass, CPU seconds of alternating base and tip
   runs on separate cores (one pair for the two largest, else medians of
-  three): `tmac_engine` 1.70 times as fast (159.7 to 93.7 s; an A/A pair of
-  one executable differed by 9.8%), `tmac_slice` 1.30 (15.19 to 11.70 s;
-  every tip run below every base run), `tmac_tile` 1.29 (4.89 to 3.79 s,
-  likewise), `vpu_real` 1.09 (one pair; its A/A pair differed by 5.9%),
-  `vpu` 1.03 (every tip run below every base run), `attn_block` 1.08 and
-  `head_post` 1.05 (within their spreads), `seq_top` 1.00. Peak RSS falls
-  from 64.0 to 61.6 MB (`tmac_engine`) and 19.8 to 18.6 MB (`tmac_slice`).
+  three): `tb10` 1.70 times as fast (159.7 to 93.7 s; an A/A pair of
+  one executable differed by 9.8%), `tb17` 1.30 (15.19 to 11.70 s;
+  every tip run below every base run), `tb26` 1.29 (4.89 to 3.79 s,
+  likewise), `tb11` 1.09 (one pair; its A/A pair differed by 5.9%),
+  `tb22` 1.03 (every tip run below every base run), `tb28` 1.08 and
+  `tb21` 1.05 (within their spreads), `tb19` 1.00. Peak RSS falls
+  from 64.0 to 61.6 MB (`tb10`) and 19.8 to 18.6 MB (`tb17`).
   The perf rows
   run 1 to 90 ms, within their spreads; of those whose model C is unchanged,
   `testbench_tasks` and `zero_delay_churn` run at parity at a scaled-up size,
   also with 64-byte function alignment, and `scheduler.sv`, which has no net
   and no member, 0.6% and 0.9% slower in medians (0.3% and 1.3% in minima),
-  not established beyond its spread. A SIGPROF profile of `tmac_slice`
+  not established beyond its spread. A SIGPROF profile of `tb17`
   takes 20% fewer samples: the deferred flush (16.7% inclusive) and the
   ranged publication of resolved nets (20.0%) are gone; the stores take
   7.7% and the view refreshes 4.7%.
@@ -1698,10 +1698,10 @@ processes or clock edges, at the cost of a few bytes per object.
   one core: the reduced workload with 1,024 stages, 20,000 cycles, ran 6.15
   times as fast (5.43 to 0.88 s; 44 us per cycle, 1.35 times the same chain
   through variables); the same chain through variables and through scalar nets
-  generate identical C. `head_post` 1.16 times as fast (6.52 to 5.60 s; peak
-  RSS 36.7 to 34.6 MB), `dense_engine` 1.19 (57.9 to 48.8 s), `tmac_slice`
+  generate identical C. `tb21` 1.16 times as fast (6.52 to 5.60 s; peak
+  RSS 36.7 to 34.6 MB), `tb12` 1.19 (57.9 to 48.8 s), `tb17`
   1.04 (7.27 to 6.96 s), with identical output; `llg_net_alias_refresh_all`
-  falls to 0.5% (`head_post`, `dense_engine`) and 0.1% (`tmac_slice`) of their
+  falls to 0.5% (`tb21`, `tb12`) and 0.1% (`tb17`) of their
   samples. A runtime change that skipped the aliases of a ranged publication
   that read none of the changed bits made them 0.3% to 0.6% faster, inside
   their spreads, and is not kept. The perf rows are unchanged: only
@@ -1714,7 +1714,7 @@ processes or clock edges, at the cost of a few bytes per object.
   (`sv4_select_plan_*`) or a temporary descriptor for every bit and part,
   and the runtime compared, marked and copied the part as a descriptor
   (`llg_net_store_selected`); the descriptor operations under net stores
-  took 11.7% of the samples of `tmac_slice` and 8.7% of `tmac_engine`'s.
+  took 11.7% of the samples of `tb17` and 8.7% of `tb10`'s.
   Storing a narrow value by its words from a tree's native branch and the
   descriptor from its exact one, as other word stores do, adds the second
   call at every site: 2% to 21% more generated `.text` in the converted
@@ -1732,12 +1732,12 @@ processes or clock edges, at the cost of a few bytes per object.
   readers of the changed bits on the net's words, and sets them in place
   where no unknown plane appears or goes; the entries are `LLG_WARM`.
 - **Evidence:** CPU seconds of alternating base and tip runs, five pairs on
-  one core each: `tmac_slice` 1.20 times as fast (paired median; 4.74 to
-  3.81 s), `tmac_tile` 1.21 (1.71 to 1.42 s), `tmac_engine` 1.17 (33.3 to
-  27.8 s), `tmac_engine_real` 1.39 (302.7 to 214.6 s), `seq_top` 1.02 and
-  `tmac_acc` within its spread, with identical output. Generated `.text`
+  one core each: `tb17` 1.20 times as fast (paired median; 4.74 to
+  3.81 s), `tb26` 1.21 (1.71 to 1.42 s), `tb10` 1.17 (33.3 to
+  27.8 s), `tb03` 1.39 (302.7 to 214.6 s), `tb19` 1.02 and
+  `tb25` within its spread, with identical output. Generated `.text`
   0.01% to 1.26% smaller, instance records as small as before or smaller;
-  peak RSS equal (the peak live heap of `seq_top` within 224 bytes). The
+  peak RSS equal (the peak live heap of `tb19` within 224 bytes). The
   perf rows' generated C is
   identical except the two `many_processes` rows (one record field per
   instance, as before); their runtime's hot and warm functions take one
@@ -1761,8 +1761,8 @@ processes or clock edges, at the cost of a few bytes per object.
   carried the span of the bits it may have changed, skipping the selected
   dependencies outside it, was built and measured, and is not kept.
 - **Evidence:** the span skipped 17.6% of the selected dependencies that
-  `tmac_tile` publications reach, at the cost of 6.2 M scans of 7.4 M words,
-  and no measured design ran faster (`tmac_tile` 1.03, `fp_add` 0.99 times as
+  `tb26` publications reach, at the cost of 6.2 M scans of 7.4 M words,
+  and no measured design ran faster (`tb26` 1.03, `tb16` 0.99 times as
   fast, within the spread). `perf/values/mul65.sv` at 1,000,000 rounds, whose
   model C is unchanged, ran 1.1% to 1.3% slower with it, also with 64-byte
   function alignment, and at parity without it. `selected_readers.sv` and
@@ -1844,15 +1844,15 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Evidence:** the six design testbench models declare 12,452 marks instead
   of 36,478 and 46 frame-cell registrations instead of 511; their model C
   fell from 57.9 to 55.4 MB and every testbench image's text shrank.
-  Profiled runs: `seq_top` took 48 million marks instead of 235 million,
+  Profiled runs: `tb19` took 48 million marks instead of 235 million,
   ended scopes 48 million times instead of 232 million and opened 4.2 million
   indexed scopes instead of 48 million (44 million temporaries scopes went
-  outside the index); `tmac_tile` took 4.9 million marks instead of 135
+  outside the index); `tb26` took 4.9 million marks instead of 135
   million and registered 0.4 million frame cells instead of 22 million. CPU
-  time against the base (median of three pinned pairs): `seq_top` 1.33x,
-  `vpu` 1.18x, `attn_block` 1.13x, `head_post` 1.04x, `fp_add`
-  1.02x, `tmac_tile` 0.96x; identical binaries differed by up to 1.22x on
-  this host, and with every function 64-byte aligned `tmac_tile` ran
+  time against the base (median of three pinned pairs): `tb19` 1.33x,
+  `tb22` 1.18x, `tb28` 1.13x, `tb21` 1.04x, `tb16`
+  1.02x, `tb26` 0.96x; identical binaries differed by up to 1.22x on
+  this host, and with every function 64-byte aligned `tb26` ran
   0.98x by median and 7% faster by minimum. Of 18 perf rows, 12 ran faster
   (`c_tasks` 17.7%, `c_many_masked` 9.3%, `c_many_registers` 8.6%,
   `v_assertions` 5.6%) and one equal; five ran up to 2.6% slower in that
@@ -1987,20 +1987,20 @@ processes or clock edges, at the cost of a few bytes per object.
   are unchanged, so a model without groups pays nothing: its generated C is
   the same as before and the runtime's hot code is the same instruction for
   instruction.
-- **Evidence:** groups absorb 40.9 % (`tmac_slice`, 4,458 members into 3,098
-  groups) and 38.8 % (`tmac_engine`) of the member evaluations, 5.3 % in
-  `head_post` and 4.6-4.7 % in the dense testbenches; a group root runs about
-  as often as it did alone (`dense_slice`: 8.19M to 8.25M evaluations, 4.6 %
+- **Evidence:** groups absorb 40.9 % (`tb17`, 4,458 members into 3,098
+  groups) and 38.8 % (`tb10`) of the member evaluations, 5.3 % in
+  `tb21` and 4.6-4.7 % in the dense testbenches; a group root runs about
+  as often as it did alone (`tb07`: 8.19M to 8.25M evaluations, 4.6 %
   fewer evaluations in all). Alternating runs on one CPU of a quiet host:
-  `tmac_slice` 1.093x (5/5 pairs faster), `tmac_engine` 1.080x (3/3),
-  `head_post` 1.008x (5/5), `dense_slice` 1.007x (4/5), `dense_engine` 0.997x
+  `tb17` 1.093x (5/5 pairs faster), `tb10` 1.080x (3/3),
+  `tb21` 1.008x (5/5), `tb07` 1.007x (4/5), `tb12` 0.997x
   (2/3, within noise); a chain of 1,024 single-reader stages 11.3x, 4.5x when
   its input changes once in 16 cycles. The perf rows stay within 0.5 % but
   `v_rtl_narrow` (-6.3 %) and `v_scheduler_x10` (-1.1 %), with the same peak
   RSS; the testbenches' RSS grows by up to 0.9 %. Generated C grows by 3.3 %
-  (`tmac_slice`) and 2.9 % (`tmac_engine`), at most 0.8 % elsewhere and
+  (`tb17`) and 2.9 % (`tb10`), at most 0.8 % elsewhere and
   10.7 % on the chain (the group table and a root's second body); the C build
-  by 6.0 % on `tmac_slice` (its link-time optimization) and 30 ms (12 %) on
+  by 6.0 % on `tb17` (its link-time optimization) and 30 ms (12 %) on
   the chain, at most 1.8 % elsewhere.
 
 ### Clock domains
@@ -2045,18 +2045,18 @@ processes or clock edges, at the cost of a few bytes per object.
   Since combinational members became functions (simb-assign) the carrier
   keeps this protocol alone.
 - **Evidence:** members per testbench and its clocked `always` loops:
-  `head_post` 4,716 of 4,731, `vpu` 654 of 656, `attn_block` 612 of 632,
-  `tmac_tile` 402 of 402, `seq_top` 169 of 170, `fp_add` 7 of 7; the loops
+  `tb21` 4,716 of 4,731, `tb22` 654 of 656, `tb28` 612 of 632,
+  `tb26` 402 of 402, `tb19` 169 of 170, `tb16` 7 of 7; the loops
   left out use simulation control, random or file services, or statements
-  outside the admitted set. Calls in one `attn_block` run (gprof call
+  outside the admitted set. Calls in one `tb28` run (gprof call
   counts): `register_wait` 2,732,709 before, 162,309 after; `wake_proc_at`
   3,091,806 and 538,814; `wait_source_find` 6,413,731 and 3,843,335; the
   carriers re-arm 16,800 times, and the members' 2,696,703 arms remain,
   each a call and a suspension. Against the base with value scopes only
   where an owner registers (alternating runs on separate physical cores,
-  CPU seconds, load 6-8): `attn_block` 5.19 -> 4.41 s (1.18x) and `seq_top`
-  13.19 -> 12.31 s (1.07x), 3 pairs each; before the final placement, `vpu`
-  1.19x, `tmac_tile` 1.07x and `head_post` 1.05x, and `fp_add` 0.94x with
+  CPU seconds, load 6-8): `tb28` 5.19 -> 4.41 s (1.18x) and `tb19`
+  13.19 -> 12.31 s (1.07x), 3 pairs each; before the final placement, `tb22`
+  1.19x, `tb26` 1.07x and `tb21` 1.05x, and `tb16` 0.94x with
   its runs spread over 13.9 to 16.8 s (an A/A pass of identical
   executables gave it 0.91x). Outputs are identical on the six testbenches
   and the 18 perf rows. Rows with members (10 of 18; median of 5 batched
@@ -2078,27 +2078,27 @@ processes or clock edges, at the cost of a few bytes per object.
   base place modulo 64, because the compiler inlines differently in a
   spawn function in front of them; aligned, the tip is faster, so the
   default build's difference is where the functions sit, not what they do.
-  Peak RSS is within 260 kB on every row and testbench (`fp_add` 0.09%).
+  Peak RSS is within 260 kB on every row and testbench (`tb16` 0.09%).
   Every model's runtime grows by 5.3 KB of text (3.7 KB of code behind the
   model's other code, 0.5 KB in `.text` from different inlining) and 64
   bytes each of data and bss. Generation time was not measured separately.
 - **Member turns as calls (simb-clocked):** a turn costs the resume, the
-  body, the step check and the check that ends it. Profiles of `sfu`
+  body, the step check and the check that ends it. Profiles of `tb08`
   (SIGPROF): the member arms fall from 2.4% of the samples to none and the
   carrier's turn from 5.5% to 2.6%. Shadow updates (`llg_nba_shadow`, 9.8%
-  of the samples of `sfu` and 11.5% of `head_post` with the element form)
+  of the samples of `tb08` and 11.5% of `tb21` with the element form)
   took their value by value: every call site copied the descriptor with
   16-byte loads of just-written 8-byte stores, which cannot be forwarded.
   Three forms were timed together with the base on normal builds (rounds
   of one run each on one CPU, a host loaded by unrelated jobs, medians):
   the compare in line with the value by value, the same with the value by
-  pointer, and the call with the value by pointer. `sfu` ran 1.18x, 1.275x
+  pointer, and the call with the value by pointer. `tb08` ran 1.18x, 1.275x
   and 1.115x faster, a reduced workload of 1,024 registers that change at
   every edge 1.19x, 1.31x and 1.32x (36.6 to 28.0 ns per register turn with
   the form taken, against a target of 22 ns; the commit of the updates,
   `sig_write_at` and `sig_publish`, is now about half its time), and
-  `head_post` 0.97x, 1.02x and 1.03x, where a second copy of the base
-  binary ran 0.965x. The compare in line grows the bodies of `head_post` by
+  `tb21` 0.97x, 1.02x and 1.03x, where a second copy of the base
+  binary ran 0.965x. The compare in line grows the bodies of `tb21` by
   12% (963 sites) without a measurable cost there once nothing is copied,
   so the in-line form by pointer is the one taken. Rows without a member or
   a shadow site compile to the same model code. Peak RSS is within 520 kB
@@ -2106,7 +2106,7 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Member entry hints (simb-turn):** profiles of the large testbenches put
   4-9% of all samples on the first instruction of member bodies, entered
   through the turn's indirect resume call, and 43% of the carrier's own
-  samples in `sfu` right after the load of the member's name: each member's
+  samples in `tb08` right after the load of the member's name: each member's
   turn waited for its record, root frame and code. Members of a turn are a
   fixed list, so the turn requests the first line of the root frame (which
   also holds the chain's resume pointer) of the member two places ahead
@@ -2114,19 +2114,19 @@ processes or clock edges, at the cost of a few bytes per object.
   `domains.c`; `LLG_PREFETCH` in `llg_compiler.h`), and the member list keeps
   each member's name, so the turn records it without reading the record.
   Against the base (CPU seconds, alternating runs from one path on one CPU,
-  load 1.2-1.9, outputs identical, peak RSS within 260 kB): `head_post`
-  1.044x (7 of 7), `dense_engine` 1.053x and `attn_engine` 1.063x (3 of 3),
-  `vpu` 1.052x, `core` 1.057x and `sfu` 1.011x (2 of 2), a workload
+  load 1.2-1.9, outputs identical, peak RSS within 260 kB): `tb21`
+  1.044x (7 of 7), `tb12` 1.053x and `tb09` 1.063x (3 of 3),
+  `tb22` 1.052x, `core` 1.057x and `tb08` 1.011x (2 of 2), a workload
   of 1,024 registers in one domain 1.019x (3 of 5); a second pass gave
-  `sfu` 1.002x and the workload 1.014x, and with `-falign-functions=64`
-  `sfu` 0.993x (minimum 1.000x) and the workload 1.021x. Forms measured
+  `tb08` 1.002x and the workload 1.014x, and with `-falign-functions=64`
+  `tb08` 0.993x (minimum 1.000x) and the workload 1.021x. Forms measured
   the same way and left out: a hint at the next member's code (a data
-  prefetch of its first line) cost `sfu` 3% (0.970x with it alone, 1.022x
-  without it) and gained nothing on `head_post`; the record's name line
+  prefetch of its first line) cost `tb08` 3% (0.970x with it alone, 1.022x
+  without it) and gained nothing on `tb21`; the record's name line
   instead of the list's copy cost the workload 4.6% (0.942x against the
-  base); a second frame line gained about 1% more on `dense_engine`,
-  `attn_engine` and `core` but cost `sfu` 1.2% against the same build
-  with its hints disabled (0.979x against the base, aligned). `sfu` runs one
+  base); a second frame line gained about 1% more on `tb12`,
+  `tb09` and `core` but cost `tb08` 1.2% against the same build
+  with its hints disabled (0.979x against the base, aligned). `tb08` runs one
   domain of a few dozen members whose lines stay cached, so there every hint
   is instructions with nothing to gain; the default is the form without a
   measured loss. Perf rows: `many_processes` registers -1.3% (10 of 10;
@@ -2183,16 +2183,16 @@ processes or clock edges, at the cost of a few bytes per object.
   runs of each design testbench, one physical core each, and of five batched
   samples of each perf row on one CPU; every output is unchanged. Seven
   design testbenches run 1.13 to 1.53 times as fast, median 1.35
-  (`sfu_exp2` 1.53, `fp_add`, `tmac_slice` 1.37, `seq_top` 1.35,
-  `tmac_tile` 1.24, `vpu` 1.17, `attn_block` 1.13). Perf rows:
+  (`tb15` 1.53, `tb16`, `tb17` 1.37, `tb19` 1.35,
+  `tb26` 1.24, `tb22` 1.17, `tb28` 1.13). Perf rows:
   `prio_mux.sv` 15.2% less wall time, `mul65.sv` 15.9%, `containers.sv`
   14.5%, `scheduler.sv` 14.1%, `rtl_datapath.sv` 13.7% (narrow) and 4.9%
   (wide), `assertions.sv` 7.2%, the 2,000-process corpus rows 9.0% and 4.0%;
   the rows of 2.6 to 7.8 ms change by -3.9% to +0.4%, inside their spreads.
   The model C of the seven testbenches grows by -0.2% to 6.0% in lines (1.0%
   to 8.3% in bytes; 90 to 2,303 trees each), their executables' text shrinks
-  by up to 1.1%, and two runs each of the C build of `tmac_tile` and
-  `attn_block` took 4% and 5% longer. Peak RSS of every row stays within the
+  by up to 1.1%, and two runs each of the C build of `tb26` and
+  `tb28` took 4% and 5% longer. Peak RSS of every row stays within the
   256 kB steps of its samples, and the images of the two many-process rows
   are 1.9% and 1.1% smaller (record fields merged, no model constants in
   generate bodies).
@@ -2222,25 +2222,25 @@ processes or clock edges, at the cost of a few bytes per object.
   the VPI catalog keep the forms that need them. The alternative of keeping
   replace and the move copy on the
   old field stores (only `llg_nv_put` and the zeroing through the helper)
-  measured within noise of this one (`fp_add` 1.016x, `fp_conv` 1.010x,
-  `sfu_exp2` 0.988x, `head_post` ambiguous) and leaves the destination forms'
+  measured within noise of this one (`tb16` 1.016x, `tb18` 1.010x,
+  `tb15` 0.988x, `tb21` ambiguous) and leaves the destination forms'
   stores split, so every writer uses the helper.
 - **Evidence:** CPU time of alternating base and tip runs of the same
   executables from one fixed path on one CPU; outputs identical on every
   timed testbench at every step. The host carried other projects' load (load
   average 5 to 22) throughout, so single pairs moved by up to 10%. All steps
-  against the base: `attn_block` 1.256 (3/3), `core` 1.253 (2/2),
-  `sfu` 1.220 (2/2), `sfu_exp2` 1.136 (3/3), `dense_engine` 1.132 (2/2),
-  `vpu` 1.117 (3/3), `fp_add` 1.114 (3/3), `fp_conv` 1.053 (3/3),
-  `seq_top` 1.051 (3/3), `head_post` 1.041 (3/3, minimum-sample ratio
+  against the base: `tb28` 1.256 (3/3), `core` 1.253 (2/2),
+  `tb08` 1.220 (2/2), `tb15` 1.136 (3/3), `tb12` 1.132 (2/2),
+  `tb22` 1.117 (3/3), `tb16` 1.114 (3/3), `tb18` 1.053 (3/3),
+  `tb19` 1.051 (3/3), `tb21` 1.041 (3/3, minimum-sample ratio
   1.122). Step by step (median against the step before): store widths
-  `sfu` 1.082, `dense_engine` 1.084, `core` 1.053; dropped destroys
-  `attn_block` 1.134, `dense_engine` 1.077, `head_post` 1.064, `fp_conv`
-  1.044; borrowed elements and indices `sfu` 1.041, `core` 1.033;
-  one-store initializers `core` 1.076, `fp_conv` 1.035; two-state
-  locals `core` 1.048, `fp_conv` 1.040. Executable text shrinks by 4%
-  to 18% (`core` 6.71 to 5.50 MB, `head_post` 4.60 to 4.12 MB,
-  `dense_engine` 4.05 to 3.56 MB) and peak RSS is unchanged or up to 1.3 MB
+  `tb08` 1.082, `tb12` 1.084, `core` 1.053; dropped destroys
+  `tb28` 1.134, `tb12` 1.077, `tb21` 1.064, `tb18`
+  1.044; borrowed elements and indices `tb08` 1.041, `core` 1.033;
+  one-store initializers `core` 1.076, `tb18` 1.035; two-state
+  locals `core` 1.048, `tb18` 1.040. Executable text shrinks by 4%
+  to 18% (`core` 6.71 to 5.50 MB, `tb21` 4.60 to 4.12 MB,
+  `tb12` 4.05 to 3.56 MB) and peak RSS is unchanged or up to 1.3 MB
   lower. Perf rows (median of 10 batched rounds, CPU time): `scheduler.sv`
   8.2% less (8.5% in the ten-times row), `containers.sv` 6.7%,
   `rtl_datapath.sv` 2.8% (narrow) and 3.4% (wide), `testbench_tasks.sv` 2.8%,
@@ -2254,7 +2254,7 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** a packed queue kept its elements at the start of its block,
   so `pop_front` moved every remaining element and identity down one slot:
-  a queue used as a FIFO of n elements cost O(n) per pop. In `axi_rd_dma`
+  a queue used as a FIFO of n elements cost O(n) per pop. In `tb14`
   78% of the samples were in `llg_queue_pop_front_into`. A gap before the
   elements makes the pop O(1) but leaves slots unused until they are taken
   back.
@@ -2273,7 +2273,7 @@ processes or clock edges, at the cost of a few bytes per object.
   or grow the block through the same two helpers
   (`llg_queue_gap_keeps_block`, `llg_queue_grown_capacity` in
   `src/sim/rt/llg_container_prelude.c`).
-- **Evidence:** one run of `axi_rd_dma` (generation, C build and run) took
+- **Evidence:** one run of `tb14` (generation, C build and run) took
   26.5 s of CPU instead of 91.6 s, with the same output; the final pass of
   the simb-hybrid task is recorded with the task's other changes.
   Value queues: a FIFO of 4,096 strings and 4,096 unpacked structs cycled
@@ -2285,7 +2285,7 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Trade-off:** a case statement compared its selector with each item value
   in order, one four-state compare call per value, building each constant
   first: a lookup table written as a case of n constants cost O(n) calls per
-  evaluation. In `sfu` 25.5% of the samples were in `sv4_case_eq_to`, from
+  evaluation. In `tb08` 25.5% of the samples were in `sv4_case_eq_to`, from
   two 64-entry ROM functions its clocked processes call. Picking the item by
   value costs a second form of the statement in the generated code.
 - **Decision:** a `case`, `casez` or `casex` statement whose item values are
@@ -2311,12 +2311,12 @@ processes or clock edges, at the cost of a few bytes per object.
   `priority` case stops at the first, as before. A `unique case` ROM of 64
   constants called 3,000,000 times took 0.21 s of CPU instead of 2.94 s
   (two runs each, same output).
-- **Evidence:** one pair of `sfu` runs (CPU, fixed path) took 147.9 s
+- **Evidence:** one pair of `tb08` runs (CPU, fixed path) took 147.9 s
   instead of 382.0 s against the task's base (with the frame cells and queue
-  changes above it, which touch three locals and no queue of `sfu`), with
-  the same output and peak RSS; `attn_block` ran 1.11 times as fast and
-  `seq_top` 1.02 times (medians of three pairs against the queue change, in
-  a host spread of up to 14%). The model C of `sfu` has 12 dispatches and
+  changes above it, which touch three locals and no queue of `tb08`), with
+  the same output and peak RSS; `tb28` ran 1.11 times as fast and
+  `tb19` 1.02 times (medians of three pairs against the queue change, in
+  a host spread of up to 14%). The model C of `tb08` has 12 dispatches and
   0.6% fewer lines.
 
 ### Large models as parallel translation units
@@ -2347,45 +2347,45 @@ processes or clock edges, at the cost of a few bytes per object.
   consecutive plain X, Z or zero fills run over `llg_array_fill_t` rows
   (`initialization.rs`). Both keep model order: grouping the arrays by
   element representation reordered the runtime allocations of their
-  dependency bindings, which every later write walks, and made `vpu` 2.9%
-  and `tmac_slice` 1.9% slower with no change to any code they run.
+  dependency bindings, which every later write walks, and made `tb22` 2.9%
+  and `tb17` 1.9% slower with no change to any code they run.
 - **Evidence:** release `llg`, C build given 14 CPUs, ccache off, two
   rounds against dev, every output unchanged. The C build of the user's
-  testbenches took 10.6 s instead of 164 s (`head_post`, 23 units), 4.5 s
-  instead of 56 s (`tmac_engine`, 14), 6.8 s instead of 40 to 46 s
-  (`seq_top`, 7), 4.3 to 4.6 s instead of 32 to 35 s (`vpu`, `vpu_real`,
-  8), 3.5 to 3.7 s instead of 15 to 21 s (`tmac_slice`, `attn_block`, 5)
-  and 3.0 to 3.4 s instead of 5.5 to 6.7 s (`sfu`, `tmac_tile`, 2); the
-  compiler's peak RSS fell from 2.0 GB to 228 MB (`head_post`). Generation
-  is unchanged apart from the cut itself (at most 0.6 s), so `head_post`
-  builds end to end in 23 s instead of 176 s and `tmac_engine` in 32 s
-  instead of 87 s. Total C CPU fell too (`head_post` 164 to 81 s,
-  `tmac_engine` 56 to 48 s, five others 5 to 16% less; `sfu` 2% more),
+  testbenches took 10.6 s instead of 164 s (`tb21`, 23 units), 4.5 s
+  instead of 56 s (`tb10`, 14), 6.8 s instead of 40 to 46 s
+  (`tb19`, 7), 4.3 to 4.6 s instead of 32 to 35 s (`tb22`, `tb11`,
+  8), 3.5 to 3.7 s instead of 15 to 21 s (`tb17`, `tb28`, 5)
+  and 3.0 to 3.4 s instead of 5.5 to 6.7 s (`tb08`, `tb26`, 2); the
+  compiler's peak RSS fell from 2.0 GB to 228 MB (`tb21`). Generation
+  is unchanged apart from the cut itself (at most 0.6 s), so `tb21`
+  builds end to end in 23 s instead of 176 s and `tb10` in 32 s
+  instead of 87 s. Total C CPU fell too (`tb21` 164 to 81 s,
+  `tb10` 56 to 48 s, five others 5 to 16% less; `tb08` 2% more),
   except on `many-registers-100k`, whose 31 MB are data: spread over three
   units it builds in 5.4 to 6.1 s instead of 6.9 to 8.0 s, for 11 to 13 s
   of CPU instead of 7 to 8 (each unit declares the objects its tables
   name); `sites-4100`, `tasks-128` and `many-registers-10k` and `-20k`
   stay one `model.c`. Against keeping that data in `model.c` (31.6 MB,
   7.7 s), the spread changed the testbenches' LTO builds by -1.0 to
-  +0.6 s (means of three rounds; `seq_top`'s builds vary from 6.8 to
-  10 s with either cut) and took up to 10% more CPU (`seq_top`,
-  `tmac_engine`: 77,560 cross-unit declarations instead of 6,973); the cut
+  +0.6 s (means of three rounds; `tb19`'s builds vary from 6.8 to
+  10 s with either cut) and took up to 10% more CPU (`tb19`,
+  `tb10`: 77,560 cross-unit declarations instead of 6,973); the cut
   itself takes 0.7 to 0.9 s on `many-registers-100k` instead of 0.6 s.
   Simulation against the old cut, pooled pairs of two batches: -0.1 to
-  +0.6% per testbench, with batches disagreeing in sign (`seq_top` +1.4%
+  +0.6% per testbench, with batches disagreeing in sign (`tb19` +1.4%
   then -1.4%); the data keeps its order but a few blocks move (shadows
   after alias tables) and 30% of function neighbours change. Against dev,
-  `vpu` runs 0.7% slower (3 of 19 pairs faster), the others -8.2 to
+  `tb22` runs 0.7% slower (3 of 19 pairs faster), the others -8.2 to
   +0.5%.
-  The tables alone (one unit) take `head_post` to 90 s and `tmac_engine`
+  The tables alone (one unit) take `tb21` to 90 s and `tb10`
   to 47 s; against one unit the cut costs 0 to 16% more CPU. Units of
   256 KiB saved at most 0.8 s more at 4 to 43% more CPU and slowed
-  `tmac_engine`; 1 MiB units made four of five builds 59 to 85% longer.
-  Simulation, medians of three fixed-path pairs: `vpu` 0.7% faster,
-  `tmac_tile`, `tmac_slice` and `attn_block` 0.2 to 1.2% slower in runs
-  that overlap, `head_post` 7.4% faster within a 21.6 to 28.5 s spread
-  (its profile is unchanged); one pair: `tmac_engine` 3.5% and `vpu_real` 1.2%
-  faster. `seq_top` ran 3.0% slower by medians, though its fastest run is
+  `tb10`; 1 MiB units made four of five builds 59 to 85% longer.
+  Simulation, medians of three fixed-path pairs: `tb22` 0.7% faster,
+  `tb26`, `tb17` and `tb28` 0.2 to 1.2% slower in runs
+  that overlap, `tb21` 7.4% faster within a 21.6 to 28.5 s spread
+  (its profile is unchanged); one pair: `tb10` 3.5% and `tb11` 1.2%
+  faster. `tb19` ran 3.0% slower by medians, though its fastest run is
   the tip's; one unit against the cut was 1.6% faster (one tip run in
   three faster), and its profile shows why a cut can cost: the constant
   and partial-inlining clones GCC made of SystemVerilog functions called
@@ -2400,12 +2400,12 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** units cost the cross-unit inlining and the constant and
   partial-inlining clones GCC made of functions called from other units
-  (`seq_top`: 332 IPA clones against 360 in one unit, its `epat` and `kvpat`
+  (`tb19`: 332 IPA clones against 360 in one unit, its `epat` and `kvpat`
   clones gone). Link-time optimization brings them back but moves code
   generation into the link: more CPU, a larger link, and a toolchain with its
   LTO tools. GCC's partitioner also places the model's objects partition by
-  partition (`vpu`: 2,026 of 4,725 adjacent global pairs kept, against 4,556
-  for the split), and that layout alone made `vpu` 4.5 to 12.5% slower in
+  partition (`tb22`: 2,026 of 4,725 adjacent global pairs kept, against 4,556
+  for the split), and that layout alone made `tb22` 4.5 to 12.5% slower in
   three batches: its runtime hot spots (`sig_write_as`, `llg_nba_shadow`,
   `domain_turn`) took more samples with identical code.
 - **Decision:** on by default (`ModelLto`, `--[no-]model-lto`,
@@ -2416,20 +2416,20 @@ processes or clock edges, at the cost of a few bytes per object.
   back. Every object a unit defines is `LLG_ORDERED` (GCC's `no_reorder`):
   the objects keep source order and the partitions stay parallel, where
   `-fno-toplevel-reorder` makes one partition (the single-unit build time:
-  `vpu` 33 s, `head_post` 89 s) and `-flto-partition=1to1` still reorders.
+  `tb22` 33 s, `tb21` 89 s) and `-flto-partition=1to1` still reorders.
   GCC links with `-flto=<jobs>`: `-flto=auto` ignores the affinity mask and
   ran 26-32 LTRANS processes under a 14-CPU mask (link tree peak 1.5-1.7 GB
   against 0.7-0.9 GB). Toolchain details: [cross-platform](cross_platform.md#generated-models).
 - **Evidence:** release `llg`, GCC 14.2 `-O3`, C build given 14 CPUs, ccache
   off, two rounds against dev (one unit), every output identical. C build
-  wall: `head_post` 12.4 to 12.9 s (dev 158 to 162 s), `tmac_engine` 9.4 to
-  10.3 s (49), `seq_top` 7.5 to 7.7 s (38 to 39), `vpu` and `vpu_real` 4.7
-  to 5.3 s (33 to 35), `tmac_slice` and `attn_block` 3.0 to 3.5 s (14 to
-  19), `sfu` and `tmac_tile` 1.5 to 2.4 s (5.5 to 6.2). Against the split
-  without LTO that is up to 5 s more on `tmac_engine` and 2 s on
-  `head_post`, and 0.5 to 1.5 s less on the four smallest models, which
+  wall: `tb21` 12.4 to 12.9 s (dev 158 to 162 s), `tb10` 9.4 to
+  10.3 s (49), `tb19` 7.5 to 7.7 s (38 to 39), `tb22` and `tb11` 4.7
+  to 5.3 s (33 to 35), `tb17` and `tb28` 3.0 to 3.5 s (14 to
+  19), `tb08` and `tb26` 1.5 to 2.4 s (5.5 to 6.2). Against the split
+  without LTO that is up to 5 s more on `tb10` and 2 s on
+  `tb21`, and 0.5 to 1.5 s less on the four smallest models, which
   get more LTRANS partitions than units; CPU is 7 to 32% above dev's (40%
-  below on `head_post`). The compiler's peak RSS is 94 to 263 MB (dev up
+  below on `tb21`). The compiler's peak RSS is 94 to 263 MB (dev up
   to 2.0 GB); the link's processes peak at 0.4 to 1.7 GB together.
   Configure takes 0.3 s instead of 0.18 s (the check; CMake keeps no
   result). The cost: `many-registers-100k`, 31 MB of data (200,000
@@ -2441,13 +2441,13 @@ processes or clock edges, at the cost of a few bytes per object.
   LTO stays on for such a model all the same: no size threshold switches
   it off, and `--no-model-lto` builds it in 5.4 s.
   Simulation, fixed-path pairs pooled over three or four batches at host
-  loads of 3 to 9 (per-pair median change, tip faster): `seq_top` -1.0%
-  (14 of 19 pairs; the split alone was 3.0% slower), `vpu` +0.3% (6 of 26,
-  8 more within 0.1%; median run -0.4%), `tmac_tile` -0.3% (9 of 17),
-  `head_post` -2.8% (5 of 8); three pairs: `attn_block` -2.3%,
-  `tmac_slice` -1.8% and `sfu` -1.2% (3 of 3), `vpu_real` -2.6% and
-  `tmac_engine` -8.6% (2 of 3, runs spread over 53 to 70 s). LTO restores
-  the clones (`seq_top`: 358, dev 360, split 332). Of the 18 perf rows, 14
+  loads of 3 to 9 (per-pair median change, tip faster): `tb19` -1.0%
+  (14 of 19 pairs; the split alone was 3.0% slower), `tb22` +0.3% (6 of 26,
+  8 more within 0.1%; median run -0.4%), `tb26` -0.3% (9 of 17),
+  `tb21` -2.8% (5 of 8); three pairs: `tb28` -2.3%,
+  `tb17` -1.8% and `tb08` -1.2% (3 of 3), `tb11` -2.6% and
+  `tb10` -8.6% (2 of 3, runs spread over 53 to 70 s). LTO restores
+  the clones (`tb19`: 358, dev 360, split 332). Of the 18 perf rows, 14
   build byte-identical executables; `v_assertions`, the one split row, runs
   0.9% faster, and the three single-unit rows changed by the branch's
   earlier commits run -0.4% (`v_scheduler`), +4.0% and +6.2% (`d_gen16`,
@@ -2460,13 +2460,13 @@ processes or clock edges, at the cost of a few bytes per object.
 ### Cheaper stores and publications
 
 - **Trade-off:** after the scheduling work the runtime's store and
-  publication functions led the profiles: in `sfu` 95.5% of 4.7 G committed
+  publication functions led the profiles: in `tb08` 95.5% of 4.7 G committed
   nonblocking writes left their variable as it was, yet each update linked
   its shadow, and the commit copied it and found it unchanged (22.6% of the
-  samples); in `tmac_engine` a member's plain store loaded the wait-source
+  samples); in `tb10` a member's plain store loaded the wait-source
   row to decide that it was plain (`llg_comb_store` 10.6%); and row lookups,
   38 to 86% of them misses, walked chained nodes of other storage
-  (`wait_source_find` 6.0% of `tmac_engine`, 10.3% of `head_post`). Each
+  (`wait_source_find` 6.0% of `tb10`, 10.3% of `tb21`). Each
   cheaper path must leave every wake, its order and every value-change
   callback as they are.
 - **Decision:** five runtime changes, no generated-code change
@@ -2492,7 +2492,7 @@ processes or clock edges, at the cost of a few bytes per object.
     hash links. It takes 32 to 64 bytes per row against the chained index's
     11 to 21 plus a link of 8 in the row. A 4-byte hash tag beside the row
     (12-byte slots) was measured: at three quarters load it saved 0.5 MB of
-    peak RSS on `head_post` but made `scheduler.sv` 5% slower (longer probe
+    peak RSS on `tb21` but made `scheduler.sv` 5% slower (longer probe
     sequences); at half load it saved 0.15 MB and was about 2% slower than
     the key form there. It was not kept.
   - Dependency bindings are indexed by storage with the key beside each
@@ -2503,28 +2503,28 @@ processes or clock edges, at the cost of a few bytes per object.
     markers toggled, in the same order. The index takes 32 to 64 bytes per
     binding against the buckets' 8 to 16; the designs measured have two
     bindings per storage, so it is at most a quarter full (4 MB for 74,146
-    bindings in `head_post`). A table sized by storages instead (relinked at
+    bindings in `tb21`). A table sized by storages instead (relinked at
     the same binding counts, grown between them by moving entries) was
     measured and not kept: at most half or three quarters full it saved 2.3
-    or 3.3 MB on `head_post` and ran it 1.21 times as fast, but `tmac_engine`,
+    or 3.3 MB on `tb21` and ran it 1.21 times as fast, but `tb10`,
     whose table then went from a fifth to two fifths full, ran slower in four
     of five pairs (medians 0.88 to 0.98), and at three quarters
     `scheduler.sv` at ten times its size ran 4% slower.
 - **Evidence:** CPU time of alternating base and tip runs of the same
   testbench executables, pinned to one CPU from one fixed path; medians of
-  three pairs (one for `tmac_engine` and `vpu_real`); outputs identical.
-  `vpu` runs 1.13 times as fast, `sfu` 1.11 (113.1 s to 101.7 s),
-  `attn_block` 1.11, `vpu_real` 1.11, `head_post` 1.09, `tmac_slice` 1.06,
-  `tmac_engine` 1.05, `tmac_tile` 1.04 and `seq_top` 0.99 (its runs
-  overlap). Shares of the profiles: `sfu`'s nonblocking cluster fell from
-  22.6% to 12.4% of the samples, `tmac_engine`'s `llg_comb_store` from 10.6%
-  to 6.5%, `wait_source_find` from 10.3% to 7.9% on `head_post`. Against
-  the other four changes alone, the binding index makes `head_post` 1.12
+  three pairs (one for `tb10` and `tb11`); outputs identical.
+  `tb22` runs 1.13 times as fast, `tb08` 1.11 (113.1 s to 101.7 s),
+  `tb28` 1.11, `tb11` 1.11, `tb21` 1.09, `tb17` 1.06,
+  `tb10` 1.05, `tb26` 1.04 and `tb19` 0.99 (its runs
+  overlap). Shares of the profiles: `tb08`'s nonblocking cluster fell from
+  22.6% to 12.4% of the samples, `tb10`'s `llg_comb_store` from 10.6%
+  to 6.5%, `wait_source_find` from 10.3% to 7.9% on `tb21`. Against
+  the other four changes alone, the binding index makes `tb21` 1.12
   times as fast (1.08 in a second session) and `scheduler.sv` at ten times
-  its size about 5% faster. Peak RSS rises with the two indexes: `head_post`
-  by 8.8% (3.8 MB, 2.8 MB of it the binding index), `attn_block` 7.6%,
-  `vpu_real` 6.2%, `vpu` 5.9%, `tmac_slice` 3.8%, `tmac_tile` 2.8%,
-  `seq_top` 2.6%, `tmac_engine` 2.3%; `sfu` is unchanged. Of the 18 perf
+  its size about 5% faster. Peak RSS rises with the two indexes: `tb21`
+  by 8.8% (3.8 MB, 2.8 MB of it the binding index), `tb28` 7.6%,
+  `tb11` 6.2%, `tb22` 5.9%, `tb17` 3.8%, `tb26` 2.8%,
+  `tb19` 2.6%, `tb10` 2.3%; `tb08` is unchanged. Of the 18 perf
   rows (5 batched pairs), seven run 0.7% to 2.7% slower in the host's spread
   of 2 to 14%; at ten times their size or with 64-byte function alignment
   `rtl_datapath.sv` (wide) stays 0.4% to 0.9% slower, which fits the width
@@ -2538,7 +2538,7 @@ processes or clock edges, at the cost of a few bytes per object.
   to both. A reader of `xs[4]` at a constant index waited on the element
   marker, so every cell write probed the binding index (`dependency_slot`)
   and routed both markers through `change_route_markers` to a record or a
-  toggle each, which the check then published: `head_post` has 3,050 such
+  toggle each, which the check then published: `tb21` has 3,050 such
   arrays (37,073 cells), and the two functions took 25% of its samples. A
   wait on a cell must still wake on each change of the cell, a reader with
   a run-time index on a change of any cell, and force, VPI callbacks and
@@ -2568,7 +2568,7 @@ processes or clock edges, at the cost of a few bytes per object.
     clock consumers, its markers, VPI value-change callbacks), in the second,
     in opening order among the marker records, its waiters and force
     expressions. Waking the waiters in write order instead measured 2% faster
-    on `head_post` (inside the spread of its runs) and is what a trusted
+    on `tb21` (inside the spread of its runs) and is what a trusted
     commercial simulator does for blocking writes, but that simulator wakes
     cells written by nonblocking assignments after variables, as llg does,
     and write order changes printed orders.
@@ -2586,13 +2586,13 @@ processes or clock edges, at the cost of a few bytes per object.
     beside them.
 - **Evidence:** CPU time of alternating base and tip runs of the same
   testbench executables on one CPU of an otherwise idle core set; outputs
-  identical; three pairs for `head_post` and the `tmac` and `seq` designs,
-  one for the others. `head_post` runs 2.07 times as fast (13.73 s to
-  6.64 s), `dense_engine` 1.58, `dense_slice` 1.58, `attn_engine` 1.38,
-  two core designs 1.14 and 1.07, `tmac_engine` 1.06, `tmac_slice`
-  1.05 and `seq_top` 1.01 (its runs overlap); peak RSS falls by 3 to 23%
-  (`head_post` 46.7 to 37.0 MB). The probe of the binding index takes 1.2%
-  of `head_post`'s samples and the marker routing none, against 15.5% and
+  identical; three pairs for `tb21` and the `family B` and `family D` designs,
+  one for the others. `tb21` runs 2.07 times as fast (13.73 s to
+  6.64 s), `tb12` 1.58, `tb07` 1.58, `tb09` 1.38,
+  two core designs 1.14 and 1.07, `tb10` 1.06, `tb17`
+  1.05 and `tb19` 1.01 (its runs overlap); peak RSS falls by 3 to 23%
+  (`tb21` 46.7 to 37.0 MB). The probe of the binding index takes 1.2%
+  of `tb21`'s samples and the marker routing none, against 15.5% and
   9.5% before. Of the 18 perf rows (5 batched pairs) two ran slower, by 0.7%
   and 1.5%, within their spreads of 3.5 to 7.2%; with 15 pairs they run
   0.4% slower (`c_many_registers`) and 0.4% faster (`c_zero_delay`). The
@@ -2601,12 +2601,12 @@ processes or clock edges, at the cost of a few bytes per object.
 
 ### Writes without row lookups
 
-- **Trade-off:** after the cell work `change_begin` led `head_post`'s
+- **Trade-off:** after the cell work `change_begin` led `tb21`'s
   profile (15.8% of the samples): each deferred write looked its storage up
   in the wait-source row index and, without a row, in the clocking history
   index; with sampled-value clocks each write also looked up the clock
   signal record, and each check the history entry and the clock record
-  again. In `head_post` 39 M row lookups found a row 11 M times, and 44 M
+  again. In `tb21` 39 M row lookups found a row 11 M times, and 44 M
   history and 50 M clock lookups almost never; 28 M of the writes were
   commits of static NBA shadows, 21 M of them of storage without a row.
 - **Decision:** two runtime changes, no generated-code change:
@@ -2626,7 +2626,7 @@ processes or clock edges, at the cost of a few bytes per object.
     `LLG_WAIT_SOURCES_DENSE` (4096) entries or more may be three quarters
     full instead of half, for its memory; a smaller one stays at most half
     full, since its memory does not count and at three quarters the filter
-    passes more absent keys into longer probe sequences (`seq_top`'s 1474
+    passes more absent keys into longer probe sequences (`tb19`'s 1474
     rows in 2048 entries probed 4.5 slots per lookup the filter passed).
   - A static NBA shadow keeps its target's row, or none (`nba_shadow_row`).
     Rows stay allocated for the runtime's lifetime (freed ones are pooled
@@ -2647,7 +2647,7 @@ processes or clock edges, at the cost of a few bytes per object.
     and an associative-array loop 1%.
   - Not taken: an epoch that every created or freed row advances, or one
     that every created row advances for the kept absences. They void the
-    kept state whenever any waiter wakes and re-arms: `dense_engine` spent
+    kept state whenever any waiter wakes and re-arms: `tb12` spent
     5.2%, then 3.5%, of its samples on the lookups they sent back. Not taken
     either: rebuilding the filter after each eighth of the index's worth of
     freed rows, which a clock's waiter made every few cycles on a small
@@ -2664,16 +2664,16 @@ processes or clock edges, at the cost of a few bytes per object.
     strides on few bits (in a study of strided keys up to 94% of the absent
     ones passed, against at most 1.6 times the density's rate folded), but
     such a key only costs the probe the filter would have saved, while the
-    fold made `head_post` 2.5% slower (0 of 3 pairs faster).
+    fold made `tb21` 2.5% slower (0 of 3 pairs faster).
 - **Evidence:** CPU time of alternating base and tip runs of the same
   testbench executables on one CPU of an otherwise idle core set; outputs
-  identical on all 38 testbenches. `head_post` runs 1.12 times as fast
-  (5.67 s to 5.06 s), `dense_engine` 1.11, `tmac_engine` 1.05,
-  `tmac_slice` 1.03, `seq_top` 1.005 (1.007 in 12 alternating rounds) and
+  identical on all 38 testbenches. `tb21` runs 1.12 times as fast
+  (5.67 s to 5.06 s), `tb12` 1.11, `tb10` 1.05,
+  `tb17` 1.03, `tb19` 1.005 (1.007 in 12 alternating rounds) and
   a core design 1.00; peak RSS moves within the 256 kB step between runs
-  of one binary (`head_post` 34.9 to 34.7 MB). Row, binding and address
-  lookups take 7.4% of `head_post`'s samples, 6.3% of `dense_engine`'s and
-  3.8% of `tmac_engine`'s, against 18.3%, 14.9% and 5.7% before. What is
+  of one binary (`tb21` 34.9 to 34.7 MB). Row, binding and address
+  lookups take 7.4% of `tb21`'s samples, 6.3% of `tb12`'s and
+  3.8% of `tb10`'s, against 18.3%, 14.9% and 5.7% before. What is
   left: binding lookups (up to 3.9%), the address indexes of sampled-value
   clocks and records (1.1 to 1.6%) and the row lookups of blocking writes
   from the model, which pass no row (0.8 to 2.1%). Of the 19 perf rows,
@@ -2719,7 +2719,7 @@ processes or clock edges, at the cost of a few bytes per object.
   epoch and a byte (56 to 48 bytes). A build with `LLG_CO_DEBUG` learns the
   fact afresh at every plain store and stops on a stale one.
   - Not taken: a byte of its own for the fact (the prototype): the shadow
-    grows to 72 bytes and `head_post`'s peak RSS by 1.9%.
+    grows to 72 bytes and `tb21`'s peak RSS by 1.9%.
   - Not taken: values wider than 64 bits (2 to 5% of the commits) keep the
     publication.
   - The commits into rows whose only subscriber is the members' fanout
@@ -2732,8 +2732,8 @@ processes or clock edges, at the cost of a few bytes per object.
   executables from one path on one CPU, one exclusive timing hold per
   round; outputs identical. Reduced workload 6 (1,024 registers, 100,000
   cycles) runs 1.64 times as fast (20.9 to 12.8 ns per register turn),
-  `dense_engine` 1.13, `dense_slice` 1.08, `sfu_exp2` 1.06, `attn_engine`
-  1.05, a core-level testbench 1.01, `head_post` 1.16 (runs of 4.4 to
+  `tb12` 1.13, `tb07` 1.08, `tb15` 1.06, `tb09`
+  1.05, a core-level testbench 1.01, `tb21` 1.16 (runs of 4.4 to
   5.8 s); peak RSS unchanged within the 256 kB step. Perf rows, ten rounds
   each: `v_assertions` -3.0%, `v_rtl_narrow` -2.2%, `v_scheduler_x10` -1.6%
   (tip faster in 8 or 9 of 10). `d_prio_mux` takes 4.3% longer in every
@@ -2789,13 +2789,13 @@ processes or clock edges, at the cost of a few bytes per object.
   - Open: late cells (dense arrays whose waiters are named one by one) mark
     their readers in the check's second pass, after every other record, so
     their commits keep records: 9 to 54% of these commits in the six
-    testbenches (`head_post` the most).
+    testbenches (`tb21` the most).
 - **Evidence:** CPU time of alternating base and tip runs of the same
   executables from one path on one CPU, one exclusive timing hold per
-  round, base the branch it merges into; outputs identical. `sfu_exp2` runs
+  round, base the branch it merges into; outputs identical. `tb15` runs
   1.13 times as fast (1.14 with functions aligned to 64 bytes),
-  `attn_engine` 1.10 (1.07), `dense_slice` 1.09 (1.11), `head_post` 1.09
-  (1.06), `dense_engine` 1.08 (1.13), reduced workload 6, which has almost
+  `tb09` 1.10 (1.07), `tb07` 1.09 (1.11), `tb21` 1.09
+  (1.06), `tb12` 1.08 (1.13), reduced workload 6, which has almost
   no such commits, 1.02 (1.01), and a core-level testbench 0.99 (1.01),
   within its spread. Peak RSS is unchanged within the 256 kB step. Perf
   rows, ten rounds each: `v_rtl_narrow` -27.8% (-28.2% aligned) and
@@ -2844,10 +2844,10 @@ processes or clock edges, at the cost of a few bytes per object.
   for the reduced case) of the same executables from one fixed path on an
   idle core; outputs identical. Sixteen registers clocked ten million times
   (`mode 1` of the reduced workloads) run 1.35 times as fast (11.31 s to
-  8.39 s); `sfu` 1.073 (105.0 s to 97.9 s), `fp_add` 1.13, `sfu_exp2`
-  1.06, `axi_rd_dma` 1.015 and `seq_top` 1.006. Region queue runs per cycle
-  of `sfu` fall from 49.8 to 2.95 (`-pg` counts). Peak RSS is unchanged
-  (`seq_top` moves by one 256 KiB step either way between runs of the same
+  8.39 s); `tb08` 1.073 (105.0 s to 97.9 s), `tb16` 1.13, `tb15`
+  1.06, `tb14` 1.015 and `tb19` 1.006. Region queue runs per cycle
+  of `tb08` fall from 49.8 to 2.95 (`-pg` counts). Peak RSS is unchanged
+  (`tb19` moves by one 256 KiB step either way between runs of the same
   executable). Of the 18 perf rows (5 batched pairs) `prio_mux` runs 36%
   faster and `zero_delay_churn` 6%; the six slower by over 0.5% were re-run
   with 100 pairs: `mul65` +1.1%, `assertions` +0.8% and `many_processes`
@@ -2894,7 +2894,7 @@ processes or clock edges, at the cost of a few bytes per object.
     logarithmic number of times.
   - Not taken: a storage record named at every store site, which would
     remove the wait-source and dependency lookups that remain per write
-    (about 3% of `head_post`); and the clock lookup of a settled change
+    (about 3% of `tb21`); and the clock lookup of a settled change
     (`clock_consumers_changed`), which could come from the clocking history
     entry only if every clock signal had one, adding a history record to
     every write of an assertion clock.
@@ -2902,20 +2902,20 @@ processes or clock edges, at the cost of a few bytes per object.
   executables from one fixed path on one core of a shared host (load 11-30),
   outputs identical, and the same outputs for 38 user testbenches and every
   fixture and perf design in the default, `--no-opt` and `--vpi` modes.
-  `seq_top` (220 assertions on one clock) 1.26 times as fast with the first
+  `tb19` (220 assertions on one clock) 1.26 times as fast with the first
   two changes (8.25 s to 6.56 s, three pairs) and 1.14 with all (five pairs,
-  load 17); `sampler_top32` 1.15 and 1.10, `axi_rd_dma` 1.14 and 1.07,
-  `head_post` 1.02 and 1.04, and a 100-second testbench of another design 1.05
-  (three pairs, 104.2 s to 99.6 s). Without the lazy-position leaves `seq_top`
-  and `sampler_top32` are about 5% slower (three pairs each). In `head_post` the sampled reads' lookups
+  load 17); `tb13` 1.15 and 1.10, `tb14` 1.14 and 1.07,
+  `tb21` 1.02 and 1.04, and a 100-second testbench of another design 1.05
+  (three pairs, 104.2 s to 99.6 s). Without the lazy-position leaves `tb19`
+  and `tb13` are about 5% slower (three pairs each). In `tb21` the sampled reads' lookups
   fall from 1.9% of the samples to under 0.1% and the sampled-cell search from
-  0.6% to none; in `seq_top` the sampled reads (5.8% of the samples with their
+  0.6% to none; in `tb19` the sampled reads (5.8% of the samples with their
   lookups) are gone and the Preponed step falls from 2.1% to 0.8%. Peak RSS
   rises where assertion predicates now evaluate natively: their code has a
-  native and an exact path (19% larger in `head_post`, text +1.7%), so
-  `head_post` peaks 1.2% higher (34.7 to 35.1 MB, medians of ten runs; 0.5%
-  without the lazy-position leaves) and `seq_top` and the 100-second testbench
-  one 256 KiB step (1.0%); `sampler_top32` and `axi_rd_dma` are unchanged. Of
+  native and an exact path (19% larger in `tb21`, text +1.7%), so
+  `tb21` peaks 1.2% higher (34.7 to 35.1 MB, medians of ten runs; 0.5%
+  without the lazy-position leaves) and `tb19` and the 100-second testbench
+  one 256 KiB step (1.0%); `tb13` and `tb14` are unchanged. Of
   the 19 perf rows (9 batched pairs) `assertions` runs 9.9% faster; the eight
   slower by over 0.5% have no assertion or sampled read and change sign
   between reruns (25 pairs, spreads 12-120% on the shared host) and with both
@@ -2928,7 +2928,7 @@ processes or clock edges, at the cost of a few bytes per object.
   member turn called `llg_budget_point`, which found the current process,
   compared its step time with the current time and counted a step, although
   the process step limit is off unless a run sets one (SB-D3). On
-  `tmac_slice` half of those calls were member turns and a quarter loop
+  `tb17` half of those calls were member turns and a quarter loop
   back-edges. `LLG_PROCESS_STEP_LIMIT` must keep its meaning when it is set.
 - **Decision:** the limit configuration sets `llg_process_steps_limited` once
   at initialization when the effective limit (from any of its sources) is
@@ -2937,17 +2937,17 @@ processes or clock edges, at the cost of a few bytes per object.
   call and counts nothing. With a limit the counts, the stopping step, the
   message and the exit status are the same. The in-line wrapper was chosen
   over writing the flag test into the model text at each site: both give the
-  same code size within inlining noise (`head_post` +416 bytes, `tmac_slice`
+  same code size within inlining noise (`tb21` +416 bytes, `tb17`
   -1.6 KB for the written-out form), the written-out form was never faster
-  (`tmac_slice` 0.90x, three pairs) and its text is longer at every site.
+  (`tb17` 0.90x, three pairs) and its text is longer at every site.
   `LLG_CO_DEBUG` builds always call, so the runtime-service check of an
   exiting process still runs at every point.
 - **Evidence:** CPU time of alternating base and tip runs of the same
   executables from one fixed path on CPU 30 (load 6 to 12); outputs
-  identical on the 38 testbenches. `sfu` 1.051 (76.1 s to 72.4 s, 3/3),
-  `seq_top` 1.025 (4/5), `tmac_slice` 1.008 (4/5), `head_post` 1.004 (2/5,
-  even), `attn_units` 1.032 (848 s to
-  822 s, one pair). Text grows by 0.05% on `head_post`, 0.24% on `seq_top` (the
+  identical on the 38 testbenches. `tb08` 1.051 (76.1 s to 72.4 s, 3/3),
+  `tb19` 1.025 (4/5), `tb17` 1.008 (4/5), `tb21` 1.004 (2/5,
+  even), `tb01` 1.032 (848 s to
+  822 s, one pair). Text grows by 0.05% on `tb21`, 0.24% on `tb19` (the
   flag test sits in front of the call, which stays out of line), at most
   1.1 KB on the perf rows; peak RSS is unchanged on every testbench and
   row. Of the perf rows (5 batched pairs) five were above +0.5% and were
@@ -2994,8 +2994,8 @@ processes or clock edges, at the cost of a few bytes per object.
   cell stays a descriptor that the hot stores read and write by words.
   - Not taken: the exact branch calling the word entry with its result's
     words. Every site then held a second in-line copy of the shadow entry
-    and of the index conversion: executable text grew by 0.5% on `sfu` and
-    0.8% on `vpu` against the base, while this form shrinks it.
+    and of the index conversion: executable text grew by 0.5% on `tb08` and
+    0.8% on `tb22` against the base, while this form shrinks it.
   - Not taken: arguments and returns of functions and tasks by words. The
     callee copies each formal into its frame cell, so the caller's
     temporary stays unless every call site gets word locals, which grow
@@ -3006,14 +3006,14 @@ processes or clock edges, at the cost of a few bytes per object.
   executables from one path on one CPU, one exclusive timing hold per
   round; outputs identical, and the 38 design testbenches give the same
   output with the tip's models built with `LLG_CO_DEBUG` (shape checks on).
-  The host carried other load (load average 2 to 20). `vpu` runs 1.24 times
-  as fast (3/3), `attn_units` 1.24 (one pair, 596 s to 482 s), reduced
-  workload 6 1.21 (3/3), `sfu` 1.20 (2/2), workload 1 1.17 (1.25 in a pass
-  of the first form at lower load), `attn_block` 1.16, `head_post` 1.09,
-  workload 3 1.09, workload 2 1.07 (2/3), `core` 1.05 (2/2), `seq_top`
-  1.03, `axi_rd_dma` 1.01 (2/3). Peak RSS is unchanged within the 256 kB
+  The host carried other load (load average 2 to 20). `tb22` runs 1.24 times
+  as fast (3/3), `tb01` 1.24 (one pair, 596 s to 482 s), reduced
+  workload 6 1.21 (3/3), `tb08` 1.20 (2/2), workload 1 1.17 (1.25 in a pass
+  of the first form at lower load), `tb28` 1.16, `tb21` 1.09,
+  workload 3 1.09, workload 2 1.07 (2/3), `core` 1.05 (2/2), `tb19`
+  1.03, `tb14` 1.01 (2/3). Peak RSS is unchanged within the 256 kB
   step. Executable text is 0.0% to 1.6% smaller on the seven design models
-  (`seq_top` 3.50 to 3.45 MB, `core` 5.50 to 5.45 MB) while their C grows
+  (`tb19` 3.50 to 3.45 MB, `core` 5.50 to 5.45 MB) while their C grows
   by -0.3% to 1.9% in bytes; single clean C builds took -15% to +11%.
   Perf rows, ten rounds each, plain build (and with
   `-falign-functions=64` on both sides): `prio_mux` -8.1% (-10.6%),
@@ -3032,13 +3032,13 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** on clocked testbenches with many concurrent assertions the
   assertion path took 12-19% of the samples (`run_concurrent_assertions`
-  13.1% of `core`, 19.1% of `seq_top`), although no assertion failed and
+  13.1% of `core`, 19.1% of `tb19`), although no assertion failed and
   none had a pass or fail action that ran: per clock edge `core` visits 791
   predicate assertions, 406 of them without an antecedent, 355 with a false
   one and 12 `|=>` attempts that live one clock. The predicates themselves
   were 7.2% and 10.0%, most of it at their entry: 446 small functions spread
   over 3.2 MB of text, reached through pointers. 273 of `core`'s 791 and 67
-  of `seq_top`'s 226 assertions were parameter checks whose property is a
+  of `tb19`'s 226 assertions were parameter checks whose property is a
   constant that holds (`assert property (@(posedge clk) DEPTH >= 2)`), each
   tick a call of one shared `return 1` that nothing could observe. The
   machinery's own samples were mostly cache-line misses on record fields
@@ -3076,14 +3076,14 @@ processes or clock edges, at the cost of a few bytes per object.
     most 1,024 records of 512 bytes) against one allocation per record.
 - **Evidence:** CPU time of alternating base (dev) and tip runs of the same
   executables from one fixed path on CPU 30; other work on the host put the
-  load at 7 to 20. Outputs identical on every run. `seq_top` 1.106 (5.17 s
+  load at 7 to 20. Outputs identical on every run. `tb19` 1.106 (5.17 s
   to 4.76 s, 5/5), `core` 1.28 (3/3, spreads 15-30%; at load 5 to 11 the
   prototype of the constant assertions alone gave 1.081, 2/2), `top` 1.126
-  (95.5 s to 85.2 s, 2/2). The layout and attempt changes alone: `seq_top`
+  (95.5 s to 85.2 s, 2/2). The layout and attempt changes alone: `tb19`
   1.000 (best runs 1.037, 2/5), `core` 0.99 (1/3), 4,000 predicate
   assertions on one clock (synthetic, 50,000 cycles) 1.042 (4/5). Text
-  shrinks by 1.8% (`seq_top`), 2.7% (`core`) and 3.0% (`top`); peak RSS is
-  unchanged on `seq_top` and 0.45 MB lower on the other two. Of the perf
+  shrinks by 1.8% (`tb19`), 2.7% (`core`) and 3.0% (`top`); peak RSS is
+  unchanged on `tb19` and 0.45 MB lower on the other two. Of the perf
   rows (10 pairs), `v_assertions` is 1.2% faster (6/10); seven rows were
   above +0.5% and were re-run with both sides built with
   `-falign-functions=64`: all but two settle at +0.24% or below. `d_fifo`
@@ -3155,12 +3155,12 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Evidence:** CPU time of alternating base and tip runs of the same
   executables from one path on one CPU, one exclusive timing hold per
   round, three pairs each at load 2.3 to 8.4; outputs identical.
-  `axi_wr_dma` runs 1.34 times as fast, `axi_rd_dma` 1.16, `seq_top` 1.12,
-  `tmac_engine` 1.10, `dense_engine` 1.06, `head_post` 1.04, and
-  `tmac_engine_real` 1.06 in one pair (258 s to 245 s). Peak RSS stays in
-  the allocator's 256 kB steps: real runs of `head_post` span 33.3 to 34.0
+  `tb20` runs 1.34 times as fast, `tb14` 1.16, `tb19` 1.12,
+  `tb10` 1.10, `tb12` 1.06, `tb21` 1.04, and
+  `tb03` 1.06 in one pair (258 s to 245 s). Peak RSS stays in
+  the allocator's 256 kB steps: real runs of `tb21` span 33.3 to 34.0
   MB for the base and 33.6 to 33.8 MB for the tip over six runs each,
-  `dense_engine` 32.2 to 32.8 and 32.5 to 32.8 MB over four. Executable
+  `tb12` 32.2 to 32.8 and 32.5 to 32.8 MB over four. Executable
   text of the seven design models moves by -0.4% to +0.5% (+0.2% in all);
   single clean C builds of the same sources measured -9% to +17% per model
   within a pass, noise. Perf rows, ten rounds each (aligned in parentheses
@@ -3182,13 +3182,13 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** after
   [the constant assertions](#constant-assertions-and-the-predicate-assertion-visit)
-  the assertion path still took 16.6% of the samples of `seq_top`: each
+  the assertion path still took 16.6% of the samples of `tb19`: each
   edge marked every assertion it reached through its hot part, and the
   Observed pass visited each marked one, called its antecedent and
   consequent through pointers (8.9% in those functions, most of it at their
   entry: a frame of `sv4_t` temporaries, a copy and a truth conversion) and
   recorded a result that was almost always a vacuous or a quiet success.
-  All 153 assertions `seq_top` registers are predicates without a pass
+  All 153 assertions `tb19` registers are predicates without a pass
   action, and 517 of the 518 of `core`.
 - **Decision:**
   - A model groups each `assert` and `assume` of a predicate property (an
@@ -3222,21 +3222,21 @@ processes or clock edges, at the cost of a few bytes per object.
     all off stays out of the Observed pass.
 - **Evidence:** CPU time of alternating base (dev) and tip runs of the same
   executables from one fixed path on CPU 30 at load 2 to 5, outputs
-  identical on every run: `seq_top` 1.168 (4.67 s to 4.00 s, 3/3), `core`
-  1.034 (50.0 s to 48.3 s, 2/2), `head_post` 1.019 (3.04 s to 2.98 s, 3/3).
-  In `seq_top` the Observed pass falls from 16.6% to 7.3% of the samples,
+  identical on every run: `tb19` 1.168 (4.67 s to 4.00 s, 3/3), `core`
+  1.034 (50.0 s to 48.3 s, 2/2), `tb21` 1.019 (3.04 s to 2.98 s, 3/3).
+  In `tb19` the Observed pass falls from 16.6% to 7.3% of the samples,
   the predicate functions (8.9%) are gone and the clock walk falls from
   2.4% to 0.5%. Peak RSS changes by at most 0.5 MB on seven models (2 to
   624 batched assertions). The chunk size was chosen over 4, 8, 16 and 64
-  members (unlocked runs, one to four rounds): on `seq_top` 1.172, 1.178,
+  members (unlocked runs, one to four rounds): on `tb19` 1.172, 1.178,
   1.170 and 1.197, on `core` 1.018, 1.041, 1.046 and 1.045, while the LTO
-  link CPU of `seq_top` was 30.1 s, 27.8 s, 35.1 s and 38.9 s (base 30.8 s)
-  and of `head_post` 44.2 s, 45.0 s and 51.3 s up to 16 (base 39.6 s).
-  With 8, the text grows by 0.3% to 6.6% (`seq_top` 2.1%, `core` 3.2%,
-  `head_post` 6.6%) and the clean C build with two jobs by -1% to 15%
-  (`seq_top` 14.8 s to 17.0 s, `head_post` 25.1 s to 28.1 s, `core` 34.9 s
+  link CPU of `tb19` was 30.1 s, 27.8 s, 35.1 s and 38.9 s (base 30.8 s)
+  and of `tb21` 44.2 s, 45.0 s and 51.3 s up to 16 (base 39.6 s).
+  With 8, the text grows by 0.3% to 6.6% (`tb19` 2.1%, `core` 3.2%,
+  `tb21` 6.6%) and the clean C build with two jobs by -1% to 15%
+  (`tb19` 14.8 s to 17.0 s, `tb21` 25.1 s to 28.1 s, `core` 34.9 s
   to 36.8 s); the generated C grows by under 0.3%. The chunks take the
-  size of the predicate functions they replace (`head_post` 19% more); the
+  size of the predicate functions they replace (`tb21` 19% more); the
   rest of the growth is process bodies and runtime code that the link
   inlines differently. A synthetic design of 10,000 predicate assertions
   in four shapes on three clock edges: generation 29.6 s to 24.2 s, clean
@@ -3379,7 +3379,7 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** with predicates evaluated per clock edge in line, the chunk
   functions still took 5.4% to 5.9% of the samples of `core` and of two
-  larger testbenches around it, and 3.8% of `seq_top`: every edge evaluated
+  larger testbenches around it, and 3.8% of `tb19`: every edge evaluated
   every member
   (517 to 560 on one edge), although 65% to 69% of the evaluations were
   vacuous successes and almost all others quiet passes, and well under 1%
@@ -3413,7 +3413,7 @@ processes or clock edges, at the cost of a few bytes per object.
   parallel, the same output on every run:
   - `core` 1.131x paired (median 49.72 s to 42.76 s, best round 1.092x,
     5/5), `top` 1.106x (70.03 s to 62.08 s, 5/5), `greedy` 1.057x (270.4 s
-    to 253.7 s, 5/5); `seq_top` 1.032x paired and on its best round (3/5,
+    to 253.7 s, 5/5); `tb19` 1.032x paired and on its best round (3/5,
     median +0.8%, a perturbed row); a model without batched members
     1.005x (4/5).
   - The chunk functions are called on 24% to 35% of the batch edges; the
@@ -3428,10 +3428,10 @@ processes or clock edges, at the cost of a few bytes per object.
 
 - **Trade-off:** after settled batch members, a history domain still
   evaluated its sample at every tick of its clock and copied it into its
-  ring (5.9% of the samples of `seq_top`), although 98.8% to 98.9% of the
-  8.4M (`seq_top`) and 16.2M (`core`) ticks sampled the value of the tick
+  ring (5.9% of the samples of `tb19`), although 98.8% to 98.9% of the
+  8.4M (`tb19`) and 16.2M (`core`) ticks sampled the value of the tick
   before; the Preponed compare of watched images chased a pointer per image
-  (5.7% self in `seq_top`); and a change of a `disable iff` condition walked
+  (5.7% self in `tb19`); and a change of a `disable iff` condition walked
   every assertion of the model (622,636 visits for 1,202 changes in
   `core`), which grows with the model, not with the condition.
 - **Decision:**
@@ -3450,10 +3450,10 @@ processes or clock edges, at the cost of a few bytes per object.
     disables (scale test: 100K assertions, every 100th on one condition).
   - Not done: per-chunk clean counts (the batch edge, pass and clear each
     walk every member): 65% to 76% of the chunks were clean, but the
-    measured gain was within noise (`core` -0.9%, `seq_top` +0.6% median)
+    measured gain was within noise (`core` -0.9%, `tb19` +0.6% median)
     for an extra state to keep in step with every write of a member's
     state byte. The Preponed copy of images no assertion reads and per-cell
-    unsettling showed no share (`seq_top` copies no plain image; `core`
+    unsettling showed no share (`tb19` copies no plain image; `core`
     copies 2 per step and 0.1 cell changes per step).
   - Memory: 24 bytes more per domain and 8 per ring slot (the run tick
     numbers), 16 more per watch and cell image (its followed domains), one
@@ -3463,12 +3463,12 @@ processes or clock edges, at the cost of a few bytes per object.
 - **Evidence:** release `llg` against its base (the dev head it was merged
   with), models built by `llg` itself, 5 rounds per row, base and tip
   alternating on one CPU, rows in parallel under the load of other jobs,
-  the same output on every run: `seq_top` -6.6% paired (5/5), `core` -4.2%
+  the same output on every run: `tb19` -6.6% paired (5/5), `core` -4.2%
   paired in the quieter of two passes (5/5; -6.1% in the other, 4/5),
   `greedy` -1.1% paired (4/5), `top` ambiguous (+0.1% paired, -2.6% best
   round, 2/5; -9.5% paired in the noisier pass) and a model with no history
-  domain -1.4% (4/5). Per item, `seq_top`/`core`: followed domains
-  -1.6%/-1.2%, watch pairs with the index -/-1.8% (`seq_top` too noisy to
+  domain -1.4% (4/5). Per item, `tb19`/`core`: followed domains
+  -1.6%/-1.2%, watch pairs with the index -/-1.8% (`tb19` too noisy to
   tell), runs of samples -2.4%/+0.2% (noise).
 
 ### Fixed arrays above 2^27 cells: hashed cells
@@ -3575,8 +3575,8 @@ processes or clock edges, at the cost of a few bytes per object.
   (GCC) and 504 (Clang) for both, with and without `--no-opt`; the wide
   fixture keeps its sizes. CPU time of alternating runs of a base without
   this change and without the pool layout above and of the tip with both,
-  outputs identical, load 2.3 to 3.6: `vpu`
-  1.00 times as fast, `attn_block` 1.00, `head_post` 1.01, `seq_top` 1.01
+  outputs identical, load 2.3 to 3.6: `tb22`
+  1.00 times as fast, `tb28` 1.00, `tb21` 1.01, `tb19` 1.01
   (three pairs each). Perf rows, ten rounds each, plain (aligned):
   `prio_mux` +1.5% (-7.1%), `mul65.sv` +2.3% (+1.5%), `rtl_datapath.sv`
   wide +1.4% (+1.4%), narrow -0.9% (-1.4%), `wide_values` -1.3% (-0.6%),
@@ -3713,7 +3713,7 @@ processes or clock edges, at the cost of a few bytes per object.
   target was written where that first update would have been: a static
   batch-order record, a late list that the commit sorted, and a batch end
   in every time slot. Counted over the 38 design testbenches, 49.3 G
-  updates of `attn_units` and 4.49 G of `sfu` took such a number (more than
+  updates of `tb01` and 4.49 G of `tb08` took such a number (more than
   1 G in 8 of them); the late list held 2,173,499 and 218,519 of their
   updates, and 19 testbenches never used it. IEEE 1800-2009 makes an update
   that changes nothing no update event (4.3) and leaves the order of the
@@ -3737,11 +3737,11 @@ processes or clock edges, at the cost of a few bytes per object.
   T1-D18 print differently; a width sweep (1 to 300 bits) gives the same
   output with and without shadows. The design testbenches and the perf rows
   print the same. CPU time of alternating base and tip runs (5 rounds, 3
-  for `attn_units`), each testbench on its own CPU, rows in parallel on
-  others, load 4 to 16: `sfu` 47.7 -> 40.3 s (1.18x, 5/5), `attn_units`
-  1.15x (paired 1.19x, 3/3), `attn_engine` 1.12x, the three
-  core testbenches 1.08x to 1.12x (paired 1.11x to 1.14x), `attn_engine_real`
-  1.10x, all 5/5, and `seq_top` 0.98x on medians, 1.03x paired
+  for `tb01`), each testbench on its own CPU, rows in parallel on
+  others, load 4 to 16: `tb08` 47.7 -> 40.3 s (1.18x, 5/5), `tb01`
+  1.15x (paired 1.19x, 3/3), `tb09` 1.12x, the three
+  core testbenches 1.08x to 1.12x (paired 1.11x to 1.14x), `tb04`
+  1.10x, all 5/5, and `tb19` 0.98x on medians, 1.03x paired
   (4/5). Perf rows (12 of the 19 have shadows), beside the eight testbench
   runs: -6.2% to +7.8% (spreads up to 44%), `rtl_datapath.sv` (narrow)
   -5.8% (5/5), `prio_mux.sv` -6.2% and the 2,000-register corpus row -4.8%;
@@ -3768,7 +3768,7 @@ processes or clock edges, at the cost of a few bytes per object.
 | Pool of committed nonblocking update records (at most 4,096 of 264 B) | Implemented and measured: 8-16% fewer instructions on clocked testbenches (2,276 updates per clock edge in one), but the pool keeps memory that the allocator otherwise reuses between commits: peak RSS +9% on the 2,000-register corpus row, +5% and +7% at 1,000 and 4,000 registers | Rejected. Updates of single-writer packed variables and of the cells of small single-writer arrays now need no record and the record is 120 B (static nonblocking shadows, above). A pool trimmed by time window replaced it (committed nonblocking records in a trimmed pool, above) |
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
-| Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `attn_block` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `attn_block` within the A/A spread of the host (3 pairs), `seq_top` flat; peak RSS +768 kB (+4%) on `attn_block` and +512 kB on `seq_top` from a wait-source row and a fanout per shadow target | Rejected |
-| Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `sfu`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken: widens the runtime/model interface for one design |
+| Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `tb28` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `tb28` within the A/A spread of the host (3 pairs), `tb19` flat; peak RSS +768 kB (+4%) on `tb28` and +512 kB on `tb19` from a wait-source row and a fanout per shadow target | Rejected |
+| Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `tb08`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken: widens the runtime/model interface for one design |
 | A third page level above 2^27 cells (2^36 cells in all) | Dense writes 2x faster than the page-local hash (4.5x than a per-cell hash), scattered writes 3.6-5.9x slower and 24-48x more memory (a page and a directory per scattered cell) | Rejected: memory follows the cells written (Fixed arrays above 2^27 cells, above) |
-| Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `sfu` and their arms 0.8%, 1.3% of `attn_block` in all; a member still needs its own process record for its random stream, name and step budget | Taken without a second function form (simb-clocked, Clock domains above): a member keeps its coroutine and record, and its turn is one resume of its body with no arm, status change or waiter |
+| Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `tb08` and their arms 0.8%, 1.3% of `tb28` in all; a member still needs its own process record for its random stream, name and step budget | Taken without a second function form (simb-clocked, Clock domains above): a member keeps its coroutine and record, and its turn is one resume of its body with no arm, status change or waiter |
