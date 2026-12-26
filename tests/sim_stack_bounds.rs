@@ -230,6 +230,13 @@ fn statement_kinds_run() {
 /// slots, while one stack slot per site grows them by at least 8 bytes a site.
 const SITE_SLACK: u64 = 64;
 
+/// [`SITE_SLACK`] of GCC and Clang at -O3: global CSE keeps more values of
+/// a longer body live, which moved GCC's frame of the function by 10 slots
+/// (512, 592, 576 and 512 bytes at 10, 100, 300 and 1000 sites with the
+/// in-line exact forms of narrow trees), while one slot per site adds at
+/// least 720 bytes between 10 and 100 sites.
+const OPTIMIZED_SITE_SLACK: u64 = 128;
+
 /// The subroutine `name_10` of `source`, from `head` (its keywords) to its
 /// `tail` line, as `name_<sites>` with its sites repeated cyclically to
 /// `sites` lines.
@@ -342,11 +349,16 @@ fn assert_site_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
                 for function in ["fn_tb_body", "fn_tb_task"] {
                     let frame = |sites: usize| frame_of(&rows, &format!("{function}_{sites}"));
                     let short = frame(10);
+                    let slack = if *level == "-O0" {
+                        SITE_SLACK
+                    } else {
+                        OPTIMIZED_SITE_SLACK
+                    };
                     for &sites in &lengths[1..] {
                         let long = frame(sites);
                         eprintln!("{compiler} {level} ({mode}): {function} 10 sites {short} B, {sites} sites {long} B");
                         assert!(
-                            long <= LONG_BODY_FRAME_BOUND && long <= short + SITE_SLACK,
+                            long <= LONG_BODY_FRAME_BOUND && long <= short + slack,
                             "{compiler} {level} ({mode}): {function}_{sites} frame {long} B grows over {short} B at 10 sites"
                         );
                     }

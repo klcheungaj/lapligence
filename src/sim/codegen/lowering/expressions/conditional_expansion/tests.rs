@@ -212,10 +212,10 @@ fn an_alternative_beside_a_call_is_repeated_up_to_the_argument_limit() {
     assert!(code.contains("_llg_cond_cold_"));
 }
 
-/// The C names a narrow expression's leaf three times: in the test of its
-/// tree, in the native expression and in the exact form
-/// (`emit_c/owned/narrow.rs`). A predicate `s[i]` is such a tree.
-const NARROW_LEAF_SPELLINGS: usize = 3;
+/// The C names a narrow expression's leaf four times: in the test of its
+/// tree, in the native expression and in the exact form's A and B words
+/// (`emit_c/owned/narrow/xforms.rs`). A predicate `s[i]` is such a tree.
+const NARROW_LEAF_SPELLINGS: usize = 4;
 
 /// Nor do conditionals in predicates.
 #[test]

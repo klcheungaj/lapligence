@@ -1366,8 +1366,10 @@ endmodule
 ",
     );
     assert!(!model.contains("sv4_idx_part_select_value_to"), "{model}");
+    // The exact branch takes the bits in line from both planes, its bounds
+    // the same record operands (`emit_c/owned/narrow/xforms.rs`).
     assert!(
-        model.contains("sv4_part_select_to(&_llg_t[0], &G_tb_lfsr, I->v"),
+        model.contains("LLG_NV_PART(LLG_NV_B(&G_tb_lfsr, 32, 0), I->v"),
         "{model}"
     );
     // One shared flop body for the eight iterations, plus the two `tb`

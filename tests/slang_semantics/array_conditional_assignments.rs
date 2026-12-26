@@ -64,7 +64,8 @@ fn array_conditional_assignment_import_keeps_direct_module_rhs() {
         // The owned emitter replaces IR-local names with scope slots. Exact
         // snapshot / one-evaluation behavior is covered by the CLI effects,
         // overlap and NBA cases, not by spelling a lowerer-private local name.
-        assert!(model.model_c.contains("sv4_part_select_to("));
+        // The element selects of the merged value take both planes in line.
+        assert!(model.model_c.contains("LLG_NV_PART(LLG_NV_B("));
     }
 }
 

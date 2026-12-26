@@ -63,8 +63,9 @@ fn generate_iteration_bodies_share_one_body_per_kind() {
     // The shared assignment, task and generate initial bodies, plus the top
     // initial process; one body per iteration would be 25.
     assert_eq!(model.matches("LLG_CO_DISPATCH_BEGIN").count(), 4);
-    // One shared `x * 10 + i` function body for the eight iterations.
-    assert_eq!(model.matches("sv4_mul").count(), 1);
+    // One shared `x * 10 + i` function body for the eight iterations: its
+    // native expression and its exact form each multiply once.
+    assert_eq!(model.matches("LLG_NV_MUL(").count(), 2);
     // Each iteration keeps its own inertial handle, at file scope.
     assert_eq!(model.matches("static llg_inertial_t* ").count(), 8);
     assert!(!model.contains("    static llg_inertial_t*"));
@@ -86,7 +87,7 @@ fn generate_iteration_bodies_stay_shared_in_vpi_models() {
         .expect("generated model");
     assert!(model.contains("llg_vpi_next_origin = "));
     assert_eq!(model.matches("LLG_CO_DISPATCH_BEGIN").count(), 4);
-    assert_eq!(model.matches("sv4_mul").count(), 1);
+    assert_eq!(model.matches("LLG_NV_MUL(").count(), 2);
 }
 
 /// Gates annotated by SDF DEVICE entries share one body: each instance's
