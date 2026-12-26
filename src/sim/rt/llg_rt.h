@@ -2936,6 +2936,10 @@ LLG_INTERNAL void llg_comb_store(sv4_t* target, const sv4_t* value, uint32_t out
 // The same for a narrow value: its words `a`, `b`, of the target's static
 // shape, which the target keeps (value/class.h).
 LLG_INTERNAL void llg_comb_store_v(sv4_t* target, uint64_t a, uint64_t b, uint32_t output);
+// llg_comb_store of the whole value llg_ba_bits_v would store: the `count`
+// bits (`a`, `b`) from bit `low` of `target`.
+LLG_INTERNAL void llg_comb_store_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a,
+                                        uint64_t b, uint32_t output);
 // llg_comb_store of `count` consecutive cells from outputs `output` on, cell
 // i taking the borrowed `image` bits llg_dense_cells_store gives it.
 LLG_INTERNAL void llg_comb_store_cells(sv4_t* cells, uint64_t count, const sv4_t* image,
@@ -2958,11 +2962,6 @@ LLG_INTERNAL void llg_net_store_bits_v(llg_net_t* net, int64_t low, uint32_t cou
                                        uint64_t b, uint32_t output);
 LLG_INTERNAL void llg_net_store_bits(llg_net_t* net, int64_t low, uint32_t count,
                                      const sv4_t* value, uint32_t output);
-// The `low` of a select whose position is known only at run time, from its
-// plan (sv4_select_plan_bit/indexed): INT64_MIN when it selects no bit.
-static inline int64_t llg_net_plan_low(const sv4_select_plan_t* plan) {
-    return plan->count ? (int64_t)plan->storage_lsb - (int64_t)plan->value_lsb : INT64_MIN;
-}
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
 // callbacks without a process. The scheduler sets and clears this around
@@ -4357,12 +4356,23 @@ void llg_ba_selected(sv4_t* target, const sv4_t* value, const sv4_select_plan_t*
 // llg_ba_local takes a descriptor (a value wider than 64 bits, a narrow
 // tree's exact result, or the whole updated value of a selected store),
 // llg_ba_local_v the words of a narrow whole value of the local's static
-// shape (value/class.h).
+// shape (value/class.h). A body that runs only in the Active region of a
+// model without an asynchronous accept_on/reject_on, where neither rule
+// applies, stores such a local in line instead (emit_c storage.md).
 void llg_ba_local(sv4_t* target, const sv4_t* value);
 void llg_ba_local_v(sv4_t* target, uint64_t a, uint64_t b);
 // llg_ba_selected for such a local: the selected bits are stored in place.
 void llg_ba_local_selected(sv4_t* target, const sv4_t* value, const sv4_select_plan_t* plan,
                            int32_t reverse);
+// The blocking store of the `count` (1 to 64) bits (`a`, `b`, value/class.h)
+// into the bits of `target`, of any width, from bit `low`: only the bits
+// inside the target are written (IEEE 1800-2009 11.5.1), and INT64_MIN
+// selects none (llg_nv_bit_low, llg_nv_part_low). llg_ba_bits_v has the
+// effects of llg_ba of the whole updated value, llg_ba_local_bits_v those of
+// llg_ba_local for a proven frame cell; no select plan or temporary of the
+// selected bits is built.
+void llg_ba_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a, uint64_t b);
+void llg_ba_local_bits_v(sv4_t* target, int64_t low, uint32_t count, uint64_t a, uint64_t b);
 // Commit a write through a canonical `ref` descriptor immediately. Selected
 // aliases update the original storage once, preserving normal wakeups and
 // force/continuous-assignment checks.

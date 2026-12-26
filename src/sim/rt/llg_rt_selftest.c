@@ -1717,6 +1717,53 @@ static void test_plain_groups(void) {
 // Plain-group stores of parts that leave the net store only the bits inside
 // (IEEE 1800-2009 11.5.1), INT64_MIN stores none, and a part of more than 64
 // bits stores like a narrow one, also partly outside the net.
+// Stores by words into parts of variables and proven locals of any width:
+// only the bits inside are written (IEEE 1800-2009 11.5.1), and the low bits
+// of unknown or far negative indices select none.
+static void test_variable_part_windows(void) {
+    CHECK(llg_nv_bit_low(5u) == 5);
+    CHECK(llg_nv_bit_low(UINT64_MAX) == INT64_MIN);
+    CHECK(llg_nv_part_low(1, -1, 7u) == -8);
+    CHECK(llg_nv_part_low(1, 9, 7u) == 2);
+    CHECK(llg_nv_part_low(0, 9, 0u) == INT64_MIN);
+    CHECK(llg_nv_part_low(1, INT64_MIN, 0u) == INT64_MIN);
+    CHECK(llg_nv_part_low(1, INT64_MIN + 6, 7u) == INT64_MIN);
+    CHECK(llg_nv_part_low(1, INT64_MIN + 7, 7u) == INT64_MIN);
+    llg_rt_init();
+    sv4_t narrow = SV4_C(0, 8);
+    llg_ba_bits_v(&narrow, -2, 4u, 0xd, 0);
+    CHECK(sv4_same(narrow, test_temp(SV4_C(0x03, 8))));
+    llg_ba_local_bits_v(&narrow, 6, 4u, 0x5, 0);
+    CHECK(sv4_same(narrow, test_temp(SV4_C(0x43, 8))));
+    llg_ba_bits_v(&narrow, INT64_MIN, 4u, 0xf, 0xf);
+    llg_ba_local_bits_v(&narrow, 8, 1u, 1, 1);
+    llg_ba_bits_v(&narrow, -4, 4u, 0xf, 0);
+    CHECK(sv4_same(narrow, test_temp(SV4_C(0x43, 8))));
+    // Bits 2 and 3 become x and z, and known again.
+    llg_ba_bits_v(&narrow, 2, 2u, 0x1, 0x3);
+    CHECK(sv4_same(narrow, test_temp(sv4_from_masks(0x43, 0x04, 0x08, 8, 0))));
+    llg_ba_local_bits_v(&narrow, 2, 2u, 0x3, 0);
+    CHECK(sv4_same(narrow, test_temp(SV4_C(0x4f, 8))));
+    sv4_t wide = SV4_C(0, 200);
+    llg_ba_bits_v(&wide, 190, 64u, UINT64_MAX, 0);
+    llg_ba_local_bits_v(&wide, -30, 64u, UINT64_MAX, 0);
+    llg_ba_bits_v(&wide, -64, 64u, UINT64_MAX, 0);
+    llg_ba_local_bits_v(&wide, INT64_MIN, 64u, UINT64_MAX, 0);
+    sv4_t expected = sv4_concat(test_temp(sv4_fill(1, 10, 0)),
+                                test_temp(sv4_concat(test_temp(SV4_C(0, 156)),
+                                                     test_temp(sv4_fill(1, 34, 0)))));
+    CHECK(sv4_same(wide, expected));
+    // X in a known wide variable, and out again.
+    llg_ba_bits_v(&wide, 100, 3u, 0x7, 0x7);
+    CHECK(sv4_is_unknown(wide));
+    llg_ba_local_bits_v(&wide, 100, 3u, 0, 0);
+    CHECK(sv4_same(wide, expected));
+    sv4_destroy(&expected);
+    llg_rt_cleanup();
+    sv4_destroy(&narrow);
+    sv4_destroy(&wide);
+}
+
 static void test_plain_group_windows(void) {
     llg_rt_init();
     llg_net_t narrow = {.width = 8, .resolution = LLG_RESOLVE_WIRE, .index_root = -1};
@@ -4285,6 +4332,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_combinational_members();
     test_plain_groups();
     test_plain_group_windows();
+    test_variable_part_windows();
     test_member_groups();
     test_clock_domains();
     test_ordered_dependency_waits();

@@ -319,6 +319,18 @@ impl CellEligibility {
                         self.expression(ctx, arg);
                     }
                 }
+                // The process stream draws from values; no address crosses.
+                IrSysFunc::Urandom { seed } => {
+                    if let Some(seed) = seed {
+                        self.expression(ctx, seed);
+                    }
+                }
+                IrSysFunc::UrandomRange { max, min } => {
+                    self.expression(ctx, max);
+                    if let Some(min) = min {
+                        self.expression(ctx, min);
+                    }
+                }
                 _ => self.proven = false,
             },
             // Unproven forms, including VPI, sampling, native access, and
@@ -544,6 +556,49 @@ impl Frame<'_, '_> {
                     && self.ctx.value_backend == crate::sim::value_backend::ValueBackend::Compact))
     }
 
+    /// Whether `address` is the proven cell of a packed local that owns
+    /// nothing (`Self::cell_owns_nothing`): its value is its two words under
+    /// the static shape of its type, so the body reads and writes it by them.
+    pub(super) fn word_cell(&self, address: &str, width: u32) -> bool {
+        width != 0 && self.cell_owns_nothing(width) && self.unobserved_cells.contains(address)
+    }
+
+    /// The line that stores the owner at `value` (an address), which holds a
+    /// value of the type of the local at `address`, into the local: by its
+    /// words into a word cell (`Self::word_cell`), which then reaches no
+    /// routine by address, else by moving it.
+    pub(super) fn move_into_local(
+        &self,
+        address: &str,
+        width: u32,
+        signed: bool,
+        value: &str,
+    ) -> String {
+        if self.word_cell(address, width) {
+            let shape = format!("{width}, {}", u8::from(signed));
+            format!(
+                "llg_nv_store_words({address}, LLG_NV_A({value}, {shape}), LLG_NV_B({value}, {shape}), {shape});"
+            )
+        } else {
+            format!("sv4_move({address}, {value});")
+        }
+    }
+
+    /// The descriptor address through which a routine reads the local at
+    /// `address`: where its stores are in line (`Frame::active_locals`), a word
+    /// cell's (`Self::word_cell`) is a pooled copy, so the cell's address
+    /// reaches no routine and the compiler keeps the cell in registers.
+    pub(super) fn local_read_address(&mut self, address: &str, width: u32) -> String {
+        if self.active_locals && self.word_cell(address, width) {
+            format!(
+                "&{}",
+                self.pooled_scalar(Pooled::Value, format!("*({address})"))
+            )
+        } else {
+            address.to_owned()
+        }
+    }
+
     /// Record the declared two-state local `name` when it lives in a proven
     /// frame cell (`Frame::two_state_cells`) of a model without the VPI
     /// catalog, whose applications could write the cell.
@@ -569,9 +624,33 @@ impl Frame<'_, '_> {
         ))
     }
 
-    /// A proven cell that owns nothing (`cell_owns_nothing`): zeroed frame
-    /// storage, registered nowhere, so no exit path has anything to end.
+    /// The cell of a local that owns nothing (`Self::cell_owns_nothing`),
+    /// registered nowhere, so no exit path has anything to end. A
+    /// coroutine's is a pooled slot its block releases at its end
+    /// (`Frame::end_block`): a C local unless a suspension lies in the block,
+    /// so a member's loop counter is a C value the compiler keeps in a
+    /// register, and a frame field otherwise; the frame holds as many as are
+    /// live at once.
     pub(super) fn plain_frame_cell(&mut self, ty: &str) -> String {
+        if self.layout.storage() == FrameStorage::CoFrame {
+            let kind = if ty == "double" {
+                Pooled::Double
+            } else {
+                Pooled::Value
+            };
+            let (id, cell) = self.reserve_pooled(kind, true);
+            // Outside every block (a formal) it is held to the end of the body.
+            if let Some(block) = self.block_cells.last_mut() {
+                block.push(id);
+            }
+            // A packed cell needs no zeroing: `Frame::local` puts its default
+            // or initial value next, a put that reads nothing of the slot.
+            // A compound literal would be a stack object of its own at -O0.
+            if ty == "double" {
+                self.line(format!("{cell} = 0.0;"));
+            }
+            return format!("&{cell}");
+        }
         let cell = self.cell_storage(ty, "cell");
         self.line(format!("{cell} = ({ty}){{0}};"));
         format!("&{cell}")

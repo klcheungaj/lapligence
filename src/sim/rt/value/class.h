@@ -179,6 +179,41 @@ static inline uint64_t llg_nv_index(uint64_t a, uint64_t b, uint32_t w, int32_t 
     return b || (s && ((a >> (w - 1u)) & 1u)) ? UINT64_MAX : a;
 }
 
+/* The low bit a select stores from (the `low` of llg_ba_bits_v and
+ * llg_net_store_bits_v), INT64_MIN for none: of a bit select at `index`
+ * (llg_nv_index, so UINT64_MAX selects none), and of an indexed part whose
+ * index (llg_nv_index_i64) is `index` when `known`, `back` bits below it
+ * (`-:` selects `width - 1` below). An index below INT64_MIN + `back` is
+ * negative, so its part, `back` + 1 bits wide at most, selects no bit. */
+static inline int64_t llg_nv_bit_low(uint64_t index) {
+    return index > (uint64_t)INT64_MAX ? INT64_MIN : (int64_t)index;
+}
+static inline int64_t llg_nv_part_low(int32_t known, int64_t index, uint32_t back) {
+    return known && index >= INT64_MIN + (int64_t)back ? index - (int64_t)back : INT64_MIN;
+}
+/* The bits of a store of `*count` (1 to 64) bits from bit `low` that lie
+ * inside a value of `width` bits (IEEE 1800-2009 11.5.1: bits outside are
+ * not written): their low bit in `*lsb`, their count, and the words `*a`,
+ * `*b` moved to them and masked. Returns 0 when no bit lies inside. */
+static inline int32_t llg_nv_window(uint32_t width, int64_t low, uint32_t* count, uint64_t* a,
+                                    uint64_t* b, uint32_t* lsb) {
+    if (low >= (int64_t)width || low <= -(int64_t)*count)
+        return 0;
+    if (low < 0) {
+        uint32_t cut = (uint32_t)-low;
+        *a >>= cut;
+        *b >>= cut;
+        *count -= cut;
+        low = 0;
+    }
+    *lsb = (uint32_t)low;
+    if (*count > width - *lsb)
+        *count = width - *lsb;
+    *a &= LLG_CW_MASK(*count);
+    *b &= LLG_CW_MASK(*count);
+    return 1;
+}
+
 /* A wide descriptor of `w` bits (65 to LLG_CLASS_WIDE_MAX_BITS) with sign
  * `s`, read in place as narrow descriptors are: LLG_WV_A is its A plane,
  * which is its value while LLG_WV_U is zero (no X or Z bit); LLG_WV_TU is the

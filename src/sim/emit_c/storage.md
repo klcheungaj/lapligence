@@ -53,7 +53,24 @@ is `llg_ba_local` (`Frame::blocking_store`; a whole write of 1 to 64 bits is
 observer of the cell, so the runtime stores the value under the region rules
 of `llg_ba` and publishes nothing. Heap-backed locals, every other target and
 all locals of a model with the VPI catalog (whose automatics an application
-can reach) keep `llg_ba_from`.
+can reach) keep `llg_ba_from`. A body that runs only in the Active region (a
+clock domain or combinational member, a run outlined from one, or a plain
+function only such bodies call: `execution::MemberFunctions`) of a model
+without an asynchronous `accept_on`/`reject_on` stores such a local in line
+(`Frame::active_locals`): no region there is read-only and no abort condition
+needs the change, so the store is `llg_nv_store_words` (a wide or legacy
+value: `sv4_copy`).
+
+A proven cell that owns nothing (below) is a word cell (`Frame::word_cell`):
+its declaration, initializer, formal copy, return value and every read of a
+temporary or a narrow tree take its words, and a routine that reads it by
+descriptor in such a body gets a pooled copy (`Frame::local_read_address`),
+so its address reaches no routine and the compiler keeps a loop counter in a
+register. A coroutine's word cell is a pooled slot that its block releases
+(`Frame::plain_frame_cell`): a C local while no resume point lies in the
+block, else a frame field, named by its address without a pointer of its own,
+so neither frame grows with the number of blocks that declare locals
+(`tests/fixtures/sim/stack_bounds/block_locals.sv`).
 
 A proven packed local of at most 64 bits or real local owns no memory on the
 compact descriptor, so outside a VPI catalog model its frame cell registers no
@@ -82,8 +99,10 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   "Narrow trees").
 - A driver's store into a plain net group (the whole net, a bit, a part or
   an indexed part, `Frame::assign_net_bits`) names the select's low bit, a
-  literal where the position is a known constant (else the plan's,
-  `llg_net_plan_low`), and the part's width, so no select plan is built.
+  literal where the position is a known constant, else computed from the
+  index's words in line (`Frame::store_low`: `llg_nv_bit_low`,
+  `llg_nv_part_low`, INT64_MIN for an unknown index), and the part's width,
+  so no select plan is built.
   Each site holds one call of one form, chosen by a static fact of its
   value: `llg_net_store_bits_v` with the words of a known constant or of a
   narrow tree whose native rendering needs no test, otherwise
@@ -91,11 +110,22 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   its branches (`narrow_consume_assigned_once`), a wide tree binds
   (`llg_class_view`) and storage is read through in place. Instance bodies
   share with the low bit as a record field (`model/sharing.rs`).
-- A selected blocking store into a variable wider than 64 bits that is not
-  a combinational output calls `llg_ba_selected` (or `llg_ba_local_selected`
-  for a proven local) with the selection plan: the runtime writes the bits in
-  place instead of the emitter cloning the whole value, setting the bits and
-  storing the clone.
+- A blocking store of 1 to 64 bits into a bit, a part whose bits do not
+  reverse, an indexed part or a one-step packed select of a variable, a
+  local, an array cell or a combinational output of any width
+  (`Frame::assign_bits`, and `Frame::store` for the targets other
+  statements write) takes the same low bit and the value's words:
+  `llg_comb_store_bits_v` for a member's output, `llg_ba_local_bits_v` for a
+  proven local, `llg_ba_bits_v` otherwise, with the effects of the whole
+  store of the updated value. The runtime clips the bits to the target
+  (11.5.1) and writes them in place, so neither a select plan nor a copy of
+  the whole value is built. A narrow tree with a pure target hands its words
+  to the store from both branches (the exact one reads its result's words);
+  otherwise the value is evaluated before the index, as every store orders
+  them. A wider select or a longer packed chain keeps `llg_ba_selected`
+  (`llg_ba_local_selected` for a proven local) with the selection plan,
+  which writes a wide target's bits in place; into a narrow target the
+  emitter sets the bits in a clone of the whole value and stores it.
 
 - On the compact descriptor a temporary or kept conditional value of at most
   64 bits owns nothing, so its destroy is not emitted
@@ -112,7 +142,16 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   (`cell_target_reads_only`: an element of a dense array with indices free of
   effects); a sparse array's cell may be added on write, which can move the
   others. Without a constant pool, or for a one-word element in an instance
-  body, the read stays an owned copy.
+  body, the read is an owned temporary: a whole read of 1 to 64 bits puts the
+  cell's words into it, or the default while an index is invalid
+  (`Frame::read_target_bits`, `Frame::put_words`), and only a mixed-state
+  aggregate element (`element_uninitialized`) or a wider one is copied.
+- Borrowed storage keeps its type's shape (`Value::shaped`: signals, cells,
+  locals, formals, sampled images and model constants; not the temporary of
+  a tree leaf or a class view), so a narrow one tested as a condition takes
+  its truth from its words in place, a known 1 bit, as `sv4_to_bool` does
+  (`Value::truth`, `Value::unknown_truth`), without copying the descriptor
+  or testing its width.
 - A local initialized from a known literal is one `llg_nv_put` of the word
   the store's cast gives (`narrow::known_initial`); without an initializer it
   is one in-line store of X or 0 (`Frame::default_into`, `llg_nv_put_x`).

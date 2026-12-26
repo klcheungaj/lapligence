@@ -701,8 +701,8 @@ fn overlay_blocks(access: &str) -> Vec<usize> {
 /// `POOLED_STEMS` lists). Numeric components must match the generator
 /// exactly; lookalike prefixes are not accepted.
 /// The name stems of `owned/pooled.rs`'s scalar pools.
-const POOLED_STEMS: [&str; 12] = [
-    "u32", "i32", "i64", "u64", "d", "sp", "vs", "s", "c", "cc", "r", "cr",
+const POOLED_STEMS: [&str; 13] = [
+    "u32", "i32", "i64", "u64", "d", "v", "sp", "vs", "s", "c", "cc", "r", "cr",
 ];
 
 fn allowed_address_operand(body: &str, operand_start: usize) -> Result<(), String> {

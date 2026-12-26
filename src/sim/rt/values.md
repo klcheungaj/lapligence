@@ -11,7 +11,9 @@ as long as queued/ref users require them.
 Value classes (`value/class.h`, chosen by `emit_c::owned::value_class`):
 a packed value of 1 to 64 bits moves through the hot stores as its two VPI
 words (`llg_nba_shadow_v`, `llg_nba_element_shadow_v`, `llg_ba_local_v`,
-`llg_comb_store_v`, `llg_net_store_bits_v`); wider values, and a narrow tree's
+`llg_comb_store_v`, `llg_net_store_bits_v`, and for a part of a target of any
+width `llg_ba_bits_v`, `llg_ba_local_bits_v`, `llg_comb_store_bits_v`, which
+clip it to the target with `llg_nv_window`); wider values, and a narrow tree's
 exact result (X or Z possible), take the descriptor entries. A plain net
 group's driver store takes one entry per site (`emit_c/owned/stores.rs`,
 `assign_net_bits`): the words where its value is known to be exact, else the
@@ -26,8 +28,9 @@ a store through `llg_class_view` (`LLG_WV_BIND`, a borrow); every runtime
 store reads or copies its value before it runs a callback, so no two trees
 use the scratch at once. The publication of a wide write reads pooled
 snapshot words (`sig_write_at`, `sig_write_selected`), a selected store of a
-wide variable updates its bits in place (`llg_ba_selected`,
-`llg_ba_local_selected`), change records wait on free lists by word count
+wide variable updates its bits in place (`llg_ba_bits_v` and
+`llg_ba_local_bits_v` for 1 to 64 bits by their words, `llg_ba_selected`,
+`llg_ba_local_selected` with a plan for wider ones), change records wait on free lists by word count
 with their old-value words (a miss takes an idle record of another count
 before it allocates), and an alias view of nets compares its parts with its
 visible value and composes a wide rewritten value on plane words (`nets.c`,

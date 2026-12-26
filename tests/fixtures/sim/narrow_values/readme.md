@@ -132,9 +132,60 @@ borrowed in place. `--vpi` and `--wave` builds print the same.
   `rxi`, `m`, `big`: an array of more than 4096 cells, `arr`: a function's
   automatic array.)
 
+`cell_reads.sv` reads whole elements of 1 to 64 bits through run-time,
+out-of-range and unknown indices in the lanes of a generate loop, bodies their
+siblings share, which put the cell's words (or the default) into a temporary
+instead of copying the descriptor, and tests signals, elements and locals
+holding known, X and Z bits as conditions, whose truth is read from their
+words (`src/sim/emit_c/storage.md`, "Narrow owners"). A value with a known 1
+bit is true, X and Z bits alone are not; an ambiguous selector merges both
+arms. The two-state array is read only through known indices (the expected
+output is that of a trusted commercial simulator, which reads a two-state
+array through an index with X or Z bits as if they were 0).
+
+- 12.4 L17129-17130: "If the cond_predicate expression evaluates to true (that
+  is, has a nonzero known value), the first statement shall be executed. If it
+  evaluates to false (that is, has a zero value or the value is x or z), the
+  first statement shall not execute." (`if`, `loc`, `two`, `while`, `hits`.)
+- 11.4.11 L15149-15150: "If cond_predicate evaluates to an ambiguous value (x
+  or z), then both the first expression and the second expression shall be
+  evaluated, and their results shall be combined bit by bit using Table 11-20"
+  (`mux=01xx`).
+- 7.4.6 L8235-8237 (quoted above): the lanes' reads at index 5 and through
+  `3'bx01` are the elements' defaults.
+
 `narrow_wakeups.sv` counts the wakeups of narrow variables written with X, Z
 and known values by blocking, nonblocking and element writes.
 
 - 9.4.2 L11807-11809: "An implicit event shall be detected on any change in
   the value of the expression." (`wakes 5 2 3 4 4`: a write of the value the
   variable holds, X or Z included, is no change.)
+
+`part_stores.sv` stores 1 to 64 bits into bit selects, constant and indexed
+parts (`+:` and `-:`) of variables, an automatic function's local, a cell of
+an unpacked array, a two-state vector, vectors declared `[W+4:5]` and
+`[0:W-1]` and a combinational member's output, each of 1, 8, 32, 33, 64, 65,
+128, 129 and 300 bits, at offsets inside, partly below, partly above and
+wholly outside the target, at X and Z offsets and through `longint` and
+70-bit indices (`src/sim/emit_c/owned/stores.rs`, `llg_ba_bits_v`). Each
+instance runs in its own time slot. The output equals the trusted commercial
+simulator's (397 lines).
+
+- 11.5.1 L15784-15788: "A part-select that addresses a range of bits that are
+  completely out of the address bounds of the vector, packed array, packed
+  structure, parameter or concatenation, or a part-select that is x or z
+  shall yield the value x when read and shall have no effect on the data
+  stored when written. Part-selects that are partially out of range shall,
+  when read, return x for the bits that are out of range and shall, when
+  written, only affect the bits that are in range." (every `up=`/`dn=` line;
+  `off=xz` changes nothing.)
+- 11.5.1 L15738-15740 states only that an out-of-range or unknown bit select
+  reads x; a write of one changes nothing, as 7.4.6 L8237 (above) states for an
+  array (`bits`).
+- 9.4.2 L11807-11809 (above): `changed=` counts the events of the two
+  variables a store writes; a store of the bits they hold, or outside them, is
+  no change.
+- The cases leave out what S07-D7 (`docs/lrm_decisions.md`) decides against
+  that simulator: index values beyond 32 bits (it uses their low 32 bits) and
+  X or Z offsets into a two-state vector or a one-bit vector (it writes bit
+  0). Values beyond 32 bits are `S07-D7_wide_index_invalid`'s.

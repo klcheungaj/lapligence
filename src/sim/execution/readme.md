@@ -113,6 +113,16 @@ signals here, `WaitAny` or a signal suspension there), so a pass that merges
 combinational processes leaves membership alone as long as the storage walk
 still reports their reads.
 
+`execution/member_functions.rs` finds the plain functions only members run
+(`ExecutionModel::member_functions`), again after each effect refresh: a
+function that is no task, method, dispatch target, interface method or DPI
+subroutine, and that no other body reaches, a process that is no member, a
+helper, a function that is not plain or a model table with expressions (the
+tables `opt::walk_model_exprs_mut` walks). One walk enters each body once. A
+member's body runs only in the Active region, so such a function does too, and
+the emitter stores the unobserved locals of both in line
+(`emit_c::owned::Frame::active_locals`).
+
 `execution/analysis.rs` derives the stackless coroutine set and suspendable call
 graph after each effect refresh. Processes and fork branches are depth-zero
 anchors. Static call-site depth uses the maximum incoming path; sites deeper

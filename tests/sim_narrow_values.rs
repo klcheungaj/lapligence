@@ -797,6 +797,63 @@ fn narrow_owners_keep_values_and_defaults() {
     }
 }
 
+/// Whole element reads in shared generate lanes put the cell's words, or the
+/// element's default, into a temporary; signals, elements and locals tested
+/// as conditions give their truth from their words. Plain, `--vpi` and wave
+/// builds print the same.
+#[test]
+fn cell_reads_and_leaf_conditions_take_words_in_place() {
+    let expected = include_str!("fixtures/sim/narrow_values/cell_reads.out");
+    for extra in [&[][..], &["--vpi"], &["--wave", "reads.vcd"]] {
+        sim_cli::run_case_backend_parity(SUITE, "cell_reads", expected, extra, &[]);
+    }
+    let source = include_str!("fixtures/sim/narrow_values/cell_reads.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "cell-reads")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    assert!(!model.contains("? sv4_clone("), "{model}");
+    assert!(model.contains("else llg_nv_put_x(&_llg_t["), "{model}");
+    assert!(model.contains("else llg_nv_put(&_llg_t["), "{model}");
+    assert!(model.contains(" & ~LLG_NV_B("), "{model}");
+}
+
+/// Blocking stores of 1 to 64 bits into bits, parts and indexed parts of
+/// variables, locals, array cells and a combinational member's output of 1 to
+/// 300 bits, at offsets inside and outside the target and at X and Z
+/// offsets, take the words of the value (`llg_ba_bits_v` and its local and
+/// member forms) and write only the bits inside (IEEE 1800-2009 11.5.1); a
+/// `--vpi` build publishes the locals instead.
+#[test]
+fn part_stores_write_the_bits_inside_the_target() {
+    let expected = include_str!("fixtures/sim/narrow_values/part_stores.out");
+    for extra in [&[][..], &["--vpi"]] {
+        sim_cli::run_case_backend_parity(SUITE, "part_stores", expected, extra, &[]);
+    }
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/sim/narrow_values/part_stores.sv"),
+    )
+    .expect("part stores fixture");
+    let run = sim_harness::run_generated_sim(&source, "tb", "part-stores")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    for entry in [
+        "llg_ba_bits_v(",
+        "llg_ba_local_bits_v(",
+        "llg_comb_store_bits_v(",
+    ] {
+        assert!(run.model_c.contains(entry), "no {entry}");
+    }
+    for plan in [
+        "sv4_select_plan_",
+        "llg_ba_selected(",
+        "llg_ba_local_selected(",
+    ] {
+        assert!(!run.model_c.contains(plan), "{plan} remains");
+    }
+}
+
 /// A write of the value a narrow variable holds, X or Z included, wakes no
 /// waiter; any other write does.
 #[test]

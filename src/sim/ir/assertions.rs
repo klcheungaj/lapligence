@@ -1135,6 +1135,19 @@ impl IrAssertion {
         self.abort_sync
     }
 
+    /// Whether an asynchronous `accept_on`/`reject_on` (16.13.14) controls the
+    /// assertion or a node of its property: the runtime then re-evaluates its
+    /// condition after every changing write (`assertion_abort_condition_changed`).
+    pub fn asynchronous_abort(&self) -> bool {
+        (self.abort_condition.is_some() && !self.abort_sync)
+            || self.property.as_ref().is_some_and(|property| {
+                property
+                    .nodes()
+                    .iter()
+                    .any(|node| matches!(node, IrPropertyNode::Abort { sync: false, .. }))
+            })
+    }
+
     /// Attach one validated accept_on/reject_on control to the assertion.
     /// The lowering layer rejects nested controls before calling this method,
     /// so a boolean flag is sufficient in the execution IR.

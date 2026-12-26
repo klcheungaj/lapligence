@@ -27,11 +27,67 @@ fn int64_literal(value: i64) -> String {
     }
 }
 
+/// The start and width of a one-step packed select, the only chain a store
+/// by words takes.
+fn chain_low(steps: &[IrPackedSelect]) -> Option<(StoreLow<'_>, u32)> {
+    match steps {
+        [step] => Some((
+            StoreLow::Part {
+                index: &step.base,
+                back: 0,
+            },
+            step.width,
+        )),
+        _ => None,
+    }
+}
+
+/// The start and width of an array cell's select that a store by words
+/// takes: not a whole cell, a part whose bits reverse or a longer chain.
+fn element_low(selection: &IrElemSel) -> Result<Option<(StoreLow<'_>, u32)>, String> {
+    Ok(match selection {
+        IrElemSel::Bit(index) => Some((StoreLow::Bit(index), 1)),
+        IrElemSel::Part(left, right) if left >= right => {
+            Some((StoreLow::Known(*right), net_part_count(*left, *right)?))
+        }
+        IrElemSel::Indexed {
+            base,
+            width,
+            negative,
+        } => Some((
+            StoreLow::Part {
+                index: base,
+                back: if *negative {
+                    width.saturating_sub(1)
+                } else {
+                    0
+                },
+            },
+            *width,
+        )),
+        IrElemSel::PackedChain(steps) => chain_low(steps),
+        IrElemSel::Part(..) | IrElemSel::Whole => None,
+    })
+}
+
 pub(super) enum Selection {
     Bit(String),
     Part(i64, i64),
     Indexed(Value, u32, bool),
     PackedChain(String, u32),
+}
+
+/// Where a store of at most 64 bits by words starts in its target
+/// ([`Frame::store_low`]).
+#[derive(Clone, Copy)]
+enum StoreLow<'e> {
+    /// A known bit: 0 for a whole store, a part's low bound.
+    Known(i64),
+    /// The bit `IrExpr` selects; an unknown or negative index selects none.
+    Bit(&'e IrExpr),
+    /// `back` bits below the bit `index` selects: an indexed part (`-:`
+    /// reaches `width - 1` below) or a one-step packed select.
+    Part { index: &'e IrExpr, back: u32 },
 }
 
 pub(super) struct Target {
@@ -255,7 +311,20 @@ impl<'a, 'm> Frame<'a, 'm> {
         right: i32,
     ) -> Result<String, String> {
         let (low, high) = (left.min(right), left.max(right));
-        let valid = if ValueClass::of(expr.width, true).narrow() {
+        let valid = self.index_i64(expr, number)?;
+        // The bounds without a short-circuit operator: Clang at -O0 keeps a
+        // value live across a branch in a stack slot of its own at every site.
+        self.line(format!(
+            "{valid} = ({valid} != 0) & ({number} >= {low}LL) & ({number} <= {high}LL);"
+        ));
+        Ok(valid)
+    }
+
+    /// Whether the run-time index `expr` is known and fits `int64_t`, as a
+    /// pooled `int32_t`, its value written into the `int64_t` `number`
+    /// (`sv4_to_index_i64`). A narrow index is converted from its words.
+    fn index_i64(&mut self, expr: &IrExpr, number: &str) -> Result<String, String> {
+        if ValueClass::of(expr.width, true).narrow() {
             let valid = self.pooled_scalar(Pooled::I32, "0".to_owned());
             self.consume_words(expr, |width, signed| {
                 WordsConsumer::new(
@@ -267,22 +336,15 @@ impl<'a, 'm> Frame<'a, 'm> {
                     ),
                 )
             })?;
-            valid
-        } else {
-            // Consumed by the conversion, before the next index runs.
-            let value = self.operand(expr)?;
-            let valid = self.pooled_scalar(
-                Pooled::I32,
-                format!("sv4_to_index_i64({}, &{number})", value.code),
-            );
-            self.discard(value);
-            valid
-        };
-        // The bounds without a short-circuit operator: Clang at -O0 keeps a
-        // value live across a branch in a stack slot of its own at every site.
-        self.line(format!(
-            "{valid} = ({valid} != 0) & ({number} >= {low}LL) & ({number} <= {high}LL);"
-        ));
+            return Ok(valid);
+        }
+        // Consumed by the conversion, before the next index runs.
+        let value = self.operand(expr)?;
+        let valid = self.pooled_scalar(
+            Pooled::I32,
+            format!("sv4_to_index_i64({}, &{number})", value.code),
+        );
+        self.discard(value);
         Ok(valid)
     }
 
@@ -297,7 +359,7 @@ impl<'a, 'm> Frame<'a, 'm> {
         if self.narrow_consume_expression(expr, &consumer(expr.width, expr.signed))? {
             return Ok(());
         }
-        let mut value = self.operand(expr)?;
+        let mut value = self.word_operand(expr)?;
         if value.fill.is_some() {
             // An unsized fill becomes a value of its own shape to be read.
             let (width, signed) = (value.width, value.signed);
@@ -1027,6 +1089,31 @@ impl<'a, 'm> Frame<'a, 'm> {
         if target.width == 0 {
             return self.real_cell_read(&target.valid, &target.binding.address);
         }
+        if target.selection.is_none()
+            && target.net.is_none()
+            && !target.sequence_local
+            && self.owns_nothing(target.width)
+            && (target.binding.width, target.binding.signed) == (target.width, target.signed)
+        {
+            // The storage keeps its type's shape (`narrow.rs`): its words, or
+            // the default's, are put into the temporary, which copies no
+            // descriptor. A statement, not a conditional operator (see
+            // `Frame::real_cell_read`).
+            let value = self.reserve(target.width, target.signed);
+            let put = self.put_words(&value, &target.binding.address);
+            if target.valid == "1" {
+                self.line(put);
+            } else {
+                let shape = format!("{}, {}", target.width, u8::from(target.signed));
+                let default = if target.binding.two_state {
+                    format!("llg_nv_put(&{}, 0ULL, {shape});", value.code)
+                } else {
+                    format!("llg_nv_put_x(&{}, {shape});", value.code)
+                };
+                self.line(format!("if ({}) {put} else {default}", target.valid));
+            }
+            return value;
+        }
         let code = format!(
             "({}) ? {} : {}",
             target.valid,
@@ -1347,18 +1434,11 @@ impl<'a, 'm> Frame<'a, 'm> {
                 });
             } else {
                 if let (Some((name, _)), true) = (&target.net, target.plain_net) {
-                    let low = match selection {
-                        Selection::Part(left, right) => {
-                            net_part_count(*left, *right)?;
-                            int64_literal(*right)
-                        }
-                        Selection::Bit(_) | Selection::Indexed(..) => {
-                            let (plan, _) = self.selection_plan(selection, binding.width);
-                            format!("llg_net_plan_low({plan})")
-                        }
-                        Selection::PackedChain(..) => {
-                            return Err("a plain net group stored through a packed chain".to_owned())
-                        }
+                    if let Selection::Part(left, right) = selection {
+                        net_part_count(*left, *right)?;
+                    }
+                    let Some(low) = self.selection_low(selection) else {
+                        return Err("a plain net group stored through a packed chain".to_owned());
                     };
                     let output = self.comb_net_output(name);
                     self.line(format!(
@@ -1373,6 +1453,14 @@ impl<'a, 'm> Frame<'a, 'm> {
                         value.code,
                         u8::from(reverse)
                     ));
+                } else if let Some(low) = (target.width <= u64::BITS)
+                    .then(|| self.selection_low(selection))
+                    .flatten()
+                {
+                    let (prefix, suffix) = self.bits_store(&binding.address, &low, target.width);
+                    let (a, b) =
+                        self.value_words(&value, target.width, target.signed, binding.two_state);
+                    self.line(format!("{prefix}{a}, {b}{suffix}"));
                 } else if binding.width > u64::BITS && !self.comb_output_target(&binding.address) {
                     // A wide target takes the selected bits in place, without
                     // a temporary of its whole value.
@@ -1395,7 +1483,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                         binding.signed,
                     );
                     self.set_selected(selection, &updated.code, &value.code);
-                    let store = self.blocking_store(&binding.address, &updated.address());
+                    let store = self.blocking_store(binding, &updated.address());
                     self.line(store);
                     self.discard(updated);
                 }
@@ -1419,7 +1507,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                     "llg_nba_net_after(&{name}, {slot}, {}, {ticks});",
                     value.code
                 ),
-                (None, false) => self.blocking_store(&binding.address, &value.address()),
+                (None, false) => self.blocking_store(binding, &value.address()),
                 (None, true) => match &target.shadow {
                     Some(ShadowTarget {
                         address,
@@ -1450,8 +1538,9 @@ impl<'a, 'm> Frame<'a, 'm> {
 
     /// The entry of a whole store into `target` that takes a narrow value by
     /// its words (`rt/value/class.h`): a nonblocking shadow's update, or a
-    /// member's or an unobserved local's blocking store (a plain net's store
-    /// is `assign_net_bits`). `None` for every other store, which takes a
+    /// member's or an unobserved local's blocking store, the latter a store
+    /// in line where `Frame::active_locals` holds (a plain net's store is
+    /// `assign_net_bits`). `None` for every other store, which takes a
     /// descriptor: wider values, selections, references, publishing and
     /// queued writes.
     pub(super) fn words_consumer(&mut self, target: &Target, nba: bool) -> Option<WordsConsumer> {
@@ -1478,7 +1567,14 @@ impl<'a, 'm> Frame<'a, 'm> {
                             format!(", {output}u);"),
                         ),
                     )
-                } else if self.unobserved_cells.contains(address) && !self.ctx.model.vpi_catalog {
+                } else if self.local_store(address) && self.active_locals {
+                    return Some(WordsConsumer::words_only(
+                        format!("llg_nv_store_words({address}, "),
+                        format!(", {}, {});", target.width, u8::from(target.signed)),
+                        target.width,
+                        target.signed,
+                    ));
+                } else if self.local_store(address) {
                     (
                         format!("llg_ba_local_v({address}, "),
                         ");".to_owned(),
@@ -1546,7 +1642,7 @@ impl<'a, 'm> Frame<'a, 'm> {
         if self.read_only_callback || (nba && self.updates.any()) {
             return Ok(false);
         }
-        if self.assign_net_bits(lhs, rhs, nba)? {
+        if self.assign_net_bits(lhs, rhs, nba)? || (!nba && self.assign_bits(lhs, rhs)?) {
             return Ok(true);
         }
         // A variable or a local's storage is found without emitting anything
@@ -1667,7 +1763,16 @@ impl<'a, 'm> Frame<'a, 'm> {
             _ => return Err("a plain net store lost its target".to_owned()),
         };
         let cancellation_mark = self.cancellation_mark();
-        let low = self.net_store_low(lhs, width, count)?;
+        let low = self.store_low(match lhs {
+            IrLhs::Whole(_) => StoreLow::Known(0),
+            IrLhs::Part(_, _, right, _) => StoreLow::Known(*right),
+            IrLhs::Bit(_, idx, _) => StoreLow::Bit(idx),
+            IrLhs::IdxPart(_, base, _, _, negative, _) => StoreLow::Part {
+                index: base,
+                back: if *negative { count - 1 } else { 0 },
+            },
+            _ => return Err("a plain net store lost its select".to_owned()),
+        })?;
         let output = self.comb_net_output(&name);
         let consumer = WordsConsumer::new(
             format!("llg_net_store_bits_v(&{name}, {low}, {count}u, "),
@@ -1707,77 +1812,323 @@ impl<'a, 'm> Frame<'a, 'm> {
         Ok(true)
     }
 
-    /// The `low` argument of a plain net store into `lhs` of a net of
-    /// `width` bits, `count` of them: a literal when the select's position
-    /// is a known constant whose low bit is not negative (the entry clips a
-    /// part that leaves the net at the top); otherwise the plan of the select
-    /// (`sv4_select_plan_bit/indexed`, the window rule of IEEE 1800-2009
-    /// 11.5.1) gives it at run time.
-    fn net_store_low(&mut self, lhs: &IrLhs, width: u32, count: u32) -> Result<String, String> {
+    /// The `low` argument of a store by words that starts at `low`
+    /// (`llg_ba_bits_v`, `llg_net_store_bits_v`): a literal where the
+    /// position is a known constant, else the low bit computed from the
+    /// index's words in line (`llg_nv_bit_low`, `llg_nv_part_low`, INT64_MIN
+    /// for an unknown index), so no select plan is built. The entries apply
+    /// the window rule of IEEE 1800-2009 11.5.1 to bits outside the target.
+    fn store_low(&mut self, low: StoreLow<'_>) -> Result<String, String> {
         let constant = |expr: &IrExpr| match &expr.kind {
             IrExprKind::Const(constant)
                 if expr.width == constant.width && expr.signed == constant.signed =>
             {
                 narrow::known_constant(constant)
                     .filter(|value| !constant.signed || value >> (constant.width - 1) & 1 == 0)
+                    .and_then(|value| i64::try_from(value).ok())
             }
             _ => None,
         };
-        // A low bit that is the select's index is spelled as the index's
-        // payload (`(int64_t)<i>ULL`): an instance body shares it as the
-        // record field its other uses of the index read (`model/sharing.rs`).
-        let index_low = |index: u64| {
-            i64::try_from(index)
-                .ok()
-                .map(|_| format!("(int64_t){index}ULL"))
-        };
-        let selection = match lhs {
-            IrLhs::Whole(_) => return Ok("0LL".to_owned()),
-            IrLhs::Part(_, _, right, _) => return Ok(int64_literal(*right)),
-            IrLhs::Bit(_, idx, _) => {
-                if let Some(low) = constant(idx).and_then(index_low) {
-                    return Ok(low);
-                }
-                Selection::Bit(self.index(idx)?)
+        match low {
+            StoreLow::Known(low) => Ok(int64_literal(low)),
+            // A low bit that is the select's index is spelled as the index's
+            // payload (`(int64_t)<i>ULL`): an instance body shares it as the
+            // record field its other uses of the index read
+            // (`model/sharing.rs`).
+            StoreLow::Bit(index) | StoreLow::Part { index, back: 0 }
+                if constant(index).is_some() =>
+            {
+                Ok(format!("(int64_t){}ULL", constant(index).unwrap_or(0)))
             }
-            IrLhs::IdxPart(_, base, _, _, negative, _) => {
-                let low = match (constant(base), negative) {
-                    (Some(index), false) => index_low(index),
-                    (Some(index), true) => index
-                        .checked_sub(u64::from(count) - 1)
-                        .and_then(|low| i64::try_from(low).ok())
-                        .map(int64_literal),
-                    (None, _) => None,
-                };
-                if let Some(low) = low {
-                    return Ok(low);
-                }
-                Selection::Indexed(self.selector(base)?, count, *negative)
+            StoreLow::Part { index, back } if constant(index).is_some() => Ok(int64_literal(
+                constant(index).unwrap_or(0) - i64::from(back),
+            )),
+            StoreLow::Bit(index) => {
+                let index = self.index(index)?;
+                Ok(self.pooled_scalar(Pooled::I64, format!("llg_nv_bit_low({index})")))
             }
-            _ => return Err("a plain net store lost its select".to_owned()),
-        };
-        let (plan, _) = self.selection_plan(&selection, width);
-        if let Selection::Indexed(base, ..) = selection {
-            self.discard(base);
+            StoreLow::Part { index, back } => {
+                let number = self.pooled_scalar(Pooled::I64, "0".to_owned());
+                let known = self.index_i64(index, &number)?;
+                Ok(self.part_low(&known, &number, back))
+            }
         }
-        Ok(format!("llg_net_plan_low({plan})"))
     }
 
-    /// The blocking whole write of the packed value at `value` into `target`.
+    /// The low bit of a part `back` bits below the index `number`, known
+    /// when `known`, into `number`: a statement of its own, so no value is
+    /// live across the call in the store's arguments (Clang at -O0 gives
+    /// each such value a stack slot of its own, per site).
+    fn part_low(&mut self, known: &str, number: &str, back: u32) -> String {
+        self.line(format!(
+            "{number} = llg_nv_part_low({known}, {number}, {back}u);"
+        ));
+        number.to_owned()
+    }
+
+    /// [`Self::store_low`] of a select evaluated by [`Self::target`]; `None`
+    /// for one the stores by words do not take (a part whose bits reverse,
+    /// a packed chain, which has its plan already).
+    fn selection_low(&mut self, selection: &Selection) -> Option<String> {
+        match selection {
+            Selection::Part(left, right) if left >= right => Some(int64_literal(*right)),
+            Selection::Bit(index) => {
+                Some(self.pooled_scalar(Pooled::I64, format!("llg_nv_bit_low({index})")))
+            }
+            Selection::Indexed(base, width, negative) => {
+                let back = if *negative { width - 1 } else { 0 };
+                let number = self.pooled_scalar(Pooled::I64, "0".to_owned());
+                let known = if ValueClass::of(base.width, true).narrow() && base.fill.is_none() {
+                    let (a, b) = self.value_words(base, base.width, base.signed, false);
+                    format!(
+                        "llg_nv_index_i64({a}, {b}, {}, {}, &{number})",
+                        base.width,
+                        u8::from(base.signed)
+                    )
+                } else {
+                    format!("sv4_to_index_i64({}, &{number})", base.code)
+                };
+                let known = self.pooled_scalar(Pooled::I32, known);
+                Some(self.part_low(&known, &number, back))
+            }
+            Selection::Part(..) | Selection::PackedChain(..) => None,
+        }
+    }
+
+    /// The call around the words of a blocking store of `count` (1 to 64)
+    /// bits from `low` into the packed storage at `address`, of any width:
+    /// a combinational member's output, a proven frame cell or published
+    /// storage, as [`Self::blocking_store`] picks them.
+    fn bits_store(&mut self, address: &str, low: &str, count: u32) -> (String, String) {
+        if let Some(output) = self.comb_output(address) {
+            (
+                format!("llg_comb_store_bits_v({address}, {low}, {count}u, "),
+                format!(", {output}u);"),
+            )
+        } else if self.local_store(address) {
+            (
+                format!("llg_ba_local_bits_v({address}, {low}, {count}u, "),
+                ");".to_owned(),
+            )
+        } else {
+            (
+                format!("llg_ba_bits_v({address}, {low}, {count}u, "),
+                ");".to_owned(),
+            )
+        }
+    }
+
+    /// A blocking assignment of at most 64 bits into a bit, a part, an
+    /// indexed part or a one-step packed select of a variable, a local or a
+    /// cell of a packed array, of any width, by the words of the value
+    /// ([`Self::bits_store`]), so no select plan and no temporary of the
+    /// target is built. The value is evaluated before the target, as the
+    /// general store does; a narrow tree with a pure target instead hands its
+    /// words to the store from both its branches, which no evaluation order
+    /// can tell apart. `Ok(false)`: not such an assignment, and nothing was
+    /// emitted.
+    fn assign_bits(&mut self, lhs: &IrLhs, rhs: &IrExpr) -> Result<bool, String> {
+        let (root, (low, count), signed, select_two_state) = match lhs {
+            IrLhs::Bit(index, idx, two_state) => (
+                IrLhs::Whole(*index),
+                (StoreLow::Bit(idx), 1),
+                false,
+                *two_state,
+            ),
+            IrLhs::Part(index, left, right, two_state) if left >= right => (
+                IrLhs::Whole(*index),
+                (StoreLow::Known(*right), net_part_count(*left, *right)?),
+                false,
+                *two_state,
+            ),
+            IrLhs::IdxPart(index, base, _, width, negative, two_state) => (
+                IrLhs::Whole(*index),
+                (
+                    StoreLow::Part {
+                        index: base,
+                        back: if *negative {
+                            width.saturating_sub(1)
+                        } else {
+                            0
+                        },
+                    },
+                    *width,
+                ),
+                false,
+                *two_state,
+            ),
+            IrLhs::PackedSelect {
+                target,
+                steps,
+                signed,
+                two_state,
+            } if matches!(
+                **target,
+                IrLhs::Whole(_)
+                    | IrLhs::WholeRef {
+                        shortreal: false,
+                        ..
+                    }
+            ) =>
+            {
+                let Some(select) = chain_low(steps) else {
+                    return Ok(false);
+                };
+                ((**target).clone(), select, *signed, *two_state)
+            }
+            IrLhs::ArrayElem {
+                arr,
+                indices,
+                elem_sel,
+            } => {
+                let Some(select) = element_low(elem_sel)? else {
+                    return Ok(false);
+                };
+                let root = IrLhs::ArrayElem {
+                    arr: *arr,
+                    indices: indices.clone(),
+                    elem_sel: IrElemSel::Whole,
+                };
+                (root, select, false, false)
+            }
+            _ => return Ok(false),
+        };
+        if !(1..=u64::BITS).contains(&count) {
+            return Ok(false);
+        }
+        let pure_root = match &root {
+            IrLhs::Whole(index) => {
+                let signal = self.ctx.model.signal(*index);
+                if self.callback_results.last() == Some(&Some(*index))
+                    || signal.net_driver.is_some()
+                    || !signal.net_alias.is_empty()
+                    || self.ctx.model.nba_shadowed(*index)
+                    || signal.ty.width() == 0
+                {
+                    return Ok(false);
+                }
+                true
+            }
+            IrLhs::WholeRef { addr, .. } => {
+                if addr
+                    .strip_prefix('&')
+                    .is_none_or(|name| self.ctx.model.native_access(name).is_some())
+                    || self.sequence_addresses.contains_key(addr)
+                {
+                    return Ok(false);
+                }
+                true
+            }
+            IrLhs::ArrayElem { arr, indices, .. } => {
+                let array = self.ctx.model.array(*arr);
+                if array.real || array.elem_width == 0 || self.ctx.model.nba_element_shadowed(*arr)
+                {
+                    return Ok(false);
+                }
+                indices.iter().all(|index| narrow::pure(index, 0))
+            }
+            _ => return Err("a selected store lost its root".to_owned()),
+        };
+        let pure = pure_root
+            && match low {
+                StoreLow::Known(_) => true,
+                StoreLow::Bit(index) | StoreLow::Part { index, .. } => narrow::pure(index, 0),
+            };
+        let constant = narrow::known_initial(rhs, count);
+        let cancellation_mark = self.cancellation_mark();
+        let tree = pure
+            && (constant.is_some() || {
+                let two_state = select_two_state || self.root_two_state(&root);
+                self.narrow_assignable(rhs, count, signed, two_state)
+            });
+        // The general store's order: the value, then the target.
+        let value = if tree {
+            None
+        } else {
+            Some(self.expression(rhs)?)
+        };
+        let target = self.target(&root)?;
+        if target.reference.is_some() || target.net.is_some() || target.binding.width == 0 {
+            return Err("a selected store's root is no packed storage".to_owned());
+        }
+        let address = target.binding.address.clone();
+        let two_state = target.binding.two_state || select_two_state;
+        let low = self.store_low(low)?;
+        self.line(format!("if ({}) {{", target.valid));
+        let (prefix, suffix) = self.bits_store(&address, &low, count);
+        match value {
+            None => {
+                let consumer = WordsConsumer::words_only(prefix, suffix, count, signed);
+                match constant {
+                    Some(word) => self.line(consumer.call(&format!("{word}ULL"), "0ULL")),
+                    None => {
+                        if !self
+                            .narrow_consume_assigned(rhs, count, signed, two_state, &consumer)?
+                        {
+                            return Err(
+                                "a narrow tree planned for a store did not render".to_owned()
+                            );
+                        }
+                    }
+                }
+            }
+            Some(value) => {
+                let value = self.convert(value, count, signed, two_state, false);
+                self.check_two_state_store(&address, &value)?;
+                let (a, b) = self.value_words(&value, count, signed, two_state);
+                self.line(format!("{prefix}{a}, {b}{suffix}"));
+                self.discard(value);
+            }
+        }
+        self.line("}");
+        self.release_target(target);
+        self.cancellation_check_covering(cancellation_mark)?;
+        Ok(true)
+    }
+
+    /// Whether the packed storage `root` (a whole variable, local or array
+    /// cell) holds two states.
+    fn root_two_state(&self, root: &IrLhs) -> bool {
+        match root {
+            IrLhs::Whole(index) => self.ctx.model.signal(*index).ty.two_state(),
+            IrLhs::WholeRef {
+                two_state, addr, ..
+            } => {
+                *two_state
+                    || addr
+                        .strip_prefix('&')
+                        .and_then(|name| self.lookup(name))
+                        .is_some_and(|binding| binding.two_state)
+            }
+            IrLhs::ArrayElem { arr, .. } => self.ctx.model.array(*arr).two_state,
+            _ => false,
+        }
+    }
+
+    /// The blocking whole write of the packed value at `value` into `binding`.
     /// A local in a proven frame cell (`frame_cells.rs`) has no waiter,
     /// reference, fork capture, monitor, force or foreign reader, so the
-    /// runtime only stores it; a model with the VPI catalog exposes its
+    /// runtime only stores it, or the body does in line where
+    /// `Frame::active_locals` holds; a model with the VPI catalog exposes its
     /// automatics to the application and keeps the publishing write. A
     /// combinational member stores a packed signal through its output, which
     /// is only a store while nothing but members observes it.
-    fn blocking_store(&mut self, target: &str, value: &str) -> String {
+    fn blocking_store(&mut self, binding: &Binding, value: &str) -> String {
+        let target = &binding.address;
         if let Some(output) = self.comb_output(target) {
             return format!("llg_comb_store({target}, {value}, {output}u);");
         }
-        if self.local_store(target) {
-            format!("llg_ba_local({target}, {value});")
-        } else {
+        if !self.local_store(target) {
             format!("llg_ba_from({target}, {value});")
+        } else if !self.active_locals {
+            format!("llg_ba_local({target}, {value});")
+        } else if ValueClass::of(binding.width, !binding.two_state).narrow() {
+            let shape = format!("{}, {}", binding.width, u8::from(binding.signed));
+            format!(
+                "llg_nv_store_words({target}, LLG_NV_A({value}, {shape}), LLG_NV_B({value}, {shape}), {shape});"
+            )
+        } else {
+            format!("sv4_copy({target}, {value});")
         }
     }
 
@@ -1892,6 +2243,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             borrowed_address: Some(address),
             truth: false,
             two_state: false,
+            shaped: true,
         }))
     }
 

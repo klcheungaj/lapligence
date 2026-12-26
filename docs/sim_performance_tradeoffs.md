@@ -1722,8 +1722,9 @@ processes or clock edges, at the cost of a few bytes per object.
   value can hold X or Z, so a store of a signal still writes a temporary.
 - **Decision:** the store names the select's low bit (a literal for a
   known constant position, spelled as the index's payload where the low
-  bit is the index, so a shared body keeps one record field; else the
-  plan's, `llg_net_plan_low`) and its width. It takes one entry by a static
+  bit is the index, so a shared body keeps one record field; else computed
+  from the index's words, as [part stores](#part-stores-by-their-words) do)
+  and its width. It takes one entry by a static
   fact of its value: `llg_net_store_bits_v` with the words of a known
   constant or of a narrow tree that needs no test, else
   `llg_net_store_bits` with a descriptor, which both branches of a tree
@@ -1788,6 +1789,92 @@ processes or clock edges, at the cost of a few bytes per object.
   designs changes, only by this call (3,752 sites, the same models in both
   optimizer modes); none changes with `--vpi`. A 27-iteration function of
   one testbench drops from 56,500 to about 23,400 instructions per call.
+
+### Part stores by their words
+
+- **Trade-off:** a blocking store into a bit or a part of a variable, a
+  local or an array cell built a select plan from the index (or cloned a
+  target of at most 64 bits, set the bits in the clone and stored it), and
+  a value of at most 64 bits went through a descriptor; the cost grew with
+  the target's width for a store of a few bits.
+- **Decision:** a store of 1 to 64 bits into a bit, a part whose bits do
+  not reverse, an indexed part or a one-step packed select names the low
+  bit, computed from the index's words in line (INT64_MIN for an X or Z
+  index, `llg_nv_bit_low`, `llg_nv_part_low`), its width and the value's
+  words: `llg_ba_bits_v`, `llg_ba_local_bits_v` for a proven local,
+  `llg_comb_store_bits_v` for a combinational member's output
+  ([storage](../src/sim/emit_c/storage.md#narrow-owners)). The runtime
+  clips the bits to the target (11.5.1, `llg_nv_window`, shared with the
+  plain net stores), returns when they are unchanged and otherwise writes
+  them in place through the whole store's effects. A narrow tree computes
+  its native word in a statement of its own, so an unoptimized build keeps
+  no word in a stack slot of its own per site. Wider selects and longer
+  packed chains keep the plan. An automatic body that draws with `$urandom`
+  or `$urandom_range` keeps its frame cells: the draws take values.
+- **Evidence:** the generated C of 540 of 3,409 standalone fixtures
+  changes. Release builds, 5 alternating rounds on one CPU each: the core
+  testbench whose random case builder writes `int` locals and parts of a
+  wide local runs 1.19x (5 of 5), a second 1.04x (5 of 5) and a third 1.05x
+  by its fastest round. The new entries are `LLG_WARM`: 5 of the 19 perf
+  rows store parts of variables at all. Marked hot, they moved the hot
+  functions after them by 2.8 kB and `prio_mux.sv`, whose generated C and
+  called entries do not change, ran 7% to 15% slower in every batch; warm,
+  it runs 4.6% slower (median of 10 rounds; 1 of 10 faster). What still
+  moves the hot block by 0.6 kB is the inliner: with a second caller,
+  `sig_write_selected` and `comb_store_changed` stay out of line, so
+  `llg_ba_selected` and its callers shrink, and `sig_write_at` inlines one
+  more copy. Out of line, the two word entries the part stores call keep
+  `enqueue_region` inlined in `wake_proc_at`.
+
+### Locals of Active-only bodies as C values
+
+- **Trade-off:** `llg_ba_local` keeps the region rules of `llg_ba` and the
+  re-evaluation of asynchronous `accept_on`/`reject_on` conditions, so its
+  call could not be inlined without exporting region state to models. A
+  coroutine's local cell was a frame field and a plain function's cell went
+  to routines by address, so the compiler kept even a loop counter in memory
+  and re-tested every index it formed.
+- **Decision:** a clock domain member's turn and a combinational member's
+  settle pass run only in the Active region, and so does a plain function
+  that only such bodies call (`execution::MemberFunctions`: no other process,
+  helper, non-plain function or model table reaches it). In a model without
+  an asynchronous abort (`IrAssertion::asynchronous_abort`) both runtime
+  rules are void there, so their blocking stores to unobserved local cells
+  are in line (`Frame::active_locals`, `llg_nv_store_words`). A cell that owns
+  nothing is read and written by its words everywhere (declaration,
+  initializer, formal copy, return, temporaries, narrow trees); a routine
+  that reads it by descriptor in such a body gets a pooled copy, so its
+  address reaches no routine. A coroutine's such cell is a pooled slot of
+  its block: a C local unless a resume point lies in the block, else a frame
+  field, named by its address. `for` counters and other locals of these
+  bodies then become registers and native loops. Static block variables are
+  module storage and keep their stores.
+- **Evidence:** two alternating pairs on one CPU each, outputs identical:
+  `tb08` 1.28x, `tb06` 1.13x, `tb01` 1.18x (one pair)
+  over dev (`persistence/sim-completion/reports/simb-locals-cells.md`). At
+  -O0 a task of 100 blocks with locals has the frame of one with 10
+  (`stack_bounds/block_locals.sv`; before: GCC 768 to 5,440 bytes).
+
+### Narrow cell reads and leaf conditions from words
+
+- **Trade-off:** a whole element read of 1 to 64 bits in a body its
+  siblings share, or where no constant pool holds the element's default,
+  cloned the cell into a temporary through a conditional descriptor
+  (`valid ? sv4_clone(cell) : sv4_x(..)`), and a signal, element or local
+  tested as a condition was passed by value to `sv4_to_bool`, which copies
+  the descriptor and tests its width before the planes.
+- **Decision:** borrowed storage keeps its type's shape (the narrow-tree
+  invariant, `narrow.rs`), so the read puts the cell's words, or the
+  default's, into the temporary (`Frame::read_target_bits`), and a narrow
+  borrowed value (`Value::shaped`) tested as a condition is true when its
+  known-one word is nonzero, the definition of `sv4_to_bool`
+  (`narrow_differential_probe.c` checks both against the routines). A tree
+  leaf's temporary, whose shape is its exact routine's, and a class view keep
+  the routine. A mixed-state aggregate element keeps its copied default.
+- **Evidence:** in `tb06` 210 of 212 conditional clones and 2,613
+  of 7,484 `sv4_to_bool` calls go; executable text 12,916,982 to 12,600,462
+  bytes. Five alternating rounds on one CPU, outputs identical:
+  `tb06` 1.06x, `tb08` 1.02-1.04x over the locals change above.
 
 ### Released heap value scopes kept for reuse
 
@@ -3769,6 +3856,6 @@ processes or clock edges, at the cost of a few bytes per object.
 | One allocation for a heap value scope's node and cells | As good as the scope cache for scopes opened one at a time; a burst of scopes of 160 B and more leaves the allocator's fast bins: +3.6% instructions on the 2,000-register corpus row | Rejected for cells (the cache replaced it); kept for native objects |
 | Leaf-process fast path (`always @(sens)` bodies entered without generic dispatch, cached re-arm) | Implemented and measured: −1.1 to +0.3% on designs with leaf processes, all within noise; dispatch, marks and re-arm were each under 1% of samples. Adds a second process emission form, 8 B per waiter source row and about 1 KiB of runtime code | Rejected |
 | Nonblocking shadow commits through the plain-store rule of combinational members (every shadow target given a fanout; commit order kept by publishing while a record of the commit is open) | Implemented and measured: of 48.5 M shadow commits of an `tb28` run 49% became plain stores, but 92% of those wrote an unchanged value, which the ordinary write already returned from early; with fanouts only for targets members read, 5% were plain. `tb28` within the A/A spread of the host (3 pairs), `tb19` flat; peak RSS +768 kB (+4%) on `tb28` and +512 kB on `tb19` from a wait-source row and a fanout per shadow target | Rejected |
-| Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `tb08`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken: widens the runtime/model interface for one design |
+| Blocking stores to frame cells (`llg_ba_local`) inlined into generated code | The call takes 6.3 to 6.9% of the samples of `tb08`, but its body is already minimal; inlining needs the region state and the `accept_on`/`reject_on` check exported to models | Not taken for every body: widens the runtime/model interface. Bodies whose region is known statically store in line without it ("Locals of Active-only bodies as C values") |
 | A third page level above 2^27 cells (2^36 cells in all) | Dense writes 2x faster than the page-local hash (4.5x than a per-cell hash), scattered writes 3.6-5.9x slower and 24-48x more memory (a page and a directory per scattered cell) | Rejected: memory follows the cells written (Fixed arrays above 2^27 cells, above) |
 | Clock domain members as plain functions called by their domain's turn (no coroutine, arm or suspension per member) | Domain turns are 2.7% of the samples of `tb08` and their arms 0.8%, 1.3% of `tb28` in all; a member still needs its own process record for its random stream, name and step budget | Taken without a second function form (simb-clocked, Clock domains above): a member keeps its coroutine and record, and its turn is one resume of its body with no arm, status change or waiter |

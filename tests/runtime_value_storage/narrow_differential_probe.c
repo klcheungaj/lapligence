@@ -287,6 +287,14 @@ static void unknown_operands(uint32_t w, int32_t s) {
             fail("guard", w, s, bits, w, s, 0, "value plane of a known leaf");
         if ((llg_nv_any_b(&value, w) != 0) != unknown || !llg_nv_any_b(&value, w + 1u))
             fail("guard", w, s, bits, w, s, x | z, "whole-value unknown test");
+        /* The truth of a leaf condition read from its words in place
+         * (emit_c `Value::truth`): a known 1 bit, as sv4_to_bool. */
+        uint64_t ones = LLG_NV_A(&value, w, s) & ~LLG_NV_B(&value, w, s);
+        ++checks;
+        if ((ones != 0) != (sv4_to_bool(value) != 0) ||
+            (ones == 0 && LLG_NV_B(&value, w, s) != 0) !=
+                (!sv4_to_bool(value) && sv4_is_unknown(value)))
+            fail("truth", w, s, bits, w, s, x | z, "truth of a leaf from its words");
         /* A temporary of another width or sign than planned fails its test
          * whatever it holds: only the exact routines read its own shape. */
         ++checks;

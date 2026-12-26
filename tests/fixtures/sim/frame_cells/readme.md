@@ -3,9 +3,11 @@
 `sim_frame_cells` runs these tracked inputs through the CLI in both optimizer
 modes. `reuse.sv` checks packed, real and string locals across suspension, early
 return, named-block disable and repeated calls to one frame. `finish.sv` checks
-zero-resume packed/real cells kept in the frame after `$finish`. Packed cells of
+zero-resume packed/real cells before `$finish`. Packed cells of
 at most 64 bits and real cells own nothing and register no scope node; wide
-cells keep theirs (`feature_completion/ki_simb_scopes`).
+cells keep theirs (`feature_completion/ki_simb_scopes`). A coroutine's cell
+that owns nothing is a pooled C local while no resume point lies in its block,
+else a pooled frame field.
 `ref_wait_fork.sv`
 checks a local passed by ref to a timing task, joined captures and a detached
 capture after task return. `local_event.sv` checks `@(local)` descriptor identity
@@ -56,3 +58,37 @@ index shall return the default uninitialized value for the array element
 type."; 11.5.1 L15738-15740: "If the bit-select is out of the address bounds
 or the bit-select is x or z, then the value returned by the reference shall be
 x."
+
+`random_draws.sv` checks that an automatic function drawing from the process
+stream keeps its locals in frame cells, written by the local stores
+(`llg_ba_local` and its forms): `$urandom` and `$urandom_range` take values,
+and no address of a local crosses the call. The draws are masked or of one value, so
+the output equals the trusted commercial simulator's. 18.13.1 L31018-31021:
+"function int unsigned $urandom [ (int seed ) ] ; The seed is an optional
+argument that determines the sequence of random numbers generated. The seed
+can be any integral expression."
+
+`active_locals.sv` checks the locals of bodies that run only in the Active
+region, which take their blocking stores in line (`Frame::active_locals`):
+a clock domain member's loop counter, a combinational member's accumulator,
+a function only the combinational member calls and a function nothing calls.
+Functions that the initial process, a `$strobe` argument or a task also
+calls keep `llg_ba_local`. In
+`active_locals_abort.sv` an asynchronous `accept_on` makes every changing
+local store re-evaluate its condition, so a function only a clock domain
+member calls keeps `llg_ba_local` too. The expected outputs are those of a
+trusted commercial simulator (the second with its SystemVerilog 2009
+assertion extensions enabled).
+`SystemVerilog-1800-2009.txt` 4.4.2.2 L3147-3148: "The Active region holds the
+current active region set events being evaluated and can be processed in any
+order."; 16.13.14 L25249-25250: "The properties accept_on and reject_on are
+called asynchronous abort properties"; 12.7.1 L18082-18083: "This creates an
+implicit begin-end block around the loop, containing declarations of the loop
+variables with automatic lifetime."
+
+`static_block_vars.sv` checks that the variables of a member's block, static
+by default, keep their values between turns as module storage, which the
+in-line local stores leave alone (the expected output is that of a trusted
+commercial simulator). `SystemVerilog-1800-2009.txt` 6.21 L6896:
+"Variables declared inside a static task, function, or block are local in
+scope and default to a static lifetime."

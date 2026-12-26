@@ -11,6 +11,7 @@ impl Frame<'_, '_> {
         self.bindings.push();
         self.event_bindings.push();
         self.native_bindings.push();
+        self.block_cells.push(Vec::new());
         self.temp_roots.push(self.slots.clone());
         self.labels.push(
             body.iter()
@@ -34,6 +35,9 @@ impl Frame<'_, '_> {
         self.bindings.pop();
         self.event_bindings.pop();
         self.native_bindings.pop();
+        for cell in self.block_cells.pop().unwrap_or_default() {
+            self.release_pooled(cell);
+        }
         self.labels.pop();
         self.temp_roots.pop();
         self.line("}");
@@ -76,7 +80,7 @@ impl Frame<'_, '_> {
         if let Some(result) = self.narrow_condition(expr)? {
             return Ok(result);
         }
-        let value = self.operand(expr)?;
+        let value = self.word_operand(expr)?;
         let result = self.pooled_scalar(Pooled::I32, value.truth());
         self.discard(value);
         Ok(result)
@@ -1209,7 +1213,13 @@ impl Frame<'_, '_> {
                     } else if publish {
                         self.line(format!("llg_ba_from({}, &{});", target.address, value.code));
                     } else {
-                        self.line(format!("sv4_move({}, &{});", target.address, value.code));
+                        let store = self.move_into_local(
+                            &target.address,
+                            target.width,
+                            target.signed,
+                            &format!("&{}", value.code),
+                        );
+                        self.line(store);
                     }
                     self.discard(value);
                 }
