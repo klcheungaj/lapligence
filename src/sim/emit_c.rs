@@ -62,5 +62,9 @@ pub(crate) use names::{
     real_global_name, scoped_name, strip_lib,
 };
 
+/// Models whose in-line narrow forms are checked against the exact routines
+/// (`owned/narrow/xforms.rs`), for tests only.
+#[cfg(test)]
+pub(crate) use owned::narrow_audit;
 #[cfg(test)]
 mod tests;

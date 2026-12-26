@@ -73,6 +73,8 @@ use scopes::Scopes;
 mod statements;
 mod storage_names;
 use dense_cells::dyn_position;
+#[cfg(test)]
+pub(crate) use narrow::audit as narrow_audit;
 pub(super) use storage_names::StorageNames;
 mod stores;
 mod streaming;

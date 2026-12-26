@@ -21,6 +21,8 @@ pub mod semantic;
 pub mod value_backend;
 
 #[cfg(test)]
+mod narrow_audit_tests;
+#[cfg(test)]
 mod scaling_tests;
 
 use std::collections::BTreeSet;

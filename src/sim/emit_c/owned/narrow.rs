@@ -23,7 +23,7 @@ use super::*;
 
 mod xforms;
 #[cfg(test)]
-pub(super) use xforms::audit;
+pub(crate) use xforms::audit;
 
 /// Most operator nodes of one native expression. A tree is one C expression,
 /// so this bounds the expression a C compiler parses and optimizes at once;

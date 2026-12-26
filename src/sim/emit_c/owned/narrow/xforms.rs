@@ -7,9 +7,12 @@
 //! words into two scratch words of its own (`llg_class_words`, as wide trees
 //! do), so no C local is added and every operand a form names more than once is
 //! a word read; the root's words go to the store's words entry, to the
-//! condition, or into the tree's temporary. Each form yields what the compact
-//! backend's routine yields for operands of the planned shapes, and the
-//! routines stay the definition
+//! condition, or into the tree's temporary. Most forms read an operand's
+//! may-be-one and known-one words ([`Planes::may`], [`Planes::ones`]), shorter
+//! for an operand known to hold no Z, and a node's second word often reuses
+//! its first ([`Node`]). Each form yields what the compact backend's routine
+//! yields for operands of the planned shapes, and the routines stay the
+//! definition
 //! (`tests/runtime_value_storage/narrow_differential_probe.c`). The choice is
 //! static per tree: an operator or a leaf without a form keeps the tree's exact
 //! calls, and so does the legacy backend, a development reference.
@@ -728,7 +731,7 @@ fn xform_binary(
 /// tests only: every form's root is also computed by the exact routines and
 /// a mismatch stops the model.
 #[cfg(test)]
-pub(in crate::sim::emit_c) mod audit {
+pub(crate) mod audit {
     use std::cell::Cell;
 
     thread_local! {
@@ -737,7 +740,7 @@ pub(in crate::sim::emit_c) mod audit {
 
     /// Run `generate` with the audit on in this thread; the model it renders
     /// calls `llg_nx_audit`, which [`HELPER`] defines.
-    pub(in crate::sim::emit_c) fn audited<R>(generate: impl FnOnce() -> R) -> R {
+    pub(crate) fn audited<R>(generate: impl FnOnce() -> R) -> R {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
@@ -756,7 +759,7 @@ pub(in crate::sim::emit_c) mod audit {
     /// The definition of `llg_nx_audit` an audited `model.c` gets after its
     /// runtime include: it stops the model at the first form whose value or
     /// shape is not the exact routines'.
-    pub(in crate::sim::emit_c) const HELPER: &str = r#"#include <inttypes.h>
+    pub(crate) const HELPER: &str = r#"#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 static void llg_nx_audit(const sv4_t* form, const sv4_t* exact, int32_t line) {
