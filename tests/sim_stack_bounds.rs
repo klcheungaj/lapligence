@@ -240,8 +240,9 @@ const SITE_SLACK: u64 = 64;
 /// [`SITE_SLACK`] of GCC and Clang at -O3: global CSE keeps more values of
 /// a longer body live, which moved GCC's frame of the function by 10 slots
 /// (512, 592, 576 and 512 bytes at 10, 100, 300 and 1000 sites with the
-/// in-line exact forms of narrow trees), while one slot per site adds at
-/// least 720 bytes between 10 and 100 sites.
+/// in-line exact forms of narrow trees; Clang 14's block-local task frame
+/// is 120 and 200 bytes at 10 and 100 sites), while one slot per site adds
+/// at least 720 bytes between 10 and 100 sites.
 const OPTIMIZED_SITE_SLACK: u64 = 128;
 
 /// The subroutine `name_10` of `source`, from `head` (its keywords) to its
@@ -451,8 +452,13 @@ fn assert_block_local_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
                 frame_of(&rows, "fn_tb_task_100"),
             );
             eprintln!("{compiler} {level} ({mode}): task 10 sites {short} B, 100 sites {long} B");
+            let slack = if level == "-O0" {
+                SITE_SLACK
+            } else {
+                OPTIMIZED_SITE_SLACK
+            };
             assert!(
-                long <= LONG_BODY_FRAME_BOUND && long <= short + SITE_SLACK,
+                long <= LONG_BODY_FRAME_BOUND && long <= short + slack,
                 "{compiler} {level} ({mode}): task_100 frame {long} B grows over {short} B at 10 sites"
             );
         }
