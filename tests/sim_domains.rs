@@ -285,7 +285,8 @@ fn idle_member_turns_are_skipped_unless_an_input_is_hidden_or_shared() {
 /// sets of the model, so the build of the domain readers sorts a list without
 /// storage. GCC and Clang models trap where a library function that requires
 /// a pointer gets a null one (`qsort` with a count of 0 included); MSVC has
-/// no such check.
+/// no such check. The trap flag is the spelling every supported GCC and Clang
+/// accepts; GCC before 13 rejects `-fsanitize-trap=<check>`.
 #[test]
 fn members_that_read_nothing_name_empty_read_sets() {
     const FINISH: &str = "INFO: empty_reads.sv:21:5: [SIM-001] (tb @ 52 ns) $finish called\n";
@@ -306,7 +307,7 @@ fn members_that_read_nothing_name_empty_read_sets() {
         eprintln!("SKIP: `{compiler}` is neither GCC nor Clang");
         return;
     }
-    const NONNULL_TRAP: &str = "-fsanitize=nonnull-attribute -fsanitize-trap=nonnull-attribute";
+    const NONNULL_TRAP: &str = "-fsanitize=nonnull-attribute -fsanitize-undefined-trap-on-error";
     let cflags = match std::env::var("LLG_CFLAGS") {
         Ok(flags) if !flags.trim().is_empty() => format!("{flags} {NONNULL_TRAP}"),
         _ => NONNULL_TRAP.to_owned(),
