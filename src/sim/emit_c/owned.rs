@@ -121,12 +121,12 @@ impl Value {
         if self.width == 0 {
             self.code.clone()
         } else {
-            format!("sv4_to_real({})", self.code)
+            format!("sv4_to_real_at({})", self.address())
         }
     }
     /// The known-one and unknown words of a narrow `shaped` value, read in
-    /// place: what `sv4_to_bool` and `sv4_is_unknown` test, without copying
-    /// the descriptor or testing its width.
+    /// place: what `sv4_to_bool_at` and `sv4_is_unknown_at` test, without
+    /// testing its width.
     fn truth_words(&self) -> Option<(String, String)> {
         if !self.shaped || self.fill.is_some() || !(1..=u64::BITS).contains(&self.width) {
             return None;
@@ -146,7 +146,7 @@ impl Value {
         } else if let Some((ones, _)) = self.truth_words() {
             format!("({ones} != 0)")
         } else {
-            format!("sv4_to_bool({})", self.code)
+            format!("sv4_to_bool_at({})", self.address())
         }
     }
     fn unknown_truth(&self) -> String {
@@ -155,7 +155,10 @@ impl Value {
         } else if let Some((ones, unknown)) = self.truth_words() {
             format!("({ones} == 0 && {unknown} != 0)")
         } else {
-            format!("(!sv4_to_bool({0}) && sv4_is_unknown({0}))", self.code)
+            format!(
+                "(!sv4_to_bool_at({0}) && sv4_is_unknown_at({0}))",
+                self.address()
+            )
         }
     }
 }

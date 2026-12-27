@@ -56,11 +56,11 @@ fn packed_selection_owners_are_released_and_nba_captures_a_narrow_range() {
     frame.release_target(target);
     assert!(frame.slots.iter().all(|used| !used));
     let source = frame.body();
-    assert_eq!(source.matches("sv4_select_plan_step(").count(), 2);
+    assert_eq!(source.matches("sv4_select_plan_step_at(").count(), 2);
     assert_eq!(source.matches("sv4_select_plan_set(").count(), 0);
     assert!(source.contains("llg_nba_selected_after("));
     assert!(
-        source.rfind("sv4_select_plan_step(").unwrap()
+        source.rfind("sv4_select_plan_step_at(").unwrap()
             < source.find("llg_nba_selected_after(").unwrap()
     );
     assert!(!source.contains("({{"));
@@ -126,7 +126,7 @@ fn packed_selection_input_uses_a_synchronous_plan_descriptor() {
     let source = frame.body();
     assert!(source.contains(".kind = LLG_REF_PACKED_PLAN, .retained = &"));
     assert!(
-        source.find("sv4_select_plan_step(").unwrap()
+        source.find("sv4_select_plan_step_at(").unwrap()
             < source.find("llg_string_scanf_scoped(").unwrap()
     );
     assert!(frame.slots.iter().all(|used| !used));

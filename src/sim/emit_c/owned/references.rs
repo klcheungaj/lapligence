@@ -244,8 +244,9 @@ impl Frame<'_, '_> {
                     check_index += 1;
                 }
                 self.line(format!(
-                    "sv4_select_plan_step(&{plan}, {}, {});",
-                    selectors[index].code, step.selection.width
+                    "sv4_select_plan_step_at(&{plan}, {}, {});",
+                    selectors[index].address(),
+                    step.selection.width
                 ));
             }
             for selector in selectors {

@@ -553,8 +553,9 @@ impl<'a, 'm> Frame<'a, 'm> {
                 for step in steps {
                     let base = self.selector(&step.base)?;
                     self.line(format!(
-                        "sv4_select_plan_step(&{plan}, {}, {});",
-                        base.code, step.width
+                        "sv4_select_plan_step_at(&{plan}, {}, {});",
+                        base.address(),
+                        step.width
                     ));
                     self.discard(base);
                 }
@@ -959,8 +960,9 @@ impl<'a, 'm> Frame<'a, 'm> {
                 ));
             }
             self.line(format!(
-                "sv4_select_plan_step(&{plan}, {}, {});",
-                index.code, step.selection.width
+                "sv4_select_plan_step_at(&{plan}, {}, {});",
+                index.address(),
+                step.selection.width
             ));
             if let Some(guard) = &step.guard {
                 if guard.tag_width == 0 || guard.tag_width > current.width {

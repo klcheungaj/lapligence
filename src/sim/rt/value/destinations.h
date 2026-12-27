@@ -211,6 +211,29 @@ static inline void sv4_bit_select_value_to(sv4_t* dst, const sv4_t* v, const sv4
     sv4_bit_select_to(dst, v, sv4_to_index(*index));
 }
 
+/* Tests, conversions and plan steps of a borrowed operand: each equals the
+ * by-value operation on `*v` (sv4_to_bool_at(v) is sv4_to_bool(*v)). AArch64
+ * and Win64 pass a descriptor argument through a caller copy that compilers
+ * do not reuse, like a returned one (above). */
+static inline int32_t sv4_to_bool_at(const sv4_t* v);
+static inline int32_t sv4_is_unknown_at(const sv4_t* v);
+static inline double sv4_to_real_at(const sv4_t* v);
+static inline void sv4_select_plan_step_at(sv4_select_plan_t* plan, const sv4_t* base,
+                                           uint32_t width);
+static inline int32_t sv4_to_bool_at(const sv4_t* v) {
+    return sv4_to_bool(*v);
+}
+static inline int32_t sv4_is_unknown_at(const sv4_t* v) {
+    return sv4_is_unknown(*v);
+}
+static inline double sv4_to_real_at(const sv4_t* v) {
+    return sv4_to_real(*v);
+}
+static inline void sv4_select_plan_step_at(sv4_select_plan_t* plan, const sv4_t* base,
+                                           uint32_t width) {
+    sv4_select_plan_step(plan, *base, width);
+}
+
 #ifdef __cplusplus
 }
 #endif

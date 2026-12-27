@@ -524,10 +524,10 @@ impl Frame<'_, '_> {
                 self.line(if known {
                     format!("{state} = (uint32_t)(({}) != 0);", selector.truth())
                 } else {
-                    let value = &selector.code;
+                    let value = selector.address();
                     format!(
-                        "if (sv4_to_bool({value})) {state} = 1u; \
-                         else if (sv4_is_unknown({value})) {state} = 2u; else {state} = 0u;"
+                        "if (sv4_to_bool_at({value})) {state} = 1u; \
+                         else if (sv4_is_unknown_at({value})) {state} = 2u; else {state} = 0u;"
                     )
                 });
                 self.discard(selector);

@@ -340,7 +340,7 @@ fn condition_on(backend: ValueBackend) {
     if backend == ValueBackend::Legacy {
         // The exact branch builds the value and takes its truth.
         assert_eq!(body.matches("sv4_lt_to(").count(), 1);
-        assert!(body.contains(&format!("{condition} = sv4_to_bool(_llg_t[0]);")));
+        assert!(body.contains(&format!("{condition} = sv4_to_bool_at(&_llg_t[0]);")));
     } else {
         // It computes the comparison in line, a result without Z.
         assert!(!body.contains("sv4_lt_to("), "{body}");
@@ -363,7 +363,7 @@ fn condition_on(backend: ValueBackend) {
         "{body}"
     );
     assert!(!body.contains("LLG_NV_EXACT"), "{body}");
-    assert!(!body.contains("sv4_to_bool("), "{body}");
+    assert!(!body.contains("sv4_to_bool_at("), "{body}");
 }
 
 #[test]

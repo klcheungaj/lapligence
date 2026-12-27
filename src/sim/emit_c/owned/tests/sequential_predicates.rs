@@ -37,11 +37,11 @@ fn sequential_predicate_emission_guards_every_clause_and_releases_owners() {
     assert!(!result.signed);
     frame.discard(result);
     let body = frame.body();
-    assert_eq!(body.matches("if (sv4_to_bool(").count(), 3);
+    assert_eq!(body.matches("if (sv4_to_bool_at(").count(), 3);
     assert_eq!(body.matches("sv4_reduce_or_to(").count(), 3);
     assert_eq!(body.matches("f_increment(").count(), 1);
     let guards: Vec<_> = body
-        .match_indices("if (sv4_to_bool(")
+        .match_indices("if (sv4_to_bool_at(")
         .map(|(index, _)| index)
         .collect();
     let call = body.find("f_increment(").unwrap();
