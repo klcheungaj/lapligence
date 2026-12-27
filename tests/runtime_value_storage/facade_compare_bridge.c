@@ -818,6 +818,9 @@ static void selection_writes(void) {
                         sv4_select_plan_t stepped = sv4_select_plan_init(width);
                         sv4_select_plan_step(&stepped, base, value_widths[v]);
                         sv4_select_plan_step(&stepped, base, 2);
+                        sv4_select_plan_t stepped_at = sv4_select_plan_init(width);
+                        sv4_select_plan_step_at(&stepped_at, &base, value_widths[v]);
+                        sv4_select_plan_step_at(&stepped_at, &base, 2);
                         sv4_select_plan_t whole = sv4_select_plan_init(width);
                         sv4_select_plan_t plan_to, bit_plan_to, whole_to;
                         sv4_select_plan_indexed_to(&plan_to, width, &base, value_widths[v], neg);
@@ -836,6 +839,9 @@ static void selection_writes(void) {
                         put_plan(&whole_to);
                         printf("\nsv4_select_plan_step|%u %" PRIu64 " %u|", width, bases[b], value_widths[v]);
                         put_plan(&stepped);
+                        printf("\nsv4_select_plan_step_at|%u %" PRIu64 " %u|", width, bases[b],
+                               value_widths[v]);
+                        put_plan(&stepped_at);
                         printf("\nsv4_select_plan_init|%u|", width);
                         put_plan(&whole);
                         sv4_destroy(&base);
@@ -1127,15 +1133,18 @@ static void scalars(void) {
 #define SCALAR(name, expr) \
     printf(name "|%u %d %u|", width, sign, pattern), put_u64((uint64_t)(expr)), putchar('\n')
                 SCALAR("sv4_to_bool", sv4_to_bool(a));
+                SCALAR("sv4_to_bool_at", sv4_to_bool_at(&a));
                 SCALAR("sv4_to_u64", sv4_to_u64(a));
                 SCALAR("sv4_to_index", sv4_to_index(a));
                 SCALAR("sv4_to_i64", sv4_to_i64(a));
                 SCALAR("sv4_fits_i64", sv4_fits_i64(a));
                 SCALAR("sv4_same", sv4_same(a, other) * 2 + sv4_same(a, a));
                 SCALAR("sv4_is_unknown", sv4_is_unknown(a));
+                SCALAR("sv4_is_unknown_at", sv4_is_unknown_at(&a));
                 SCALAR("sv4_delay_ticks", sv4_delay_ticks(a, 1));
                 SCALAR("sv4_delay_ticks", sv4_delay_ticks(a, 1000));
                 SCALAR("sv4_to_real", double_bits(sv4_to_real(a)));
+                SCALAR("sv4_to_real_at", double_bits(sv4_to_real_at(&a)));
                 SCALAR("sv4_bitstoreal", double_bits(sv4_bitstoreal(a)));
                 SCALAR("sv4_bitstoshortreal", double_bits(sv4_bitstoshortreal(a)));
 #undef SCALAR

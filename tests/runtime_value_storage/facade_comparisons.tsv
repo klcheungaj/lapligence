@@ -157,6 +157,7 @@ sv4_idx_part_select_value_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_inside_range	facade_compare_${mode}	facade_compare_bridge.c
 sv4_inside_range_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_is_unknown	facade_compare_${mode}	facade_compare_bridge.c
+sv4_is_unknown_at	facade_compare_${mode}	facade_compare_bridge.c
 sv4_le	facade_compare_${mode}	facade_compare_bridge.c
 sv4_le_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_logand	facade_compare_${mode}	facade_compare_bridge.c
@@ -236,6 +237,7 @@ sv4_select_plan_set	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_slice	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_slice_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_select_plan_step	facade_compare_${mode}	facade_compare_bridge.c
+sv4_select_plan_step_at	facade_compare_${mode}	facade_compare_bridge.c
 sv4_shl	facade_compare_${mode}	facade_compare_bridge.c
 sv4_shl_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_shortrealtobits	facade_compare_${mode}	facade_compare_bridge.c
@@ -248,11 +250,13 @@ sv4_sub	facade_compare_${mode}	facade_compare_bridge.c
 sv4_sub_into	facade_compare_${mode}	facade_compare_bridge.c
 sv4_sub_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_bool	facade_compare_${mode}	facade_compare_bridge.c
+sv4_to_bool_at	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_dec_string	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_i64	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_index	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_index_i64	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_real	facade_compare_${mode}	facade_compare_bridge.c
+sv4_to_real_at	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_two_state	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_two_state_to	facade_compare_${mode}	facade_compare_bridge.c
 sv4_to_u64	facade_compare_${mode}	facade_compare_bridge.c
