@@ -227,7 +227,7 @@ fn generated_sources_keep_value_runtime_as_a_separate_translation_unit() {
         "set_source_files_properties(llg_co.c PROPERTIES COMPILE_DEFINITIONS LLG_CO_HOST_ALLOC=1)"
     ));
     assert!(cmake.contains(
-        "set_source_files_properties(model.c PROPERTIES COMPILE_OPTIONS \"-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth=32768>;$<$<AND:$<C_COMPILER_ID:GNU>,$<STREQUAL:${LLG_MODEL_PGO},USE>>:-Werror=missing-profile>\")"
+        "set_source_files_properties(model.c PROPERTIES COMPILE_OPTIONS \"-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth=32768>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fno-global-isel>;$<$<AND:$<C_COMPILER_ID:GNU>,$<STREQUAL:${LLG_MODEL_PGO},USE>>:-Werror=missing-profile>\")"
     ));
     assert!(cmake.contains("if(LLG_RUNTIME_LIBRARY)"));
     // Profile-guided builds are off unless the configure asks for them.

@@ -65,13 +65,20 @@ fn stack_usage_compiler(compiler: &str, scratch: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Compile `model` and return `(function, frame bytes)` rows from `.su`.
+/// Compile `model` and return `(function, frame bytes)` rows from `.su`. A
+/// Clang selects instructions as generated projects tell it to
+/// (`sim::build::CLANG_MODEL_ISEL`).
 fn frame_sizes(compiler: &str, level: &str, model: &str, scratch: &Path) -> Vec<(String, u64)> {
     let source = scratch.join("model.c");
     std::fs::write(&source, model).expect("write generated model");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let clang = matches!(
+        crate::c_compiler::cmake_compiler_id(compiler),
+        Some("Clang" | "AppleClang")
+    );
     let output = Command::new(compiler)
         .current_dir(scratch)
+        .args(clang.then_some(sim::build::CLANG_MODEL_ISEL))
         // Inlining would fold the measured functions into their caller.
         .args([
             "-std=c11",

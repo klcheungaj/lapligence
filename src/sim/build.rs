@@ -205,10 +205,22 @@ endif()"#;
 /// A GCC build with a profile ([`pgo::CMAKE`]) fails where a model source finds
 /// no profile: every model object runs in the training run, so a miss means
 /// the profile is not where GCC looks, never a cold source.
+/// Clang selects instructions as [`CLANG_MODEL_ISEL`] says.
 const MODEL_SOURCE_OPTIONS: &str = r#"if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  set_source_files_properties({MODEL_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth={BRACKET_DEPTH}>;$<$<AND:$<C_COMPILER_ID:GNU>,$<STREQUAL:${LLG_MODEL_PGO},USE>>:-Werror=missing-profile>")
+  set_source_files_properties({MODEL_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wno-misleading-indentation;$<$<C_COMPILER_ID:GNU>:-fno-devirtualize>;$<$<C_COMPILER_ID:Clang,AppleClang>:-fbracket-depth={BRACKET_DEPTH}>;$<$<C_COMPILER_ID:Clang,AppleClang>:{CLANG_ISEL}>;$<$<AND:$<C_COMPILER_ID:GNU>,$<STREQUAL:${LLG_MODEL_PGO},USE>>:-Werror=missing-profile>")
 endif()
 "#;
+
+/// The instruction selector of Clang and AppleClang for model sources.
+/// AArch64 Clang uses GlobalISel at -O0, which gives a body's constants and
+/// global and frame addresses long live ranges; its register allocator then
+/// spills each one live across a call to a stack slot of its own, so a model
+/// function's frame grew with its body (`long_function_body.sv`: 0.96 KiB for
+/// one statement, 14 KiB for 128). With SelectionDAG, the selector of every
+/// other target and of AArch64 above -O0, the frame stays at 0.7 KiB and the
+/// unit compiles about a fifth faster. Where GlobalISel is not the default
+/// the option changes nothing.
+pub const CLANG_MODEL_ISEL: &str = "-fno-global-isel";
 
 /// Brackets a generated C source may nest: a level of the source opens at most
 /// five (a loop), the code around it about ten.
@@ -1584,6 +1596,7 @@ fn write_cmakelists(
         MODEL_SOURCE_OPTIONS
             .replace("{MODEL_SOURCES}", &model_sources.join(" "))
             .replace("{BRACKET_DEPTH}", &MODEL_BRACKET_DEPTH.to_string())
+            .replace("{CLANG_ISEL}", CLANG_MODEL_ISEL)
     };
     let runtime_units = runtime_source_names_for(wave.enabled(), opts.value_config.backend);
     // The runtime's unit tests keep every mark valid, so the marks always parse.
