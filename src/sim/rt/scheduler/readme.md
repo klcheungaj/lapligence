@@ -351,11 +351,15 @@ and leave no change record open at the re-arm
 ([trade-offs](../../../../docs/sim_performance_tradeoffs.md#clock-domains)).
 
 Idle member turns (`simulator.skip_idle`, domains.c "Skipping idle turns",
-where the rule and the tunables are): a member the model may skip names its
-read set before it joins (`llg_domain_skip_reads`), and a domain with such a
-member runs `domain_run_skipping` instead of `domain_run`. At the first such
+where the rule and the tunables are): the model reserves room for every read
+set at start (`llg_domain_skip_reserve`), a member the model may skip names
+its read set before it joins (`llg_domain_skip_reads`), and the turn of a
+domain with such a member goes through `domain_run_skipping`, which leaves it
+to `domain_run` while none of its members probes or is subscribed. The skip
+state stands at the end of the runtime state (`g.domain_skips`), so that no
+scheduler field moves with it. At the first such
 turn (every member has joined) `domain_skip_build` gives each storage named a
-domain reader entry (`llg_comb_reader_t` in `g.domains.readers`, reader index
+domain reader entry (`llg_comb_reader_t` in `g.domain_skips.readers`, reader index
 = skip id) on its combinational fanout, or on a fanout of its own whose
 subscription stands at the row's tail without the row's `comb` flag while one
 of its readers is subscribed (`domain_fanout_link`; a storage no subscribed

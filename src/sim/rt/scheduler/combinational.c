@@ -342,16 +342,16 @@ static inline int32_t comb_bits_same(sv4_t a, sv4_t b, uint32_t lsb, uint32_t wi
 // of its own after those.
 LLG_CO_INLINE uint32_t domain_fanout_index(const llg_comb_fanout_t* fanout) {
     uintptr_t at = (uintptr_t)fanout - (uintptr_t)g.comb.fanouts;
-    if (at < (uintptr_t)g.domains.n_comb_fanouts * sizeof(*fanout))
+    if (at < (uintptr_t)g.domain_skips.n_comb_fanouts * sizeof(*fanout))
         return (uint32_t)(at / sizeof(*fanout));
-    uintptr_t own = (uintptr_t)fanout - (uintptr_t)g.domains.fanouts;
+    uintptr_t own = (uintptr_t)fanout - (uintptr_t)g.domain_skips.fanouts;
 #ifdef LLG_CO_DEBUG
-    if (own >= (uintptr_t)g.domains.n_fanouts * sizeof(*fanout) || own % sizeof(*fanout)) {
+    if (own >= (uintptr_t)g.domain_skips.n_fanouts * sizeof(*fanout) || own % sizeof(*fanout)) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "clock domain readers on an unknown fanout");
         abort();
     }
 #endif
-    return g.domains.n_comb_fanouts + (uint32_t)(own / sizeof(*fanout));
+    return g.domain_skips.n_comb_fanouts + (uint32_t)(own / sizeof(*fanout));
 }
 
 // The clock domain readers of `fanout` (domains.c, "Skipping idle turns")
@@ -360,23 +360,24 @@ LLG_CO_INLINE uint32_t domain_fanout_index(const llg_comb_fanout_t* fanout) {
 static LLG_WARM LLG_NOINLINE void domain_mark_readers(const llg_comb_fanout_t* fanout,
                                                      const sv4_t* old, const sv4_t* value) {
     uint32_t at = domain_fanout_index(fanout);
-    const llg_comb_reader_t* reader = &g.domains.readers[g.domains.reader_first[at]];
-    const llg_comb_reader_t* end = &g.domains.readers[g.domains.reader_first[at + 1u]];
+    const llg_comb_reader_t* reader = &g.domain_skips.readers[g.domain_skips.reader_first[at]];
+    const llg_comb_reader_t* end = &g.domain_skips.readers[g.domain_skips.reader_first[at + 1u]];
     for (; reader < end; reader++) {
         if (reader->width && old && comb_bits_same(*old, *value, reader->lsb, reader->width))
             continue;
-        g.domains.skip_state[reader->member] |= LLG_DOMAIN_SKIP_RUN;
+        g.domain_skips.skip_state[reader->member] |= LLG_DOMAIN_SKIP_RUN;
     }
 }
 
-// Mark the readers of `fanout` whose bits differ between `old` and `value`,
-// every reader when `old` is not the complete old value (NULL, or another
-// width than `value`), except member `writer` - 1 (none when `writer` is 0).
-static LLG_HOT void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
-                                      const sv4_t* value, uint32_t writer) {
-    uint32_t count = fanout->count;
+// Mark the `count` readers of `fanout` whose bits differ between `old` and
+// `value`, every reader when `old` is not the complete old value (NULL, or
+// another width than `value`), except member `writer` - 1 (none when `writer`
+// is 0). Returns whether `old` was complete.
+LLG_CO_INLINE int32_t comb_mark_readers_of(const llg_comb_fanout_t* fanout, uint32_t count,
+                                           const sv4_t* old, const sv4_t* value,
+                                           uint32_t writer) {
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
-    const llg_comb_reader_t* end = reader + (count & LLG_COMB_READERS);
+    const llg_comb_reader_t* end = reader + count;
     int32_t complete = old && value && llg_sv4_width(*old) == llg_sv4_width(*value);
     // A value of at most 64 bits is one word: its changed bits are found once.
     // Registration keeps each reader's bits inside the storage, so shifts stay
@@ -396,8 +397,30 @@ static LLG_HOT void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4
         if (reader->member + 1u == writer) continue;
         comb_mark(reader->member);
     }
-    if (LLG_CO_UNLIKELY(count & LLG_COMB_DOMAIN_READERS))
-        domain_mark_readers(fanout, complete ? old : NULL, value);
+    return complete;
+}
+
+// comb_mark_readers of a fanout a subscribed clock domain member reads.
+static LLG_WARM LLG_NOINLINE void comb_mark_readers_domain(const llg_comb_fanout_t* fanout,
+                                                           const sv4_t* old, const sv4_t* value,
+                                                           uint32_t writer) {
+    int32_t complete =
+        comb_mark_readers_of(fanout, fanout->count & LLG_COMB_READERS, old, value, writer);
+    domain_mark_readers(fanout, complete ? old : NULL, value);
+}
+
+// Mark the readers of `fanout` whose bits differ between `old` and `value`,
+// every reader when `old` is not the complete old value (NULL, or another
+// width than `value`), except member `writer` - 1 (none when `writer` is 0).
+// The readers of clock domain members are marked out of line, so that the
+// walk of the others keeps its code.
+static LLG_HOT void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
+                                      const sv4_t* value, uint32_t writer) {
+    if (LLG_CO_UNLIKELY(fanout->count & LLG_COMB_DOMAIN_READERS)) {
+        comb_mark_readers_domain(fanout, old, value, writer);
+        return;
+    }
+    (void)comb_mark_readers_of(fanout, fanout->count, old, value, writer);
 }
 
 // A publication of a storage members read reached its subscription, which
@@ -666,8 +689,8 @@ static LLG_WARM LLG_NOINLINE void domain_mark_readers_part(const llg_comb_fanout
                                                           const sv4_t* value) {
     uint32_t end = lsb + llg_sv4_width(*value);
     uint32_t at = domain_fanout_index(fanout);
-    const llg_comb_reader_t* reader = &g.domains.readers[g.domains.reader_first[at]];
-    const llg_comb_reader_t* last = &g.domains.readers[g.domains.reader_first[at + 1u]];
+    const llg_comb_reader_t* reader = &g.domain_skips.readers[g.domain_skips.reader_first[at]];
+    const llg_comb_reader_t* last = &g.domain_skips.readers[g.domain_skips.reader_first[at + 1u]];
     for (; reader < last; reader++) {
         if (reader->width) {
             uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
@@ -675,7 +698,7 @@ static LLG_WARM LLG_NOINLINE void domain_mark_readers_part(const llg_comb_fanout
             if (low >= high || llg_net_bits_same(target, low, value, low - lsb, high - low))
                 continue;
         }
-        g.domains.skip_state[reader->member] |= LLG_DOMAIN_SKIP_RUN;
+        g.domain_skips.skip_state[reader->member] |= LLG_DOMAIN_SKIP_RUN;
     }
 }
 
@@ -686,26 +709,26 @@ static LLG_WARM LLG_NOINLINE void domain_mark_readers_bits(const llg_comb_fanout
                                                           uint64_t diff) {
     uint32_t end = lsb + count;
     uint32_t at = domain_fanout_index(fanout);
-    const llg_comb_reader_t* reader = &g.domains.readers[g.domains.reader_first[at]];
-    const llg_comb_reader_t* last = &g.domains.readers[g.domains.reader_first[at + 1u]];
+    const llg_comb_reader_t* reader = &g.domain_skips.readers[g.domain_skips.reader_first[at]];
+    const llg_comb_reader_t* last = &g.domain_skips.readers[g.domain_skips.reader_first[at + 1u]];
     for (; reader < last; reader++) {
         if (reader->width) {
             uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
             uint32_t high = reader->lsb + reader->width < end ? reader->lsb + reader->width : end;
             if (low >= high || !((diff >> (low - lsb)) & LLG_CW_MASK(high - low))) continue;
         }
-        g.domains.skip_state[reader->member] |= LLG_DOMAIN_SKIP_RUN;
+        g.domain_skips.skip_state[reader->member] |= LLG_DOMAIN_SKIP_RUN;
     }
 }
 
-// Mark the readers of `fanout` whose bits among [lsb, lsb + width of
-// `value`) differ between `target` and `value`, which is to be stored there.
-static LLG_HOT void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
-                                           uint32_t lsb, const sv4_t* value) {
+// Mark the `count` readers of `fanout` whose bits among [lsb, lsb + width of
+// `value`) differ between `target` and `value`.
+LLG_CO_INLINE void comb_mark_readers_part_of(const llg_comb_fanout_t* fanout, uint32_t count,
+                                             const sv4_t* target, uint32_t lsb,
+                                             const sv4_t* value) {
     uint32_t end = lsb + llg_sv4_width(*value);
-    uint32_t readers = fanout->count;
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
-    const llg_comb_reader_t* last = reader + (readers & LLG_COMB_READERS);
+    const llg_comb_reader_t* last = reader + count;
     for (; reader < last; reader++) {
         if (reader->width) {
             uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
@@ -715,8 +738,27 @@ static LLG_HOT void comb_mark_readers_part(const llg_comb_fanout_t* fanout, cons
         }
         comb_mark(reader->member);
     }
-    if (LLG_CO_UNLIKELY(readers & LLG_COMB_DOMAIN_READERS))
-        domain_mark_readers_part(fanout, target, lsb, value);
+}
+
+// comb_mark_readers_part of a fanout a subscribed clock domain member reads.
+static LLG_WARM LLG_NOINLINE void comb_mark_readers_part_domain(const llg_comb_fanout_t* fanout,
+                                                                const sv4_t* target,
+                                                                uint32_t lsb,
+                                                                const sv4_t* value) {
+    comb_mark_readers_part_of(fanout, fanout->count & LLG_COMB_READERS, target, lsb, value);
+    domain_mark_readers_part(fanout, target, lsb, value);
+}
+
+// Mark the readers of `fanout` whose bits among [lsb, lsb + width of
+// `value`) differ between `target` and `value`, which is to be stored there;
+// those of clock domain members out of line, as comb_mark_readers does.
+static LLG_HOT void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
+                                           uint32_t lsb, const sv4_t* value) {
+    if (LLG_CO_UNLIKELY(fanout->count & LLG_COMB_DOMAIN_READERS)) {
+        comb_mark_readers_part_domain(fanout, target, lsb, value);
+        return;
+    }
+    comb_mark_readers_part_of(fanout, fanout->count, target, lsb, value);
 }
 
 // Store `value` into bits [lsb, lsb + width of `value`) of plain group
@@ -748,14 +790,13 @@ static void llg_net_store_part(llg_net_t* net, const sv4_t* value, uint32_t lsb,
     if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + llg_sv4_width(*value) - 1u);
 }
 
-// comb_mark_readers_part for a store of `count` bits from `lsb` whose
-// changed bits are the set bits of `diff`.
-static LLG_WARM void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uint32_t lsb,
-                                            uint32_t count, uint64_t diff) {
+// Mark the `readers` readers of `fanout` whose bits among [lsb, lsb + count)
+// are set in `diff`.
+LLG_CO_INLINE void comb_mark_readers_bits_of(const llg_comb_fanout_t* fanout, uint32_t readers,
+                                             uint32_t lsb, uint32_t count, uint64_t diff) {
     uint32_t end = lsb + count;
-    uint32_t readers = fanout->count;
     const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
-    const llg_comb_reader_t* last = reader + (readers & LLG_COMB_READERS);
+    const llg_comb_reader_t* last = reader + readers;
     for (; reader < last; reader++) {
         if (reader->width) {
             uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
@@ -764,8 +805,26 @@ static LLG_WARM void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uin
         }
         comb_mark(reader->member);
     }
-    if (LLG_CO_UNLIKELY(readers & LLG_COMB_DOMAIN_READERS))
-        domain_mark_readers_bits(fanout, lsb, count, diff);
+}
+
+// comb_mark_readers_bits of a fanout a subscribed clock domain member reads.
+static LLG_WARM LLG_NOINLINE void comb_mark_readers_bits_domain(const llg_comb_fanout_t* fanout,
+                                                                uint32_t lsb, uint32_t count,
+                                                                uint64_t diff) {
+    comb_mark_readers_bits_of(fanout, fanout->count & LLG_COMB_READERS, lsb, count, diff);
+    domain_mark_readers_bits(fanout, lsb, count, diff);
+}
+
+// comb_mark_readers_part for a store of `count` bits from `lsb` whose
+// changed bits are the set bits of `diff`; the readers of clock domain
+// members out of line, as comb_mark_readers does.
+static LLG_WARM void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uint32_t lsb,
+                                            uint32_t count, uint64_t diff) {
+    if (LLG_CO_UNLIKELY(fanout->count & LLG_COMB_DOMAIN_READERS)) {
+        comb_mark_readers_bits_domain(fanout, lsb, count, diff);
+        return;
+    }
+    comb_mark_readers_bits_of(fanout, fanout->count, lsb, count, diff);
 }
 
 // llg_net_store_part of the words (`a`, `b`) of `count` (1..64) bits, once

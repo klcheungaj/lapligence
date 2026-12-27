@@ -445,6 +445,9 @@ pub(super) struct Frame<'a, 'm> {
     /// What the runtime watches for a member whose idle turns may be
     /// skipped (`ClockDomains::skip_reads`), named before its join.
     pub(super) domain_skip_reads: Option<Vec<IrDependency>>,
+    /// The call that names them, which the body's end holds
+    /// ([`Frame::domain_skip_tail`]).
+    pub(super) domain_skip_call: Option<String>,
     /// The body runs only in the Active region, as a clock domain member's
     /// turn or a combinational member's settle pass (or a run outlined from
     /// one), in a model without an asynchronous abort
@@ -730,6 +733,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             domain_member: false,
             domain_resume: None,
             domain_skip_reads: None,
+            domain_skip_call: None,
             active_locals: false,
             narrow_exact: 0,
             narrow_leaves: Vec::new(),

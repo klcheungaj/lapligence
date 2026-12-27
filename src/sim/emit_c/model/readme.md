@@ -70,9 +70,15 @@ event control with `llg_domain_join_edge`, `llg_domain_join_any` or
 `LLG_CO_SUSPEND_AT` of that control's resume point instead of looping back to
 it (`owned/model.rs`, the statement counters in front of the control repeated
 there). A member whose idle turns may be skipped (`ClockDomains::skip_reads`)
-names its read set right before the join with `llg_domain_skip_reads`, each
+names its read set before the join with `llg_domain_skip_reads`, each
 storage rendered as a wait dependency (`Frame::dependency`; one that does not
-render leaves the call out and the member running every turn). So only
+render leaves the call out and the member running every turn). The call runs
+once, so it stands at the end of the body, reached by a jump before the join
+that it jumps back from (`Frame::domain_skip_tail`): the body's code and the
+order of a shared body's record operands, which follows their first
+appearance (`sharing.rs`), stay as without the option. `llg_model_start`
+reserves room for every read set (`llg_domain_skip_reserve`, the counts of
+`ClockDomains`). So only
 members' bodies differ, and instance sharing never merges a
 member's body with another process's. Generated identifiers are standard C (never
 `$`, checked by the all-fixture lint).
