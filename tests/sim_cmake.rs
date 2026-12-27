@@ -1491,9 +1491,7 @@ fn compiler_probes_run_once_per_toolchain_and_process() {
     };
     let dir = fresh_dir("compiler-probe-memo");
     let log = dir.path().join("probes.log");
-    // Not `counting-cc`: CMake takes `<prefix>-cc` for a cross compiler whose
-    // archiver is `<prefix>-gcc-ar`, which the LTO check of every model needs.
-    let wrapper = dir.path().join("cc-counting");
+    let wrapper = compiler_wrapper_path(dir.path(), "counting");
     let write_wrapper = |revision: &str| {
         std::fs::write(
             &wrapper,
@@ -1542,6 +1540,19 @@ fn compiler_probes_run_once_per_toolchain_and_process() {
         ["--version", "-dumpmachine", "--version", "-dumpmachine"],
         "a changed compiler is re-probed"
     );
+}
+
+/// Where a test writes a compiler wrapper script: a file named `cc` in its
+/// own directory `name` under `dir`. CMake splits a GNU compiler's file name
+/// into a toolchain prefix and suffix (`counting-cc`, `cc-counting`) and looks
+/// for `<prefix>gcc-ar<suffix>` or a version-numbered `gcc-ar-<N>`, so on a
+/// host with only a plain `gcc-ar` (Rocky Linux) a named wrapper finds no
+/// archiver and the LTO check of every model fails.
+#[cfg(unix)]
+fn compiler_wrapper_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let directory = dir.join(name);
+    std::fs::create_dir_all(&directory).expect("compiler wrapper directory");
+    directory.join("cc")
 }
 
 /// Program `name` on the current `PATH`, if any.
@@ -2080,7 +2091,7 @@ fn a_compiler_without_lto_fails_the_build_until_lto_is_off() {
         return;
     };
     let dir = fresh_dir("compiler-without-lto");
-    let wrapper = dir.path().join("cc-without-lto");
+    let wrapper = compiler_wrapper_path(dir.path(), "without-lto");
     std::fs::write(
         &wrapper,
         format!(
@@ -2361,7 +2372,7 @@ fn a_profile_guided_build_fails_without_a_profile() {
         return;
     };
     let dir = fresh_dir("pgo-errors");
-    let wrapper = dir.path().join("cc-without-profiles");
+    let wrapper = compiler_wrapper_path(dir.path(), "without-profiles");
     std::fs::write(
         &wrapper,
         format!(
