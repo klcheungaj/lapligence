@@ -23,6 +23,7 @@ static const uint64_t llg_constant_1_bits[] = {{ 1, 2 }};
 static const sv4_t llg_constant_1 = SV4_LITERAL(llg_constant_1_bits, NULL, 65, 0);
 static int shared_counter, big_a_sink, big_b_sink;
 static int private_state;
+int storage;
 static void helper(int x);
 static void big_a(void);
 static void big_b(void);
@@ -31,9 +32,11 @@ static void helper(int x) {{ shared_counter += x; }}
 static void big_a(void) {{
     helper(1);
     private_state += (int)sizeof(llg_constant_1);
+    storage += 1;
 {}}}
 static LLG_MODEL_SHARED void big_b(void) {{
     shared_counter += (int)sizeof(llg_constant_1);
+    storage += 2;
 {}}}
 static const struct {{ void (*fn)(void); }} table[] = {{ {{ big_a }}, {{ big_b }} }};
 int llg_model_start(int argc, char** argv) {{
@@ -137,6 +140,14 @@ fn every_function_is_defined_once_and_named_symbols_are_declared() {
     );
     assert!(model_c.contains("LLG_INTERNAL int shared_counter, big_a_sink, big_b_sink;"));
     assert!(file(&files, big_b).contains("extern LLG_INTERNAL int shared_counter;"));
+    // An object without `static` that both units name is hidden as well, so
+    // neither reaches it through the GOT.
+    assert!(
+        model_c.contains("LLG_ORDERED LLG_INTERNAL int storage;"),
+        "{model_c}"
+    );
+    assert!(file(&files, big_a).contains("extern LLG_INTERNAL int storage;"));
+    assert!(file(&files, big_b).contains("extern LLG_INTERNAL int storage;"));
     // The table without a complete type stays with its only user.
     assert_eq!(defining(&files, "llg_model_start"), vec!["model.c"]);
     assert!(model_c.contains("static const struct { void (*fn)(void); } table[]"));

@@ -1036,6 +1036,12 @@ impl<'t> Plan<'t> {
                             out.push_str("LLG_INTERNAL");
                             out.push_str(&text[keyword.end..item.text.end]);
                         }
+                        None if self.exported_external_object(item) => {
+                            let first = self.tokens[item.tokens.start].start as usize;
+                            out.push_str(&text[at..first]);
+                            out.push_str("LLG_INTERNAL ");
+                            out.push_str(&text[first..item.text.end]);
+                        }
                         None => out.push_str(&text[at..item.text.end]),
                     }
                 }
@@ -1059,6 +1065,15 @@ impl<'t> Plan<'t> {
             files.push((name, source));
         }
         files
+    }
+
+    /// An object without `static` that another unit names: hidden like the
+    /// `static` ones, so no unit reaches it through the GOT (AArch64 PIE
+    /// code loads the address of every other external object from there,
+    /// one dynamic relocation each).
+    fn exported_external_object(&self, item: &Item) -> bool {
+        matches!(&item.kind, ItemKind::Object { storage: None, declarators, .. }
+            if declarators.iter().any(|declarator| self.exported[declarator.name as usize]))
     }
 
     fn exported_storage(&self, item: &Item) -> Option<usize> {
@@ -1134,7 +1149,12 @@ impl<'t> Plan<'t> {
                     .find(|declarator| declarator.name == sym)
                     .map_or(0..0, |declarator| declarator.tokens.clone());
                 format!(
-                    "extern {} {};",
+                    "extern {}{} {};",
+                    if storage.is_none() {
+                        "LLG_INTERNAL "
+                    } else {
+                        ""
+                    },
                     self.slice(specifiers.clone(), *storage),
                     self.slice(declarator, None)
                 )
