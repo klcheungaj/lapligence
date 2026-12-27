@@ -118,3 +118,13 @@ member's update is executed after the testbench's and is the one that
 stays. 29 members, 19 of which may skip; the model names their read sets at
 16 joins. Every expected value is the reference's, and the same with
 `--no-skip-idle`; so are the waveforms.
+
+`empty_reads.sv`: two members whose turns read no storage, a constant update
+and a call whose argument is its default, so the read sets they name are
+empty and the only ones of the model (the readers are built from no entry).
+13.5.3 L19213-19214: "The default_expression is evaluated in the scope
+containing the subroutine declaration each time a call using the default is
+made." `sim_domains` also builds it with GCC or Clang trap-mode
+`nonnull-attribute` checks. 2 members. The expected values follow from the
+source alone: the trusted simulator was not reachable when the fixture was
+added.

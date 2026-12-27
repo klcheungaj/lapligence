@@ -1,13 +1,13 @@
 // Clock domain members whose turns read no storage: a constant update and a
-// call of a function whose arguments are all defaults. They may skip their
+// call of a function whose argument is its default. They may skip their
 // idle turns and name empty read sets, the only read sets of the model.
 `timescale 1ns/1ns
 module tb;
   bit clk;
   logic [7:0] q, r;
 
-  function automatic logic [7:0] f(input logic [7:0] a = 8'd3, input logic [7:0] b = a + 8'd1);
-    return a * 8'd10 + b;
+  function automatic logic [7:0] f(input logic [7:0] a = 8'd3);
+    return a * 8'd10 + 8'd4;
   endfunction
 
   always #5 clk = ~clk;
