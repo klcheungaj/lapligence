@@ -19,23 +19,13 @@ fn compiler_available(compiler: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn syntax_check(compiler: &str, model: &str, fixture: &Path, mode: &str) {
-    use std::io::Write;
-
+/// `compiler` set up for a generated model in `mode`: C11 from stdin, the
+/// value configuration the model was generated with, `LLG_CO_DEBUG` for a
+/// debug mode and the runtime headers.
+fn model_compiler(compiler: &str, mode: &str) -> Command {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut command = Command::new(compiler);
-    command.args([
-        "-x",
-        "c",
-        "-std=c11",
-        "-O2",
-        "-Wall",
-        "-Wno-unused-function",
-        "-Wno-misleading-indentation",
-    ]);
-    if c_compiler::is_gnu_gcc(compiler) {
-        command.arg("-Werror=jump-misses-init");
-    }
+    command.args(["-x", "c", "-std=c11"]);
     // Explicit compact lanes name their kernels; every other mode generated
     // with the default value configuration (compact/GMP).
     let config = if mode == "compact-portable" {
@@ -51,36 +41,48 @@ fn syntax_check(compiler: &str, model: &str, fixture: &Path, mode: &str) {
     if mode.contains("debug") {
         command.arg("-DLLG_CO_DEBUG");
     }
+    command.arg(format!("-I{}", root.join("src/sim/rt").display()));
+    command
+}
+
+/// Run `command` with `input` on its stdin; `what` names the run in a panic.
+fn run_with_input(mut command: Command, input: &[u8], what: &str) -> std::process::Output {
+    use std::io::Write;
+
     let mut child = command
-        .args(["-fsyntax-only", "-"])
-        .arg(format!("-I{}", root.join("src/sim/rt").display()))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .unwrap_or_else(|error| {
-            panic!(
-                "start {compiler} for {} ({mode}): {error}",
-                fixture.display()
-            )
-        });
+        .unwrap_or_else(|error| panic!("start {what}: {error}"));
     child
         .stdin
-        .as_mut()
+        .take()
         .expect("compiler stdin")
-        .write_all(model.as_bytes())
-        .unwrap_or_else(|error| {
-            panic!(
-                "write {} ({mode}) to {compiler}: {error}",
-                fixture.display()
-            )
-        });
-    let output = child.wait_with_output().unwrap_or_else(|error| {
-        panic!(
-            "wait for {compiler} on {} ({mode}): {error}",
-            fixture.display()
-        )
-    });
+        .write_all(input)
+        .unwrap_or_else(|error| panic!("write to {what}: {error}"));
+    child
+        .wait_with_output()
+        .unwrap_or_else(|error| panic!("wait for {what}: {error}"))
+}
+
+fn syntax_check(compiler: &str, model: &str, fixture: &Path, mode: &str) {
+    let mut command = model_compiler(compiler, mode);
+    command.args([
+        "-O2",
+        "-Wall",
+        "-Wno-unused-function",
+        "-Wno-misleading-indentation",
+    ]);
+    if c_compiler::is_gnu_gcc(compiler) {
+        command.arg("-Werror=jump-misses-init");
+    }
+    command.args(["-fsyntax-only", "-"]);
+    let output = run_with_input(
+        command,
+        model.as_bytes(),
+        &format!("{compiler} on {} ({mode})", fixture.display()),
+    );
     assert!(
         output.status.success() && output.stderr.is_empty(),
         "{} ({mode}) failed or warned in {compiler} syntax check:\n{}",
@@ -244,6 +246,71 @@ fn debug_frame_overlay_fixtures() {
                         syntax_check(compiler, &model.model_c, &path, "release");
                         syntax_check(compiler, &model.model_c, &path, "debug");
                     }
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Clang warns at `&` or `|` of two comparisons that both call
+/// (`-Wbitwise-instead-of-logical`), but from Clang 19 on not where the
+/// operator comes from a macro, so the syntax checks above pass with it while
+/// older Clangs reject the narrow forms (`value/narrow.h`). The debug models
+/// of the narrow-value fixtures, whose leaves all call, are checked again
+/// after preprocessing, for that warning only.
+#[test]
+fn narrow_forms_combine_no_comparisons_bitwise() {
+    if !compiler_available("clang") {
+        eprintln!("SKIP: clang is not installed");
+        return;
+    }
+    std::thread::Builder::new()
+        .name("narrow-form-operators".to_owned())
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+            let paths = fixture_paths(&root.join("tests/fixtures/sim/narrow_values"));
+            assert!(!paths.is_empty(), "no narrow-value fixtures");
+            for path in paths {
+                let compiled = compile::compile_checked(&CompileOpts {
+                    files: vec![path.to_string_lossy().into_owned()],
+                    ..Default::default()
+                })
+                .expect("compile narrow-value fixture");
+                let database = Db::from_slang(&compiled.snapshot).unwrap();
+                for (mode, options) in [
+                    ("debug", sim::opt::OptConfig::default()),
+                    ("debug no-opt", sim::opt::OptConfig::none()),
+                ] {
+                    let model =
+                        sim::codegen::generate_from_db_with_opts(&database, &options).unwrap();
+                    let what = format!("clang on {} ({mode})", path.display());
+                    let mut preprocess = model_compiler("clang", mode);
+                    preprocess.args(["-E", "-"]);
+                    let expanded = run_with_input(preprocess, model.model_c.as_bytes(), &what);
+                    assert!(
+                        expanded.status.success(),
+                        "{what}:\n{}",
+                        String::from_utf8_lossy(&expanded.stderr)
+                    );
+                    let mut check = Command::new("clang");
+                    check.args([
+                        "-x",
+                        "c",
+                        "-std=c11",
+                        "-fsyntax-only",
+                        "-Wno-everything",
+                        "-Wbitwise-instead-of-logical",
+                        "-",
+                    ]);
+                    let output = run_with_input(check, &expanded.stdout, &what);
+                    assert!(
+                        output.status.success() && output.stderr.is_empty(),
+                        "{what} after preprocessing:\n{}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
                 }
             }
         })

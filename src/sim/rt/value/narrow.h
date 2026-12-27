@@ -179,12 +179,14 @@ static inline uint64_t llg_nv_parity(uint64_t x) {
 #define LLG_NV_SGE(a, b, w) ((uint64_t)(((a) ^ LLG_NV_SIGN(w)) >= ((b) ^ LLG_NV_SIGN(w))))
 
 /* Logical operators and reductions: one known bit. The binary forms have no
- * control flow; both operands are pure. */
+ * control flow; both operands are pure. A comparison is cast before `&` or
+ * `|` (here and in LLG_NX_SAME): Clang takes two uncast ones that call for a
+ * misspelt `&&` or `||` (-Wbitwise-instead-of-logical). */
 #define LLG_NV_BOOL(a) ((uint64_t)((a) != 0))
 #define LLG_NV_LNOT(a) ((uint64_t)((a) == 0))
-#define LLG_NV_LAND(a, b) ((uint64_t)(((a) != 0) & ((b) != 0)))
-#define LLG_NV_LOR(a, b) ((uint64_t)(((a) != 0) | ((b) != 0)))
-#define LLG_NV_LIMPL(a, b) ((uint64_t)(((a) == 0) | ((b) != 0)))
+#define LLG_NV_LAND(a, b) ((uint64_t)((a) != 0) & (uint64_t)((b) != 0))
+#define LLG_NV_LOR(a, b) ((uint64_t)((a) != 0) | (uint64_t)((b) != 0))
+#define LLG_NV_LIMPL(a, b) ((uint64_t)((a) == 0) | (uint64_t)((b) != 0))
 #define LLG_NV_LEQV(a, b) ((uint64_t)(((a) != 0) == ((b) != 0)))
 #define LLG_NV_RAND(a, w) ((uint64_t)((a) == LLG_NV_MASK(w)))
 #define LLG_NV_RNAND(a, w) ((uint64_t)((a) != LLG_NV_MASK(w)))
@@ -278,7 +280,7 @@ static inline uint64_t llg_nv_parity(uint64_t x) {
  * wildcard comparison ignores the right operand's unknown bits. */
 #define LLG_NX_EQ_A(xa, ya, u) ((uint64_t)((((xa) ^ (ya)) & ~(u)) == 0))
 #define LLG_NX_NE_A(xa, ya, u) ((uint64_t)((((xa) ^ (ya)) | (u)) != 0))
-#define LLG_NX_SAME(xa, xb, ya, yb) ((uint64_t)(((xa) == (ya)) & ((xb) == (yb))))
+#define LLG_NX_SAME(xa, xb, ya, yb) ((uint64_t)((xa) == (ya)) & (uint64_t)((xb) == (yb)))
 #define LLG_NX_WEQ_B(r, xb, yb) LLG_NX_AND_ANY(r, (xb) & ~(yb))
 #define LLG_NX_WNE_A(xa, xb, ya, yb) ((uint64_t)(((((xa) ^ (ya)) | (xb)) & ~(yb)) != 0))
 /* Logical operators: three-valued on the operands' truth (K and M words). */
