@@ -13,10 +13,12 @@
 //! evaluates it unconditionally, so no diagnostic moves. A node with an operand that
 //! can call, mutate or suspend is never part of a tree, so evaluation order is
 //! unchanged. A native node's shape must equal the IR's. Storage, locals, formals,
-//! cells and constants keep their type's width and sign (`rt/value/class.h`), so the
-//! test reads only their unknown plane (`LLG_NV_B`); a temporary holds its exact
-//! routine's shape, so its test also compares that with the planned one (`LLG_NV_TB`).
-//! A store that takes a narrow value by its words is called from both branches.
+//! cells, constants and net aliases' visible cells keep their type's width and sign
+//! (`rt/value/class.h`), and so does a temporary both of whose renderings put that
+//! shape (`Value::shaped`), so the test reads only their unknown plane (`LLG_NV_B`);
+//! any other temporary holds its exact routine's shape, so its test also compares
+//! that with the planned one (`LLG_NV_TB`). A store that takes a narrow value by its
+//! words is called from both branches.
 
 use super::wide::{wide_width, Wide};
 use super::*;
@@ -433,6 +435,20 @@ pub(super) fn known_constant(constant: &IrConst) -> Option<u64> {
     (word(&constant.x) | word(&constant.z) == 0).then(|| word(&constant.bits))
 }
 
+/// The A and B words (`rt/value/narrow.h`) of a packed narrow constant, X
+/// and Z bits included; `None` for a real, a fill or a wider constant.
+pub(super) fn constant_planes(constant: &IrConst) -> Option<(u64, u64)> {
+    if constant.real.is_some()
+        || constant.fill.is_some()
+        || !(1..=NARROW_MAX_BITS).contains(&constant.width)
+    {
+        return None;
+    }
+    let word = |plane: &[u64]| plane.first().copied().unwrap_or(0) & mask(constant.width);
+    let (bits, x, z) = (word(&constant.bits), word(&constant.x), word(&constant.z));
+    Some(((bits & !(x | z)) | x, x | z))
+}
+
 /// The word a variable of `width` (1 to 64) bits holds once initialized
 /// from `init`, when `init` is a known constant: a literal without X or Z,
 /// cast to the variable as a store casts it (extension by the literal's own
@@ -518,11 +534,8 @@ impl<'m> Frame<'_, 'm> {
             return None;
         }
         match &expr.kind {
-            IrExprKind::SigRead(index)
-                if self.callback_signal_overrides.is_empty()
-                    && (self.ctx.model.signal(*index).net_alias.is_empty()
-                        || self.sampled_reads && !self.ctx.model.reads_current_value(*index)) =>
-            {
+            // A net alias is read in its visible cell (`Frame::operand`).
+            IrExprKind::SigRead(_) if self.callback_signal_overrides.is_empty() => {
                 Some(Shape::of(expr))
             }
             IrExprKind::LocalRead(name)
@@ -1043,7 +1056,19 @@ impl<'m> Frame<'_, 'm> {
         let Some(plan) = self.narrow_root(expr) else {
             return Ok(None);
         };
-        self.narrow_value(expr, &plan, None).map(Some)
+        let mut value = self.narrow_value(expr, &plan, None)?;
+        // Both renderings of a two-state conversion hold no X or Z.
+        value.two_state = matches!(
+            plan,
+            Plan::Node {
+                op: Op::Convert {
+                    two_state: true,
+                    ..
+                },
+                ..
+            }
+        );
+        Ok(Some(value))
     }
 
     /// Evaluate `plan`, the tree of `expr` (with a store's conversion when
@@ -1071,7 +1096,7 @@ impl<'m> Frame<'_, 'm> {
     ) -> Result<Value, String> {
         let shape = plan.shape();
         let condition = tree.exact_test();
-        let value = match (&native, &condition) {
+        let mut value = match (&native, &condition) {
             (Some(_), Some(condition)) => {
                 self.line(format!("if ({condition}) {{"));
                 let value = match self.narrow_xform(plan, &mut tree) {
@@ -1086,6 +1111,12 @@ impl<'m> Frame<'_, 'm> {
             (None, _) => self.narrow_exact_value(expr, &mut tree, converted)?,
             (Some(_), None) => self.reserve(shape.width, shape.signed),
         };
+        // The native rendering puts the planned shape, which an exact one
+        // that is `shaped` has (`Frame::xform_value`); a routine's result has
+        // its own.
+        if native.is_some() && condition.is_none() {
+            value.shaped = true;
+        }
         if let Some(native) = native {
             if value.width != shape.width || value.signed != shape.signed {
                 return Err(format!(

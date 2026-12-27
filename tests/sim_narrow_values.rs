@@ -765,6 +765,86 @@ fn unknown_operands_take_the_inline_forms() {
     assert!(!model.contains("sv4_shl_to("), "{model}");
 }
 
+/// Case, casez and casex statements, plain and qualified by unique, unique0
+/// and priority, whose selector holds X or Z: a constant item of the
+/// selector's width is compared with both planes of the selector in line on
+/// the compact backend, and an exact case of known items compares none when
+/// the selector holds an X or Z bit (`emit_c/owned/statements.rs`).
+#[test]
+fn case_items_compare_by_words() {
+    let expected = include_str!("fixtures/sim/narrow_values/case_items.out");
+    sim_cli::run_case_backend_parity(SUITE, "case_items", expected, &[], &[]);
+    let source = include_str!("fixtures/sim/narrow_values/case_items.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "case-items")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    for form in ["LLG_NX_SAME(", "LLG_NX_CASEZ(", "LLG_NX_CASEX("] {
+        assert!(model.contains(form), "{form} missing");
+    }
+    for routine in ["sv4_case_eq", "sv4_casez_eq", "sv4_casex_eq"] {
+        assert!(!model.contains(routine), "{routine} called");
+    }
+    // `known_case`: no compare follows the switch on a known selector.
+    assert!(
+        model.contains("    case 127ULL: _llg_pi32_0 = 2; break;\n    default: break;\n    }\n    }\n    switch (_llg_pi32_0) {"),
+        "{model}"
+    );
+}
+
+/// Ports bound to parts of resolved nets read in short-circuit operators,
+/// conditionals, joins and selects, with Z and X in the nets: a tree reads
+/// the alias's visible value in place (`Frame::operand`) and computes the
+/// exact branch with the in-line forms.
+#[test]
+fn net_alias_reads_are_tree_leaves() {
+    let expected = include_str!("fixtures/sim/narrow_values/alias_leaves.out");
+    for extra in [&[][..], &["--vpi"]] {
+        sim_cli::run_case_backend_parity(SUITE, "alias_leaves", expected, extra, &[]);
+    }
+    let source = include_str!("fixtures/sim/narrow_values/alias_leaves.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "alias-leaves")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    assert!(model.contains("LLG_NV_B(&llg_net_alias_"), "{model}");
+    assert!(
+        model
+            .lines()
+            .any(|line| line.contains("LLG_NX_MUX_A(") && line.contains(".visible, 4, 0)")),
+        "{model}"
+    );
+    assert!(!model.contains("LLG_NV_TB("), "{model}");
+}
+
+/// Conversions to two-state types of four-state values with X and Z: a
+/// value converted once is not converted again, and a narrow one is
+/// converted in line (`LLG_NX_K`) on the compact backend.
+#[test]
+fn two_state_conversions_take_the_inline_form() {
+    let expected = include_str!("fixtures/sim/narrow_values/two_state_values.out");
+    sim_cli::run_case_backend_parity(SUITE, "two_state_values", expected, &[], &[]);
+    let source = include_str!("fixtures/sim/narrow_values/two_state_values.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "two-state-values")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    let lines: Vec<&str> = model.lines().collect();
+    assert!(
+        !lines
+            .windows(2)
+            .any(|pair| pair[0] == pair[1] && pair[0].contains("sv4_to_two_state")),
+        "{model}"
+    );
+    // `twice(a)`: the argument's tree converts it, nothing after.
+    assert!(
+        model.contains(
+            "llg_nv_put(&_llg_t[0], LLG_NV_A(&G_tb_a, 32, 0), 32, 1);\n    }\n    fn_tb_twice("
+        ),
+        "{model}"
+    );
+}
+
 #[test]
 fn shapes_selects_and_conversions() {
     sim_cli::run_case_backend_parity(

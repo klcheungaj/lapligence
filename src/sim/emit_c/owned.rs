@@ -1400,12 +1400,23 @@ impl<'a, 'm> Frame<'a, 'm> {
         } else {
             format!("sv4_cast({}, {width}, {})", value.code, u8::from(signed))
         };
+        // The cast puts the target's shape; a value of that shape already
+        // keeps it if it is `shaped`.
+        let shaped = !same_shape || value.shaped;
         let result = if same_shape {
             value
         } else {
             self.replace(value, code, width, signed)
         };
         if width != 0 && two_state && !result.two_state {
+            let result = if shaped {
+                match self.two_state_form(result, width, signed) {
+                    Ok(result) => return result,
+                    Err(result) => result,
+                }
+            } else {
+                result
+            };
             let code = format!("sv4_to_two_state({})", result.code);
             let mut result = self.replace(result, code, width, signed);
             result.two_state = true;
@@ -1557,18 +1568,23 @@ impl<'a, 'm> Frame<'a, 'm> {
         )
     }
     fn read_binding(&mut self, binding: &Binding) -> Value {
-        if self.word_cell(&binding.address, binding.width) {
+        // A copy of the binding's storage, which keeps its type's shape
+        // (`Frame::borrow_at`).
+        let mut value = if self.word_cell(&binding.address, binding.width) {
             let value = self.reserve(binding.width, binding.signed);
             let put = self.put_words(&value, &binding.address);
             self.line(put);
-            return value;
-        }
-        let code = if binding.width == 0 {
-            format!("*({})", binding.address)
+            value
         } else {
-            format!("sv4_clone({})", binding.address)
+            let code = if binding.width == 0 {
+                format!("*({})", binding.address)
+            } else {
+                format!("sv4_clone({})", binding.address)
+            };
+            self.value(code, binding.width, binding.signed)
         };
-        self.value(code, binding.width, binding.signed)
+        value.shaped = binding.width != 0;
+        value
     }
     fn local(
         &mut self,

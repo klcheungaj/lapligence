@@ -229,3 +229,69 @@ simulator's (397 lines).
   that simulator: index values beyond 32 bits (it uses their low 32 bits) and
   X or Z offsets into a two-state vector or a one-bit vector (it writes bit
   0). Values beyond 32 bits are `S07-D7_wide_index_invalid`'s.
+
+`case_items.sv` runs `case`, `casez` and `casex` statements whose selector
+holds X or Z bits, with known items (picked by value on a known selector) and
+with items holding X, Z or `?` bits, plain and qualified by `unique`,
+`unique0` and `priority`, at 1, 4, 6 (signed), 7, 33 and 64 bits and on a
+selector computed into a temporary. On the compact backend a constant item
+is compared with both planes of the selector in line (`LLG_NX_SAME`,
+`LLG_NX_CASEZ`, `LLG_NX_CASEX`), and an exact case of known items compares
+none once the selector has an X or Z bit. The output equals the trusted
+commercial simulator's and follows from the clauses below; the violation
+reports go to the log.
+
+- 12.5 L17502-17503: "In a case_expression comparison, the comparison only
+  succeeds when each bit matches exactly with respect to the values 0, 1, x,
+  and z." (`7 xxxxxxx: 9 ...`: no known item matches an X or Z selector;
+  `4 1x0z: 0`, `1 ... 2 3`: items with X or Z bits match the same bits.)
+- 12.5.1 L17556-17558: "Do-not-care values (z values for casez, z and x
+  values for casex) in any bit of either the case_expression or the
+  case_items shall be treated as do-not-care conditions during the
+  comparison, and that bit position shall not be considered." (`7 zzzzzzz: 9
+  0 0`, `7 000011x: 9 9 1`, `4 x1x1: 9 2 1`, `1z ... 3 0`: an X selector bit
+  is no wildcard for `casez`.)
+- 12.5.3 L17624: "A priority-case shall act on the first match only." and
+  L17630-17633: "Unique-case and unique0-case are violated if more than one
+  case_item is found to match the case_expression. The implementation shall
+  issue a violation report and execute the statement associated with the
+  matching case_item that appears first in the case statement" (`q 1100:
+  ... u0z1`); L17643-17647: "If the case is qualified as priority or unique,
+  the simulator shall issue a violation report if no case_item matches. [...]
+  If the case is qualified as unique0, the implementation shall not issue a
+  violation report if no case_item matches." (`u9`, `px9`, `ux9`.)
+
+`alias_leaves.sv` reads ports bound to parts of resolved nets (a run of one
+net's bits, and bits of two nets joined) in `&&`, `||`, conditionals, joins,
+selects at run-time indices, a part of a 70-bit port and an addition stored
+into an `int`, as nothing, one and both of two conflicting drivers drive them
+and as the conditions turn X. A narrow tree reads such a port's value in
+place (`src/sim/emit_c/evaluation.md`, "Narrow trees"). The output equals the
+trusted commercial simulator's.
+
+- 6.7 L5199: "The default initialization value for a net shall be the value
+  z. Nets with drivers shall assume the output value of their drivers." and
+  6.6.1 L4770-4771: "Logical conflicts from multiple sources of the same
+  strength on a wire or a tri net result in x (unknown) values." (`bus=`.)
+- 23.3.3.7 L41596-41597 (see `../net_partition/readme.md`): each port and
+  the bits of the nets it is bound to show one value.
+- 11.4.7 L14845-14847 and 11.4.11 L15149-15151 (lines above): `&&` and `||`
+  of an unknown operand are X unless the other decides them (`3`: `1 0`,
+  `5`: `x x`), and an X condition merges both arms (`0xx1`).
+- 6.11.2 L5489-5490 (lines above): `count`, an `int`, is 0 while the port is
+  X or Z.
+
+`two_state_values.sv` converts four-state values with X and Z bits to
+two-state ones: as arguments and results of functions returning `int` and
+`bit [63:0]`, through casts, by stores to two-state variables of 1, 32, 33
+(signed), 63 (signed) and 64 bits and of known constants. On the compact
+backend a narrow conversion takes the in-line form (`LLG_NX_K`), and a value
+converted already is not converted again. The output equals the trusted
+commercial simulator's.
+
+- 6.11.2 L5489-5490 (lines above): every X and Z bit becomes 0 (`calls 0 30
+  0`: `twice(a)` of `32'h0000_00zx` is 0; `stores 0 00000100 ...`).
+- 6.24.1 L7276-7277: "If the expression is assignment compatible with the
+  casting type, then the cast shall return the value that a variable of the
+  casting type would hold after being assigned the expression." (`int'(sa)`
+  is `-4081`, the signed value of `32'shffff_f00f`.)

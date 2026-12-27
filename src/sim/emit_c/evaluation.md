@@ -146,10 +146,13 @@ words (`llg_class_words`, at most `WIDE_TREE_MAX_WORDS` a tree, no C local),
 the second often from the first, and the root's words go where the native
 word goes (a store by words, a condition's `LLG_NX_TRUE`, `llg_nv_put4` into
 the temporary). The choice is static per tree, and the routines remain the
-definition. Leaves are storage, locals, formals, cells and the temporaries
-of cell reads, which every path fills with the target's shape
-(`Value::shaped`); a leaf that is another tree's temporary (whose shape is
-its routine's), an indexed select of a wide base, a wide comparison or
+definition. Leaves are storage, locals, formals, cells, the visible cells of
+net aliases (a port bound to part of a resolved net: `llg_net_alias_read`
+clones that cell, which the alias's refresh keeps at the signal's shape) and
+the temporaries of cell reads, which every path fills with the target's shape
+(`Value::shaped`), and the temporaries of trees both of whose branches put
+their shape; a leaf that is another tree's temporary its exact routines filled
+(whose shape is theirs), an indexed select of a wide base, a wide comparison or
 reduction, a power or a streaming cast keeps the routines for the tree. Most
 forms read an operand's may-be-one and known-one words, shorter for an
 operand the emitter knows holds no Z (a literal, a two-state leaf, an
@@ -161,7 +164,11 @@ whole packed target and a local's initializer pass the target's shape
 (`narrow_assigned`): the cast by the source's sign and the two-state
 conversion join the native expression (for known operands the latter is
 nothing), the exact branch converts as a store does, and the value is marked
-so that `convert` adds no second conversion. Where the store takes a narrow
+so that `convert` adds no second conversion. On the compact backend a
+two-state conversion of a narrow shaped value outside a tree is the in-line
+`LLG_NX_K` of its planes (`Frame::two_state_form`), and a value converted
+already (a known constant, a tree whose root converts) is not converted
+again. Where the store takes a narrow
 value by its words (`Frame::words_consumer`: a shadow's or an array cell
 shadow's update, a combinational member's store, an unobserved local's
 store; `Frame::assign_words` finds a whole target, or a cell from pure
@@ -191,7 +198,8 @@ only when the shape derived with the runtime's rule equals the IR's. Storage,
 locals, formals, array cells and pooled constants keep the width and sign of
 their type once the model's defaults ran (the static shape, `rt/value/class.h`;
 `LLG_CO_DEBUG` checks every read by words and every storage store), so their
-leaves test only the unknown plane (`LLG_NV_B`). A temporary holds whatever
+leaves test only the unknown plane (`LLG_NV_B`), as do those of temporaries
+every path fills with the planned shape. Any other temporary holds whatever
 shape its exact routine returned, so a leaf read from one also compares its
 width and sign with the planned ones (`LLG_NV_TB`): the native expression
 runs only on leaves of exactly the planned shapes. Widths, signs and bounds are plain integers; constant

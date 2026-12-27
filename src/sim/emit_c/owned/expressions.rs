@@ -154,14 +154,19 @@ impl Frame<'_, '_> {
                     if self.sampled_reads {
                         self.ctx.sampled_reads.input_opaque();
                     }
-                    let code = if matches!(signal.ty, IrType::Real { .. }) {
+                    let real = matches!(signal.ty, IrType::Real { .. });
+                    let code = if real {
                         signal.c_name.clone()
                     } else if signal.net_alias.is_empty() {
                         format!("sv4_clone(&{})", signal.c_name)
                     } else {
                         format!("llg_net_alias_read(&llg_net_alias_{index})")
                     };
-                    self.value(code, signal.ty.width(), signal.ty.signed())
+                    let mut value = self.value(code, signal.ty.width(), signal.ty.signed());
+                    // A copy of storage, or of an alias's visible cell, which
+                    // keep the type's shape (`Frame::operand`).
+                    value.shaped = !real;
+                    value
                 }
             }
             IrExprKind::LocalRead(name)
@@ -364,6 +369,21 @@ impl Frame<'_, '_> {
             }
             IrExprKind::ToTwoState { a } => {
                 let value = self.operand(a)?;
+                if value.width != 0
+                    && value.fill.is_none()
+                    && value.width == expr.width
+                    && value.signed == expr.signed
+                {
+                    // As a store converts: nothing for a value converted
+                    // already, which stays marked for the next conversion.
+                    let mut result = if value.two_state {
+                        self.own(value)
+                    } else {
+                        self.convert(value, expr.width, expr.signed, true, false)
+                    };
+                    result.two_state = true;
+                    return Ok(result);
+                }
                 let code = format!("sv4_to_two_state({})", value.code);
                 self.replace(value, code, expr.width, expr.signed)
             }

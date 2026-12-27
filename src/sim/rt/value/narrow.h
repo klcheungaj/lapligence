@@ -281,6 +281,11 @@ static inline uint64_t llg_nv_parity(uint64_t x) {
 #define LLG_NX_EQ_A(xa, ya, u) ((uint64_t)((((xa) ^ (ya)) & ~(u)) == 0))
 #define LLG_NX_NE_A(xa, ya, u) ((uint64_t)((((xa) ^ (ya)) | (u)) != 0))
 #define LLG_NX_SAME(xa, xb, ya, yb) ((uint64_t)((xa) == (ya)) & (uint64_t)((xb) == (yb)))
+/* Case items of the selector's width (12.5.1): casez ignores the bits where
+ * either operand holds Z, casex those where either holds X or Z. */
+#define LLG_NX_CASEZ(xa, xb, ya, yb)                                                        \
+    ((uint64_t)(((((xa) ^ (ya)) | ((xb) ^ (yb))) & ~((~(xa) & (xb)) | (~(ya) & (yb)))) == 0))
+#define LLG_NX_CASEX(xa, xb, ya, yb) ((uint64_t)((((xa) ^ (ya)) & ~((xb) | (yb))) == 0))
 #define LLG_NX_WEQ_B(r, xb, yb) LLG_NX_AND_ANY(r, (xb) & ~(yb))
 #define LLG_NX_WNE_A(xa, xb, ya, yb) ((uint64_t)(((((xa) ^ (ya)) | (xb)) & ~(yb)) != 0))
 /* Logical operators: three-valued on the operands' truth (K and M words). */

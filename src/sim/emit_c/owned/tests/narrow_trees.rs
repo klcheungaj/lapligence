@@ -555,6 +555,27 @@ fn a_selector_holding_a_conditional_is_its_own_tree() {
         body.contains("LLG_NV_MUX(LLG_NV_A(&_llg_t[0], 8, 0), "),
         "{body}"
     );
+    // Both renderings of the inner tree put its planned shape (its exact
+    // branch is a form): the outer one reads its temporary as a leaf, by its
+    // unknown plane and in line. On the legacy backend the inner exact
+    // branch calls the routines, whose result's shape the test compares.
+    assert!(
+        body.contains("LLG_NV_B(&_llg_t[0], 8, 0)") && !body.contains("LLG_NV_TB("),
+        "{body}"
+    );
+    assert!(
+        body.contains("LLG_NX_MUX_A(") && !body.contains("sv4_mux_to("),
+        "{body}"
+    );
+    let legacy = rendered_on(
+        &conditional(
+            conditional(read(0), read(1), number(1, 8)),
+            read(0),
+            read(1),
+        ),
+        ValueBackend::Legacy,
+    );
+    assert!(legacy.contains("LLG_NV_TB(&_llg_t[0], 8, 0)"), "{legacy}");
     let body = rendered(&conditional(
         binary(IrBinOp::Lt, read(0), read(1), 1, false),
         read(0),

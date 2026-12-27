@@ -126,11 +126,95 @@ pub(super) struct XForm {
 }
 
 impl Frame<'_, '_> {
+    /// Whether this model takes the in-line forms: the compact backend only;
+    /// the legacy one, a development reference, keeps the routines.
+    pub(in crate::sim::emit_c::owned) fn inline_forms(&self) -> bool {
+        self.ctx.value_backend == crate::sim::value_backend::ValueBackend::Compact
+    }
+
+    /// The C condition that the case item `item` matches `selector` by
+    /// `kind` (12.5, 12.5.1): both planes compared in line, the item's as
+    /// literals. `None` unless the selector is a `shaped` value of at most 64
+    /// bits and the item a constant of its width; the routine compares any
+    /// other.
+    pub(in crate::sim::emit_c::owned) fn case_item_form(
+        &self,
+        kind: IrCaseKind,
+        selector: &Value,
+        item: &IrExpr,
+    ) -> Option<String> {
+        let compare = match kind {
+            IrCaseKind::Exact => "LLG_NX_SAME",
+            IrCaseKind::Casez => "LLG_NX_CASEZ",
+            IrCaseKind::Casex => "LLG_NX_CASEX",
+            IrCaseKind::Inside | IrCaseKind::Real => return None,
+        };
+        let IrExprKind::Const(constant) = &item.kind else {
+            return None;
+        };
+        if !self.inline_forms()
+            || !selector.shaped
+            || selector.fill.is_some()
+            || !(1..=u64::BITS).contains(&selector.width)
+            || item.fill.is_some()
+            || constant.width != selector.width
+        {
+            return None;
+        }
+        let (a, b) = constant_planes(constant)?;
+        let leaf = format!(
+            "{}, {}, {}",
+            selector.address(),
+            selector.width,
+            u8::from(selector.signed)
+        );
+        Some(format!(
+            "{compare}(LLG_NV_A({leaf}), LLG_NV_B({leaf}), {a}ULL, {b}ULL)"
+        ))
+    }
+
+    /// `value`, of at most 64 bits, converted to two states in line (X and Z
+    /// bits become 0, 6.11.2): the planes of its descriptor, which must have
+    /// the shape `width`, `signed`, put back as its K word and no unknown
+    /// bit, into its own temporary or, for a borrow, a new one. `Err(value)`
+    /// untouched on the legacy backend and for a fill or a wider value.
+    pub(in crate::sim::emit_c::owned) fn two_state_form(
+        &mut self,
+        value: Value,
+        width: u32,
+        signed: bool,
+    ) -> Result<Value, Value> {
+        if !self.inline_forms() || value.fill.is_some() || !(1..=u64::BITS).contains(&width) {
+            return Err(value);
+        }
+        let leaf = format!("{}, {width}, {}", value.address(), u8::from(signed));
+        let ones = format!("LLG_NX_K(LLG_NV_A({leaf}), LLG_NV_B({leaf}))");
+        let (mut result, source) = if value.slot.is_some() {
+            (value, None)
+        } else {
+            (self.reserve(width, signed), Some(value))
+        };
+        self.line(format!(
+            "llg_nv_put4(&{}, {ones}, 0ULL, {width}, {});",
+            result.code,
+            u8::from(signed)
+        ));
+        if let Some(source) = source {
+            self.discard(source);
+        }
+        result.width = width;
+        result.signed = signed;
+        result.two_state = true;
+        result.shaped = true;
+        result.truth = false;
+        Ok(result)
+    }
+
     /// The in-line exact rendering of `plan`, already rendered natively into
     /// `tree` (whose leaves it reads), or `None` when an operator or a leaf
     /// has no form.
     pub(super) fn narrow_xform(&self, plan: &Plan<'_>, tree: &mut Tree) -> Option<XForm> {
-        if self.ctx.value_backend != crate::sim::value_backend::ValueBackend::Compact {
+        if !self.inline_forms() {
             return None;
         }
         let mut lines = Vec::new();
@@ -501,13 +585,14 @@ impl Frame<'_, '_> {
         converted: Option<(Shape, bool)>,
     ) -> Result<Value, String> {
         let (a, b) = self.xform_planes(expr, xform, shape, tree, converted)?;
-        let value = self.reserve(shape.width, shape.signed);
+        let mut value = self.reserve(shape.width, shape.signed);
         self.line(format!(
             "llg_nv_put4(&{}, {a}, {b}, {}, {});",
             value.code,
             shape.width,
             u8::from(shape.signed)
         ));
+        value.shaped = true;
         Ok(value)
     }
 

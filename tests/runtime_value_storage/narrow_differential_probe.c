@@ -725,6 +725,12 @@ static void binary_forms(planes_t x, planes_t y) {
     FORM("wild_neq", sv4_wild_neq(X, Y), q, q & r, 1, 0);
     FORM("case_eq", sv4_case_eq(X, Y), LLG_NX_SAME(xa, xb, ya, yb), 0, 1, 0);
     FORM("case_neq", sv4_case_neq(X, Y), LLG_NX_SAME(xa, xb, ya, yb) ^ UINT64_C(1), 0, 1, 0);
+    /* A case item of the selector's width against the selector (statements.rs,
+     * Frame::case_item_hit), the item as the right operand. */
+    if (x.w == y.w) {
+        FORM("casez", sv4_casez_eq(X, Y), LLG_NX_CASEZ(x.a, x.b, y.a, y.b), 0, 1, 0);
+        FORM("casex", sv4_casex_eq(X, Y), LLG_NX_CASEX(x.a, x.b, y.a, y.b), 0, 1, 0);
+    }
     q = LLG_NX_ANY(unknown);
     FORM("lt", sv4_lt(X, Y), (cs ? LLG_NV_SLT(xa, ya, cw) : LLG_NV_LT(xa, ya)) | q, q, 1, 0);
     FORM("le", sv4_le(X, Y), (cs ? LLG_NV_SLE(xa, ya, cw) : LLG_NV_LE(xa, ya)) | q, q, 1, 0);

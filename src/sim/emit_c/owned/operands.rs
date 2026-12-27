@@ -124,22 +124,28 @@ impl Frame<'_, '_> {
         // A known one-limb constant that is not a model constant is stored
         // into its temporary in place: no call constructs it.
         let pooled = self.ctx.constants.is_some() && borrow && !self.instance_payloads;
-        if let (false, Some(word)) = (pooled, narrow::known_constant(constant)) {
-            let value = self.reserve(constant.width, constant.signed);
-            self.line(format!(
-                "llg_nv_put(&{}, {word}ULL, {}, {});",
-                value.code,
+        let known = narrow::known_constant(constant);
+        let mut value = match (pooled, known) {
+            (false, Some(word)) => {
+                let value = self.reserve(constant.width, constant.signed);
+                self.line(format!(
+                    "llg_nv_put(&{}, {word}ULL, {}, {});",
+                    value.code,
+                    constant.width,
+                    u8::from(constant.signed)
+                ));
+                value
+            }
+            _ => self.constant_value(
+                emit_const(constant),
                 constant.width,
-                u8::from(constant.signed)
-            ));
-            return value;
-        }
-        self.constant_value(
-            emit_const(constant),
-            constant.width,
-            constant.signed,
-            borrow,
-        )
+                constant.signed,
+                borrow,
+            ),
+        };
+        // A known value is its own two-state conversion.
+        value.two_state = known.is_some();
+        value
     }
 
     pub(super) fn constant_value(
@@ -328,7 +334,14 @@ impl Frame<'_, '_> {
                 if signal.net_alias.is_empty() {
                     Ok(Self::borrow(signal.c_name.clone(), expr.width, expr.signed))
                 } else {
-                    self.expression(expr)
+                    // The alias's visible cell, which `llg_net_alias_read`
+                    // clones: it keeps the signal's shape as storage does
+                    // (`rt/scheduler/nets.c`, `llg_net_alias_refresh`).
+                    Ok(Self::borrow(
+                        format!("llg_net_alias_{index}.visible"),
+                        expr.width,
+                        expr.signed,
+                    ))
                 }
             }
             IrExprKind::LocalRead(name) if !self.item_callback && expr.width != 0 => {

@@ -102,23 +102,9 @@ impl Frame<'_, '_> {
                 // A comma-separated group is one candidate, not one candidate
                 // per matching expression. Later groups are still diagnosed.
                 self.line(format!("if (!{hit}) {{"));
-                let value = self.expression(expression)?;
-                if kind == IrCaseKind::Inside {
-                    self.line(format!("{hit} = {};", value.truth()));
-                    self.discard(value);
-                } else if selector.width == 0 || value.width == 0 {
-                    self.line(format!(
-                        "{hit} = ({} == {});",
-                        selector.real(),
-                        value.real()
-                    ));
-                    self.discard(value);
-                } else {
-                    let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
-                    let result = self.replace(value, code, 1, false);
-                    self.line(format!("{hit} = {};", result.truth()));
-                    self.discard(result);
-                }
+                self.case_item_hit(kind, &selector, expression, |hit_now| {
+                    format!("{hit} = {hit_now};")
+                })?;
                 self.line("}");
             }
             self.line(format!(

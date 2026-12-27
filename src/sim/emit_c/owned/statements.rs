@@ -1405,23 +1405,9 @@ impl Frame<'_, '_> {
             let (hit_id, hit) = self.pooled(Pooled::I32, "0".to_owned());
             for expression in &item.exprs {
                 self.line(format!("if (!{hit}) {{"));
-                let value = self.expression(expression)?;
-                if kind == IrCaseKind::Inside {
-                    self.line(format!("{hit} = {};", value.truth()));
-                    self.discard(value);
-                } else if selector.width == 0 || value.width == 0 {
-                    self.line(format!(
-                        "{hit} = ({} == {});",
-                        selector.real(),
-                        value.real()
-                    ));
-                    self.discard(value);
-                } else {
-                    let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
-                    let result = self.replace(value, code, 1, false);
-                    self.line(format!("{hit} = {};", result.truth()));
-                    self.discard(result);
-                }
+                self.case_item_hit(kind, &selector, expression, |hit_now| {
+                    format!("{hit} = {hit_now};")
+                })?;
                 self.line("}");
             }
             self.line(format!("if ({hit}) {{ {matched} = 1;"));
@@ -1440,9 +1426,12 @@ impl Frame<'_, '_> {
 
     /// A case whose items are all known constants (`case_labels`) dispatches on the
     /// selector's value word through a C `switch` when it is known, else through
-    /// compares; the first item an equal value names wins. Bodies stay outside any
-    /// `switch` (it would capture `break` or resume labels) and are emitted in item
-    /// order, the order in which `scan_statements` numbers their suspension sites.
+    /// compares (none for an exact case of a `shaped` selector on the compact
+    /// backend: no item matches a selector with an X or Z bit); the first item an
+    /// equal value names wins.
+    /// Bodies stay outside any `switch` (it would capture `break` or resume labels)
+    /// and are emitted in item order, the order in which `scan_statements` numbers
+    /// their suspension sites.
     ///
     /// A `unique` or `unique0` case counts the matching items (12.5.3), so its violation
     /// check sees the count of the general form (`qualified_case`); a `priority` case
@@ -1464,7 +1453,14 @@ impl Frame<'_, '_> {
             selector.width,
             u8::from(selector.signed)
         );
-        self.line(format!("if (LLG_NV_B({leaf}) == 0) {{"));
+        // A selector that is not `shaped` holds its routine's shape, which
+        // the test compares with the planned one.
+        let unknown = if selector.shaped {
+            "LLG_NV_B"
+        } else {
+            "LLG_NV_TB"
+        };
+        self.line(format!("if ({unknown}({leaf}) == 0) {{"));
         self.line(format!("switch (LLG_NV_A({leaf})) {{"));
         for (value, item, matches) in labels {
             match &count {
@@ -1476,39 +1472,12 @@ impl Frame<'_, '_> {
         }
         self.line("default: break;");
         self.line("}");
-        // An X or Z bit, or a descriptor of another shape than planned.
-        self.line("} else {");
-        for (index, item) in items.iter().enumerate() {
-            let Some(count) = &count else {
-                for expression in &item.exprs {
-                    self.line(format!("if ({arm} < 0) {{"));
-                    let value = self.expression(expression)?;
-                    let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
-                    let result = self.replace(value, code, 1, false);
-                    self.line(format!("if ({}) {arm} = {index};", result.truth()));
-                    self.discard(result);
-                    self.line("}");
-                }
-                continue;
-            };
-            if item.exprs.is_empty() {
-                continue;
-            }
-            // One candidate per item, however many of its values match.
-            let (hit_id, hit) = self.pooled(Pooled::I32, "0".to_owned());
-            for expression in &item.exprs {
-                self.line(format!("if (!{hit}) {{"));
-                let value = self.expression(expression)?;
-                let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
-                let result = self.replace(value, code, 1, false);
-                self.line(format!("{hit} = {};", result.truth()));
-                self.discard(result);
-                self.line("}");
-            }
-            self.line(format!(
-                "if ({hit}) {{ ++{count}; if ({arm} < 0) {arm} = {index}; }}"
-            ));
-            self.release_pooled(hit_id);
+        // An X or Z bit, or another shape than planned. A known item never
+        // case-equals a selector with an X or Z bit (12.5), so an exact case
+        // of a `shaped` selector compares none where the forms are.
+        if kind != IrCaseKind::Exact || !self.inline_forms() || !selector.shaped {
+            self.line("} else {");
+            self.case_unknown_selector(&selector, kind, items, &arm, count.as_deref())?;
         }
         self.line("}");
         self.discard(selector);
@@ -1546,6 +1515,81 @@ impl Frame<'_, '_> {
             }
         }
         self.line(format!("{end}: ;"));
+        Ok(())
+    }
+
+    /// The compares of `case_dispatch` for a selector with an X or Z bit:
+    /// each item value in order sets `arm` to the first item that matches,
+    /// and with a `count` each matching item counts once.
+    fn case_unknown_selector(
+        &mut self,
+        selector: &Value,
+        kind: IrCaseKind,
+        items: &[IrCaseItem],
+        arm: &str,
+        count: Option<&str>,
+    ) -> Result<(), String> {
+        for (index, item) in items.iter().enumerate() {
+            let Some(count) = count else {
+                for expression in &item.exprs {
+                    self.line(format!("if ({arm} < 0) {{"));
+                    self.case_item_hit(kind, selector, expression, |hit| {
+                        format!("if ({hit}) {arm} = {index};")
+                    })?;
+                    self.line("}");
+                }
+                continue;
+            };
+            if item.exprs.is_empty() {
+                continue;
+            }
+            // One candidate per item, however many of its values match.
+            let (hit_id, hit) = self.pooled(Pooled::I32, "0".to_owned());
+            for expression in &item.exprs {
+                self.line(format!("if (!{hit}) {{"));
+                self.case_item_hit(kind, selector, expression, |hit_now| {
+                    format!("{hit} = {hit_now};")
+                })?;
+                self.line("}");
+            }
+            self.line(format!(
+                "if ({hit}) {{ ++{count}; if ({arm} < 0) {arm} = {index}; }}"
+            ));
+            self.release_pooled(hit_id);
+        }
+        Ok(())
+    }
+
+    /// Emit `consume`'s statement on the C condition that the case item
+    /// `expression` matches `selector` by `kind`: an in-line compare of both
+    /// planes where the item is a constant of a narrow selector's width
+    /// (`Frame::case_item_form`), else the routine's result, which lives
+    /// until the statement has read it.
+    pub(super) fn case_item_hit(
+        &mut self,
+        kind: IrCaseKind,
+        selector: &Value,
+        expression: &IrExpr,
+        consume: impl FnOnce(&str) -> String,
+    ) -> Result<(), String> {
+        if let Some(form) = self.case_item_form(kind, selector, expression) {
+            self.line(consume(&form));
+            return Ok(());
+        }
+        let value = self.expression(expression)?;
+        let result = if kind == IrCaseKind::Inside {
+            value
+        } else if selector.width == 0 || value.width == 0 {
+            let hit = format!("({} == {})", selector.real(), value.real());
+            self.line(consume(&hit));
+            self.discard(value);
+            return Ok(());
+        } else {
+            let code = format!("{}({}, {})", kind.cmp_fn(), selector.code, value.code);
+            self.replace(value, code, 1, false)
+        };
+        self.line(consume(&result.truth()));
+        self.discard(result);
         Ok(())
     }
 
