@@ -1905,8 +1905,8 @@ processes or clock edges, at the cost of a few bytes per object.
   part selects at run-time indices, division and remainder by a nonzero
   constant, joins, parts and conversions, with element reads of cells as
   leaves. The choice is static per tree: a leaf that is another tree's
-  temporary, an indexed select of a wide base, a wide comparison or
-  reduction keeps the routines, and so does the legacy backend, a
+  temporary its routines filled, an indexed select of a wide base, a wide
+  comparison or reduction keeps the routines, and so does the legacy backend, a
   development reference. The routines stay the definition:
   `narrow_differential_probe.c` checks every form on all 16 pairs of bit
   values (and the 9 without Z) at every width and sign and on random
@@ -1928,6 +1928,48 @@ processes or clock edges, at the cost of a few bytes per object.
   moved, not the work): `prio_mux.sv` moved +6.3%, +3.7% and +0.8% in three
   passes and `many_processes.sv` registers +2.0% and +2.2%, within the
   spread of their rounds; the rest move -6.5% to +1.5%.
+
+### Case items, net alias reads and two-state conversions in line
+
+- **Trade-off:** after the narrow trees took their in-line forms, the core
+  testbench (`tb06`) still called the four-state routines outside them, per
+  run: 63.7 million reads of ports bound to parts of resolved nets (each
+  cloned the alias's value into a temporary, which also kept every tree
+  reading it on the routines), 6.1 million case-equality compares and 4.9
+  million two-state conversions.
+- **Decision:** on the compact backend (`owned/narrow/xforms.rs`; the legacy
+  backend keeps the routines):
+  - a constant case item of a narrow selector's width is compared with both
+    planes of the selector (`LLG_NX_SAME`, `LLG_NX_CASEZ`, `LLG_NX_CASEX`),
+    and an exact case of known items compares none once the selector has an
+    X or Z bit, which no known item case-equals (12.5);
+  - a net alias is read in its visible cell, which `llg_net_alias_read`
+    clones and the alias's refresh keeps at the signal's shape, so it is a
+    tree leaf read in place;
+  - a two-state conversion of a narrow value of its shape is `LLG_NX_K` of its
+    planes, and a known constant or a tree whose root converts is not
+    converted again.
+  The forms read a descriptor's words, so they need its shape: copies of
+  storage and alias cells, and tree temporaries both of whose renderings put
+  the planned shape, are `Value::shaped`; a case selector a routine filled
+  is tested with its shape (`LLG_NV_TB`) and keeps the routine compares.
+  - Not taken: skipping the planes of an arithmetic subtree under an X
+    operand, a demanded-bits leaf test and lazy interior masks. On `tb06`
+    the exact branches run 33.9 million times a run; those with an interior
+    arithmetic node 15.3 million, those whose tree drops leaf bits 7.4
+    million, each a few C operators, under 0.2% of the run's time; reading
+    another tree's temporary in place reached 0.2 million.
+- **Evidence:** release builds, alternating rounds on one CPU per core,
+  outputs identical, the first two rounds under a busier host: `tb06` 1.09x
+  by median CPU time (paired 1.07x, 4 of 5), `tb05` 1.05x (paired 1.04x, 5
+  of 5), `tb08` and `tb19` 1.04x, `tb02` 1.36x (one round). On `tb06` the
+  alias reads fall to 1.6 million, the case compares to none, the two-state
+  conversions to 1.8 million, and trees that now take their forms drop the
+  truth tests of routine results from 88 to 31 million and values built
+  from a word from 25 to 12 million. Generated C shrinks 0.4% to 0.7% and
+  text 1.3% to 1.8%. Nine of the 19 perf rows keep their executable; the
+  rest move -6% to +5% within a spread of 7% to 40%, and the two above +1.5%
+  after ten rounds measure -0.1% and +0.3% over 16 rounds of 10 runs.
 
 ### Released heap value scopes kept for reuse
 
