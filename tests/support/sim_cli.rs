@@ -370,6 +370,18 @@ pub(crate) fn invoke_with_env(
     })
 }
 
+/// The `id` reports (`LINT-005`) of an unoptimized run of `fixture`, each
+/// through [`sim_harness::canonical_message`] so the location is the file
+/// name on every host.
+pub(crate) fn report_lines(suite: &str, fixture: &str, id: &str) -> Vec<String> {
+    let output = invoke_with_env(suite, fixture, false, &[], &[], &[]);
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter(|line| llg::core::report::parse(line).is_some_and(|message| message.id == id))
+        .map(sim_harness::canonical_message)
+        .collect()
+}
+
 /// [`invoke_with_env`] after writing checked-in input `files` (name,
 /// contents) into the child's working directory, where relative `$fopen`
 /// paths resolve.

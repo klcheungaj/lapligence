@@ -7,14 +7,9 @@ use super::sim_cli;
 
 const SUITE: &str = "feature_completion/ki_simb_defects_3";
 
-/// The `LINT-005` (multi-driver) lines of a run of `fixture`.
+/// The `LINT-005` (multi-driver) reports of a run of `fixture`.
 fn multi_driver_lines(fixture: &str) -> Vec<String> {
-    let output = sim_cli::invoke_with_env(SUITE, fixture, false, &[], &[], &[]);
-    String::from_utf8_lossy(&output.stderr)
-        .lines()
-        .filter(|line| line.contains("[LINT-005]"))
-        .map(|line| line.rsplit('/').next().unwrap_or(line).to_owned())
-        .collect()
+    sim_cli::report_lines(SUITE, fixture, "LINT-005")
 }
 
 #[test]
@@ -121,12 +116,12 @@ fn processes_writing_disjoint_elements_are_one_driver_each() {
     assert_eq!(
         multi_driver_lines("overlapping_process_drivers"),
         [
-            "overlapping_process_drivers.sv:9:17: [LINT-005] signal `s` in `tb` has 2 drivers \
-             (multi-driver)",
-            "overlapping_process_drivers.sv:10:17: [LINT-005] signal `t` in `tb` has 2 drivers \
-             (multi-driver)",
-            "overlapping_process_drivers.sv:11:17: [LINT-005] signal `u` in `tb` has 2 drivers \
-             (multi-driver)",
+            "WARNING: overlapping_process_drivers.sv:9:17: [LINT-005] signal `s` in `tb` has 2 \
+             drivers (multi-driver)",
+            "WARNING: overlapping_process_drivers.sv:10:17: [LINT-005] signal `t` in `tb` has 2 \
+             drivers (multi-driver)",
+            "WARNING: overlapping_process_drivers.sv:11:17: [LINT-005] signal `u` in `tb` has 2 \
+             drivers (multi-driver)",
         ]
     );
 }
