@@ -27,21 +27,22 @@
 // The runtime's one sort. C leaves the order of equal elements to the library
 // (glibc's qsort is stable; others are not), so each comparator must be a total
 // order that ties only interchangeable elements. LLG_CO_DEBUG reverses the input
-// first to expose ties that depend on order.
+// first to expose ties that depend on order. An empty list may have no storage
+// (`base` NULL), which qsort must not see even with a count of 0 (C11 7.22.5).
 typedef int32_t (*llg_sort_compare_t)(const void* left, const void* right);
 
 static inline void llg_sort(void* base, size_t count, size_t size, llg_sort_compare_t compare) {
+    if (count < 2u)
+        return;
 #ifdef LLG_CO_DEBUG
-    if (count > 1u) {
-        uint8_t* low = (uint8_t*)base;
-        uint8_t* high = low + (count - 1u) * size;
-        for (; low < high; low += size, high -= size)
-            for (size_t i = 0; i < size; ++i) {
-                uint8_t byte = low[i];
-                low[i] = high[i];
-                high[i] = byte;
-            }
-    }
+    uint8_t* low = (uint8_t*)base;
+    uint8_t* high = low + (count - 1u) * size;
+    for (; low < high; low += size, high -= size)
+        for (size_t i = 0; i < size; ++i) {
+            uint8_t byte = low[i];
+            low[i] = high[i];
+            high[i] = byte;
+        }
 #endif
     qsort(base, count, size, compare);
 }

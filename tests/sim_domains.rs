@@ -280,3 +280,46 @@ fn idle_member_turns_are_skipped_unless_an_input_is_hidden_or_shared() {
         }
     }
 }
+
+/// Members whose turns read no storage name empty read sets, the only read
+/// sets of the model, so the build of the domain readers sorts a list without
+/// storage. GCC and Clang models trap where a library function that requires
+/// a pointer gets a null one (`qsort` with a count of 0 included); MSVC has
+/// no such check.
+#[test]
+fn members_that_read_nothing_name_empty_read_sets() {
+    const FINISH: &str = "INFO: empty_reads.sv:21:5: [SIM-001] (tb @ 52 ns) $finish called\n";
+    let expected = include_str!("fixtures/sim/domains/empty_reads.out");
+    sim_cli::run_case(SUITE, "empty_reads", expected, FINISH, &[]);
+    assert_eq!(members("empty_reads"), 2);
+    assert_eq!(
+        render("empty_reads", &OptConfig::default(), false)
+            .matches("llg_domain_skip_reads(LLG_CO_OWNER(ch, llg_proc_t), NULL, 0);")
+            .count(),
+        2
+    );
+
+    let compiler = crate::c_compiler::host_c_compiler();
+    if crate::c_compiler::is_msvc(&compiler)
+        || crate::c_compiler::cmake_compiler_id(&compiler).is_none()
+    {
+        eprintln!("SKIP: `{compiler}` is neither GCC nor Clang");
+        return;
+    }
+    const NONNULL_TRAP: &str = "-fsanitize=nonnull-attribute -fsanitize-trap=nonnull-attribute";
+    let cflags = match std::env::var("LLG_CFLAGS") {
+        Ok(flags) if !flags.trim().is_empty() => format!("{flags} {NONNULL_TRAP}"),
+        _ => NONNULL_TRAP.to_owned(),
+    };
+    let output = sim_cli::invoke_with_env(
+        SUITE,
+        "empty_reads",
+        true,
+        &[],
+        &[("LLG_CFLAGS", cflags.as_str())],
+        &[],
+    );
+    let seen = sim_cli::observed_output(&output);
+    assert!(output.status.success(), "{seen}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{seen}");
+}
