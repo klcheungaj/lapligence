@@ -1651,6 +1651,7 @@ fn render_process(
     if coroutine {
         frame.poison_completed_frame();
         frame.line("return LLG_CO_DONE;");
+        frame.domain_skip_tail();
     } else {
         frame.line("return;");
     }

@@ -923,6 +923,17 @@ pub(in crate::sim::emit_c) fn main(
             ));
         }
     }
+    // Room for every read set of the members that may skip their idle turns
+    // (`llg_domain_skip_reads`), named before any of them runs.
+    let domains = execution.domains();
+    if domains.skippable() > 0 {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        out.push_str(&format!(
+            "    llg_domain_skip_reserve({}u, {}u);\n",
+            count(domains.skippable()),
+            count(domains.skip_dependencies().count())
+        ));
+    }
     tables.render(&spawns, &mut out);
     out.push_str(
         "    return 0;\nstart_failed:\n    (void)llg_model_close();\n    return 1;\n}\n\n",

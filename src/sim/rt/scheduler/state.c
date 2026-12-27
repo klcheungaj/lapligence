@@ -385,19 +385,24 @@ typedef struct {
     // By the first signal of the list: one domain of those whose list
     // starts with it (llg_domain_t.same_key links the others).
     llg_address_index_t index;
-    // Skipping idle turns (domains.c): the state of each member that may skip
-    // (by skip id), the member whose read set llg_domain_skip_reads took last
-    // (until it joins), the read sets until the first turn of any domain
-    // builds their readers, then the readers by fanout, the fanouts of
-    // storage no combinational member reads with that storage (`fanout_keys`),
-    // and by skip id the fanouts its member reads (`fanout_first`, one more
-    // entry than members). A fanout's index is its place among the
-    // combinational fanouts the build found (`n_comb_fanouts`), or that
-    // count plus its place in `fanouts`; by index, `reader_first` places its
-    // readers (one more entry than fanouts) and `fanout_active` counts their
-    // subscribed members. `member_fanouts` holds an index per read set entry,
-    // LLG_DOMAIN_SKIP_NONE for a storage its member named before.
-    struct llg_domain_skip* skips;
+} llg_domains_t;
+
+// Skipping idle turns of clock domain members (domains.c). It stands at the
+// end of the runtime state (llg_rt_ctx_t.domain_skips), so that no field of
+// the scheduler moves with it. The state of each member that may skip (by
+// skip id: its window and its state byte), the member whose read set llg_domain_skip_reads took last (until
+// it joins), the read sets until the first turn of any domain builds their
+// readers, then the readers by fanout, the fanouts of storage no
+// combinational member reads with that storage (`fanout_keys`), and by skip
+// id the fanouts its member reads (`fanout_first`, one more entry than
+// members). A fanout's index is its place among the combinational fanouts the
+// build found (`n_comb_fanouts`), or that count plus its place in `fanouts`;
+// by index, `reader_first` places its readers (one more entry than fanouts)
+// and `fanout_active` counts their subscribed members. `member_fanouts` holds
+// an index per read set entry, LLG_DOMAIN_SKIP_NONE for a storage its member
+// named before.
+typedef struct {
+    struct llg_domain_skip* windows;
     // By skip id: LLG_DOMAIN_SKIP_RUN when the member's next turn runs (a
     // mark or a turn that was not idle set it), LLG_DOMAIN_SKIP_SUBSCRIBED
     // while it is subscribed.
@@ -427,7 +432,7 @@ typedef struct {
     uint64_t untracked_turns;
     uint64_t parked_turns;
 #endif
-} llg_domains_t;
+} llg_domain_skips_t;
 
 typedef struct llg_sampled_value {
     struct llg_sampled_value* next;
@@ -1517,6 +1522,8 @@ typedef struct {
     // The time step after an antecedent's tick that a nonoverlapped
     // asynchronous abort has scheduled to exist (properties.c), or 0.
     uint64_t property_abort_window;
+    // Last, so that no other field moves (llg_domain_skips_t).
+    llg_domain_skips_t domain_skips;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

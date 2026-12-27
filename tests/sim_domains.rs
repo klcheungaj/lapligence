@@ -324,3 +324,52 @@ fn members_that_read_nothing_name_empty_read_sets() {
     assert!(output.status.success(), "{seen}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{seen}");
 }
+
+/// The record a shared body reads its instance's operands from, as the
+/// model declares it.
+fn shared_records(source: &str) -> Vec<&str> {
+    source
+        .split("typedef struct {")
+        .filter_map(|tail| tail.split_once("} llg_body_record_"))
+        .map(|(fields, _)| fields)
+        .collect()
+}
+
+/// The model reserves room for every read set before any member runs
+/// (`llg_domain_skip_reserve`), and a member names its read set at the end
+/// of its body, where a jump before its join leads and from where it jumps
+/// back: the order of a shared body's operands, which follows their first
+/// appearance, and so its record stay as with the option off.
+#[test]
+fn read_sets_are_reserved_and_named_after_the_body() {
+    let on = render("skip", &OptConfig::default(), false);
+    let off = render(
+        "skip",
+        &OptConfig {
+            skip_idle: false,
+            ..OptConfig::default()
+        },
+        false,
+    );
+    // 19 members may skip (the readme lists them); their read sets name 30
+    // storages in all.
+    assert_eq!(on.matches("llg_domain_skip_reserve(19u, 30u);").count(), 1);
+    assert!(!off.contains("llg_domain_skip_reserve("));
+    let start = on.find("int32_t llg_model_start(").unwrap();
+    let reserve = on.find("llg_domain_skip_reserve(").unwrap();
+    assert!(start < reserve && !on[start..reserve].contains("llg_spawn"));
+
+    assert_eq!(skip_sites(&on), 16);
+    for (at, _) in on.match_indices("llg_domain_skip_reads(") {
+        let function = on[..at]
+            .rfind("static llg_co_status_t ")
+            .expect("a read set call stands in a coroutine body");
+        let body = &on[function..at];
+        assert!(body.contains("return LLG_CO_DONE;"), "{body}");
+        let back = on[at..].lines().nth(1).unwrap_or_default();
+        assert!(back.trim_start().starts_with("goto "), "{back}");
+    }
+    let records = shared_records(&on);
+    assert!(!records.is_empty(), "the four `s` instances share one body");
+    assert_eq!(records, shared_records(&off));
+}

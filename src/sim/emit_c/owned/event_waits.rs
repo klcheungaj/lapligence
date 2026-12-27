@@ -2,6 +2,10 @@
 use super::captures::CapturedValue;
 use super::*;
 
+/// The label of a member's read set call at the end of its body, and with
+/// `_back` the place before its join that the call returns to.
+const DOMAIN_SKIP_LABEL: &str = "_llg_skip_reads";
+
 fn context_for(model: &IrModel, helper: &str) -> Option<IrEventContext> {
     let helpers = model
         .processes
@@ -63,7 +67,10 @@ impl Frame<'_, '_> {
 
     /// Name what a member whose idle turns may be skipped reads and writes,
     /// right before its join (`llg_domain_skip_reads`). A storage this frame
-    /// cannot name keeps the member running every turn.
+    /// cannot name keeps the member running every turn. The call runs once,
+    /// so it stands after the body ([`Frame::domain_skip_tail`]), which
+    /// leaves the body's code and the order in which a shared body's record
+    /// holds its operands (`model/sharing.rs`) as they are without it.
     fn domain_skip_reads(&mut self, reads: &[IrDependency]) {
         let mut entries = Vec::with_capacity(reads.len());
         for dependency in reads {
@@ -73,14 +80,26 @@ impl Frame<'_, '_> {
             }
         }
         let owner = "LLG_CO_OWNER(ch, llg_proc_t)";
-        if entries.is_empty() {
-            self.line(format!("llg_domain_skip_reads({owner}, NULL, 0);"));
+        self.domain_skip_call = Some(if entries.is_empty() {
+            format!("llg_domain_skip_reads({owner}, NULL, 0);")
         } else {
-            self.line(format!(
+            format!(
                 "llg_domain_skip_reads({owner}, (const llg_wait_dependency_t[]){{ {} }}, {});",
                 entries.join(", "),
                 entries.len()
-            ));
+            )
+        });
+        self.line(format!("goto {DOMAIN_SKIP_LABEL};"));
+        self.line(format!("{DOMAIN_SKIP_LABEL}_back: ;"));
+    }
+
+    /// The end of a member's body: the call [`Frame::domain_skip_reads`]
+    /// jumps to, which returns to the join.
+    pub(super) fn domain_skip_tail(&mut self) {
+        if let Some(call) = self.domain_skip_call.take() {
+            self.line(format!("{DOMAIN_SKIP_LABEL}: ;"));
+            self.line(call);
+            self.line(format!("goto {DOMAIN_SKIP_LABEL}_back;"));
         }
     }
 

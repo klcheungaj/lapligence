@@ -3353,6 +3353,10 @@ llg_co_arm_t llg_domain_join_any_events(llg_proc_t* self, const llg_event_spec_t
 // Copies everything.
 LLG_INTERNAL void llg_domain_skip_reads(llg_proc_t* self, const llg_wait_dependency_t* deps,
                                         int32_t n);
+// Before any read set: room for the read sets of `members` members that name
+// `entries` storages in all, which the model counts, so that the tables are
+// sized once.
+LLG_INTERNAL void llg_domain_skip_reserve(uint32_t members, uint32_t entries);
 // An implicit or process-evaluated event control's dependency wait: unlike
 // llg_arm_any_dependencies (a wait condition's), an occurrence while the
 // process is suspended is withheld and resume() resensitizes it (SV 9.7).
