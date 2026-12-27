@@ -2309,7 +2309,12 @@ processes or clock edges, at the cost of a few bytes per object.
   the fanouts and a fanout carries one flag bit, because a combinational
   fanout grown from 48 to 64 bytes cost a narrow-register row 1-2% with the
   option off; a fanout of its own takes a row only while one of its readers
-  is subscribed, so storage only parked members read keeps its plain stores. Adaptive subscription:
+  is subscribed, so storage only parked members read keeps its plain stores. The marking walks test that bit
+  once at entry and mark through an out-of-line copy when it is set, the skip state stands at the end of the
+  runtime state, a domain none of whose members probes or is subscribed takes the plain turn, and a member's
+  read set is named at the end of its body (a jump before the join and back), so that with the option off, and
+  for members that never idle, the walks, the runtime layout and a shared body's record are as without the
+  option: each of these cost a narrow-register row 1-3 %. Adaptive subscription:
   members probe `LLG_DOMAIN_SKIP_PROBE` (32) turns, subscribe when at least
   one turn in `LLG_DOMAIN_SKIP_MIN_PARTS` (4) was idle, park when a window
   skips less, and parked members probe again every `LLG_DOMAIN_SKIP_RETRY`
@@ -2317,16 +2322,16 @@ processes or clock edges, at the cost of a few bytes per object.
   aborts if it changes anything.
 - **Evidence:** release models over dev, one CPU, 5 alternating rounds on a
   quiet machine: tb06 1.53x (paired 1.56x), tb08 1.49x, tb01 1.54x, tb19
-  1.03x; peak RSS +8% on tb06 (the read sets of 2487 members: readers, rows
-  and side arrays), unchanged on the others. Outputs are the same with the
+  1.03x; peak RSS +5.4% on tb06 (the read sets of 2487 members at the end of
+  the run: wait-source rows of own fanouts, own fanouts, readers and side
+  arrays; the build's entries are freed before), unchanged on the others. Outputs are the same with the
   option on and off, and with every skipped turn rerun under `LLG_CO_DEBUG`,
   on the 38 design testbenches; with it off the fixture corpus generates the
   same models as before, and the 94 fixtures with skip sites give the same
   outputs and waveforms on and off. The members of the narrow and wide
   register rows and the assertion row never idle and park after their probe;
-  the narrow row stays 3-4% slower (2-3 points of it with the option off, from
-  the layout of the changed marking walks), and rows without skip sites move
-  by up to 2.6% for the same reason.
+  rows stay within noise of the model before the option, the narrow row
+  within 0-3% over 45 interleaved rounds.
 
 ### Narrow expressions evaluated natively
 
