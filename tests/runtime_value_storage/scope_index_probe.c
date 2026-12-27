@@ -82,7 +82,7 @@ static void exercise_temporaries(void) {
     CHECK(value_scope_count == 0);
     llg_value_scope_t* again = llg_value_scope_begin_temporaries(3);
     CHECK(again == reused && value_scope_count == 0);
-    static const sv4_t empty_cell;
+    static const sv4_t empty_cell = SV4_EMPTY;
     for (size_t j = 0; j < again->count; ++j)
         CHECK(memcmp(&again->values[j], &empty_cell, sizeof(empty_cell)) == 0);
     sv4_copy(&again->values[2], &wide);

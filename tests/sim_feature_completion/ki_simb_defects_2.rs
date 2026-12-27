@@ -66,14 +66,9 @@ fn drivers_released_together_leave_no_intermediate_value() {
 const ENDED_AT_1: &str =
     "INFO: [SIM-022] simulation ended without $finish (no processes remain) at time 1\n";
 
-/// The `LINT-005` (multi-driver) lines of a run of `fixture`.
+/// The `LINT-005` (multi-driver) reports of a run of `fixture`.
 fn multi_driver_lines(fixture: &str) -> Vec<String> {
-    let output = sim_cli::invoke_with_env(SUITE, fixture, false, &[], &[], &[]);
-    String::from_utf8_lossy(&output.stderr)
-        .lines()
-        .filter(|line| line.contains("[LINT-005]"))
-        .map(|line| line.rsplit('/').next().unwrap_or(line).to_owned())
-        .collect()
+    sim_cli::report_lines(SUITE, fixture, "LINT-005")
 }
 
 #[test]
@@ -135,8 +130,8 @@ fn disjoint_constant_selects_are_one_driver_each() {
     assert_eq!(
         multi_driver_lines("overlapping_net_selects"),
         [
-            "overlapping_net_selects.sv:7:16: [LINT-005] signal `n` in `tb` has 3 drivers \
-          (multi-driver)"
+            "WARNING: overlapping_net_selects.sv:7:16: [LINT-005] signal `n` in `tb` has 3 \
+             drivers (multi-driver)"
         ]
     );
 }

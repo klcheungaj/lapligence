@@ -143,7 +143,7 @@ static void region_skip_check(llg_region_t region) {
         abort();
     }
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
-        if (((g.queued_regions >> i) & 1u) != (g.process_queues[i].head != NULL)) {
+        if ((((g.queued_regions >> i) & 1u) != 0) != (g.process_queues[i].head != NULL)) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "queued-region summary differs from the %s queue", llg_region_name((llg_region_t)i));
             abort();
         }

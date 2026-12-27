@@ -912,6 +912,7 @@ fn inline_stores_compile_without_optimizer_warnings() {
     assert!(run.model_c.contains("llg_nv_put("));
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let config = llg::sim::value_backend::ValueConfig::default();
+    let objects = sim_harness::TempDir::new("narrow-warnings-gcc").expect("gcc output directory");
     let mut command = std::process::Command::new("gcc");
     command
         .args([
@@ -934,7 +935,9 @@ fn inline_stores_compile_without_optimizer_warnings() {
             config.kernel.selector()
         ))
         .arg(format!("-I{}", root.join("src/sim/rt").display()))
-        .args(["-o", "/dev/null", "-"])
+        .arg("-o")
+        .arg(objects.path().join("model.o"))
+        .arg("-")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());

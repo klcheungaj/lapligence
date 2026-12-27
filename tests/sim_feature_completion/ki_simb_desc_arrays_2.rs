@@ -7,6 +7,7 @@
 //! industry-standard simulator, the others follow from the clauses.
 use super::sim_cli;
 use super::sim_harness;
+use std::time::Duration;
 
 const SUITE: &str = "feature_completion/ki_simb_desc_arrays_2";
 
@@ -134,10 +135,9 @@ fn reversing_range_cells_stays_within_a_small_address_space() {
         command.arg("+walk");
         command
     };
-    let output = command
-        .current_dir(directory.path())
-        .output()
-        .expect("run the model");
+    command.current_dir(directory.path());
+    let output = sim_harness::run_command(&mut command, Duration::from_secs(300))
+        .unwrap_or_else(|error| panic!("+walk: {error}"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("walk 2 3 50331648\n"),

@@ -106,10 +106,9 @@ fn reading_range_cells_stays_within_a_small_address_space() {
         command.arg("+walk");
         command
     };
-    let output = command
-        .current_dir(directory.path())
-        .output()
-        .expect("run the model");
+    command.current_dir(directory.path());
+    let output = sim_harness::run_command(&mut command, Duration::from_secs(300))
+        .unwrap_or_else(|error| panic!("+walk: {error}"));
     assert!(
         output.status.success()
             && String::from_utf8_lossy(&output.stdout)
