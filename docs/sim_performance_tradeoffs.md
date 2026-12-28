@@ -892,6 +892,52 @@ processes or clock edges, at the cost of a few bytes per object.
   `.bss`, +256 kB (one step); the rows stay within their 256 kB steps.
   The runtime grows by 1.1 KB of text in every model.
 
+### Constant cells of several writers
+
+- **Trade-off:** a generate loop whose iterations each update one stage of a
+  shared unpacked array (`for (genvar j = 1; ...) always_ff @(posedge clk)
+  st[j] <= st[j-1];`) made the array a multi-writer array: every stage update
+  queued a record, and no stage could skip an idle turn, since idle-turn
+  skipping admits only targets no other process assigns. On `tb06` these
+  stages were 84 of the 394 clock-domain members that ran every cycle without
+  a read set, with 168 of its 170 queued records per cycle. Treating cells
+  separately is exact only when no write can reach another cell than its
+  constant index says, and a table of shadows for every cell of a large
+  array costs 64 bytes per cell whether written or not.
+- **Decision:** an array every write of which selects a constant cell (no
+  whole-array store, run-time index or write outside an assignment's target;
+  the storage walk reports the cell of each element store) is a set of
+  variables. In a dense array (`IrElementShadows::Cells`,
+  [`nba_shadows.rs`](../src/sim/codegen/lowering/statements/nba_shadows.rs))
+  each cell whose every write is an untimed nonblocking update of one
+  procedure keeps a shadow, in a zeroed table of only those cells; generation
+  finds each update's entry from the constant index, so a shared body takes
+  it from its instance record like any literal, and the runtime is
+  unchanged. Arrays whose writes do not all select constant cells keep the
+  previous rules (a table of every cell for one writer of at most 256 cells,
+  records otherwise); the choice is static per array. Idle-turn skipping
+  ([`domain_skip.rs`](../src/sim/execution/domain_skip.rs)) takes such cells
+  as separate targets, and a member that reads only constant cells of a
+  dense array that running processes store watches those cells alone,
+  whatever the array's size (before: the contents marker, or every cell of
+  an array of at most 64 cells); a cell no assignment stores stays out.
+- **Evidence:** the generated C of 11 of the 38 testbenches changes
+  (`tb02`, `tb04`, `tb05`, `tb06`, `tb07`, `tb09`, `tb12`, `tb21`; `tb11`,
+  `tb19` and `tb22` only in read sets); the perf rows are byte-identical.
+  `tb06`: skippable members 2,487 -> 2,571, read-set entries 21,181 ->
+  18,659, 24 tables of 168 cells; per cycle (194,579 cycles) queued records
+  applied 169.7 -> 1.7, member turns run 620 -> 544, of them without a read
+  set 394 -> 310. Release-built models, 5 alternating rounds on one CPU each,
+  host load 6.5-15: `tb06` 20.07 -> 18.83 s (1.07x, paired 1.12x, 4 of 5
+  rounds faster), `tb02` 131.3 -> 127.4 s (1.03x, paired 1.12x, 4 of 5),
+  `tb05` 32.4 -> 32.1 s (1.01x, paired 1.06x, 4 of 5), `tb19` 1.00x (2 of
+  5); peak RSS within 1%. Outputs are the base's on the 11 testbenches
+  (default, `--no-opt` and `LLG_CO_DEBUG` builds; `--wave` with its VCD on
+  six of them) and on the 11 fixtures whose C changes, in every mode; with
+  `--vpi` the generated C is the base's. Of the 310 `tb06` members that still
+  run every cycle without a read set, 229 read a net alias view, which
+  idle-turn skipping does not watch.
+
 ### Waveform records: end-of-step values compared with the last record
 
 - **Trade-off:** a variable changed and restored within a time step (one
@@ -2394,9 +2440,10 @@ processes or clock edges, at the cost of a few bytes per object.
   checker free variables admits none. The member's read set (signals whole
   or over constant bit ranges; an array through its contents marker when the
   array keeps one anyway or only `initial` procedures store it, else cell by
-  cell for dense arrays of at most `WATCHED_CELLS` = 64 cells; nothing that no
-  writer stores into, nor what the member alone stores into) is named at its
-  join. The runtime (`domains.c`, "Skipping idle turns") puts a domain reader
+  cell for dense arrays of at most `WATCHED_CELLS` = 64 cells, or only the
+  constant cells it reads (see "Constant cells of several writers"); nothing
+  that no writer stores into, nor what the member alone stores into) is named
+  at its join. The runtime (`domains.c`, "Skipping idle turns") puts a domain reader
   on each storage's combinational fanout, or on a fanout of its own, so every
   path that marks combinational readers also sets the member's run flag; a
   subscribed member with a clear flag whose last turn held no shadow and

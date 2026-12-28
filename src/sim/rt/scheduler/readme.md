@@ -185,9 +185,10 @@ nothing else to change it before the commit. Shadows hold updates of the
 issuing slot only, so they follow the matured batch, and a run that ends with
 one held commits nothing
 (`free_all_nbas` unlinks it; the model releases the value). The cells of a
-small array whose every write is such an update of an element keep a table
-of shadows the model leaves zeroed: `llg_nba_element_shadow_v` (once its
-update may hold the entry), `llg_nba_element_shadow` and
+small array whose every write is such an update of an element, and the
+constant cells of an array that each have one such writer of their own, keep
+a table of shadows the model leaves zeroed: `llg_nba_element_shadow_v` (once
+its update may hold the entry), `llg_nba_element_shadow` and
 `llg_nba_element_shadow_selected` set the entry's target to its cell and
 continue as above, so a cell commits like a variable and an entry no changing
 update reached costs only its untouched bytes (`llg_nba_shadows_destroy` skips

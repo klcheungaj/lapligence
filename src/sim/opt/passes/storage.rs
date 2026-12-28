@@ -59,6 +59,13 @@ pub(in crate::sim) trait StorageRefs {
     /// or a whole-array actual a callee can store through. Fixed arrays are
     /// not signal storage: the storage pass ignores this.
     fn array_write(&mut self, _array: usize) {}
+    /// A store into one cell of fixed array `array` as an lvalue (outside a
+    /// shadow update): the cell constant in-range indices select
+    /// ([`crate::sim::ir::IrArray::constant_cell`]), or `None` for any other
+    /// index. A store that selects no single cell is an [`Self::array_write`].
+    fn array_element_write(&mut self, array: usize, _cell: Option<u64>) {
+        self.array_write(array);
+    }
     /// A declaration initializer stores into the cells of `array`, before
     /// every process starts (`before_processes`) or as an Active-region
     /// process.
@@ -1525,7 +1532,11 @@ fn collect_lhs_rw<R: StorageRefs>(l: &IrLhs, model: &IrModel, rw: &mut R) {
             indices,
             elem_sel,
         } => {
-            rw.array_write(*arr);
+            let cell = model
+                .arrays
+                .get(*arr)
+                .and_then(|array| array.constant_cell(indices));
+            rw.array_element_write(*arr, cell);
             for idx in indices {
                 collect_expr_reads(idx, model, rw);
             }

@@ -803,11 +803,48 @@ pub struct IrModel {
     /// static shadow instead of queued records; signals beyond the end have
     /// none. Set by lowering (`codegen/lowering/statements/nba_shadows.rs`).
     pub(in crate::sim) nba_shadows: Vec<bool>,
-    /// Per array index, whether the nonblocking updates of the array's
-    /// cells go to a static table of shadows, one per cell, instead of
-    /// queued records; arrays beyond the end have none. Set by lowering
-    /// (`codegen/lowering/statements/nba_shadows.rs`).
-    pub(in crate::sim) nba_element_shadows: Vec<bool>,
+    /// Per array index, which cells' nonblocking updates go to a static
+    /// table of shadows instead of queued records; arrays beyond the end
+    /// have none. Set by lowering (`codegen/lowering/statements/nba_shadows.rs`).
+    pub(in crate::sim) nba_element_shadows: Vec<IrElementShadows>,
+}
+
+/// The cells of an unpacked array that keep a static nonblocking shadow
+/// ([`IrModel::nba_element_shadows`]), in one zeroed table per array.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::sim) enum IrElementShadows {
+    /// None: each update of a cell queues a record.
+    #[default]
+    None,
+    /// Every cell, at the entry of its offset: one process writes the array,
+    /// at any index.
+    All,
+    /// The cells listed (ascending offsets), each at the entry of its
+    /// position in the list: every write of the array selects a constant
+    /// cell, and one process writes each listed cell. The table holds only
+    /// the cells that have such a writer.
+    Cells(Vec<u64>),
+}
+
+impl IrElementShadows {
+    /// The number of entries of the table (0: none).
+    pub(in crate::sim) fn entries(&self, array: &IrArray) -> u64 {
+        match self {
+            IrElementShadows::None => 0,
+            IrElementShadows::All => array.total,
+            IrElementShadows::Cells(cells) => cells.len() as u64,
+        }
+    }
+}
+
+/// Where the nonblocking update of one cell goes
+/// ([`IrModel::nba_cell_shadow`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::sim) enum IrCellShadow {
+    /// The table entry of the cell's offset, found at run time.
+    Offset,
+    /// This table entry.
+    Entry(u64),
 }
 
 /// One instantiated scope of DPI-C declarations (SV Annex H.9.2).
@@ -1200,10 +1237,30 @@ impl IrModel {
         self.nba_shadows.get(idx).copied().unwrap_or(false)
     }
 
-    /// Whether the cells of array `idx` keep static nonblocking shadows
+    /// The static nonblocking shadows of the cells of array `idx`
     /// ([`IrModel::nba_element_shadows`]).
-    pub(in crate::sim) fn nba_element_shadowed(&self, idx: usize) -> bool {
-        self.nba_element_shadows.get(idx).copied().unwrap_or(false)
+    pub(in crate::sim) fn nba_element_shadows(&self, idx: usize) -> &IrElementShadows {
+        self.nba_element_shadows
+            .get(idx)
+            .unwrap_or(&IrElementShadows::None)
+    }
+
+    /// The shadow entry the nonblocking updates of the cell of array `arr`
+    /// that `indices` select go to, if that cell keeps one.
+    pub(in crate::sim) fn nba_cell_shadow(
+        &self,
+        arr: usize,
+        indices: &[IrExpr],
+    ) -> Option<IrCellShadow> {
+        match self.nba_element_shadows(arr) {
+            IrElementShadows::None => None,
+            IrElementShadows::All => Some(IrCellShadow::Offset),
+            IrElementShadows::Cells(cells) => {
+                let cell = self.arrays.get(arr)?.constant_cell(indices)?;
+                let entry = cells.binary_search(&cell).ok()?;
+                Some(IrCellShadow::Entry(entry as u64))
+            }
+        }
     }
 
     pub fn array(&self, idx: usize) -> &IrArray {

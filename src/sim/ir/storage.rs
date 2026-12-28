@@ -479,6 +479,25 @@ impl IrArray {
             .unwrap_or_else(|| IrConst::integral_default(self.elem_width, self.two_state))
     }
 
+    /// The linear cell (row-major, the offset generated code indexes) that
+    /// constant in-range `indices` select, one per dimension.
+    pub(in crate::sim) fn constant_cell(&self, indices: &[IrExpr]) -> Option<u64> {
+        if indices.len() != self.dims.len() {
+            return None;
+        }
+        let mut offset = 0u64;
+        for (index, &(left, right)) in indices.iter().zip(&self.dims) {
+            let index = index.constant_index()?;
+            if index < i64::from(left.min(right)) || index > i64::from(left.max(right)) {
+                return None;
+            }
+            let position = i64::from(left).abs_diff(index);
+            let extent = i64::from(left).abs_diff(i64::from(right)) + 1;
+            offset = offset.checked_mul(extent)?.checked_add(position)?;
+        }
+        Some(offset)
+    }
+
     /// The signal that publishes cell `element` (`net_elements`).
     pub(in crate::sim) fn net_element_signal(&self, element: u64) -> Option<usize> {
         self.net_elements

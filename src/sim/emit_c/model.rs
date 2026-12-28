@@ -1892,14 +1892,12 @@ fn render_model(
     classes::render_gc_roots(model, &mut out);
     // Arrays start all-X; elements are filled in `main()` (a function call
     // is not a valid static initializer).
-    let element_shadows = model
+    for (index, a) in model
         .arrays
         .iter()
         .enumerate()
-        .filter(|(index, _)| model.nba_element_shadowed(*index))
-        .map(|(_, array)| array.c_name.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    for a in model.arrays.iter().filter(|array| array.is_model_storage()) {
+        .filter(|(_, array)| array.is_model_storage())
+    {
         if a.sparse() {
             out.push_str(&format!("llg_fixed_array_t {} = {{0}};\n", a.c_name));
         } else {
@@ -1919,12 +1917,12 @@ fn render_model(
         if a.sparse() {
             continue;
         }
-        if element_shadows.contains(&a.c_name.as_str()) {
+        let entries = model.nba_element_shadows(index).entries(a);
+        if entries > 0 {
             // All zero: an entry takes its target at its cell's first update.
             out.push_str(&format!(
-                "static llg_nba_shadow_t {}[{}];\n",
+                "static llg_nba_shadow_t {}[{entries}];\n",
                 storage::nba_shadow_name(&a.c_name),
-                a.total
             ));
         }
         if a.sampled_image {
