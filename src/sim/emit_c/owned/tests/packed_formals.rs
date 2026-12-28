@@ -109,7 +109,7 @@ fn input_member_plan_resolves_the_materialized_input_cell() {
         sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
-    frame.local("a0", 16, false, false, None).unwrap();
+    frame.local("a0", 16, false, false, None, None).unwrap();
     let address = frame.lookup("a0").unwrap().address;
     let target = frame.target(&member(local_root("a0"), false)).unwrap();
     assert_eq!(target.binding.address, address);
@@ -182,7 +182,7 @@ fn two_state_member_conversion_follows_read_modify_write_selection() {
         sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
-    frame.local("a0", 16, false, false, None).unwrap();
+    frame.local("a0", 16, false, false, None, None).unwrap();
     let target = frame.target(&member(local_root("a0"), true)).unwrap();
     let read = frame.read_target(&target);
     frame.discard(read);
@@ -208,7 +208,7 @@ fn whole_signed_member_reads_restore_the_descriptor_sign() {
         sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
-    frame.local("a0", 16, false, false, None).unwrap();
+    frame.local("a0", 16, false, false, None, None).unwrap();
     let mut lhs = member(local_root("a0"), false);
     if let IrLhs::PackedSelect { signed, .. } = &mut lhs {
         *signed = true;

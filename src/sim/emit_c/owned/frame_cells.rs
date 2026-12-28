@@ -1,28 +1,100 @@
 //! Conservative descriptor escape proof over typed procedure operations.
 use super::*;
+use crate::IdSet;
+use std::rc::Rc;
 
 #[derive(Clone, Default)]
 pub(super) struct CellEligibility {
     proven: bool,
     retained: BTreeSet<String>,
     deferred_reads: bool,
+    /// The local declarations (`IrStmt::DeclLocal` statements, by address)
+    /// whose lexical scope holds no unproven form (`Self::admits`). Shared
+    /// with the helpers runs are outlined into.
+    admitted: Rc<IdSet<usize>>,
+    /// The open lexical scopes while the body is analyzed.
+    scopes: Vec<ProofScope>,
+}
+
+/// A lexical scope of the analyzed body: the declarations made directly in
+/// it and whether an unproven form lies anywhere in it.
+#[derive(Clone, Default)]
+struct ProofScope {
+    declarations: Vec<usize>,
+    unproven: bool,
+}
+
+/// The identity of a declaration statement for `CellEligibility::admits`:
+/// its address, stable while the borrowed IR is emitted.
+pub(super) fn declaration_id(statement: &IrStmt) -> usize {
+    std::ptr::from_ref(statement) as usize
 }
 
 impl CellEligibility {
     pub(super) fn analyze<'s>(ctx: &RCtx<'_>, body: impl IntoIterator<Item = &'s IrStmt>) -> Self {
         let mut result = Self {
             proven: true,
-            retained: BTreeSet::new(),
-            deferred_reads: false,
+            ..Self::default()
         };
+        result.open_scope();
         for statement in body {
             result.statement(ctx, statement);
         }
+        result.close_scope();
         result
     }
 
+    /// Whether every local named `name` may live in a frame cell: no form of
+    /// the procedure is unproven and none retains the name.
     pub(super) fn permits(&self, name: &str) -> bool {
         self.proven && !self.retained.contains(name)
+    }
+
+    /// Whether the local that declaration `declaration` (`declaration_id`)
+    /// declares as `name` may live in a frame cell. Beyond `Self::permits`, an
+    /// unproven form excludes only the locals of the lexical scopes holding it:
+    /// a form names a local only inside the local's scope, since automatic
+    /// variables have no hierarchical names (IEEE 1800-2009 6.21), and every
+    /// statement list the proof takes as a scope is at least the C scope the
+    /// emitter binds its declarations in. A declaration the proof never
+    /// reached, inside an unproven form, is not admitted.
+    pub(super) fn admits(&self, name: &str, declaration: usize) -> bool {
+        !self.retained.contains(name) && (self.proven || self.admitted.contains(&declaration))
+    }
+
+    fn open_scope(&mut self) {
+        self.scopes.push(ProofScope::default());
+    }
+
+    /// Leave the innermost scope: admit its declarations, or pass an
+    /// unproven form on to the enclosing scope, which holds it too.
+    fn close_scope(&mut self) {
+        let Some(scope) = self.scopes.pop() else {
+            return;
+        };
+        if scope.unproven {
+            if let Some(outer) = self.scopes.last_mut() {
+                outer.unproven = true;
+            }
+        } else {
+            // Unique while the body is analyzed: nothing is copied.
+            Rc::make_mut(&mut self.admitted).extend(scope.declarations);
+        }
+    }
+
+    /// Analyze `body`, a statement list the emitter renders as a C block of
+    /// its own (`Frame::block`), as a scope.
+    fn scope(&mut self, ctx: &RCtx<'_>, body: &[IrStmt]) {
+        self.open_scope();
+        self.body(ctx, body);
+        self.close_scope();
+    }
+
+    fn unproven(&mut self) {
+        self.proven = false;
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.unproven = true;
+        }
     }
 
     pub(super) fn exclude_dependencies(&mut self, dependencies: &[IrDependency]) {
@@ -97,7 +169,7 @@ impl CellEligibility {
                 IrWaitSrc::Event(
                     IrEventRef::Static(_) | IrEventRef::Null | IrEventRef::Formal(_),
                 ) => {}
-                _ => self.proven = false,
+                _ => self.unproven(),
             }
         }
     }
@@ -129,7 +201,7 @@ impl CellEligibility {
                 context: None,
                 ..
             }) => self.expression(ctx, value),
-            _ => self.proven = false,
+            _ => self.unproven(),
         }
         self.deferred_reads = false;
     }
@@ -146,7 +218,7 @@ impl CellEligibility {
                 .of_running(function)
                 .contains(crate::sim::execution::ExecutionEffect::Spawn)
         {
-            self.proven = false;
+            self.unproven();
         }
         // A feed lowered in the caller's scope borrows the caller's cells by
         // address for the duration of the call.
@@ -213,11 +285,11 @@ impl CellEligibility {
                                 self.expression(ctx, value)
                             }
                             IrNativeLeafExpr::String(value) => self.string(ctx, value),
-                            IrNativeLeafExpr::Chandle(_) => self.proven = false,
+                            IrNativeLeafExpr::Chandle(_) => self.unproven(),
                         }
                     }
                 }
-                _ => self.proven = false,
+                _ => self.unproven(),
             }
         }
     }
@@ -331,11 +403,11 @@ impl CellEligibility {
                         self.expression(ctx, min);
                     }
                 }
-                _ => self.proven = false,
+                _ => self.unproven(),
             },
             // Unproven forms, including VPI, sampling, native access, and
             // opaque fragments, fail closed for every cell in this procedure.
-            _ => self.proven = false,
+            _ => self.unproven(),
         }
     }
 
@@ -367,7 +439,30 @@ impl CellEligibility {
                 self.expression(ctx, start);
                 self.expression(ctx, end);
             }
-            _ => self.proven = false,
+            // Formats values, as a display does, into a string of its own.
+            IrStringExpr::Format { format, args, .. } => {
+                self.string(ctx, format);
+                self.display_args(ctx, args);
+            }
+            // Compares values.
+            IrStringExpr::EnumName { receiver, members } => {
+                self.expression(ctx, receiver);
+                for member in members {
+                    self.expression(ctx, &member.value);
+                }
+            }
+            _ => self.unproven(),
+        }
+    }
+
+    fn display_args(&mut self, ctx: &RCtx<'_>, args: &[IrDisplayArg]) {
+        for arg in args {
+            match arg {
+                IrDisplayArg::Packed(value)
+                | IrDisplayArg::Real(value)
+                | IrDisplayArg::Strength(value) => self.expression(ctx, value),
+                IrDisplayArg::String(value) | IrDisplayArg::Text(value) => self.string(ctx, value),
+            }
         }
     }
 
@@ -398,7 +493,15 @@ impl CellEligibility {
             | IrStmt::SdfAnnotate { .. } => {}
             // A statement coverage hit counts in a model global only.
             statement if statement.is_statement_hit() => {}
-            IrStmt::DeclLocal { init, .. } | IrStmt::SharedLocal { init, .. } => {
+            IrStmt::DeclLocal { init, .. } => {
+                if let Some(init) = init {
+                    self.expression(ctx, init);
+                }
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.declarations.push(declaration_id(statement));
+                }
+            }
+            IrStmt::SharedLocal { init, .. } => {
                 if let Some(init) = init {
                     self.expression(ctx, init);
                 }
@@ -414,11 +517,11 @@ impl CellEligibility {
                 | IrObjectStmt::StringPrint(value) => self.string(ctx, value),
                 // Reads only the current static initializer and constants.
                 IrObjectStmt::StaticEffectCheck { .. } => {}
-                _ => self.proven = false,
+                _ => self.unproven(),
             },
             IrStmt::Block(body)
             | IrStmt::Forever { body }
-            | IrStmt::ActivationScope { body, .. } => self.body(ctx, body),
+            | IrStmt::ActivationScope { body, .. } => self.scope(ctx, body),
             IrStmt::Assign { lhs, rhs, nba } => {
                 self.lhs(ctx, lhs, *nba);
                 self.expression(ctx, rhs);
@@ -433,14 +536,14 @@ impl CellEligibility {
                 cond, then_, els, ..
             } => {
                 self.expression(ctx, cond);
-                self.body(ctx, then_);
+                self.scope(ctx, then_);
                 if let Some(body) = els {
-                    self.body(ctx, body);
+                    self.scope(ctx, body);
                 }
             }
             IrStmt::While { cond, body } | IrStmt::WaitCond { cond, body, .. } => {
                 self.expression(ctx, cond);
-                self.body(ctx, body);
+                self.scope(ctx, body);
                 if let IrStmt::WaitCond { sens, .. } = statement {
                     for dep in sens {
                         self.dependency(dep);
@@ -449,18 +552,22 @@ impl CellEligibility {
             }
             IrStmt::Repeat { count, body } => {
                 self.expression(ctx, count);
-                self.body(ctx, body);
+                self.scope(ctx, body);
             }
+            // The loop variables of `init` are bound in a C block around the
+            // whole loop.
             IrStmt::For {
                 init,
                 cond,
                 incr,
                 body,
             } => {
+                self.open_scope();
                 self.body(ctx, init);
                 self.expression(ctx, cond);
-                self.body(ctx, incr);
-                self.body(ctx, body);
+                self.scope(ctx, incr);
+                self.scope(ctx, body);
+                self.close_scope();
             }
             IrStmt::Case { sel, items, .. } => {
                 self.expression(ctx, sel);
@@ -468,7 +575,7 @@ impl CellEligibility {
                     for value in item.expressions() {
                         self.expression(ctx, value);
                     }
-                    self.body(ctx, item.body());
+                    self.scope(ctx, item.body());
                 }
             }
             IrStmt::WaitAny { sens, .. } => {
@@ -501,20 +608,15 @@ impl CellEligibility {
             IrStmt::DisplayTyped {
                 args, descriptor, ..
             } => {
-                for arg in args {
-                    match arg {
-                        IrDisplayArg::Packed(value)
-                        | IrDisplayArg::Real(value)
-                        | IrDisplayArg::Strength(value) => self.expression(ctx, value),
-                        IrDisplayArg::String(value) | IrDisplayArg::Text(value) => {
-                            self.string(ctx, value)
-                        }
-                    }
-                }
+                self.display_args(ctx, args);
                 if let Some(value) = descriptor {
                     self.expression(ctx, value);
                 }
             }
+            // The formatter takes values (`Frame::formatted_arguments`) and
+            // has consumed them when the call returns; `$fatal` then ends the
+            // run, which unwinds the frame like `$finish`.
+            IrStmt::Severity { args, .. } => self.display_args(ctx, args),
             IrStmt::Return { value } => {
                 if let Some(value) = value {
                     self.expression(ctx, value);
@@ -523,7 +625,7 @@ impl CellEligibility {
             // Captures, deferred readers, force/inertial sources, clocking,
             // mailbox delivery, native/DPI/VPI and assertion callbacks remain
             // heap-backed until their complete retention graphs are proven.
-            _ => self.proven = false,
+            _ => self.unproven(),
         }
     }
 }
@@ -656,6 +758,14 @@ impl Frame<'_, '_> {
         format!("&{cell}")
     }
 
+    /// The proven cell of a local that owns memory, with the scope node that
+    /// destroys it at its block's end and at every unwind (`disable`, process
+    /// kill, `$finish`). Outside a VPI catalog model a packed cell's node
+    /// stays out of the address index (`llg_value_scope_register_cells`): the
+    /// proof excludes every retainer, and its writes are `llg_ba_local`,
+    /// which neither publishes nor pins. A catalog model writes its locals
+    /// with `llg_ba_from` and lets applications reach them, so its cells stay
+    /// indexed.
     pub(super) fn frame_cell(&mut self, ty: &str, destructor: Option<&str>) -> String {
         let node = self.cell_storage("llg_value_scope_t", "cell_scope");
         if self.layout.storage() == FrameStorage::CStack {
@@ -665,8 +775,10 @@ impl Frame<'_, '_> {
         self.line(format!("{cell} = ({ty}){{0}};"));
         let register = if let Some(destructor) = destructor {
             format!("llg_value_scope_register_object(&{node}, &{cell}, {destructor})")
-        } else {
+        } else if self.ctx.model.vpi_catalog {
             format!("llg_value_scope_register(&{node}, &{cell}, 1)")
+        } else {
+            format!("llg_value_scope_register_cells(&{node}, &{cell}, 1)")
         };
         self.line(format!("(void){register};"));
         format!("&{cell}")

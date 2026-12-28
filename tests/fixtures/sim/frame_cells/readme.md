@@ -92,3 +92,33 @@ in-line local stores leave alone (the expected output is that of a trusted
 commercial simulator). `SystemVerilog-1800-2009.txt` 6.21 L6896:
 "Variables declared inside a static task, function, or block are local in
 scope and default to a static lifetime."
+
+`block_entry.sv`, `block_disable.sv` and `fork_capture.sv` check block
+automatics in processes, tasks and functions whose other statements are not
+all proven (queue methods): an unproven form excludes only the locals of the
+lexical scopes that hold it, so the loop and block locals elsewhere in the
+body are frame cells (pooled when they own nothing, else with a scope node
+outside the address index). `block_entry.sv` checks that they take their
+declared initial value at every entry, in loops with and without delays, in a
+task two processes run at once and in a recursive function whose block
+locals live across the recursive call; `block_disable.sv` leaves blocks with
+wide automatics live by a `disable` from inside and from another process,
+by `disable fork` and by `$finish`; in `fork_capture.sv` a `join_none` branch
+reads its block's automatics, which keep their shared activation frames. The
+expected outputs are those of a trusted commercial simulator.
+`SystemVerilog-1800-2009.txt` 6.21 L6896-6898: "Specific variables within a
+static task, function, or block can be explicitly declared as automatic. Such
+variables have the lifetime of the call or block and are initialized on each
+entry to the call or block"; L6908-6909: "The lifetime of a fork-join block
+(see 9.3.2) shall encompass the execution of all processes spawned by the
+block. The lifetime of a scope enclosing any fork-join block includes the
+lifetime of the fork-join block."; L6913-6914: "Hierarchical references shall
+not be used to access these variables by name."; 9.3.2 L11430-11432:
+"join_none The parent process continues to execute concurrently with all the
+processes spawned by the fork. The spawned processes do not start executing
+until the parent thread executes a blocking statement."; 9.6.2 L12387-12388:
+"The disable statement shall terminate the activity of a task or a named
+block. Execution shall resume at the statement following the block or
+following the task-enabling statement."; 9.6.3 L12548: "The disable fork
+statement terminates all active descendants (subprocesses) of the calling
+process."

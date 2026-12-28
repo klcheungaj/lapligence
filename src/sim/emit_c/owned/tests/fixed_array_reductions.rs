@@ -248,7 +248,7 @@ fn fixed_array_reduction_map_can_read_an_enclosing_formal() {
     let mut frame = Frame::new(&ctx);
     // A raw expression frame does not run the callee's input-owner prologue.
     frame
-        .local("a0", 32, false, false, Some(&number(11, 32)))
+        .local("a0", 32, false, false, Some(&number(11, 32)), None)
         .unwrap();
     let address = frame.lookup("a0").unwrap().address;
     let value = frame.expression(&expr).unwrap();

@@ -89,7 +89,7 @@ fn addressable_real_local_is_heap_backed_and_lexically_owned() {
     };
     let mut frame = Frame::new(&ctx);
     frame.begin_block(&[]);
-    frame.local("result", 0, false, false, None).unwrap();
+    frame.local("result", 0, false, false, None, None).unwrap();
     let local = frame.lookup("result").unwrap();
     assert!(local.automatic);
     assert!(!local.address.starts_with('&'));

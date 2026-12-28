@@ -1590,6 +1590,9 @@ impl<'a, 'm> Frame<'a, 'm> {
         value.shaped = binding.width != 0;
         value
     }
+    /// Declare local `name`; `declaration` is the declaring statement's
+    /// identity (`frame_cells::declaration_id`) for the proof's scoped
+    /// admission, `None` for the locals a frame declares itself.
     fn local(
         &mut self,
         name: &str,
@@ -1597,9 +1600,14 @@ impl<'a, 'm> Frame<'a, 'm> {
         signed: bool,
         two_state: bool,
         init: Option<&IrExpr>,
+        declaration: Option<usize>,
     ) -> Result<(), String> {
         let pointer = self.name("local");
-        let address = if self.cell_eligibility.permits(name) {
+        let eligible = match declaration {
+            Some(declaration) => self.cell_eligibility.admits(name, declaration),
+            None => self.cell_eligibility.permits(name),
+        };
+        let address = if eligible {
             let ty = if width == 0 { "double" } else { "sv4_t" };
             let pooled =
                 self.cell_owns_nothing(width) && self.layout.storage() == FrameStorage::CoFrame;

@@ -36,8 +36,18 @@ not take such an array's nonblocking updates.
 
 NBA destinations, all address/ref/output call actuals and local wait dependencies
 keep heap cells. Typed binding names identify cells; never infer eligibility from
-generated C. Unknown expression/statement forms fail closed for the whole
-procedure. Context-free read-only event evaluators qualify only after scanning
+generated C. An unknown expression/statement form fails closed for every local
+of the lexical scopes that hold it (`CellEligibility::admits`, keyed by the
+declaring `IrStmt::DeclLocal`): a form names a local only inside the local's
+scope, since automatic variables have no hierarchical names (IEEE 1800-2009
+6.21; the frontend rejects such references), and every statement list the
+proof takes as a scope is at least the C block the emitter binds its
+declarations in. A declaration inside an unknown form is never reached, so
+never admitted. The locals a frame declares itself (formals, call
+temporaries, captures), native locals and every local of a VPI catalog model,
+whose applications reach the automatics of task and function frames, keep the
+procedure-wide rule (`CellEligibility::permits`). Displays, severity tasks,
+string formatting and enum names take values and are proven. Context-free read-only event evaluators qualify only after scanning
 their typed reads and wait dependencies; observed cells remain heap-backed.
 Captured evaluator contexts, fork captures, clocking, sampled/assertion operations,
 force/inertial registrations (whose fixed-array sources register element or
@@ -78,10 +88,13 @@ scope node (`Frame::cell_owns_nothing`): nothing reaches it by address (the
 proof), its stores are `llg_ba_local` or, for a real, a write no observer
 watches, and no exit path has anything to release. Wider packed, string and
 handle cells, every cell of a catalog model and every cell on the legacy
-descriptor keep their nodes. The runtime exact-pointer index includes every
-registered cell. Scope end destroys
-payloads and forgets R1 clock history before unregistering/reusing intrusive
-storage; intrusive end with an outstanding retain is a fatal contract violation.
+descriptor keep their nodes. Outside a catalog model a packed cell's node stays
+out of the runtime exact-pointer index and skips the clocking forget at release
+(`llg_value_scope_register_cells`, `Frame::frame_cell`): the proof excludes
+every retainer, and its writes neither publish nor pin. The index includes
+every other registered cell. Scope end destroys
+payloads and forgets the R1 clock history of indexed cells before
+unregistering/reusing intrusive storage; intrusive end with an outstanding retain is a fatal contract violation.
 See the [runtime retainer inventory](../rt/scheduler/readme.md#frame-resident-cells).
 
 ### Narrow owners
