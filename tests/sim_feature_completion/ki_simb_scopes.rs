@@ -36,9 +36,10 @@ fn render(name: &str, source: &str, vpi: bool) -> String {
 /// Packed cells of at most 64 bits and real cells own nothing, so a proven
 /// local of those types keeps a frame cell without a scope node: in a
 /// coroutine a pooled frame field of its block (`Frame::plain_frame_cell`),
-/// which needs no zeroing; a wider cell keeps its zeroed, registered cell,
-/// and so does every cell of a model with the VPI catalog, whose automatics
-/// an application can reach.
+/// which needs no zeroing; a wider cell keeps its zeroed cell, registered
+/// outside the address index (`llg_value_scope_register_cells`), and every
+/// cell of a model with the VPI catalog, whose automatics an application can
+/// reach, keeps an indexed node.
 #[test]
 fn cells_that_own_nothing_register_no_node() {
     let source = r#"
@@ -60,8 +61,13 @@ endmodule
 "#;
     let plain = render("cells.sv", source, false);
     assert_eq!(
-        plain.matches("llg_value_scope_register(").count(),
+        plain.matches("llg_value_scope_register_cells(").count(),
         1,
+        "{plain}"
+    );
+    assert_eq!(
+        plain.matches("llg_value_scope_register(").count(),
+        0,
         "{plain}"
     );
     assert_eq!(

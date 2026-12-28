@@ -93,11 +93,14 @@ fn members_mark_their_frames_only_with_owners() {
                 "vpi={vpi}: {body}"
             );
         }
+        // Its cell's node is outside the address index without the catalog.
         let widen = function_body(&c, "fn_tb_widen");
-        assert!(
-            widen.contains("llg_value_scope_register("),
-            "vpi={vpi}: {widen}"
-        );
+        let register = if vpi {
+            "llg_value_scope_register("
+        } else {
+            "llg_value_scope_register_cells("
+        };
+        assert!(widen.contains(register), "vpi={vpi}: {widen}");
         assert!(widen.contains(FRAME_BASE), "vpi={vpi}: {widen}");
         let count_ones = function_body(&c, "fn_tb_count_ones");
         assert_eq!(
