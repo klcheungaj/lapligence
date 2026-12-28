@@ -4043,6 +4043,47 @@ processes or clock edges, at the cost of a few bytes per object.
   physical cores: -3.5% to +0.4%. Peak RSS: the median of every testbench
   within 64 kB of the base, every row within one 256 kB step.
 
+### Direct row links for static storage; array cells as member outputs
+
+- **Trade-off:** every published write found its storage's wait-source row
+  in the address index: a filter test, then a hash probe for storage with a
+  row (`wait_source_find`, 2.1% of `tb03` and 1.5% of `tb01`, and 31% of a
+  synthetic ring whose links are continuous assignments into unpacked-array
+  cells). A link beside each storage needs memory per storage, and the
+  storage the runtime allocates (automatic, dynamic, class storage) has no
+  place known in advance. Separately, a combinational member that stored
+  an array cell at a constant index declared no outputs, so each of its
+  stores took the ordinary write: a row lookup, a change record and a walk
+  of the row's waiters.
+- **Decision:** the model notes the extents of its static storage first in
+  its storage defaults (`llg_storage_span`); the row of a key inside their
+  envelope sits in that key's slot (one per 8 bytes) of a page table whose
+  pages of 64 slots are made when their first row is linked and kept until
+  the end of the run, so a lookup is a subtraction, a bounds test and two
+  loads, without a probe, and slots take memory only where rows are. The
+  slot is set where the row is created and cleared where it is freed, so a
+  linked storage never reaches the index; the index and its filter keep the
+  rows of every other key. A member stores a dense packed cell of model
+  storage that it selects at a constant index as its output, through the
+  cell's own address. No per-target tunable.
+- **Evidence:** the profiles (997 Hz) show no index lookups left on `tb03` and
+  `tb01`, `wait_source_find` 2.12% -> 0.62% and 1.52% -> 1.04%, and the
+  publication share of `tb03` 7.6% -> 6.3%. CPU time of five alternating
+  rounds each, on a host loaded by other work (load 5 to 10, base `tb03`
+  runs 213 to 288 s): `tb03` 0.97x median (0.99 paired, 2/5), `tb01` 1.02x
+  (0.99 paired, 2/5), `tb19` 1.03x (5/5); the expected 1.3% is inside that
+  noise. A synthetic ring of 4,096 clocked cells with four continuous
+  assignment levels between neighbours through an unpacked array, 5,000
+  cycles: 45.2 -> 20.3 s (2.2x, 5/5); with 1,024 cells and 20,000 cycles
+  13.5 -> 7.5 s (1.8x, 5/5). Most of what remains there is the clock input
+  copy of each cell, which a per-cell clock domain waits on. Outputs are the
+  same on the 38 design testbenches, the perf rows and 1,184 fixtures in the
+  default, `--no-opt`, `--vpi` and `--wave` modes. Perf rows: -7.9% to
+  +2.8% on medians; the four above +1.5% ran five more rounds: three within
+  0.5% or faster, `scheduler.sv` ten times +5.6% and +2.9% (1/5 and 2/5
+  wins, spreads 13% to 28%), ambiguous. Peak RSS: `tb03` +0.4 MB (0.4%),
+  `tb01` +0.25 MB (0.2%), the rows unchanged.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
