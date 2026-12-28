@@ -872,7 +872,7 @@ impl Frame<'_, '_> {
                     ..
                 } => {
                     for (name, width, signed, two_state, initial) in selector_inits {
-                        self.local(name, *width, *signed, *two_state, Some(initial))?;
+                        self.local(name, *width, *signed, *two_state, Some(initial), None)?;
                     }
                     let default = formal.fixed_default.as_ref().map(|value| {
                         IrExpr::new(
@@ -888,6 +888,7 @@ impl Frame<'_, '_> {
                         formal.signed,
                         formal.two_state,
                         init.as_deref().or(default.as_ref()),
+                        None,
                     )?;
                     let temporary = self
                         .lookup(name)
@@ -1610,6 +1611,7 @@ impl Frame<'_, '_> {
                 formal.signed,
                 formal.two_state,
                 initial.as_ref().or(default.as_ref()),
+                None,
             )?;
         }
         let mut targets = Vec::new();

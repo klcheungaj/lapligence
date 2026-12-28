@@ -1,7 +1,8 @@
 //! Pooled scalars: C scalars of fixed types that live only while one
 //! construct renders (a conditional chain's state, a run-time index, a select
 //! plan, a condition, a real or string temporary, an array cell's address) or
-//! one lexical block runs (a coroutine's local cell that owns nothing). A
+//! one lexical block runs (a local's frame cell, a C-stack frame's cell node
+//! and value-scope mark). A
 //! per-site declaration would give every site a stack slot of its own: an
 //! unoptimized build keeps every declared local, and an optimized one cannot
 //! share an address-taken local of one scope. A pool reuses one variable per
@@ -11,11 +12,12 @@
 //!
 //! A slot is released explicitly (`Frame::release_pooled`, a condition right
 //! after its one test: `Frame::release_scalar`, a local cell at the end of its
-//! block: `Frame::end_block`) or when the statement that
-//! reserved it ends (`Frame::statement`), unless it is sticky (a native
-//! temporary, released when it is discarded): every pooled name is named
-//! only by code emitted before then. Slots of a C-stack frame are C locals at
-//! the top of the body. In a coroutine frame a slot's variable is a C local
+//! block: `Frame::end_block`, a C-stack region mark at the region's close) or
+//! when the statement that reserved it ends (`Frame::statement`), unless it is
+//! sticky (a native temporary, released when it is discarded): every pooled
+//! name is named only by code emitted before then. Slots of a C-stack frame
+//! are C locals at the top of the body; a cell or mark is a placeholder until
+//! the body is taken (`Frame::reserve_cell`). In a coroutine frame a slot's variable is a C local
 //! while no suspension lies between its reservation and its release, and a
 //! root frame field otherwise, so its value survives the resume; the name is
 //! a placeholder until the frame's body is finished. A C local's address is
@@ -43,12 +45,19 @@ pub(super) enum Pooled {
     U64,
     /// `double`: a real temporary or a coroutine's real local cell.
     Double,
-    /// `sv4_t`: a coroutine's local cell of 1 to 64 bits, which owns nothing
-    /// (`Frame::plain_frame_cell`).
+    /// `sv4_t`: a local cell of 1 to 64 bits, which owns nothing
+    /// (`Frame::plain_frame_cell`), or a C-stack frame's wider packed cell
+    /// (`Frame::frame_cell`).
     Value,
+    /// `llg_value_scope_t`: the scope node of a C-stack frame's packed cell
+    /// that owns memory (`Frame::frame_cell`). A coroutine's node lives in its
+    /// block's frame layout instead: a C local cannot outlive a return the
+    /// runtime drains later.
+    Node,
     /// `sv4_select_plan_t`: a packed select chain's plan, passed by address.
     SelectPlan,
-    /// `llg_value_scope_t*`: a native temporary's scope.
+    /// `llg_value_scope_t*`: a native temporary's scope, or a C-stack
+    /// frame's value-scope region mark (`regions.rs`).
     Scope,
     /// `llg_string_t*`: a string temporary.
     String,
@@ -59,13 +68,14 @@ pub(super) enum Pooled {
     ConstRealCell,
 }
 
-const POOLED: [Pooled; 13] = [
+const POOLED: [Pooled; 14] = [
     Pooled::U32,
     Pooled::I32,
     Pooled::I64,
     Pooled::U64,
     Pooled::Double,
     Pooled::Value,
+    Pooled::Node,
     Pooled::SelectPlan,
     Pooled::Scope,
     Pooled::String,
@@ -88,6 +98,7 @@ impl Pooled {
             Self::U64 => ("uint64_t", "0u", "u64"),
             Self::Double => ("double", "0.0", "d"),
             Self::Value => ("sv4_t", "{0}", "v"),
+            Self::Node => ("llg_value_scope_t", "{0}", "n"),
             Self::SelectPlan => ("sv4_select_plan_t", "{0}", "sp"),
             Self::Scope => ("llg_value_scope_t*", "NULL", "vs"),
             Self::String => ("llg_string_t*", "NULL", "s"),
@@ -254,6 +265,33 @@ impl ScalarPools {
             })
             .collect()
     }
+    /// Replace each placeholder of a C-stack frame's `code` with its slot's C
+    /// local, counted when the slot was reserved (`Frame::reserve_cell`). Every
+    /// placeholder names a reservation of these pools; one that did not would
+    /// stay in the text and fail the model's C compilation.
+    pub(super) fn resolve_locals<'c>(&self, code: Cow<'c, str>) -> Cow<'c, str> {
+        if !code.contains(PLACEHOLDER) {
+            return code;
+        }
+        let mut output = String::with_capacity(code.len());
+        let mut copied = 0;
+        for (start, _) in code.match_indices(PLACEHOLDER) {
+            if start < copied {
+                continue;
+            }
+            let Some(reservation) = placeholder_id(&code[start..])
+                .and_then(|id| Some((id, self.reservations.get(id)?)))
+            else {
+                continue;
+            };
+            output.push_str(&code[copied..start]);
+            let (id, reservation) = reservation;
+            output.push_str(&reservation.kind.local(reservation.slot));
+            copied = start + placeholder(id).len();
+        }
+        output.push_str(&code[copied..]);
+        Cow::Owned(output)
+    }
     /// Replace each coroutine placeholder in `code` with its slot's C local
     /// or frame field; a reservation still held at the end counts as
     /// crossing when a suspension followed it.
@@ -359,6 +397,19 @@ impl Frame<'_, '_> {
             placeholder(id)
         };
         (id, name)
+    }
+    /// A slot of type `kind` for a local's cell, held until released by id,
+    /// and named by a placeholder in every frame: the frame keys facts by a
+    /// cell's address (`Frame::unobserved_cells`, `Frame::two_state_cells`),
+    /// which must not carry over to the next cell in the slot. A C-stack
+    /// frame's placeholders become its C locals in `Frame::body`.
+    pub(super) fn reserve_cell(&mut self, kind: Pooled) -> (usize, String) {
+        let (id, slot) = self.pools.reserve(kind, true);
+        if self.layout.storage() == FrameStorage::CStack {
+            let count = &mut self.pools.locals[kind.index()];
+            *count = (*count).max(slot + 1);
+        }
+        (id, placeholder(id))
     }
     /// Give back the slot of reservation `id` once nothing names it again.
     pub(super) fn release_pooled(&mut self, id: usize) {

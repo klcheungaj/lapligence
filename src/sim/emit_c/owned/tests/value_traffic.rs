@@ -379,7 +379,7 @@ fn borrowed_local_materializes_using_its_registered_address() {
         sampled_reads: &SampledReads::default(),
     };
     let mut frame = Frame::new(&ctx);
-    frame.local("value", 65, false, false, None).unwrap();
+    frame.local("value", 65, false, false, None, None).unwrap();
     let address = frame.lookup("value").unwrap().address;
     let read = IrExpr::new(IrExprKind::LocalRead("value".into()), 65, false, None);
     let value = frame.operand(&read).unwrap();

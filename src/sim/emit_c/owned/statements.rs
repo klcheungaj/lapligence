@@ -605,7 +605,14 @@ impl Frame<'_, '_> {
                 init,
                 two_state,
             } => {
-                self.local(name, *width, *signed, *two_state, init.as_deref())?;
+                self.local(
+                    name,
+                    *width,
+                    *signed,
+                    *two_state,
+                    init.as_deref(),
+                    Some(frame_cells::declaration_id(statement)),
+                )?;
                 if *two_state && (1..=u64::BITS).contains(width) {
                     self.note_two_state_cell(name);
                 }

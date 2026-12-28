@@ -98,6 +98,9 @@ impl Regions {
 struct Region {
     /// The C variable of the mark, named when the region opened.
     mark: String,
+    /// The pooled slot of a C-stack frame's mark, released when the region
+    /// closes: a mark per block would be a C local per site at -O0.
+    slot: Option<usize>,
     /// Code emitted directly in the region registers an owner.
     owners: bool,
     /// The mark's declaration line, once the region closed with owners.
@@ -113,9 +116,15 @@ impl Frame<'_, '_> {
     /// Open a region whose mark is named for `purpose`, and return its id.
     pub(super) fn open_region(&mut self, purpose: &str) -> usize {
         let id = self.regions.records.len();
-        let mark = self.name(purpose);
+        let (slot, mark) = if self.layout.storage() == FrameStorage::CStack {
+            let (slot, mark) = self.reserve_cell(Pooled::Scope);
+            (Some(slot), mark)
+        } else {
+            (None, self.name(purpose))
+        };
         self.regions.records.push(Region {
             mark,
+            slot,
             owners: false,
             declaration: None,
         });
@@ -133,16 +142,23 @@ impl Frame<'_, '_> {
                 .get_or_insert_with(|| "unbalanced value-scope regions".to_owned());
             return;
         }
+        if let Some(slot) = self.regions.records[id].slot {
+            self.release_pooled(slot);
+        }
         if !self.regions.records[id].owners {
             return;
         }
         let mark = self.regions.records[id].mark.clone();
-        let (declaration, access) = self.declaration_line(
-            "llg_value_scope_t*",
-            &mark,
-            "llg_value_scope_mark()".to_owned(),
-            false,
-        );
+        let (declaration, access) = if self.regions.records[id].slot.is_some() {
+            (format!("{mark} = llg_value_scope_mark();"), mark)
+        } else {
+            self.declaration_line(
+                "llg_value_scope_t*",
+                &mark,
+                "llg_value_scope_mark()".to_owned(),
+                false,
+            )
+        };
         self.regions.records[id].declaration = Some(declaration);
         self.line(format!("llg_value_scopes_end_since({access});"));
     }

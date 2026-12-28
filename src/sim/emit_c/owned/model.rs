@@ -672,6 +672,7 @@ fn render_function<'m>(
                 ty.signed(),
                 ty.two_state(),
                 default.as_ref(),
+                None,
             )?;
             if let Some(binding) = frame.bindings.get_outermost_mut("_ret") {
                 binding.shortreal = matches!(ty, IrType::Real { shortreal: true });
@@ -927,6 +928,7 @@ fn render_function<'m>(
             if formal.real { 0 } else { formal.width },
             formal.signed,
             formal.two_state,
+            None,
             None,
         )?;
         if let Some(binding) = frame.bindings.get_outermost_mut(&name) {

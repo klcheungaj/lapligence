@@ -277,6 +277,7 @@ impl Frame<'_, '_> {
             ty.signed(),
             ty.two_state(),
             default.as_ref(),
+            None,
         )?;
         if let Some(binding) = self.bindings.get_innermost_mut("_ret") {
             binding.shortreal = matches!(ty, IrType::Real { shortreal: true });
@@ -294,6 +295,7 @@ impl Frame<'_, '_> {
                 if formal.real { 0 } else { formal.width },
                 formal.signed,
                 formal.two_state,
+                None,
                 None,
             )?;
             let local = self

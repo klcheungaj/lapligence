@@ -12,7 +12,10 @@ destructor order; drain it before destroying root/embedded/arena frames. Retaine
 heap cells still detach until final release. Intrusive scope end requires exactly
 one lexical reference; an outstanding retain fails before unlinking the owner.
 Both paths keep the exact-pointer index and call `llg_clocking_forget_signal`
-on every packed descriptor at final release.
+on every packed descriptor at final release, except packed frame cells
+registered by `llg_value_scope_register_cells`: the emitter's proof keeps
+their addresses from every retainer below and from every publishing write,
+so, like the temporaries, they skip both.
 Coroutine nodes/cells must reside in the frame even without resume sites:
 termination can return from the C entry before the runtime drains its owners.
 Only frame-less functions with common-return cleanup may use C-stack cells.

@@ -1639,6 +1639,11 @@ impl<'a, 'm> Frame<'a, 'm> {
         value.shaped = binding.width != 0;
         value
     }
+    /// Declare local `name`; `declaration` is the declaring statement's
+    /// identity (`frame_cells::declaration_id`) for the proof's scoped
+    /// admission, `None` for the locals a frame declares itself. A VPI
+    /// catalog model keeps the procedure-wide rule: its applications reach
+    /// the automatics of task and function frames.
     fn local(
         &mut self,
         name: &str,
@@ -1646,12 +1651,19 @@ impl<'a, 'm> Frame<'a, 'm> {
         signed: bool,
         two_state: bool,
         init: Option<&IrExpr>,
+        declaration: Option<usize>,
     ) -> Result<(), String> {
         let pointer = self.name("local");
-        let address = if self.cell_eligibility.permits(name) {
+        let eligible = match declaration {
+            Some(declaration) if !self.ctx.model.vpi_catalog => {
+                self.cell_eligibility.admits(name, declaration)
+            }
+            _ => self.cell_eligibility.permits(name),
+        };
+        let address = if eligible {
             let ty = if width == 0 { "double" } else { "sv4_t" };
             let pooled =
-                self.cell_owns_nothing(width) && self.layout.storage() == FrameStorage::CoFrame;
+                self.cell_owns_nothing(width) || self.layout.storage() == FrameStorage::CStack;
             let cell = if self.cell_owns_nothing(width) {
                 self.plain_frame_cell(ty)
             } else {
@@ -1944,6 +1956,12 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// unused variable); a body without such locals is the buffer itself.
     pub(super) fn body(&self) -> Cow<'_, str> {
         let code = self.resolve_frame_ends(self.resolve_regions(&self.code));
+        // A coroutine resolves its placeholders when its frame is laid out.
+        let code = if self.layout.storage() == FrameStorage::CStack {
+            self.pools.resolve_locals(code)
+        } else {
+            code
+        };
         let code = if self.native_use_checks == 0 {
             code
         } else {

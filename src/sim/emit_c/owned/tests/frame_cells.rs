@@ -263,3 +263,130 @@ fn context_free_wait_evaluators_exclude_their_typed_reads_only() {
     }
     assert!(!policy(&model, &[statement]).permits("private"));
 }
+
+fn declare(name: &str) -> IrStmt {
+    IrStmt::DeclLocal {
+        name: name.into(),
+        width: 65,
+        signed: false,
+        init: None,
+        two_state: false,
+    }
+}
+
+fn unproven_form() -> IrStmt {
+    IrStmt::VpiCall {
+        site: 0,
+        name: "$foreign".into(),
+        args: Vec::new(),
+    }
+}
+
+/// The admission of the declaration `statement` under `eligibility`.
+fn admits(
+    eligibility: &super::super::frame_cells::CellEligibility,
+    name: &str,
+    statement: &IrStmt,
+) -> bool {
+    eligibility.admits(name, super::super::frame_cells::declaration_id(statement))
+}
+
+// An unproven form excludes the locals of the scopes that hold it, not those
+// of sibling, nested or enclosing-but-disjoint blocks; `permits`, the rule
+// for locals without a declaration statement, stays procedure-wide.
+#[test]
+fn unproven_forms_exclude_only_the_locals_of_their_scopes() {
+    let model = numeric_model();
+    let statements = vec![
+        declare("outer"),
+        IrStmt::Block(vec![declare("a"), unproven_form()]),
+        IrStmt::Block(vec![declare("b"), IrStmt::Block(vec![declare("nested")])]),
+        IrStmt::If {
+            cond: number(1, 65),
+            then_: vec![declare("then_local"), unproven_form()],
+            els: Some(vec![declare("else_local")]),
+            check: IrUniquePriorityCheck::None,
+        },
+    ];
+    let eligibility = policy(&model, &statements);
+    let IrStmt::Block(first) = &statements[1] else {
+        unreachable!()
+    };
+    let IrStmt::Block(second) = &statements[2] else {
+        unreachable!()
+    };
+    let IrStmt::Block(nested) = &second[1] else {
+        unreachable!()
+    };
+    let IrStmt::If { then_, els, .. } = &statements[3] else {
+        unreachable!()
+    };
+    let els = els.as_ref().unwrap();
+    assert!(!admits(&eligibility, "outer", &statements[0]));
+    assert!(!admits(&eligibility, "a", &first[0]));
+    assert!(admits(&eligibility, "b", &second[0]));
+    assert!(admits(&eligibility, "nested", &nested[0]));
+    assert!(!admits(&eligibility, "then_local", &then_[0]));
+    assert!(admits(&eligibility, "else_local", &els[0]));
+    assert!(!eligibility.permits("b"));
+}
+
+// A loop variable's scope is the whole loop: an unproven form in the body
+// excludes it, one after the loop does not; a name a proven form retains
+// stays excluded everywhere; a declaration the proof never reached (inside
+// an unproven form) is not admitted.
+#[test]
+fn loop_variables_retained_names_and_unreached_declarations() {
+    let model = numeric_model();
+    let for_loop = |body: Vec<IrStmt>| IrStmt::For {
+        init: vec![declare("k")],
+        cond: number(1, 65),
+        incr: Vec::new(),
+        body,
+    };
+    let statements = vec![
+        for_loop(vec![declare("t"), unproven_form()]),
+        for_loop(vec![
+            declare("u"),
+            IrStmt::Assign {
+                lhs: target("u"),
+                rhs: number(1, 65),
+                nba: true,
+            },
+        ]),
+        unproven_form(),
+    ];
+    let eligibility = policy(&model, &statements);
+    let (
+        IrStmt::For {
+            init: first,
+            body: first_body,
+            ..
+        },
+        IrStmt::For {
+            init: second,
+            body: second_body,
+            ..
+        },
+    ) = (&statements[0], &statements[1])
+    else {
+        unreachable!()
+    };
+    assert!(!admits(&eligibility, "k", &first[0]));
+    assert!(!admits(&eligibility, "t", &first_body[0]));
+    assert!(admits(&eligibility, "k", &second[0]));
+    assert!(!admits(&eligibility, "u", &second_body[0]));
+    let unreached = declare("k");
+    assert!(!admits(&eligibility, "k", &unreached));
+}
+
+// A procedure without unproven forms admits by name, as `permits` does,
+// also a declaration the proof did not reach.
+#[test]
+fn proven_procedures_admit_every_declaration_by_name() {
+    let model = numeric_model();
+    let statements = vec![IrStmt::Block(vec![declare("a")])];
+    let eligibility = policy(&model, &statements);
+    assert!(eligibility.permits("a"));
+    assert!(admits(&eligibility, "a", &declare("a")));
+}

@@ -401,33 +401,83 @@ fn block_locals_run() {
     );
 }
 
-/// A design of `block_locals.sv`'s task at each of `lengths` sites, every
-/// one called.
-fn block_locals_design(lengths: &[usize]) -> String {
-    let source = std::fs::read_to_string(fixture("block_locals.sv")).expect("read fixture");
-    let mut design = "`timescale 1ns / 1ns\nmodule tb;\n".to_owned();
+/// Reference simulator values of the function block-locals fixture.
+#[test]
+fn function_block_locals_run() {
+    sim_cli::run_case(
+        SUITE,
+        "function_block_locals",
+        "func=4c910da4\nfunc_xz=002e0007\ntrace=2\n",
+        "",
+        &[],
+    );
+}
+
+/// A block-locals fixture's subroutine whose sites the frame test repeats.
+struct BlockLocals {
+    fixture: &'static str,
+    /// The module items the subroutine uses, before it.
+    items: &'static str,
+    head: &'static str,
+    name: &'static str,
+    tail: &'static str,
+    /// A coroutine, whose generated frame layout is checked too.
+    coroutine: bool,
+}
+
+/// `block_locals.sv`'s task: its locals are coroutine frame cells.
+const TASK_BLOCK_LOCALS: BlockLocals = BlockLocals {
+    fixture: "block_locals.sv",
+    items: "",
+    head: "task automatic ",
+    name: "task",
+    tail: "endtask\n",
+    coroutine: true,
+};
+
+/// `function_block_locals.sv`'s function: its locals are C-stack cells.
+const FUNCTION_BLOCK_LOCALS: BlockLocals = BlockLocals {
+    fixture: "function_block_locals.sv",
+    items: "    int trace[$];\n",
+    head: "function automatic logic [31:0] ",
+    name: "func",
+    tail: "endfunction\n",
+    coroutine: false,
+};
+
+/// A design of `subroutine` at each of `lengths` sites, every one called.
+fn block_locals_design(subroutine: &BlockLocals, lengths: &[usize]) -> String {
+    let source = std::fs::read_to_string(fixture(subroutine.fixture)).expect("read fixture");
+    let mut design = format!("`timescale 1ns / 1ns\nmodule tb;\n{}", subroutine.items);
     let mut calls = String::new();
     for &sites in lengths {
         design.push_str("    ");
         design.push_str(&repeated_subroutine(
             &source,
-            "task automatic ",
-            "task",
-            "endtask\n",
+            subroutine.head,
+            subroutine.name,
+            subroutine.tail,
             sites,
         ));
-        calls.push_str(&format!(
-            "        task_{sites}(32'd54321, o);\n        $display(\"%h\", o);\n"
-        ));
+        let name = format!("{}_{sites}", subroutine.name);
+        calls.push_str(&if subroutine.coroutine {
+            format!("        {name}(32'd54321, o);\n        $display(\"%h\", o);\n")
+        } else {
+            format!("        $display(\"%h\", {name}(32'd54321));\n")
+        });
     }
     format!("{design}    logic [31:0] o;\n    initial begin\n{calls}    end\nendmodule\n")
 }
 
-/// The frames of `block_locals.sv`'s task at 10 and 100 sites in `mode`:
-/// the coroutine frame the generator lays out and the native frame of each
-/// GCC/Clang with `-fstack-usage` at -O0 and -O3. Neither grows with the
-/// number of blocks that declare locals: their cells are pooled.
-fn assert_block_local_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
+/// The frames of `subroutine` at 10 and 100 sites in `mode`: the coroutine
+/// frame the generator lays out and the native frame of each GCC/Clang with
+/// `-fstack-usage` at -O0 and -O3. Neither grows with the number of blocks
+/// that declare locals: their cells are pooled.
+fn assert_block_local_frames_flat(
+    subroutine: &BlockLocals,
+    mode: &str,
+    options: &sim::opt::OptConfig,
+) {
     let scratch = sim_harness::TempDir::new("stack-blocks").expect("create scratch directory");
     let compilers = ["gcc", "clang"]
         .into_iter()
@@ -435,23 +485,31 @@ fn assert_block_local_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
         .collect::<Vec<_>>();
     let lengths = [10, 100];
     let path = scratch.path().join("blocks.sv");
-    std::fs::write(&path, block_locals_design(&lengths)).expect("write design");
+    std::fs::write(&path, block_locals_design(subroutine, &lengths)).expect("write design");
     let model = generate(&path, options);
-    let estimate = |sites: usize| coroutine_frame_estimate(&model, &format!("fn_tb_task_{sites}"));
-    assert!(
-        estimate(100) <= estimate(10) + SITE_SLACK,
-        "{mode}: task_100 coroutine frame {} B grows over task_10 {} B",
-        estimate(100),
-        estimate(10)
-    );
+    let function = |sites: usize| format!("fn_tb_{}_{sites}", subroutine.name);
+    if subroutine.coroutine {
+        let estimate = |sites: usize| coroutine_frame_estimate(&model, &function(sites));
+        assert!(
+            estimate(100) <= estimate(10) + SITE_SLACK,
+            "{mode}: {} coroutine frame {} B grows over {} {} B",
+            function(100),
+            estimate(100),
+            function(10),
+            estimate(10)
+        );
+    }
     for compiler in &compilers {
         for level in ["-O0", "-O3"] {
             let rows = frame_sizes(compiler, level, &model, scratch.path());
             let (short, long) = (
-                frame_of(&rows, "fn_tb_task_10"),
-                frame_of(&rows, "fn_tb_task_100"),
+                frame_of(&rows, &function(10)),
+                frame_of(&rows, &function(100)),
             );
-            eprintln!("{compiler} {level} ({mode}): task 10 sites {short} B, 100 sites {long} B");
+            eprintln!(
+                "{compiler} {level} ({mode}): {} 10 sites {short} B, 100 sites {long} B",
+                subroutine.name
+            );
             let slack = if level == "-O0" {
                 SITE_SLACK
             } else {
@@ -459,7 +517,8 @@ fn assert_block_local_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
             };
             assert!(
                 long <= LONG_BODY_FRAME_BOUND && long <= short + slack,
-                "{compiler} {level} ({mode}): task_100 frame {long} B grows over {short} B at 10 sites"
+                "{compiler} {level} ({mode}): {} frame {long} B grows over {short} B at 10 sites",
+                function(100)
             );
         }
     }
@@ -470,12 +529,37 @@ fn assert_block_local_frames_flat(mode: &str, options: &sim::opt::OptConfig) {
 
 #[test]
 fn block_local_frames_are_flat() {
-    assert_block_local_frames_flat("default", &sim::opt::OptConfig::default());
+    assert_block_local_frames_flat(
+        &TASK_BLOCK_LOCALS,
+        "default",
+        &sim::opt::OptConfig::default(),
+    );
 }
 
 #[test]
 fn block_local_frames_are_flat_without_optimization() {
-    assert_block_local_frames_flat("no-opt", &sim::opt::OptConfig::none());
+    assert_block_local_frames_flat(&TASK_BLOCK_LOCALS, "no-opt", &sim::opt::OptConfig::none());
+}
+
+/// A function's block automatics beside a form the cell proof does not
+/// cover are frame cells pooled across sibling blocks, wide ones with their
+/// scope nodes, so its native frame does not grow with its blocks.
+#[test]
+fn function_block_local_frames_are_flat() {
+    assert_block_local_frames_flat(
+        &FUNCTION_BLOCK_LOCALS,
+        "default",
+        &sim::opt::OptConfig::default(),
+    );
+}
+
+#[test]
+fn function_block_local_frames_are_flat_without_optimization() {
+    assert_block_local_frames_flat(
+        &FUNCTION_BLOCK_LOCALS,
+        "no-opt",
+        &sim::opt::OptConfig::none(),
+    );
 }
 
 /// Independent model of `mix` in `deep_recursion.sv`: 64-bit wrapping

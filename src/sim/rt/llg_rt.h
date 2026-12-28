@@ -1520,6 +1520,11 @@ llg_value_scope_t* llg_value_scope_begin_temporaries(size_t count);
 // node/cells. The same storage may be registered again after end/unwind.
 llg_value_scope_t* llg_value_scope_register(llg_value_scope_t* node,
                                           sv4_t* values, size_t count);
+// As above for packed frame cells whose addresses, by the emitter's proof,
+// reach no retainer and no write that publishes: like the temporaries, they
+// skip the address index and, at release, the clocking/change forget.
+llg_value_scope_t* llg_value_scope_register_cells(llg_value_scope_t* node,
+                                                sv4_t* values, size_t count);
 // As above for zero-initialized native payloads. Destructor borrows the payload.
 llg_value_scope_t* llg_value_scope_register_object(llg_value_scope_t* node,
     void* object, void (*destroy)(void*));

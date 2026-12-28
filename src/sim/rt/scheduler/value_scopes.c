@@ -401,6 +401,13 @@ llg_value_scope_t* llg_value_scope_register(llg_value_scope_t* node,
     return value_scope_register(node);
 }
 
+LLG_WARM llg_value_scope_t* llg_value_scope_register_cells(llg_value_scope_t* node,
+                                                         sv4_t* values, size_t count) {
+    *node = (llg_value_scope_t){.intrusive = 1, .count = count, .values = values,
+                                .destroy_object = value_scope_private_tag};
+    return value_scope_register(node);
+}
+
 llg_value_scope_t* llg_value_scope_register_object(llg_value_scope_t* node,
     void* object, void (*destroy)(void*)) {
     *node = (llg_value_scope_t){.intrusive = 1, .object = object,

@@ -509,7 +509,7 @@ impl Frame<'_, '_> {
         if (initial.width == 0) != (storage.kind() == StorageKind::Real) {
             return Err("capture representation does not match its expression".to_owned());
         }
-        self.local(name, initial.width, initial.signed, false, None)?;
+        self.local(name, initial.width, initial.signed, false, None, None)?;
         let binding = self
             .lookup(name)
             .ok_or_else(|| "missing capture owner".to_owned())?;
