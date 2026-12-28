@@ -2284,6 +2284,47 @@ processes or clock edges, at the cost of a few bytes per object.
   by 6.0 % on `tb17` (its link-time optimization) and 30 ms (12 %) on
   the chain, at most 1.8 % elsewhere.
 
+### Generate-loop siblings
+
+- **Trade-off:** the iterations of one continuous assignment of a generate
+  loop are members of their own (T1-D15), each paying a take from its rank's
+  queue, a call, a store and a walk of its readers, while all of them read
+  slices of the same vectors and store parts of one target; in `tb03`
+  four fifths of the members are such iterations. Evaluating them as one
+  member saves that machinery and stores the target a word at a time, but a
+  change of any iteration's input evaluates all of them, their waiters run
+  where the group is evaluated (decision T1-D19, as T1-D17), and the group's
+  root carries the code of all its iterations.
+- **Decision (simb-sibling-vectors):** the iterations of one statement of
+  one instance join one card 7 group when they read the same sources and
+  store constant parts of one storage or whole nets of one declaration; a
+  source is a storage, or the outputs of another statement's iterations that
+  qualify the same way, so the levels of a reduction tree stay siblings. A
+  group holds at most `LLG_SIBLING_GROUP_MEMBERS` (256) members, its roots
+  have one rank, and the root stores each run of contiguous parts in one
+  store of at most 64 bits; when the time-0 hold ends the runtime merges the
+  root's consecutive reader entries whose bits touch, so a change of a
+  shared source walks one entry per group, not one per iteration. Iterations
+  that read storage of their own keep their own evaluations, because a group
+  would evaluate all of them for one register's change. Card 7's
+  observability rule applies: no groups with the VPI catalog or waveforms.
+- **Evidence:** groups absorb 20,384 of the 25,830 members of `tb03`
+  (8,736 with card 7 alone), 6,302 of 14,645 in `tb06` (3,010) and 737 of
+  4,512 in `tb07` (190). Without the merged reader entries the walk of the
+  absorbed iterations' readers kept most of the cost (`tb03` profile: 65.6 s
+  in it against 24 s with one entry per group), and in a prototype storing
+  each iteration's part on its own instead of a word at a time ran at 0.80x.
+  Alternating runs on one CPU, 5 rounds: `tb03` 1.88x (240.2 s to
+  128.0 s, 5/5 faster), `tb06` 1.13x (5/5), `tb07` 1.01x (3/5; its
+  combinational work reads a register per lane, and grouping those
+  iterations as well measured 0.96x), `tb19` 1.02x (3/5); peak RSS within
+  0.1 %. No perf row changes beyond its spread: the four rows above +1.5 %
+  (+2.1 % to +6.6 %, spreads 5-19 %) generate the same model C and form no
+  groups, so only the runtime's cold grouping code differs. Model C build
+  time +2.4 % (`tb03`) and +1.7 % (`tb06`); a loop of 10,000 iterations
+  adds 13 % to generation and 44 % to its model C, since each root's body
+  holds its iterations.
+
 ### Clock domains
 
 - **Trade-off:** every clocked process waited on its clock by itself, so at
