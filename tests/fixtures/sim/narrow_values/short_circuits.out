@@ -1,0 +1,60 @@
+and 0 v=0 w=0000 r=0 b=0 count=0
+or 0 v=0 w=0000 r=0 b=0 count=1
+impl 0 v=0 w=0000 r=1 b=0 count=1
+and-bit 0 v=0 w=0000 r=1 b=0 count=1
+or-bit 0 v=0 w=0000 r=1 b=0 count=2
+and-x 0 v=0 w=0000 r=0 b=0 count=2
+if-and 0 not taken
+if-or 0 not taken count=3
+if-chain 0 taken count=4
+and 1 v=1 w=0000 r=1 b=0 count=5
+or 1 v=1 w=0000 r=1 b=0 count=5
+impl 1 v=1 w=0000 r=1 b=0 count=6
+and-bit 1 v=1 w=0000 r=1 b=1 count=7
+or-bit 1 v=1 w=0000 r=1 b=1 count=7
+and-x 1 v=1 w=0000 r=x b=1 count=8
+if-and 1 taken
+if-or 1 taken count=8
+if-chain 1 not taken count=8
+and 2 v=x w=0000 r=x b=1 count=9
+or 2 v=x w=0000 r=1 b=1 count=10
+impl 2 v=x w=0000 r=1 b=1 count=11
+and-bit 2 v=x w=0000 r=1 b=0 count=12
+or-bit 2 v=x w=0000 r=1 b=0 count=13
+and-x 2 v=x w=0000 r=x b=0 count=14
+if-and 2 not taken
+if-or 2 not taken count=15
+if-chain 2 not taken count=16
+and 3 v=z w=0000 r=x b=0 count=17
+or 3 v=z w=0000 r=1 b=0 count=18
+impl 3 v=z w=0000 r=1 b=0 count=19
+and-bit 3 v=z w=0000 r=1 b=0 count=20
+or-bit 3 v=z w=0000 r=1 b=0 count=21
+and-x 3 v=z w=0000 r=x b=0 count=22
+if-and 3 not taken
+if-or 3 not taken count=23
+if-chain 3 not taken count=24
+wand 0 v=z w=0000 r=0 b=0 count=24
+wor 0 v=z w=0000 r=1 b=0 count=25
+nested 0 v=z w=0000 r=0 b=0 count=25
+call-first 0 v=z w=0000 r=0 b=0 count=26
+wand 1 v=z w=00x0 r=x b=0 count=27
+wor 1 v=z w=00x0 r=1 b=0 count=28
+nested 1 v=z w=00x0 r=x b=0 count=29
+call-first 1 v=z w=00x0 r=x b=0 count=30
+wand 2 v=z w=0100 r=1 b=0 count=31
+wor 2 v=z w=0100 r=1 b=0 count=31
+nested 2 v=z w=0100 r=1 b=0 count=32
+call-first 2 v=z w=0100 r=1 b=0 count=33
+wand 3 v=z w=z000 r=x b=0 count=34
+wor 3 v=z w=z000 r=1 b=0 count=35
+nested 3 v=z w=z000 r=x b=0 count=36
+call-first 3 v=z w=z000 r=x b=0 count=37
+wand 4 v=z w=1x00 r=1 b=0 count=38
+wor 4 v=z w=1x00 r=1 b=0 count=38
+nested 4 v=z w=1x00 r=1 b=0 count=39
+call-first 4 v=z w=1x00 r=1 b=0 count=40
+size 1 v=1 w=1x00 r=1 b=0 count=41
+size 2 v=1 w=1x00 r=0 b=0 count=41
+sum 1 v=1 w=1x00 r=1 b=0 count=43
+range 1 v=1 w=1x00 r=1 b=0 count=43

@@ -1,13 +1,22 @@
 //! Container calls consume only explicitly prepared operand snapshots.
 use super::*;
+
+/// A rendered container expression.
+pub(super) enum Rendered {
+    /// A C expression of its value's descriptor.
+    Value(String),
+    /// A C integer, the value of a query of type `int`.
+    Int(String),
+}
+
 pub(super) fn render(
     frame: &mut Frame<'_, '_>,
     operation: &IrContainerExpr,
     owners: &mut Vec<Value>,
     strings: &mut Vec<NativeValue>,
-) -> Result<String, String> {
+) -> Result<Rendered, String> {
     let ctx = frame.ctx;
-    Ok(match operation {
+    Ok(Rendered::Value(match operation {
         IrContainerExpr::Stream {
             container,
             slice,
@@ -55,10 +64,10 @@ pub(super) fn render(
                     }
                 }
             };
-            format!(
-                "sv4_from_u64((uint64_t){method}(&{}), 32, 1)",
+            return Ok(Rendered::Int(format!(
+                "{method}(&{})",
                 name(frame, *index)?
-            )
+            )));
         }
         IrContainerExpr::Reduce {
             container,
@@ -154,12 +163,12 @@ pub(super) fn render(
                 IrContainerKind::Queue { .. } => "llg_queue_value_element",
                 IrContainerKind::Associative { .. } => "llg_assoc_value_read_integral",
             };
-            format!(
-                "sv4_from_u64((uint64_t)llg_value_container_size({locator}(&{}, {}, {})), 32, 1)",
+            return Ok(Rendered::Int(format!(
+                "llg_value_container_size({locator}(&{}, {}, {}))",
                 name(frame, *container)?,
                 super::indices(frame, owners, indices)?,
                 indices.len()
-            )
+            )));
         }
         IrContainerExpr::GetNestedReal { container, indices } => format!(
             "{}(&{}, {}, {})",
@@ -174,10 +183,10 @@ pub(super) fn render(
         ),
         IrContainerExpr::NestedSizeString { container, key } => {
             let key = key_operand(frame, strings, key)?;
-            format!(
-                "sv4_from_u64((uint64_t)llg_value_container_size(llg_assoc_value_read_string(&{}, ({key}).data, ({key}).len)), 32, 1)",
+            return Ok(Rendered::Int(format!(
+                "llg_value_container_size(llg_assoc_value_read_string(&{}, ({key}).data, ({key}).len))",
                 name(frame, *container)?,
-            )
+            )));
         }
         IrContainerExpr::GetString { container, key } => format!(
             "llg_owned_assoc_get_string(&{}, {})",
@@ -189,26 +198,30 @@ pub(super) fn render(
             name(frame, *container)?,
             key_operand(frame, strings, key)?
         ),
-        IrContainerExpr::Exists { container, key } => format!(
-            "sv4_from_u64({}(&{}, {}), 32, 1)",
-            if ctx.model.containers[*container].element.is_packed() {
-                "llg_assoc_exists_integral"
-            } else {
-                "llg_assoc_value_exists_integral"
-            },
-            name(frame, *container)?,
-            operand(frame, owners, key)?.code
-        ),
-        IrContainerExpr::ExistsString { container, key } => format!(
-            "sv4_from_u64({}(&{}, {}), 32, 1)",
-            if ctx.model.containers[*container].element.is_packed() {
-                "llg_owned_assoc_exists_string"
-            } else {
-                "llg_owned_assoc_value_exists_string"
-            },
-            name(frame, *container)?,
-            key_operand(frame, strings, key)?
-        ),
+        IrContainerExpr::Exists { container, key } => {
+            return Ok(Rendered::Int(format!(
+                "{}(&{}, {})",
+                if ctx.model.containers[*container].element.is_packed() {
+                    "llg_assoc_exists_integral"
+                } else {
+                    "llg_assoc_value_exists_integral"
+                },
+                name(frame, *container)?,
+                operand(frame, owners, key)?.code
+            )))
+        }
+        IrContainerExpr::ExistsString { container, key } => {
+            return Ok(Rendered::Int(format!(
+                "{}(&{}, {})",
+                if ctx.model.containers[*container].element.is_packed() {
+                    "llg_owned_assoc_exists_string"
+                } else {
+                    "llg_owned_assoc_value_exists_string"
+                },
+                name(frame, *container)?,
+                key_operand(frame, strings, key)?
+            )))
+        }
         IrContainerExpr::AssocTraverse {
             container,
             direction,
@@ -231,11 +244,11 @@ pub(super) fn render(
                     IrAssocTraversal::Prev => "llg_assoc_value_prev_integral",
                 }
             };
-            format!(
-                "sv4_from_u64({method}(&{}, {}), 32, 1)",
+            return Ok(Rendered::Int(format!(
+                "{method}(&{}, {})",
                 name(frame, *container)?,
                 frame.address(key_address)?.address
-            )
+            )));
         }
         IrContainerExpr::AssocTraverseString {
             container,
@@ -305,5 +318,5 @@ pub(super) fn render(
                 u8::from(*negate)
             )
         }
-    })
+    }))
 }

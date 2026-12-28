@@ -323,7 +323,10 @@ fn the_model_registers_exactly_the_recorded_snapshots() {
         "static const double* llg_sampled_6;",
     ] {
         let at = source.find(declaration).expect(declaration);
-        assert!(at < source.find("llg_sampled_1)").unwrap(), "{source}");
+        assert!(
+            at < source.find("LLG_NV_A(llg_sampled_1, ").unwrap(),
+            "{source}"
+        );
     }
     assert!(!source.contains("llg_sampled_copy("), "{source}");
 

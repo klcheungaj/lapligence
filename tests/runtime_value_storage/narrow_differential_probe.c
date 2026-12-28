@@ -377,6 +377,17 @@ static void stores(uint32_t w, int32_t s) {
             if (!holds(put, w, s, bits, 0, 0) || !llg_nv_same(&put, &source))
                 fail("put", w, s, bits, w, s, 0, "stored value");
             sv4_destroy(&put);
+            /* A C word put as the emitter puts it (`Frame::word_value`): cut
+             * to the width, it is sv4_from_u64 of the whole word. */
+            ++checks;
+            uint64_t word = next_random();
+            sv4_t from_word = sv4_from_u64(word, w, (int8_t)s), put_word = SV4_EMPTY;
+            llg_nv_put(&put_word, word & m, w, (int8_t)s);
+            if (!llg_nv_same(&put_word, &from_word) ||
+                llg_sv4_signed(put_word) != llg_sv4_signed(from_word))
+                fail("put_word", w, s, word, w, s, 0, "differs from sv4_from_u64");
+            sv4_destroy(&from_word);
+            sv4_destroy(&put_word);
             if (llg_sv4_width(put) != 0)
                 fail("destroy", w, s, bits, w, s, 0, "destroyed value is not empty");
         }
@@ -690,6 +701,11 @@ static void unary_truth_forms(planes_t x, int32_t nz) {
         ++checks;
         if (LLG_NX_TRUE(k) != (word.aval == 1 && word.bval == 0))
             fail("true", w, x.s, x.a, 0, 0, x.b, "differs from the truth of the value");
+        /* Not true but unknown (`Value::unknown_truth`, an ambiguous
+         * predicate's state): no known 1 and an X or Z bit. */
+        ++checks;
+        if ((k == 0 && x.b != 0) != (!sv4_to_bool(X) && sv4_is_unknown(X) != 0))
+            fail("unknown", w, x.s, x.a, 0, 0, x.b, "differs from the unknown truth");
         sv4_destroy(&any);
     }
 #undef FORM

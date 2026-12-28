@@ -1971,6 +1971,59 @@ processes or clock edges, at the cost of a few bytes per object.
   rest move -6% to +5% within a spread of 7% to 40%, and the two above +1.5%
   after ten rounds measure -0.1% and +0.3% over 16 rounds of 10 runs.
 
+### Short circuits with effects, condition temporaries and call leaves
+
+- **Trade-off:** after the case items, alias reads and two-state conversions
+  went in line, the core testbench (`tb06`) still called, per run, 31.1
+  million truth tests of temporaries (`sv4_to_bool_at`: short-circuit results,
+  copies of cells and sampled images, tree temporaries), 12.2 million values
+  built from a C word, 6.3 million `&&` routines and 4.8 million unknown
+  tests. Most came from short circuits whose right operand calls
+  (`valid && ($urandom_range(...) >= t)`), which no tree may hold, and from
+  function and system function results that no tree read in place.
+- **Decision:** a static choice per site, on the compact backend
+  (`owned/narrow/xforms.rs`; the legacy backend keeps the routines):
+  - a short circuit whose right operand has effects tests its left operand
+    by its words, puts the decided bit in place (11.4.7: a known false left
+    operand of `&&` skips the right one, an X one evaluates it) and combines
+    both operands' planes with the trees' logical forms when both keep their
+    shape (`Frame::logical_form`);
+  - a condition tests a narrow `shaped` temporary by its words, and an
+    ambiguous conditional chain takes its state from them;
+  - a call, system function or container method that both renderings
+    evaluate first (a tree's first operand, through unary and binary
+    operators and conversions) is a tree leaf, evaluated before the tree
+    renders so a chain of them nests no rendering frames;
+  - integer results of system functions and container queries, `$urandom`,
+    `$urandom_range` and packed results of subprograms rendered here (not
+    imports or dispatched overrides: their return variable or depth guard
+    puts the type's shape, and a two-state one holds no X or Z) are `shaped`,
+    so trees read them without a shape test, and the two-state ones without
+    an unknown plane; copies of storage, alias cells and sampled images put
+    their words.
+  - Not taken: passing a net alias's visible cell in place to a callee that
+    only reads it. It needs a proof that the callee neither writes, forces
+    nor exports the net while the call runs; copying the cell's words in line
+    already removes the 1.6 million `llg_net_alias_read_to` calls.
+- **Evidence:** release builds, alternating rounds on one CPU per core of a
+  quiet host, outputs identical: `tb06` 1.03x by median CPU time (paired
+  1.03x, 4 of 5; short of the 1.04x aimed at), `tb05` 1.02x (4 of 5), `tb19`
+  1.06x (5 of 5), `tb08` 0.99x by median and 1.00x by minimum (1 of 5),
+  `tb02` 1.00x (one round). On `tb06` the truth tests of temporaries fall
+  from 31.1 to 0.1 million, values built from a word from 12.2 to 0.04
+  million, `&&` routines from 6.3 million to 1 thousand, unknown tests from
+  4.8 million to 4 thousand, inequality and ordering routines from 5.6
+  million to 5 thousand, alias reads
+  from 1.6 million to none, two-state conversions from 1.8 to 0.2 million
+  and copies from 13.6 to 4.8 million. Generated C grows 0.5% (the forms
+  spell both planes), executable text shrinks 0.6%. Three of the 19 perf
+  rows keep their executable; the other 16 move -3.9% to +0.7% by median
+  over five rounds.
+  An unoptimized `llg` evaluates a chain of calls as arguments of calls (a
+  tree whose first leaf is a call) at about the stack cost per level it had
+  before: the first leaf is evaluated ahead of the rendering
+  (`Frame::narrow_render_tree`).
+
 ### Released heap value scopes kept for reuse
 
 - **Trade-off:** a heap value scope is two allocations, the node and its

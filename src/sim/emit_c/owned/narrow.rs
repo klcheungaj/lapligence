@@ -10,9 +10,11 @@
 //! operands (a run-time select out of range) adds its condition to the test. Leaves are
 //! constants, storage read in place, or other pure operands evaluated into temporaries
 //! first, which both branches read; such a leaf is taken only where the exact path
-//! evaluates it unconditionally, so no diagnostic moves. A node with an operand that
-//! can call, mutate or suspend is never part of a tree, so evaluation order is
-//! unchanged. A native node's shape must equal the IR's. Storage, locals, formals,
+//! evaluates it unconditionally, so no diagnostic moves. An operand that calls is a
+//! leaf only where both renderings evaluate it before anything else
+//! ([`Position::first`]); any other node with an operand that can call, mutate or
+//! suspend is never part of a tree, so evaluation order is unchanged. A native node's
+//! shape must equal the IR's. Storage, locals, formals,
 //! cells, constants and net aliases' visible cells keep their type's width and sign
 //! (`rt/value/class.h`), and so does a temporary both of whose renderings put that
 //! shape (`Value::shaped`), so the test reads only their unknown plane (`LLG_NV_B`);
@@ -65,12 +67,25 @@ pub(super) struct Position {
     pub(super) lazy: bool,
     /// Operator levels below the root.
     pub(super) depth: u32,
+    /// Both renderings evaluate the operand before any other part of the
+    /// tree (the root, then the first operand of a unary or binary
+    /// operator or a conversion), where the tree stands for an expression
+    /// evaluated in place ([`Position::FIRST`]).
+    pub(super) first: bool,
 }
 
 impl Position {
     pub(super) const ROOT: Self = Self {
         lazy: false,
         depth: 0,
+        first: false,
+    };
+    /// The root of a tree that is evaluated where the exact path evaluates
+    /// its expression: a value, a condition or a consumer's operand, not a
+    /// store whose target is found first.
+    const FIRST: Self = Self {
+        first: true,
+        ..Self::ROOT
     };
     pub(super) fn below(self) -> Self {
         Self {
@@ -80,6 +95,14 @@ impl Position {
     }
     pub(super) fn lazily(self) -> Self {
         Self { lazy: true, ..self }
+    }
+    /// An operand that either rendering may evaluate after another part of
+    /// the tree.
+    pub(super) fn later(self) -> Self {
+        Self {
+            first: false,
+            ..self
+        }
     }
 }
 
@@ -267,7 +290,8 @@ pub(super) struct NarrowLeaf {
 
 /// A leaf as the native rendering read it: its descriptor address, whether
 /// it is a temporary (whose shape only its exact routine defines), and
-/// whether it is a two-state cell (no unknown plane to read).
+/// whether it is a two-state cell or holds no X or Z (no unknown plane to
+/// read).
 struct XLeaf {
     key: usize,
     address: String,
@@ -355,6 +379,13 @@ pub(super) struct Tree {
     /// Every leaf the native rendering read, for the in-line exact forms
     /// (`xforms.rs`).
     xleaves: Vec<XLeaf>,
+    /// Leaves whose temporaries hold their planned shape and no X or Z
+    /// (`Value::shaped` and `Value::two_state`): no unknown plane to read.
+    known: Vec<usize>,
+    /// The leaf with effects evaluated before the tree renders
+    /// ([`Frame::narrow_render_tree`]), and its address, until the rendering
+    /// reads it.
+    first: Option<(usize, Option<(String, bool)>)>,
     /// C lines the known branch runs before it reads the native expression:
     /// each wide operator, comparison and reduction is a statement of its
     /// own over constants and loads that writes its scratch words, so no
@@ -526,6 +557,33 @@ pub(super) fn pure(expr: &IrExpr, depth: u32) -> bool {
     }
 }
 
+/// Whether `expr` is an operand with effects that may stand as a tree's
+/// first leaf ([`Position::first`]): a function call, a system function or a
+/// container method, each evaluated by itself into its temporary, with
+/// nothing that suspends.
+fn first_leaf(expr: &IrExpr) -> bool {
+    matches!(
+        expr.kind,
+        IrExprKind::CallFn(_) | IrExprKind::SysFunc(_) | IrExprKind::Container(_)
+    )
+}
+
+/// The leaf with effects a tree evaluates before anything else, if any: the
+/// end of the chain of first operands ([`Position::first`]).
+fn first_effect_leaf<'e>(plan: &Plan<'e>) -> Option<(&'e IrExpr, Shape)> {
+    let mut plan = plan;
+    loop {
+        plan = match plan {
+            Plan::Leaf { expr, shape } => return first_leaf(expr).then_some((*expr, *shape)),
+            Plan::Node {
+                op: Op::Unary(_, a) | Op::Binary(_, a, _) | Op::Convert { a, .. },
+                ..
+            } => a,
+            _ => return None,
+        };
+    }
+}
+
 impl<'m> Frame<'_, 'm> {
     /// Whether `expr` is storage this frame reads in place, with nothing to
     /// evaluate, and the shape of that storage.
@@ -561,12 +619,15 @@ impl<'m> Frame<'_, 'm> {
     }
 
     /// `expr` as a leaf: plain storage anywhere, or a general leaf where it
-    /// is evaluated unconditionally (not `at.lazy`). `wide` admits a
-    /// descriptor of any width, the base of a select.
+    /// is evaluated unconditionally (not `at.lazy`): pure, or an operand
+    /// with effects that both renderings evaluate first (`at.first`), so
+    /// the order of every effect and read is the exact path's. `wide` admits
+    /// a descriptor of any width, the base of a select.
     fn narrow_leaf<'e>(&self, expr: &'e IrExpr, at: Position, wide: bool) -> Option<Plan<'e>> {
         let shape = match self.narrow_plain_leaf(expr) {
             Some(shape) => shape,
             None if !at.lazy && pure(expr, 0) => Shape::of(expr),
+            None if !at.lazy && at.first && at.depth > 0 && first_leaf(expr) => Shape::of(expr),
             None => return None,
         };
         // An unknown constant makes the tree's test constant: such a tree
@@ -596,6 +657,7 @@ impl<'m> Frame<'_, 'm> {
     /// The base of a select: narrow operands as usual, wider ones as a
     /// descriptor leaf.
     fn narrow_base<'e>(&self, base: &'e IrExpr, at: Position) -> Option<(Base<'e>, u32, usize)> {
+        let at = at.later();
         if base.width > NARROW_MAX_BITS {
             // A table read by a run-time index: a pooled constant.
             if let IrExprKind::Const(constant) = &base.kind {
@@ -662,7 +724,7 @@ impl<'m> Frame<'_, 'm> {
                 ) {
                     return None;
                 }
-                let a = self.wide_plan(a, at)?;
+                let a = self.wide_plan(a, at.later())?;
                 let nodes = a.nodes();
                 Plan::node(Op::WideReduce(*op, Box::new(a)), Shape::bit(), expr, nodes)
             }
@@ -677,6 +739,7 @@ impl<'m> Frame<'_, 'm> {
             }
             IrExprKind::Bin { op, a, b } => self.narrow_binary(*op, a, b, expr, at)?,
             IrExprKind::Mux { sel, a, b } if own.narrow() => {
+                let at = at.later();
                 let mut sel = self.narrow_plan(sel, at)?;
                 // `LLG_NV_MUX` names its selector twice: one that holds a
                 // conditional is evaluated separately, so the text of nested
@@ -695,11 +758,11 @@ impl<'m> Frame<'_, 'm> {
                 )
             }
             IrExprKind::Concat { parts } => {
-                let (parts, width, nodes) = self.narrow_parts(parts, at)?;
+                let (parts, width, nodes) = self.narrow_parts(parts, at.later())?;
                 Plan::node(Op::Concat(parts), Shape::new(width, false), expr, nodes)
             }
             IrExprKind::Replicate { count, parts } => {
-                let (parts, width, nodes) = self.narrow_parts(parts, at)?;
+                let (parts, width, nodes) = self.narrow_parts(parts, at.later())?;
                 let total = u64::from(width).checked_mul(*count)?;
                 if *count == 0 || total > u64::from(NARROW_MAX_BITS) {
                     return None;
@@ -724,7 +787,7 @@ impl<'m> Frame<'_, 'm> {
             IrExprKind::BitSel { base, idx } => {
                 let (base, width, nodes) = self.narrow_base(base, at)?;
                 let bit = Shape::new(1, own.signed);
-                let mut index = self.narrow_plan(idx, at)?;
+                let mut index = self.narrow_plan(idx, at.later())?;
                 if let Plan::Const { value, shape, .. } = index {
                     let negative = shape.signed && value >> (shape.width - 1) != 0;
                     if negative || value >= u64::from(width) {
@@ -756,7 +819,7 @@ impl<'m> Frame<'_, 'm> {
                 if own.width > width {
                     return None;
                 }
-                let mut index = self.narrow_plan(base_idx, at)?;
+                let mut index = self.narrow_plan(base_idx, at.later())?;
                 let shape = Shape::new(own.width, own.signed);
                 if let Plan::Const {
                     value,
@@ -901,6 +964,7 @@ impl<'m> Frame<'_, 'm> {
             if !wide_width(common.width) {
                 return None;
             }
+            let at = at.later();
             let a = self.wide_operand(left, common, common.signed, at)?;
             let b = self.wide_operand(right, common, common.signed, at)?;
             let nodes = a.nodes() + b.nodes();
@@ -912,6 +976,7 @@ impl<'m> Frame<'_, 'm> {
             ));
         }
         let a = self.narrow_plan(left, at)?;
+        let at = at.later();
         let mut b = self.narrow_plan(right, if short_circuit { at.lazily() } else { at })?;
         let (sa, sb) = (a.shape(), b.shape());
         let common = Shape::new(sa.width.max(sb.width), sa.signed && sb.signed);
@@ -1044,7 +1109,7 @@ impl<'m> Frame<'_, 'm> {
         ) {
             return None;
         }
-        match self.narrow_native(expr, Position::ROOT)? {
+        match self.narrow_native(expr, Position::FIRST)? {
             plan @ Plan::Node { .. } if plan.shape() == Shape::of(expr) => Some(plan),
             _ => None,
         }
@@ -1080,7 +1145,7 @@ impl<'m> Frame<'_, 'm> {
         converted: Option<(Shape, bool)>,
     ) -> Result<Value, String> {
         let mut tree = Tree::default();
-        let native = self.narrow_render(plan, &mut tree)?;
+        let native = self.narrow_render_tree(plan, &mut tree)?;
         self.narrow_rendered_value(expr, plan, tree, native, converted)
     }
 
@@ -1150,7 +1215,7 @@ impl<'m> Frame<'_, 'm> {
             return Ok(None);
         };
         let mut tree = Tree::default();
-        let native = self.narrow_render(&plan, &mut tree)?;
+        let native = self.narrow_render_tree(&plan, &mut tree)?;
         let condition = tree.exact_test();
         let result = self.pooled_scalar(Pooled::I32, "0".to_owned());
         match (&native, &condition) {
@@ -1286,7 +1351,7 @@ impl<'m> Frame<'_, 'm> {
             return Ok(false);
         };
         let mut tree = Tree::default();
-        let native = self.narrow_render(&plan, &mut tree)?;
+        let native = self.narrow_render_tree(&plan, &mut tree)?;
         if let (Some(native), None) = (&native, tree.exact_test()) {
             self.tree_steps(&mut tree);
             let native = self.consumed_native(consumer, native);
@@ -1384,7 +1449,7 @@ impl<'m> Frame<'_, 'm> {
         consumer: &WordsConsumer,
     ) -> Result<(), String> {
         let mut tree = Tree::default();
-        let native = self.narrow_render(plan, &mut tree)?;
+        let native = self.narrow_render_tree(plan, &mut tree)?;
         let shape = plan.shape();
         let condition = tree.exact_test();
         let xform = match (&native, &condition) {
@@ -1474,6 +1539,9 @@ impl<'m> Frame<'_, 'm> {
             value.width == shape.width && value.signed == shape.signed && value.fill.is_none();
         let address = value.address();
         let temporary = value.slot.is_some() && value.borrowed_address.is_none() && !value.shaped;
+        if planned && value.shaped && value.two_state {
+            tree.known.push(key(expr));
+        }
         // A borrowed element read is no plain leaf: the exact branch reads
         // its cell through the same pointer instead of indexing again.
         if value.slot.is_some() || self.narrow_plain_leaf(expr).is_none() {
@@ -1541,6 +1609,22 @@ impl<'m> Frame<'_, 'm> {
         }
     }
 
+    /// [`Self::narrow_render`] of a whole tree. A leaf with effects that the
+    /// tree evaluates first is evaluated before the rendering descends to it,
+    /// so a chain of such leaves (a call's argument that calls) nests no
+    /// rendering frames: an unoptimized build gives each a large stack frame.
+    fn narrow_render_tree(
+        &mut self,
+        plan: &Plan<'_>,
+        tree: &mut Tree,
+    ) -> Result<Option<String>, String> {
+        if let Some((expr, shape)) = first_effect_leaf(plan) {
+            let found = self.narrow_leaf_address(expr, shape, tree)?;
+            tree.first = Some((key(expr), found));
+        }
+        self.narrow_render(plan, tree)
+    }
+
     /// Render `plan` as a C expression on value words, evaluating its
     /// general leaves first. `None`: a leaf's shape is not the planned one.
     pub(super) fn narrow_render(
@@ -1552,20 +1636,28 @@ impl<'m> Frame<'_, 'm> {
         let (op, shape) = match plan {
             Plan::Const { value, .. } => return Ok(Some(format!("{value}ULL"))),
             Plan::Leaf { expr, shape } => {
-                let Some((address, temporary)) = self.narrow_leaf_address(expr, *shape, tree)?
-                else {
+                let found = match tree.first.take() {
+                    Some((first, found)) if first == key(expr) => found,
+                    other => {
+                        tree.first = other;
+                        self.narrow_leaf_address(expr, *shape, tree)?
+                    }
+                };
+                let Some((address, temporary)) = found else {
                     return Ok(None);
                 };
                 let arguments = format!("{address}, {}, {}", shape.width, u8::from(shape.signed));
+                let two_state =
+                    self.two_state_cells.contains(&address) || tree.known.contains(&key(expr));
                 tree.xleaves.push(XLeaf {
                     key: key(expr),
                     address: address.clone(),
                     temporary,
-                    two_state: self.two_state_cells.contains(&address),
+                    two_state,
                 });
                 if temporary {
                     tree.unknown(format!("LLG_NV_TB({arguments})"));
-                } else if !self.two_state_cells.contains(&address) {
+                } else if !two_state {
                     tree.unknown(format!("LLG_NV_B({arguments})"));
                 }
                 return Ok(Some(format!("LLG_NV_A({arguments})")));

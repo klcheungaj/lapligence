@@ -101,7 +101,7 @@ struct Value {
     two_state: bool,
     /// The descriptor keeps the value's shape (`narrow.rs`): borrowed
     /// storage, or a temporary that only puts of that shape fill. A narrow
-    /// borrowed one is tested by its words in place (`Value::truth`).
+    /// one is tested by its words in place (`Value::truth`).
     shaped: bool,
 }
 
@@ -124,15 +124,19 @@ impl Value {
             format!("sv4_to_real_at({})", self.address())
         }
     }
-    /// The known-one and unknown words of a narrow `shaped` value, read in
-    /// place: what `sv4_to_bool_at` and `sv4_is_unknown_at` test, without
-    /// testing its width.
+    /// The known-one and unknown words of a narrow `shaped` value, borrowed
+    /// or a temporary, read in place: what `sv4_to_bool_at` and
+    /// `sv4_is_unknown_at` test, without testing its width.
     fn truth_words(&self) -> Option<(String, String)> {
         if !self.shaped || self.fill.is_some() || !(1..=u64::BITS).contains(&self.width) {
             return None;
         }
-        let address = self.borrowed_address.as_ref()?;
-        let arguments = format!("{address}, {}, {}", self.width, u8::from(self.signed));
+        let arguments = format!(
+            "{}, {}, {}",
+            self.address(),
+            self.width,
+            u8::from(self.signed)
+        );
         Some((
             format!("(LLG_NV_A({arguments}) & ~LLG_NV_B({arguments}))"),
             format!("LLG_NV_B({arguments})"),
@@ -1310,6 +1314,36 @@ impl<'a, 'm> Frame<'a, 'm> {
         self.assign(&format!("&{}", value.code), &code);
         value
     }
+    /// The known `width`-bit value (1 to 64 bits) of the C integer `word`,
+    /// as `sv4_from_u64` makes it: the word cut to `width` bits and put in
+    /// place, so every path fills the temporary with that shape (`shaped`)
+    /// and no X or Z (`two_state`).
+    fn word_value(&mut self, word: &str, width: u32, signed: bool) -> Value {
+        if !(1..=u64::BITS).contains(&width) {
+            return self.value(
+                format!("sv4_from_u64({word}, {width}, {})", u8::from(signed)),
+                width,
+                signed,
+            );
+        }
+        let mut value = self.reserve(width, signed);
+        let word = if width == u64::BITS {
+            format!("(uint64_t)({word})")
+        } else {
+            format!(
+                "((uint64_t)({word}) & {}ULL)",
+                u64::MAX >> (u64::BITS - width)
+            )
+        };
+        self.line(format!(
+            "llg_nv_put(&{}, {word}, {width}, {});",
+            value.code,
+            u8::from(signed)
+        ));
+        value.shaped = true;
+        value.two_state = true;
+        value
+    }
     /// The real cell at `address`, or 0.0 unless `valid`: a statement, not a
     /// conditional operator, as Clang at -O0 keeps a value live across a
     /// branch in a stack slot of its own at every site.
@@ -1570,6 +1604,21 @@ impl<'a, 'm> Frame<'a, 'm> {
             "llg_nv_put4(&{}, LLG_NV_A({address}, {shape}), {b}, {shape});",
             value.code
         )
+    }
+    /// A copy of the packed storage at `address`, which keeps its type's
+    /// shape (`width`, `signed`): its words put into a narrow temporary on
+    /// the compact backend, a clone otherwise; `shaped` either way.
+    fn shaped_copy(&mut self, address: &str, width: u32, signed: bool) -> Value {
+        let mut value = if self.owns_nothing(width) {
+            let value = self.reserve(width, signed);
+            let put = self.put_words(&value, address);
+            self.line(put);
+            value
+        } else {
+            self.value(format!("sv4_clone({address})"), width, signed)
+        };
+        value.shaped = true;
+        value
     }
     fn read_binding(&mut self, binding: &Binding) -> Value {
         // A copy of the binding's storage, which keeps its type's shape

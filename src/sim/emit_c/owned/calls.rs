@@ -975,6 +975,7 @@ impl Frame<'_, '_> {
             self.line(format!("llg_vpi_next_origin = {origin}u;"));
         }
         let call_mark = self.cancellation_mark();
+        let dynamic_target = virtual_dispatch || virtual_call.is_some();
         let result = if coroutine {
             self.coroutine_call(f, function, &parameters)?;
             None
@@ -998,9 +999,20 @@ impl Frame<'_, '_> {
                 // The callee replaces this initialized slot through its
                 // trailing `_llg_result` destination parameter.
                 let ty = function.ret.expect("packed result has a type");
-                let value = self.reserve(ty.width(), ty.signed());
+                let mut value = self.reserve(ty.width(), ty.signed());
                 parameters.push(format!("&{}", value.code));
                 self.line(format!("{callee}({});", parameters.join(", ")));
+                // A subprogram rendered here (`owned::model`) copies its
+                // return variable, a local or static cell of the return
+                // type, into the destination, and its depth guard puts the
+                // type's X or 0: the result keeps that shape, and a
+                // two-state type's value has no X or Z, as every store into
+                // the variable converts and its default is 0. An import's
+                // thunk or a dispatched override is not covered.
+                if function.dpi.is_none() && !dynamic_target {
+                    value.shaped = true;
+                    value.two_state = ty.two_state();
+                }
                 Some(CallValue::Numeric(value))
             } else if let Some(ty) = function.ret {
                 Some(CallValue::Numeric(self.value(

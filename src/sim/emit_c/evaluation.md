@@ -151,7 +151,19 @@ net aliases (a port bound to part of a resolved net: `llg_net_alias_read`
 clones that cell, which the alias's refresh keeps at the signal's shape) and
 the temporaries of cell reads, which every path fills with the target's shape
 (`Value::shaped`), and the temporaries of trees both of whose branches put
-their shape; a leaf that is another tree's temporary its exact routines filled
+their shape. A function call, a system function or a container method may be
+a tree's first leaf (`narrow::first_leaf`): an operand that both renderings
+evaluate before anything else (the root's first operand, through unary and
+binary operators and conversions), where the tree stands for an expression
+evaluated in place (a value, a condition, a consumer's operand; not a store
+that finds its target first), so every effect and read keeps its order. Its
+temporary is `shaped` when every path of the routine puts the type's shape: a
+system function's or container query's integer put in place
+(`Frame::word_value`), `$urandom` and `$urandom_range`, and a packed result of
+a subprogram rendered here (its return variable or its depth guard's X or 0;
+not an import or a dispatched override), which for a two-state type also
+holds no X or Z, so the tree reads no unknown plane of it. A leaf that is
+another tree's temporary its exact routines filled
 (whose shape is theirs), an indexed select of a wide base, a wide comparison or
 reduction, a power or a streaming cast keeps the routines for the tree. Most
 forms read an operand's may-be-one and known-one words, shorter for an
@@ -167,8 +179,18 @@ nothing), the exact branch converts as a store does, and the value is marked
 so that `convert` adds no second conversion. On the compact backend a
 two-state conversion of a narrow shaped value outside a tree is the in-line
 `LLG_NX_K` of its planes (`Frame::two_state_form`), and a value converted
-already (a known constant, a tree whose root converts) is not converted
-again. Where the store takes a narrow
+already (a known constant, a tree whose root converts, a two-state
+function result) is not converted again. A condition tests a narrow `shaped`
+value, borrowed or a temporary, by its words in place (`Value::truth`). A
+short circuit (`&&`, `||`, `->`) whose right operand cannot be a tree leaf (it
+has effects and runs only when the left one does not decide the result,
+11.4.7) tests its left operand by its words, puts the decided bit in place, and
+on the compact backend combines both operands' planes in line when both are
+`shaped` (`Frame::logical_form`, the forms of a tree's logical operators), so
+its result is `shaped` too; otherwise the routine combines them. Copies of
+narrow storage, of a net alias's visible cell and of a sampled image (each
+Preponed sample copies the signal's storage) put their words in place
+(`Frame::shaped_copy`). Where the store takes a narrow
 value by its words (`Frame::words_consumer`: a shadow's or an array cell
 shadow's update, a combinational member's store, an unobserved local's
 store; `Frame::assign_words` finds a whole target, or a cell from pure
