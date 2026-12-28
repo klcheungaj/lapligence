@@ -2284,6 +2284,47 @@ processes or clock edges, at the cost of a few bytes per object.
   by 6.0 % on `tb17` (its link-time optimization) and 30 ms (12 %) on
   the chain, at most 1.8 % elsewhere.
 
+### Generate-loop siblings
+
+- **Trade-off:** the iterations of one continuous assignment of a generate
+  loop are members of their own (T1-D15), each paying a take from its rank's
+  queue, a call, a store and a walk of its readers, while all of them read
+  slices of the same vectors and store parts of one target; in `tb03`
+  four fifths of the members are such iterations. Evaluating them as one
+  member saves that machinery and stores the target a word at a time, but a
+  change of any iteration's input evaluates all of them, their waiters run
+  where the group is evaluated (decision T1-D19, as T1-D17), and the group's
+  root carries the code of all its iterations.
+- **Decision (simb-sibling-vectors):** the iterations of one statement of
+  one instance join one card 7 group when they read the same sources and
+  store constant parts of one storage or whole nets of one declaration; a
+  source is a storage, or the outputs of another statement's iterations that
+  qualify the same way, so the levels of a reduction tree stay siblings. A
+  group holds at most `LLG_SIBLING_GROUP_MEMBERS` (256) members, its roots
+  have one rank, and the root stores each run of contiguous parts in one
+  store of at most 64 bits; when the time-0 hold ends the runtime merges the
+  root's consecutive reader entries whose bits touch, so a change of a
+  shared source walks one entry per group, not one per iteration. Iterations
+  that read storage of their own keep their own evaluations, because a group
+  would evaluate all of them for one register's change. Card 7's
+  observability rule applies: no groups with the VPI catalog or waveforms.
+- **Evidence:** groups absorb 20,384 of the 25,830 members of `tb03`
+  (8,736 with card 7 alone), 6,302 of 14,645 in `tb06` (3,010) and 737 of
+  4,512 in `tb07` (190). Without the merged reader entries the walk of the
+  absorbed iterations' readers kept most of the cost (`tb03` profile: 65.6 s
+  in it against 24 s with one entry per group), and in a prototype storing
+  each iteration's part on its own instead of a word at a time ran at 0.80x.
+  Alternating runs on one CPU, 5 rounds: `tb03` 1.88x (240.2 s to
+  128.0 s, 5/5 faster), `tb06` 1.13x (5/5), `tb07` 1.01x (3/5; its
+  combinational work reads a register per lane, and grouping those
+  iterations as well measured 0.96x), `tb19` 1.02x (3/5); peak RSS within
+  0.1 %. No perf row changes beyond its spread: the four rows above +1.5 %
+  (+2.1 % to +6.6 %, spreads 5-19 %) generate the same model C and form no
+  groups, so only the runtime's cold grouping code differs. Model C build
+  time +2.4 % (`tb03`) and +1.7 % (`tb06`); a loop of 10,000 iterations
+  adds 13 % to generation and 44 % to its model C, since each root's body
+  holds its iterations.
+
 ### Clock domains
 
 - **Trade-off:** every clocked process waited on its clock by itself, so at
@@ -3194,6 +3235,55 @@ processes or clock edges, at the cost of a few bytes per object.
   `-falign-functions=64` +0.2%, -0.4% and -0.2%; `mul65` never leaves one
   process turn, so its change is the runtime archive's code layout.
 
+### Narrow shadow updates by their words; rare step work behind one word
+
+- **Trade-off:** a changing update of a static shadow of at most 64 bits
+  decoded the variable's width and sign from its descriptor and tested the
+  region on every call, and 93% of the shadows of a large design model
+  started 32 bytes into a cache line, so an update and a commit each read
+  two lines of the shadow. The step loop tested the region callbacks, the
+  inertial updates, the switch networks and the delayed nonblocking updates
+  in every pending test, although most steps of most designs have none of
+  them. The update order, the commit order of every batch (T1-D11, T1-D18)
+  and the region order must not change.
+- **Decision:**
+  - `llg_nba_shadow_update_v` stores the two words into the shadow's value,
+    which keeps the variable's shape from its first update on; its sites run
+    in Active-region turns, so only `LLG_CO_DEBUG` tests the region.
+  - `llg_nba_shadow_t` starts a cache line and is whole lines by
+    construction: its fields share a union with 64-byte-aligned line bytes
+    (one line on the compact backend and 32-bit targets, two for the legacy
+    descriptor), so no backend pads the type for the alignment (MSVC C4324);
+    `_Static_assert`s check the size and alignment.
+  - One word, `g.rare_work`, is set where a region callback, an inertial
+    update or switch work is queued and recomputed when time advances; the
+    pending tests read the lists only while it is set. Delayed nonblocking
+    updates join the queues when time advances to them (`step_advanced`),
+    since one is always due later than its issue, so the NBA pending tests
+    read only the queue heads and the held shadows; `commit_nbas` still
+    promotes them for a commit outside the step loop. `LLG_CO_DEBUG` checks
+    the word and the promotion.
+  - Not kept: requesting the target and row of the shadow a few places
+    ahead while committing (from the held list or from an array of held
+    shadows), and committing an always procedure's shadows as one group
+    (the targets are separate descriptors with separate readers, so there is
+    no wider compare or single fan-out to share).
+- **Evidence:** outputs unchanged: the 38 design testbenches (log hashes),
+  48 fixtures of the reached areas in the default, `--no-opt`, `--vpi` and
+  `--wave` modes, and the focused suites, also under `LLG_CO_DEBUG`. Sampled
+  profiles of `-g` builds (997 Hz, base and tip run side by side): the
+  update's share falls from 2.0-2.2% to 1.4-1.5% of `tb04`'s samples, and the
+  step loop's own share of `tb08` (the commit inlined) from 9.7% to 7.7%. The
+  commit is bound by the misses on the shadows, rows, targets and fan-outs a
+  batch touches: requesting them ahead (both forms) moved the stall into the
+  request instead of removing it (`tb04` 0.983 and 0.992 in paired runs), so
+  neither was kept. Final pass, five alternating rounds per testbench on one
+  core each under a load that varied by up to 40% between rounds (paired
+  median, rounds faster): `tb04` 1.028 (4/5), `tb02` 1.009 (4/5), `tb08`
+  1.018 (4/5), `tb19` 0.983 (2/5). Perf rows (19, 5 batched rounds; the nine
+  above +1.5% rerun with 10): all within -3.9% and +0.9%. Peak RSS unchanged
+  within the 256 KiB steps of the runs (`tb04` +36 kB of 194 MB).
+
 ### Observed passes, sampled reads and sampled consumers
 
 - **Trade-off:** three costs grew with the assertions and sampled reads of a
@@ -4089,6 +4179,47 @@ processes or clock edges, at the cost of a few bytes per object.
   rows, four of them without a shadow), five more rounds each on separate
   physical cores: -3.5% to +0.4%. Peak RSS: the median of every testbench
   within 64 kB of the base, every row within one 256 kB step.
+
+### Direct row links for static storage; array cells as member outputs
+
+- **Trade-off:** every published write found its storage's wait-source row
+  in the address index: a filter test, then a hash probe for storage with a
+  row (`wait_source_find`, 2.1% of `tb03` and 1.5% of `tb01`, and 31% of a
+  synthetic ring whose links are continuous assignments into unpacked-array
+  cells). A link beside each storage needs memory per storage, and the
+  storage the runtime allocates (automatic, dynamic, class storage) has no
+  place known in advance. Separately, a combinational member that stored
+  an array cell at a constant index declared no outputs, so each of its
+  stores took the ordinary write: a row lookup, a change record and a walk
+  of the row's waiters.
+- **Decision:** the model notes the extents of its static storage first in
+  its storage defaults (`llg_storage_span`); the row of a key inside their
+  envelope sits in that key's slot (one per 8 bytes) of a page table whose
+  pages of 64 slots are made when their first row is linked and kept until
+  the end of the run, so a lookup is a subtraction, a bounds test and two
+  loads, without a probe, and slots take memory only where rows are. The
+  slot is set where the row is created and cleared where it is freed, so a
+  linked storage never reaches the index; the index and its filter keep the
+  rows of every other key. A member stores a dense packed cell of model
+  storage that it selects at a constant index as its output, through the
+  cell's own address. No per-target tunable.
+- **Evidence:** the profiles (997 Hz) show no index lookups left on `tb03` and
+  `tb01`, `wait_source_find` 2.12% -> 0.62% and 1.52% -> 1.04%, and the
+  publication share of `tb03` 7.6% -> 6.3%. CPU time of five alternating
+  rounds each, on a host loaded by other work (load 5 to 10, base `tb03`
+  runs 213 to 288 s): `tb03` 0.97x median (0.99 paired, 2/5), `tb01` 1.02x
+  (0.99 paired, 2/5), `tb19` 1.03x (5/5); the expected 1.3% is inside that
+  noise. A synthetic ring of 4,096 clocked cells with four continuous
+  assignment levels between neighbours through an unpacked array, 5,000
+  cycles: 45.2 -> 20.3 s (2.2x, 5/5); with 1,024 cells and 20,000 cycles
+  13.5 -> 7.5 s (1.8x, 5/5). Most of what remains there is the clock input
+  copy of each cell, which a per-cell clock domain waits on. Outputs are the
+  same on the 38 design testbenches, the perf rows and 1,184 fixtures in the
+  default, `--no-opt`, `--vpi` and `--wave` modes. Perf rows: -7.9% to
+  +2.8% on medians; the four above +1.5% ran five more rounds: three within
+  0.5% or faster, `scheduler.sv` ten times +5.6% and +2.9% (1/5 and 2/5
+  wins, spreads 13% to 28%), ambiguous. Peak RSS: `tb03` +0.4 MB (0.4%),
+  `tb01` +0.25 MB (0.2%), the rows unchanged.
 
 ## Rejected or deferred
 

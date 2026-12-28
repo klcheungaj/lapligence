@@ -1,0 +1,23 @@
+3 r=0 dl=0 late=0 dly=0 n2=z
+5 r=3 dl=0 late=0 dly=0 n2=z
+5 strobe cyc=1 r=3 dl=0 cb.r=0
+8 r=3 dl=0 late=50 dly=0 n2=z
+9 r=3 dl=0 late=50 dly=0 n2=1
+15 r=6 dl=1 late=50 dly=0 n2=1
+15 strobe cyc=2 r=6 dl=1 cb.r=3
+19 r=6 dl=1 late=50 dly=0 n2=0
+21 r=6 dl=1 late=50 dly=0 n2=z
+25 r=6 dl=1 late=50 dly=1 n2=z
+25 r=9 dl=1 late=50 dly=1 n2=z
+25 strobe cyc=3 r=9 dl=1 cb.r=6
+28 r=9 dl=1 late=52 dly=1 n2=z
+34 r=9 dl=1 late=52 dly=0 n2=z
+35 r=12 dl=1 late=52 dly=0 n2=z
+35 strobe cyc=4 r=12 dl=1 cb.r=9
+39 r=12 dl=1 late=52 dly=0 n2=0
+45 r=15 dl=4 late=52 dly=0 n2=0
+45 strobe cyc=5 r=15 dl=4 cb.r=12
+48 r=15 dl=4 late=54 dly=0 n2=0
+55 r=18 dl=4 late=54 dly=0 n2=0
+55 strobe cyc=6 r=18 dl=4 cb.r=15
+62 end cyc=6 r=18 dl=4 late=54 dly=0 n2=0

@@ -1227,6 +1227,10 @@ typedef struct {
     // Bit r is set exactly when process_queues[r] holds a process
     // (region_queue_note); the step loop reads it instead of the queues.
     uint32_t queued_regions;
+    // Nonzero while a region callback, a pending inertial update or switch
+    // work may exist: set where each is queued, recomputed at each time
+    // advance (scheduler.c), so the step loop tests one word before those.
+    uint32_t rare_work;
     llg_nba_queue_t nba_queues[LLG_REGION_COUNT];
     // Shadows holding updates for this slot's NBA region, in sequence order;
     // the last one's `next` is `&nba_shadow_end`.
@@ -1253,7 +1257,8 @@ typedef struct {
     size_t wait_sources_capacity;
     size_t n_wait_sources;
     llg_wait_source_t* wait_source_free; // Rows kept for reuse (wait_queues.c).
-    llg_address_filter_t wait_source_filter; // The keys of the rows.
+    llg_address_filter_t wait_source_filter; // The keys of the indexed rows.
+    llg_row_links_t row_links; // Rows of the model's static storage.
     uint64_t now;
     uint64_t design_precision_fs;
     llg_timeformat_state_t time_format;

@@ -114,7 +114,13 @@ The step loop visits a region only when it has work: a queued process (bit
 `r` of `g.queued_regions`, set by `enqueue_region` and cleared through
 `region_queue_note` wherever a queue empties), a region callback due now, the
 pending combinational members (Active), or switch work held for the first
-region that may update nets. A region without work only becomes current: the
+region that may update nets. Region callbacks, inertial updates and switch
+work are rare, so one word (`g.rare_work`) says whether any may exist: it is
+set where each is queued and recomputed when time advances, and a step
+without them tests that word instead of each list. Delayed nonblocking
+updates join the NBA queues once, when time advances to them
+(`step_advanced`): one is always due later than its issue, so the NBA pending
+tests read only the queues and the held shadows. A region without work only becomes current: the
 net and switch flush that ends a drain has nothing to do outside one
 (`nets.c`, deferred net updates). The pending tests over a run of regions
 (`design_pending`, `reactive_pending`, `observed_pending`, `*_before`) test
@@ -164,10 +170,16 @@ number), a wider one and a selected one in the runtime. The first update of a
 batch that changes the variable takes the sequence number its record would
 have taken and links the shadow at the tail of `g.nba_shadow_head`, whose
 numbers so rise with its order; later updates of the batch only replace the
-value. `commit_nbas` merges the shadows with the NBA queue by sequence and
+value. A narrow update that does not finish in line
+(`llg_nba_shadow_update_v`) stores its two words into the shadow's value,
+which keeps the variable's shape from its first update on, so it reads no
+shape; its sites run in Active-region turns, so only `LLG_CO_DEBUG` tests
+the region. `commit_nbas` merges the shadows with the NBA queue by sequence and
 writes each shadow's value once, where the batch's first record to change the
 variable would have been written, so storages are first written, and their
-changes settled, in the same order as queued records give. A selected update
+changes settled, in the same order as queued records give. A shadow starts
+a cache line and is whole lines (`llg_rt.h`), so an update and a commit each
+read one line of it. A selected update
 copies the variable into the shadow when it opens it: the single writer leaves
 nothing else to change it before the commit. Shadows hold updates of the
 issuing slot only, so they follow the matured batch, and a run that ends with
@@ -464,12 +476,22 @@ that observes a record runs them, and they take no place among the functions
 of the others. NBAs that mature from an earlier slot
 commit and check before the NBAs issued in this slot (`g.nba_slot_sequence`).
 Writes outside a turn publish at once. Records and freed wait-source rows are
-pooled, so a storage written in every turn allocates nothing. A static NBA
+pooled, so a storage written in every turn allocates nothing. The model's
+static storage finds its row without a hash: the model notes the extents of
+its storage first in its storage defaults (`llg_storage_span`), and the row of
+a key within their envelope sits in the slot of the key's address in a page
+table (`g.row_links`, one slot per 8 bytes), set when the row is created and
+cleared when it is freed; a page of slots is made when its first row is
+linked, so only storage with rows costs memory. The rows of other keys, the
+storage the runtime allocates (automatic, dynamic, class and sparse-array
+storage), stay in the address index. An extent noted after rows exist moves
+the rows it covers to their links at the next row creation
+(`row_links_cover`). A static NBA
 shadow keeps its target's row, or none, with the count it was found at
 (`nba_shadow_row`). A freed row goes to the pool without its key, so a kept row
 is the target's while it still names the target. No row stays right while no
-row is created (`wait_source_inserts`), or, if the target's filter bit was
-clear, while the filter gains no bit (`wait_source_new_bits`): a waiter that
+row is created (`wait_source_inserts`), or, if the target is indexed and its
+filter bit was clear, while the filter gains no bit (`wait_source_new_bits`): a waiter that
 re-arms after each wake frees and creates its row on its own bit. The filter is
 rebuilt once its set bits outnumber the rows by an eighth of the index; a new
 runtime lifetime voids every kept state (`wait_source_lifetime`). A member's

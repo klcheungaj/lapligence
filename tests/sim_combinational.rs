@@ -295,13 +295,16 @@ fn slice_stores_reach_the_readers_of_any_part() {
     // two links, and the five readers; `always @(hi)` names its event and is
     // no member. Slice, input link, lane, output link, reader: five ranks.
     assert_eq!(members("slices"), (25, 5));
-    // The members of the four iterations share their functions.
+    // The lanes and links of the four iterations share their functions. The
+    // slice assignments of `g` are siblings (decision T1-D19): the first
+    // iteration of each roots their group with a function of its own, and
+    // three absorbed iterations are fewer than a body is shared for.
     let source = render("slices", &OptConfig::default());
     let shared = member_rows(&source)
         .into_iter()
         .filter(|(function, _)| function.starts_with("llg_shared_body_"))
         .count();
-    assert_eq!(shared, 20, "{source}");
+    assert_eq!(shared, 12, "{source}");
 }
 
 #[test]
@@ -357,4 +360,47 @@ fn a_release_reestablishes_a_member_target_at_once() {
         &[],
     );
     assert_eq!(members("release").0, 4);
+}
+
+#[test]
+fn continuous_assignments_into_array_cells_store_member_outputs() {
+    sim_cli::run_case(
+        SUITE,
+        "array_cells",
+        include_str!("fixtures/sim/combinational/array_cells.out"),
+        "INFO: array_cells.sv:65:5: [SIM-001] (tb @ 8 ns) $finish called\n",
+        &[],
+    );
+    // The three assignments and the `always_comb` of `tb`, the four
+    // assignments of each stage and the links of its two ports.
+    assert_eq!(members("array_cells"), (18, 8));
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("array_cells", &options);
+        // Every member names the cells it stores at a constant index as its
+        // outputs and stores them as a member. Without optimization the
+        // stages index `s` by their generate variable, a run-time index, so
+        // their chain's shared body publishes through the ordinary write.
+        let descriptions = source
+            .lines()
+            .filter(|line| line.contains("if (llg_comb_describe(describe,"))
+            .collect::<Vec<_>>();
+        assert_eq!(descriptions.len(), 13, "{source}");
+        let without_outputs = descriptions
+            .iter()
+            .filter(|line| line.contains(", NULL, 0u, "))
+            .count();
+        assert_eq!(
+            without_outputs,
+            usize::from(options == OptConfig::none()),
+            "{source}"
+        );
+        for store in [
+            "llg_comb_store(&G_tb_wide[1ULL], ",
+            "llg_comb_store_bits_v(&G_tb_parts[1ULL], ",
+            "llg_comb_store_v(&G_tb_out[0ULL], ",
+            "llg_comb_store_v(&G_tb_two[2ULL], ",
+        ] {
+            assert!(source.contains(store), "{store}\n{source}");
+        }
+    }
 }

@@ -573,6 +573,7 @@ void llg_rt_cleanup(void) {
     comb_release();
     free(g.wait_sources);
     address_filter_release(&g.wait_source_filter);
+    row_links_release();
     wait_source_lifetime = ++wait_source_inserts;
     ++wait_source_new_bits;
     free(g.all_procs);

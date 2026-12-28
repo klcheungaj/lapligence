@@ -429,6 +429,7 @@ static void insert_region_callback(llg_region_callback_t* entry) {
     }
     entry->next = *slot;
     *slot = entry;
+    g.rare_work = 1;
 }
 
 int32_t llg_schedule_region_callback_after(llg_region_t region,

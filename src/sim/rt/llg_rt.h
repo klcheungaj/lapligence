@@ -2103,6 +2103,13 @@ typedef struct {
 // order of a check's wakes: scheduler readme). The model registers its arrays
 // once at start; the runtime keeps their ranges until llg_rt_cleanup.
 void llg_cells_settle_late(const llg_late_cells_t* arrays, size_t n);
+// The model's static storage: `bytes` from `first`, and `count` objects of
+// `bytes` each at the addresses `storage` lists. The model notes every
+// extent at start, before its processes run; a storage within their envelope
+// finds its wait-source row through a direct link instead of the address
+// index (scheduler readme). The runtime keeps the span until llg_rt_cleanup.
+void llg_storage_span(const void* first, size_t bytes);
+void llg_storage_span_pointers(const void* const* storage, size_t count, size_t bytes);
 // Destroy hook (llg_frame_capture_object) of a change marker that a frame
 // slot owns: a fork-shared string that a wait observes. It does not free the
 // marker's own storage.
@@ -4266,15 +4273,32 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
 // llg_nba_after. `row` and `row_epoch` are the runtime's: the wait-source row
 // of `target`, or, with the low bit set, none and the plain-store fact of
 // `target` (scheduler/nonblocking.c), and the runtime count it was found at,
-// so that a commit finds both without a lookup.
+// so that a commit finds both without a lookup. A shadow starts a cache line,
+// so its update and commit each read one line (scheduler/nonblocking.c). It
+// is whole lines by construction: the line bytes beside the fields carry the
+// alignment, so no backend pads the type for it (MSVC C4324): one line on the
+// compact backend and on 32-bit targets, two for the legacy descriptor.
+#if LLG_SV4_USE_GMP || UINTPTR_MAX <= UINT32_MAX
+#define LLG_NBA_SHADOW_LINES 1u
+#else
+#define LLG_NBA_SHADOW_LINES 2u
+#endif
 typedef struct llg_nba_shadow {
-    struct llg_nba_shadow* next;
-    sv4_t* target;
-    uint64_t sequence;
-    sv4_t value;
-    uint64_t row;
-    uint64_t row_epoch;
+    union {
+        struct {
+            struct llg_nba_shadow* next;
+            sv4_t* target;
+            uint64_t sequence;
+            sv4_t value;
+            uint64_t row;
+            uint64_t row_epoch;
+        };
+        _Alignas(64) uint8_t lines[LLG_NBA_SHADOW_LINES * 64u];
+    };
 } llg_nba_shadow_t;
+_Static_assert(sizeof(llg_nba_shadow_t) == LLG_NBA_SHADOW_LINES * 64u,
+               "a shadow's fields fit its lines");
+_Static_assert(_Alignof(llg_nba_shadow_t) == 64, "a shadow starts a cache line");
 // An update by descriptor: a value wider than 64 bits, or the exact result
 // of a narrow tree (a known narrow value takes llg_nba_shadow_v). `value` is
 // read during the call only: the model passes the address of the value it
@@ -4289,8 +4313,10 @@ LLG_INTERNAL void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, 
 // passes as it names the variable, so the test does not load it from the
 // shadow. An update that leaves the target as it is costs the compare
 // (llg_nba_shadow_idle: the shadow holds nothing and the words are the
-// target's); the region checks of llg_nba_shadow_update_v hold for every
-// shadow site, an always procedure's statement in its Active-region turn.
+// target's). Every shadow site is an always procedure's statement in its
+// Active-region turn, which may mutate, so llg_nba_shadow_update_v tests the
+// region under LLG_CO_DEBUG only and stores the words into a value that keeps
+// the target's shape.
 static inline int32_t llg_nba_shadow_idle(const llg_nba_shadow_t* shadow, const sv4_t* target,
                                           uint64_t a, uint64_t b, uint32_t width,
                                           int8_t is_signed) {
