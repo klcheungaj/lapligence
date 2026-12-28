@@ -17,3 +17,19 @@ fn every_region_runs_in_order_with_sixteen_registers() {
         &[],
     );
 }
+
+/// Delayed nonblocking updates that mature beside an edge's own updates of
+/// the same variable (the matured one commits first) or alone between edges,
+/// pending inertial updates of a delayed net (one pulse shorter than the
+/// delay), switch work of a tran pair driven at some steps only, and a
+/// clocking block: work that comes and goes between time steps.
+#[test]
+fn rare_work_comes_and_goes_between_steps() {
+    sim_cli::run_case(
+        SUITE,
+        "rare_work",
+        include_str!("fixtures/sim/time_step/rare_work.out"),
+        "INFO: rare_work.sv:69:9: [SIM-001] (tb @ 62 ns) $finish called\n",
+        &[],
+    );
+}

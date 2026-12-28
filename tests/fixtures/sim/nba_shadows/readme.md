@@ -153,3 +153,26 @@ more writer: a blocking element assignment, a nonblocking element
 assignment of a second procedure, a whole-array nonblocking assignment, a
 delayed nonblocking element assignment, a `force` of an element, a
 whole-array `output` actual of a task and an element `ref` actual of a task.
+
+`narrow_words.sv`: one clocked procedure updates variables of 1, 8 (signed),
+32, 33, 63 (signed) and 64 bits, whose changing updates store the value's two
+words into the shadow (`llg_nba_shadow_update_v`), a 65-bit variable, which
+takes the descriptor path, and the cells of a four-cell array. Mode 0 changes
+every variable (the first of `b1`'s two whole updates merges); mode 1 changes
+each one under a run-time enable and sets it back in the same edge, so the
+batch commits the value the variable had; mode 2 writes X and Z bits and the
+most negative signed values; mode 3 writes known values, the cells through a
+loop index, twice. `$strobe` prints the committed values of every edge,
+including `sum`, a continuous assignment of two of them, and one waiter per
+variable counts its update events outside mode 1. 4.3 L3039-3040: "Every
+change in state of a net or variable in the system description being
+simulated is considered an update event."; 4.9.4 L3536-3538: "A nonblocking
+assignment statement (see 10.4.2) always computes the updated value and
+schedules the update as an NBA update event, either in the current time step
+if the delay is zero or as a future event if the delay is nonzero." The
+counts skip mode 1 because the reference simulator performs both updates of
+such an edge, and a waiter may see the first (4.7 L3465-3466 above); llg
+settles the batch at its check (T1-D11) and commits the shadow's last value
+once, which leaves the variable as it was. The expected output is the
+reference simulator's; with `--vpi` every update queues its record and the
+model prints the same.

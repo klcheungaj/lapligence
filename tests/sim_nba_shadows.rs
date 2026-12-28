@@ -174,6 +174,33 @@ fn an_unchanged_update_takes_no_place_in_its_batch() {
     assert_eq!(census("unchanged", true), Census::variables(0, 0, 28));
 }
 
+/// Updates of variables of 1 to 64 bits store their words into the shadow
+/// (`llg_nba_shadow_update_v`), beside a variable wider than 64 bits and the
+/// cells of an array: several updates per edge, updates that change a
+/// variable and set it back, X and Z bits and signed values commit once per
+/// edge, with an update event only where the committed value differs. The
+/// model with the VPI catalog queues a record per update and prints the same.
+#[test]
+fn narrow_updates_commit_their_words_once_per_edge() {
+    let expected = include_str!("fixtures/sim/nba_shadows/narrow_words.out");
+    let finish = "INFO: narrow_words.sv:129:5: [SIM-001] (tb @ 80 ns) $finish called\n";
+    run("narrow_words", expected, finish);
+    sim_cli::run_case_with_args(SUITE, "narrow_words", expected, finish, &[], &["--vpi"]);
+    // Seven variables, 8 + 14 + 7 + 7 updates by mode less the first of
+    // mode 0's two whole updates of `b1`, which merges (nba_merge.rs); the
+    // array's cells, 2 + 2 + 1 + 1 updates.
+    assert_eq!(
+        census("narrow_words", false),
+        Census {
+            shadows: 7,
+            shadow_sites: 35,
+            element_tables: 1,
+            element_sites: 6,
+            record_sites: 0,
+        }
+    );
+}
+
 #[test]
 fn procedures_read_each_others_targets_before_the_commit() {
     run(
