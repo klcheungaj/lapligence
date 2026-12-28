@@ -178,7 +178,7 @@ the region. `commit_nbas` merges the shadows with the NBA queue by sequence and
 writes each shadow's value once, where the batch's first record to change the
 variable would have been written, so storages are first written, and their
 changes settled, in the same order as queued records give. A shadow starts
-a cache line (`_Alignas(64)` in `llg_rt.h`), so an update and a commit each
+a cache line and is whole lines (`llg_rt.h`), so an update and a commit each
 read one line of it. A selected update
 copies the variable into the shadow when it opens it: the single writer leaves
 nothing else to change it before the commit. Shadows hold updates of the

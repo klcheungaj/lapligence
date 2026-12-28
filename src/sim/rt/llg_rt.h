@@ -4267,15 +4267,31 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
 // of `target`, or, with the low bit set, none and the plain-store fact of
 // `target` (scheduler/nonblocking.c), and the runtime count it was found at,
 // so that a commit finds both without a lookup. A shadow starts a cache line,
-// so its update and commit each read one line (scheduler/nonblocking.c).
+// so its update and commit each read one line (scheduler/nonblocking.c). It
+// is whole lines by construction: the line bytes beside the fields carry the
+// alignment, so no backend pads the type for it (MSVC C4324): one line on the
+// compact backend and on 32-bit targets, two for the legacy descriptor.
+#if LLG_SV4_USE_GMP || UINTPTR_MAX <= UINT32_MAX
+#define LLG_NBA_SHADOW_LINES 1u
+#else
+#define LLG_NBA_SHADOW_LINES 2u
+#endif
 typedef struct llg_nba_shadow {
-    _Alignas(64) struct llg_nba_shadow* next;
-    sv4_t* target;
-    uint64_t sequence;
-    sv4_t value;
-    uint64_t row;
-    uint64_t row_epoch;
+    union {
+        struct {
+            struct llg_nba_shadow* next;
+            sv4_t* target;
+            uint64_t sequence;
+            sv4_t value;
+            uint64_t row;
+            uint64_t row_epoch;
+        };
+        _Alignas(64) uint8_t lines[LLG_NBA_SHADOW_LINES * 64u];
+    };
 } llg_nba_shadow_t;
+_Static_assert(sizeof(llg_nba_shadow_t) == LLG_NBA_SHADOW_LINES * 64u,
+               "a shadow's fields fit its lines");
+_Static_assert(_Alignof(llg_nba_shadow_t) == 64, "a shadow starts a cache line");
 // An update by descriptor: a value wider than 64 bits, or the exact result
 // of a narrow tree (a known narrow value takes llg_nba_shadow_v). `value` is
 // read during the call only: the model passes the address of the value it

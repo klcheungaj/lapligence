@@ -3162,8 +3162,11 @@ processes or clock edges, at the cost of a few bytes per object.
   - `llg_nba_shadow_update_v` stores the two words into the shadow's value,
     which keeps the variable's shape from its first update on; its sites run
     in Active-region turns, so only `LLG_CO_DEBUG` tests the region.
-  - `llg_nba_shadow_t` starts a cache line (`_Alignas(64)`, still 64 bytes
-    on the compact backend).
+  - `llg_nba_shadow_t` starts a cache line and is whole lines by
+    construction: its fields share a union with 64-byte-aligned line bytes
+    (one line on the compact backend and 32-bit targets, two for the legacy
+    descriptor), so no backend pads the type for the alignment (MSVC C4324);
+    `_Static_assert`s check the size and alignment.
   - One word, `g.rare_work`, is set where a region callback, an inertial
     update or switch work is queued and recomputed when time advances; the
     pending tests read the lists only while it is set. Delayed nonblocking

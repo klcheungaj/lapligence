@@ -586,10 +586,6 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
 // filter's count. `row` holds the row, or, with its low bit set, none and the
 // target's plain-store fact (combinational.c), which holds whatever rows come
 // and go and so is kept while the target has none.
-#if LLG_SV4_USE_GMP && UINTPTR_MAX == UINT64_MAX
-_Static_assert(sizeof(llg_nba_shadow_t) == 64, "a shadow is one cache line");
-#endif
-_Static_assert(_Alignof(llg_nba_shadow_t) == 64, "a shadow starts a cache line");
 _Static_assert(_Alignof(llg_wait_source_t) > 1, "a row's address has its low bit clear");
 
 static LLG_NOINLINE llg_wait_source_t* nba_shadow_find_row(llg_nba_shadow_t* shadow) {
