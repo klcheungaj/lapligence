@@ -16,8 +16,12 @@
 //!   the bit ranges lowering's read walk found (`IrProcess::member_reads`) when the bodies
 //!   read it only through constant selects; the contents of every array they read a cell
 //!   of (`IrExprKind::ArrayRead`), which then keeps a contents marker that every change of
-//!   a cell toggles (`codegen/lowering/array_markers.rs`). No signal it reads or assigns
-//!   is a net alias view or stored in a fixed array's cells, and each array is packed
+//!   a cell toggles (`codegen/lowering/array_markers.rs`). A net alias view it reads is
+//!   watched at its visible cell ([`IrModel::dependency_name`]), which only the runtime's
+//!   refresh writes, through the publishing path, whenever a bound net changes: every net
+//!   write, driver commit, force and release refreshes it (`rt/scheduler/nets.c`,
+//!   `force.c`). No other signal it reads or assigns shares storage with a view or is
+//!   stored in a fixed array's cells, and each array is packed
 //!   model storage (no net, real, activation or bound array) whose marker costs no store
 //!   of a running model: one that keeps a marker anyway (another dependency names its
 //!   contents) or that only `initial` procedures store into. A small dense array is
@@ -34,7 +38,8 @@
 //!   through the publishing or marking paths; a call's output, a reference actual, a force or
 //!   release, a system task or file read, a virtual interface, a timing check notifier, a
 //!   UDP or clocking drive, an initializer that runs as a process or any write the storage
-//!   walk reports outside an assignment keeps the readers out;
+//!   walk reports outside an assignment keeps the readers out, save a force or release of
+//!   a net alias view, which forces the view's nets;
 //! - the model has no writer the storage walk does not report: no switch network, module
 //!   path, SDF annotation, randomization, checker free variable, DPI export or VPI
 //!   application.
@@ -157,6 +162,8 @@ struct Writers {
     other: Vec<bool>,
     /// By storage: some signal of it is a net alias member.
     aliased: Vec<bool>,
+    /// By signal: a net alias view.
+    views: Vec<bool>,
     /// The C names of signals stored in a fixed array's cells.
     cells: HashSet<String>,
     /// By array, as `assigned` and `other` by storage.
@@ -173,6 +180,9 @@ struct Writers {
     /// By process: an `initial` procedure.
     initial: Vec<bool>,
     process: Option<usize>,
+    /// The net alias views the `force` or `release` statement the walk is in names as
+    /// its target, one entry per store the walk reports.
+    forced_views: Vec<usize>,
     /// The signal, or the array, the assignment the walk is in names as its target root.
     target: Option<usize>,
     array_target: Option<usize>,
@@ -205,6 +215,11 @@ impl Writers {
             assigned: vec![Who::Nobody; ir.signals.len()],
             other: vec![false; ir.signals.len()],
             aliased,
+            views: ir
+                .signals
+                .iter()
+                .map(|signal| !signal.net_alias.is_empty())
+                .collect(),
             cells,
             array_assigned: vec![Who::Nobody; ir.arrays.len()],
             array_other: vec![false; ir.arrays.len()],
@@ -218,6 +233,7 @@ impl Writers {
                 .map(|process| process.kind() == IrProcessKind::Initial)
                 .collect(),
             process: None,
+            forced_views: Vec::new(),
             target: None,
             array_target: None,
         };
@@ -225,22 +241,22 @@ impl Writers {
         writers
     }
 
-    /// The storage a whole or packed-range hint names, with the bits it names (`None`:
-    /// all), when the name is current and the range lies inside the storage.
+    /// What a whole or packed-range hint names ([`Writers::watched`]), with the bits it
+    /// names (`None`: all), when the name is current and the range lies inside it.
     fn hint(&self, ir: &IrModel, dependency: &IrDependency) -> Option<(usize, Option<(u32, u32)>)> {
-        let (name, range) = match dependency {
-            IrDependency::Scalar(name) | IrDependency::Real(name) => (name, None),
+        let (named, range) = match dependency {
+            IrDependency::Scalar(_) | IrDependency::Real(_) => (dependency, None),
             IrDependency::PackedRange {
                 storage,
                 lsb,
                 width,
             } => match storage.as_ref() {
-                IrDependency::Scalar(name) => (name, Some((*lsb, *width))),
+                IrDependency::Scalar(_) => (storage.as_ref(), Some((*lsb, *width))),
                 _ => return None,
             },
             _ => return None,
         };
-        let storage = self.storage[self.names.get(name)?];
+        let storage = self.watched(self.names.dependency(named, &ir.signals)?);
         if let Some((lsb, width)) = range {
             let total = match ir.signals[storage].ty {
                 IrType::Packed { width, .. } => width,
@@ -257,6 +273,31 @@ impl Writers {
     /// fixed array's cell.
     fn watchable(&self, ir: &IrModel, storage: usize) -> bool {
         !self.aliased[storage] && !self.cells.contains(&ir.signals[storage].c_name)
+    }
+
+    /// What the runtime watches for a read of `signal`: a net alias view itself (its
+    /// visible cell), else the signal's storage.
+    fn watched(&self, signal: usize) -> usize {
+        if self.views[signal] {
+            signal
+        } else {
+            self.storage[signal]
+        }
+    }
+
+    /// Whether the runtime can watch a read of `signal`, at [`Writers::watched`]:
+    /// storage whose every writer is an assignment, or a packed net alias view, whose
+    /// visible cell its nets publish, when nothing but a force or release stores into its
+    /// own storage (the bits no net binds) and no fixed array's cell holds it.
+    fn readable(&self, ir: &IrModel, signal: usize) -> bool {
+        let storage = self.storage[signal];
+        if !self.views[signal] {
+            return !self.other[storage] && self.watchable(ir, storage);
+        }
+        matches!(ir.signals[signal].ty, IrType::Packed { .. })
+            && !self.other[storage]
+            && self.assigned[storage] == Who::Nobody
+            && !self.cells.contains(&ir.signals[storage].c_name)
     }
 
     /// Whether the runtime can watch the contents of `array`: packed model storage whose
@@ -318,12 +359,12 @@ impl Writers {
         self.constant_cells[array] && !self.cell_assigned.contains_key(&(array, cell))
     }
 
-    /// The dependency on all of `storage`.
-    fn whole(ir: &IrModel, storage: usize) -> IrDependency {
-        let signal = &ir.signals[storage];
-        match signal.ty {
-            IrType::Real { .. } => IrDependency::Real(signal.c_name.clone()),
-            IrType::Packed { .. } => IrDependency::Scalar(signal.c_name.clone()),
+    /// The dependency on all of `watched`, storage or a net alias view.
+    fn whole(ir: &IrModel, watched: usize) -> IrDependency {
+        let name = ir.dependency_name(watched);
+        match ir.signals[watched].ty {
+            IrType::Real { .. } => IrDependency::Real(name),
+            IrType::Packed { .. } => IrDependency::Scalar(name),
         }
     }
 
@@ -356,10 +397,10 @@ impl Writers {
     }
 
     /// The read set of member `process`: what `uses` reads (signal reads, whole or only
-    /// through constant selects, then arrays), when each is watchable storage whose every
-    /// writer is an assignment and `written` only storage and arrays the member alone
-    /// assigns. A storage read only through constant selects is watched over the ranges
-    /// `hints` give it, when they give only ranges.
+    /// through constant selects, then arrays), when the runtime can watch each read
+    /// ([`Writers::readable`]) and `written` names only storage and arrays the member
+    /// alone assigns. What is read only through constant selects is watched over the
+    /// ranges `hints` give it, when they give only ranges.
     fn read_set(
         &self,
         ir: &IrModel,
@@ -373,10 +414,10 @@ impl Writers {
         let mut order = Vec::new();
         let mut whole: HashMap<usize, bool> = HashMap::new();
         for read in reads {
-            let storage = self.storage[read.signal];
-            if self.other[storage] || !self.watchable(ir, storage) {
+            if !self.readable(ir, read.signal) {
                 return None;
             }
+            let storage = self.watched(read.signal);
             whole
                 .entry(storage)
                 .and_modify(|whole| *whole |= read.whole)
@@ -419,15 +460,17 @@ impl Writers {
         }
         let mut set = Vec::with_capacity(order.len() + watches.len());
         for storage in order {
-            // Nothing stores into it after the initializers: it never changes.
-            if self.assigned[storage] == Who::Nobody && !self.other[storage] {
+            // Nothing stores into it after the initializers: it never changes. A view
+            // changes with its nets.
+            if self.assigned[storage] == Who::Nobody && !self.other[storage] && !self.views[storage]
+            {
                 continue;
             }
             match ranges.get_mut(&storage).filter(|_| !whole[&storage]) {
                 Some(storage_ranges) => {
                     storage_ranges.sort_unstable();
                     storage_ranges.dedup();
-                    let name = &ir.signals[storage].c_name;
+                    let name = ir.dependency_name(storage);
                     set.extend(storage_ranges.iter().map(|&(lsb, width)| {
                         IrDependency::PackedRange {
                             storage: Box::new(IrDependency::Scalar(name.clone())),
@@ -485,6 +528,26 @@ fn assignment_root(lhs: &IrLhs) -> AssignmentRoot<'_> {
         IrLhs::WholeRef { addr, .. } => AssignmentRoot::Address(addr.trim_start_matches('&')),
         IrLhs::ArrayElem { arr, indices, .. } => AssignmentRoot::Array(*arr, indices),
         IrLhs::Ref { .. } | IrLhs::Stream { .. } => AssignmentRoot::Other,
+    }
+}
+
+/// The signals whose stores the storage walk reports for target `lhs`
+/// (`opt::passes::storage`, `collect_lhs_rw`), one per store.
+fn target_signals(lhs: &IrLhs, signals: &mut Vec<usize>) {
+    match lhs {
+        IrLhs::Whole(signal)
+        | IrLhs::Bit(signal, ..)
+        | IrLhs::Part(signal, ..)
+        | IrLhs::IdxPart(signal, ..) => signals.push(*signal),
+        IrLhs::PackedSelect { target, .. } | IrLhs::TaggedSelect { target, .. } => {
+            target_signals(target, signals)
+        }
+        IrLhs::Stream { parts, .. } => {
+            for (part, _) in parts {
+                target_signals(part, signals);
+            }
+        }
+        IrLhs::WholeRef { .. } | IrLhs::Ref { .. } | IrLhs::ArrayElem { .. } => {}
     }
 }
 
@@ -572,12 +635,23 @@ impl StorageRefs for Writers {
             self.target = None;
             let who = self.process.map_or(Who::Many, Who::Process);
             self.assigned[storage] = self.assigned[storage].join(who);
+        } else if let Some(at) = self.forced_views.iter().position(|&view| view == signal) {
+            // A force or release of a view forces its nets, which refresh the view
+            // (`rt/scheduler/force.c`); its own storage stays as it is.
+            self.forced_views.swap_remove(at);
         } else {
             self.other[storage] = true;
         }
     }
 
     fn statement(&mut self, statement: &IrStmt) {
+        self.forced_views.clear();
+        if let IrStmt::Force { lhs, .. } | IrStmt::Release { lhs } = statement {
+            target_signals(lhs, &mut self.forced_views);
+            let views = &self.views;
+            self.forced_views
+                .retain(|&signal| views.get(signal) == Some(&true));
+        }
         let root = match statement {
             IrStmt::Assign { lhs, .. } | IrStmt::DelayedAssign { lhs, .. } => assignment_root(lhs),
             _ => AssignmentRoot::Other,
@@ -591,11 +665,13 @@ impl StorageRefs for Writers {
 
     fn body(&mut self, process: Option<usize>) {
         self.process = process;
+        self.forced_views.clear();
         self.target = None;
         self.array_target = None;
     }
 
     fn sensitivity(&mut self, _process: Option<usize>) {
+        self.forced_views.clear();
         self.target = None;
         self.array_target = None;
     }

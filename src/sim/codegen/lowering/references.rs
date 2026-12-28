@@ -847,15 +847,7 @@ impl<'a> Codegen<'a> {
     }
 
     pub(in super::super) fn signal_dependency_name(&self, index: usize) -> String {
-        let signal = self.model.signal(index);
-        if signal.net_alias.is_empty() {
-            signal.c_name.clone()
-        } else {
-            // Alias-visible storage is refreshed by the runtime whenever any
-            // canonical group bit changes. Dependencies therefore point at
-            // the descriptor's visible cell rather than retained raw storage.
-            format!("llg_net_alias_{index}.visible")
-        }
+        self.model.dependency_name(index)
     }
 
     pub(in super::super) fn reference_dependency(&self, info: &SignalInfo) -> IrDependency {

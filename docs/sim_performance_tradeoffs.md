@@ -2435,8 +2435,12 @@ processes or clock edges, at the cost of a few bytes per object.
   constants, do nothing a skipped turn would drop (time, sampled values,
   random streams, prints, assertions, coverage, `unique`/`priority`
   checks...), store only into targets no other process assigns, and read
-  only storage whose every writer is an assignment the storage walk reports;
-  a model with VPI, DPI exports, switch networks, randomization, SDF or
+  only storage whose every writer is an assignment the storage walk reports,
+  or net alias views (a port bound to a constant select, a concatenation of
+  nets or an inout's bits), watched at their visible cells, which the runtime
+  rewrites through the publishing path at every change of their nets (net
+  writes, driver commits, delayed nets, force and release, of the nets or of
+  the view); a model with VPI, DPI exports, switch networks, randomization, SDF or
   checker free variables admits none. The member's read set (signals whole
   or over constant bit ranges; an array through its contents marker when the
   array keeps one anyway or only `initial` procedures store it, else cell by

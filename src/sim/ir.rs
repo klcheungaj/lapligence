@@ -1275,6 +1275,19 @@ impl IrModel {
         &self.net_groups[idx]
     }
 
+    /// The name a dependency on `signal` spells: its storage, or for a net
+    /// alias view the view's visible cell, which the runtime refreshes
+    /// through the ordinary signal writer whenever a bound group bit changes
+    /// (`rt/scheduler/nets.c`, `llg_net_alias_refresh`).
+    pub(in crate::sim) fn dependency_name(&self, signal: usize) -> String {
+        let entry = &self.signals[signal];
+        if entry.net_alias.is_empty() {
+            entry.c_name.clone()
+        } else {
+            format!("llg_net_alias_{signal}.visible")
+        }
+    }
+
     /// By signal: whether its storage is a net-array cell
     /// ([`IrNetArray::stored`]), which the array declares, starts and
     /// releases.

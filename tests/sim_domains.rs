@@ -301,6 +301,25 @@ fn members_of_constant_cells_skip_their_idle_turns() {
     skips_most_idle_turns("cells", expected);
 }
 
+/// Members that read net alias views watch the views' visible cells, which
+/// every writer of their nets refreshes (a continuous assignment, an output
+/// port, gates, two drivers, a net delay, a force and release of the nets or
+/// of the view), so they skip their idle turns and wake on each change; the
+/// member bound to a net-array element reads a cell no read set names and
+/// runs every turn.
+#[test]
+fn members_reading_net_alias_views_skip_their_idle_turns() {
+    const FINISH: &str = "INFO: views.sv:86:11: [SIM-001] (tb @ 1 us) $finish called\n";
+    let expected = include_str!("fixtures/sim/domains/views.out");
+    sim_cli::run_case(SUITE, "views", expected, FINISH, &[]);
+    sim_cli::run_case_with_args(SUITE, "views", expected, FINISH, &[], &["--no-skip-idle"]);
+    let on = render("views", &OptConfig::default(), false);
+    assert!(on.contains("llg_domain_skip_reserve(8u, 8u);"), "{on}");
+    assert!(on.contains(".visible }"), "{on}");
+    assert_eq!(skip_sites(&render("views", &OptConfig::default(), true)), 0);
+    skips_most_idle_turns("views", expected);
+}
+
 /// Members whose turns read no storage name empty read sets, the only read
 /// sets of the model, so the build of the domain readers sorts a list without
 /// storage. GCC and Clang models trap where a library function that requires

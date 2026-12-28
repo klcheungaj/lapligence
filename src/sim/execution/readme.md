@@ -119,12 +119,14 @@ the last effect refresh when `OptConfig::skip_idle` is on;
 `ClockDomains::skip_reads`), on the operations the model runs: a statement
 and called functions that read only signals, fixed array cells, locals and
 constants and do nothing a skipped turn would drop, storage whose every
-writer is an assignment the storage walk reports, and targets no other
+writer is an assignment the storage walk reports or net alias views (their
+visible cells, which every write of their nets refreshes), and targets no other
 process assigns (the cells of an array every assignment of which selects a
 constant cell are separate targets); the rule is the module docs. The read
 set it names is what those bodies read (whole, or over the bit ranges of
 lowering's read walk, `IrProcess::member_reads`, a hint only, where they read
-a signal only through constant selects; an array through its contents marker
+a signal only through constant selects; a net alias view at its visible
+cell, `IrModel::dependency_name`; an array through its contents marker
 when that costs no running store, at the cells it reads when it reads only
 constant cells of a dense array, else cell by cell when it is small; nothing
 that no writer stores into) and what the statement assigns. It changes no IR;

@@ -46,7 +46,7 @@ pub(super) fn store_plain_cells(model: &mut IrModel) {
     {
         let name = format!("{}[{element}]", model.arrays[array].c_name);
         for signal in signals {
-            renames.insert(dependency_name(model, signal), name.clone());
+            renames.insert(model.dependency_name(signal), name.clone());
             let entry = &mut model.signals[signal];
             entry.net_driver = None;
             entry.net_alias.clear();
@@ -116,17 +116,6 @@ struct StoredCell {
 fn reject(bound: &mut [Bound], group: usize) {
     if let Some(entry) = bound.get_mut(group) {
         *entry = None;
-    }
-}
-
-/// The name a dependency on `signal` spells, as lowering wrote it
-/// (`signal_dependency_name`).
-fn dependency_name(model: &IrModel, signal: usize) -> String {
-    let entry = &model.signals[signal];
-    if entry.net_alias.is_empty() {
-        entry.c_name.clone()
-    } else {
-        format!("llg_net_alias_{signal}.visible")
     }
 }
 
