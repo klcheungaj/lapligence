@@ -2098,6 +2098,13 @@ typedef struct {
 // order of a check's wakes: scheduler readme). The model registers its arrays
 // once at start; the runtime keeps their ranges until llg_rt_cleanup.
 void llg_cells_settle_late(const llg_late_cells_t* arrays, size_t n);
+// The model's static storage: `bytes` from `first`, and `count` objects of
+// `bytes` each at the addresses `storage` lists. The model notes every
+// extent at start, before its processes run; a storage within their envelope
+// finds its wait-source row through a direct link instead of the address
+// index (scheduler readme). The runtime keeps the span until llg_rt_cleanup.
+void llg_storage_span(const void* first, size_t bytes);
+void llg_storage_span_pointers(const void* const* storage, size_t count, size_t bytes);
 // Destroy hook (llg_frame_capture_object) of a change marker that a frame
 // slot owns: a fork-shared string that a wait observes. It does not free the
 // marker's own storage.

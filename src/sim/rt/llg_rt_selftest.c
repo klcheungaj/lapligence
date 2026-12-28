@@ -2989,11 +2989,23 @@ LLG_SELFTEST_PROCESS(sh_finisher, 0) {
 
 // Many storage rows at once: the odd signals are written first and their
 // waiters leave, so their rows leave the index while the rows of the even
-// signals stay untouched; then the even signals are written twice.
+// signals stay untouched; then the even signals are written twice. The rows
+// are indexed (no storage span), linked (the signals noted as static storage
+// before anything waits), or indexed first and then linked: the span is
+// noted once every waiter is armed, and the next row created, that of a
+// value watch, moves their rows to their links, where a watch of one of them
+// joins its row; the runtime's cleanup drops both watches.
 enum { WS_SIGNALS = 300 };
 static sv4_t ws_sig[WS_SIGNALS];
 static int32_t ws_wakes[WS_SIGNALS];
 static int32_t ws_next_id;
+static int32_t ws_mode;
+static sv4_t ws_watched = SV4_EMPTY;
+static int32_t ws_watch_hits;
+
+static void ws_watch(const void* key) {
+    if (key == &ws_watched || key == &ws_sig[1]) ws_watch_hits++;
+}
 
 LLG_SELFTEST_PROCESS(ws_waiter, 1) {
     LLG_SELFTEST_BEGIN(1);
@@ -3008,6 +3020,12 @@ LLG_SELFTEST_PROCESS(ws_waiter, 1) {
 LLG_SELFTEST_PROCESS(ws_writer, 4) {
     LLG_SELFTEST_BEGIN(4);
     LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    if (ws_mode == 2) {
+        llg_storage_span(ws_sig, sizeof ws_sig);
+        llg_value_watch_add_at_check(&ws_watched);
+        llg_value_watch_add_at_check(&ws_sig[1]);
+        llg_ba(&ws_watched, test_temp(SV4_C(1, 8)));
+    }
     for (F->index = 1; F->index < WS_SIGNALS; F->index += 2)
         llg_ba(&ws_sig[F->index], test_temp(SV4_C(1, 8)));
     LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
@@ -3021,20 +3039,68 @@ LLG_SELFTEST_PROCESS(ws_writer, 4) {
 }
 
 static void test_wait_source_rows(void) {
-    llg_rt_init();
-    ws_next_id = 0;
-    for (int32_t i = 0; i < WS_SIGNALS; i++) {
-        ws_sig[i] = (sv4_t)SV4_EMPTY;
-        sv4_replace(&ws_sig[i], SV4_C(0, 8));
-        ws_wakes[i] = 0;
+    llg_value_watch_hook(ws_watch);
+    for (ws_mode = 0; ws_mode < 3; ws_mode++) {
+        llg_rt_init();
+        ws_next_id = 0;
+        ws_watch_hits = 0;
+        sv4_replace(&ws_watched, SV4_C(0, 8));
+        for (int32_t i = 0; i < WS_SIGNALS; i++) {
+            ws_sig[i] = (sv4_t)SV4_EMPTY;
+            sv4_replace(&ws_sig[i], SV4_C(0, 8));
+            ws_wakes[i] = 0;
+        }
+        if (ws_mode == 1) llg_storage_span(ws_sig, sizeof ws_sig);
+        for (int32_t i = 0; i < WS_SIGNALS; i++) llg_spawn(&ws_waiter_desc, "ws");
+        llg_spawn(&ws_writer_desc, "ws-writer");
+        llg_rt_run();
+        int32_t ok = 1;
+        for (int32_t i = 0; i < WS_SIGNALS; i++) ok &= ws_wakes[i] == ((i & 1) ? 1 : 2);
+        CHECK(ok);
+        CHECK(ws_watch_hits == (ws_mode == 2 ? 2 : 0));
+        for (int32_t i = 0; i < WS_SIGNALS; i++) sv4_destroy(&ws_sig[i]);
+        llg_rt_cleanup();
     }
-    for (int32_t i = 0; i < WS_SIGNALS; i++) llg_spawn(&ws_waiter_desc, "ws");
-    llg_spawn(&ws_writer_desc, "ws-writer");
-    llg_rt_run();
-    int32_t ok = 1;
-    for (int32_t i = 0; i < WS_SIGNALS; i++) ok &= ws_wakes[i] == ((i & 1) ? 1 : 2);
-    CHECK(ok);
-    for (int32_t i = 0; i < WS_SIGNALS; i++) sv4_destroy(&ws_sig[i]);
+    llg_value_watch_hook(NULL);
+    sv4_destroy(&ws_watched);
+}
+
+// Row links at scale: 100,003 cells noted as static storage, a value watch
+// (a row each) on every third, then on every sixth after half of them are
+// removed; each write of a cell outside a turn reaches the watch of its own
+// cell alone. The watches left end with the runtime.
+enum { RL_CELLS = 100003 };
+static sv4_t rl_cells[RL_CELLS];
+static int32_t rl_hits;
+
+static void rl_watch(const void* key) {
+    const sv4_t* cell = (const sv4_t*)key;
+    if (cell >= rl_cells && cell < rl_cells + RL_CELLS && (cell - rl_cells) % 3 == 0) rl_hits++;
+}
+
+static int32_t rl_write_all(uint64_t value) {
+    rl_hits = 0;
+    for (int32_t i = 0; i < RL_CELLS; i++) llg_ba(&rl_cells[i], test_temp(SV4_C(value, 8)));
+    return rl_hits;
+}
+
+static void test_row_links_scale(void) {
+    llg_rt_init();
+    llg_value_watch_hook(rl_watch);
+    llg_storage_span(rl_cells, sizeof rl_cells);
+    for (int32_t i = 0; i < RL_CELLS; i++) {
+        rl_cells[i] = (sv4_t)SV4_EMPTY;
+        sv4_replace(&rl_cells[i], SV4_C(0, 8));
+    }
+    for (int32_t i = 0; i < RL_CELLS; i += 3) llg_value_watch_add_at_check(&rl_cells[i]);
+    CHECK(rl_write_all(1) == (RL_CELLS + 2) / 3);
+    for (int32_t i = 3; i < RL_CELLS; i += 6) llg_value_watch_remove_at_check(&rl_cells[i]);
+    CHECK(rl_write_all(2) == (RL_CELLS + 5) / 6);
+    for (int32_t i = 3; i < RL_CELLS; i += 6) llg_value_watch_add_at_check(&rl_cells[i]);
+    CHECK(rl_write_all(3) == (RL_CELLS + 2) / 3);
+    llg_rt_cleanup();
+    llg_value_watch_hook(NULL);
+    for (int32_t i = 0; i < RL_CELLS; i++) sv4_destroy(&rl_cells[i]);
 }
 
 // Updates that leave their target as it is hold nothing and take no
@@ -3186,8 +3252,14 @@ LLG_SELFTEST_PROCESS(rc_producer, 5) {
 }
 
 static void test_nba_shadow_rows(void) {
-    for (int32_t lifetime = 0; lifetime < 2; ++lifetime) {
+    // The second lifetime links the rows of both signals (storage span), the
+    // third indexes them again.
+    for (int32_t lifetime = 0; lifetime < 3; ++lifetime) {
         llg_rt_init();
+        if (lifetime == 1) {
+            llg_storage_span(&rc_sig, sizeof rc_sig);
+            llg_storage_span(&rc_other, sizeof rc_other);
+        }
         sv4_replace(&rc_sig, SV4_C(0, 8));
         sv4_replace(&rc_other, SV4_C(0, 8));
         rc_log_n = 0;
@@ -4360,6 +4432,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_nba_shadows_unchanged();
     test_nba_shadow_rows();
     test_wait_source_rows();
+    test_row_links_scale();
     test_clear_temporaries();
     test_force_wakes_waiters();
     test_clear_temporaries();

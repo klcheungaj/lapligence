@@ -251,6 +251,12 @@ while nothing else observes the cell, opens no change record; a cell with
 a contents marker, a waiter or another observer is published by the
 ordinary write (`comb_store_published`).
 
+The storage defaults begin by noting the model's static storage
+(`llg_storage_span`, `llg_storage_span_pointers`): every storage table, single
+object, dense array and its contents marker, net and alias. A storage within
+their envelope finds its wait-source row through a direct link
+([scheduler](../rt/scheduler/readme.md)).
+
 A sampled expression selects a descriptor cell through
 `llg_fixed_array_sampled_peek`, and `llg_model_sampled_arrays` flags each
 array the rendered model reads that way (`llg_fixed_array_sampled`). A flagged

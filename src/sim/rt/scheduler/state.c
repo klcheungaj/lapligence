@@ -1253,7 +1253,8 @@ typedef struct {
     size_t wait_sources_capacity;
     size_t n_wait_sources;
     llg_wait_source_t* wait_source_free; // Rows kept for reuse (wait_queues.c).
-    llg_address_filter_t wait_source_filter; // The keys of the rows.
+    llg_address_filter_t wait_source_filter; // The keys of the indexed rows.
+    llg_row_links_t row_links; // Rows of the model's static storage.
     uint64_t now;
     uint64_t design_precision_fs;
     llg_timeformat_state_t time_format;

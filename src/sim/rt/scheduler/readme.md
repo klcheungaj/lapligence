@@ -460,12 +460,22 @@ that observes a record runs them, and they take no place among the functions
 of the others. NBAs that mature from an earlier slot
 commit and check before the NBAs issued in this slot (`g.nba_slot_sequence`).
 Writes outside a turn publish at once. Records and freed wait-source rows are
-pooled, so a storage written in every turn allocates nothing. A static NBA
+pooled, so a storage written in every turn allocates nothing. The model's
+static storage finds its row without a hash: the model notes the extents of
+its storage first in its storage defaults (`llg_storage_span`), and the row of
+a key within their envelope sits in the slot of the key's address in a page
+table (`g.row_links`, one slot per 8 bytes), set when the row is created and
+cleared when it is freed; a page of slots is made when its first row is
+linked, so only storage with rows costs memory. The rows of other keys, the
+storage the runtime allocates (automatic, dynamic, class and sparse-array
+storage), stay in the address index. An extent noted after rows exist moves
+the rows it covers to their links at the next row creation
+(`row_links_cover`). A static NBA
 shadow keeps its target's row, or none, with the count it was found at
 (`nba_shadow_row`). A freed row goes to the pool without its key, so a kept row
 is the target's while it still names the target. No row stays right while no
-row is created (`wait_source_inserts`), or, if the target's filter bit was
-clear, while the filter gains no bit (`wait_source_new_bits`): a waiter that
+row is created (`wait_source_inserts`), or, if the target is indexed and its
+filter bit was clear, while the filter gains no bit (`wait_source_new_bits`): a waiter that
 re-arms after each wake frees and creates its row on its own bit. The filter is
 rebuilt once its set bits outnumber the rows by an eighth of the index; a new
 runtime lifetime voids every kept state (`wait_source_lifetime`). A member's

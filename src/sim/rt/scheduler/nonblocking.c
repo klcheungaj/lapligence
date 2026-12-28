@@ -578,8 +578,9 @@ _Static_assert(_Alignof(llg_wait_source_t) > 1, "a row's address has its low bit
 
 static LLG_NOINLINE llg_wait_source_t* nba_shadow_find_row(llg_nba_shadow_t* shadow) {
     llg_wait_source_t* row = wait_source_find(shadow->target);
-    uint64_t clear =
-        !row && g.n_wait_sources && !address_filter_maybe(&g.wait_source_filter, shadow->target);
+    // A linked target has no filter bit: only a new row ends its state.
+    uint64_t clear = !row && !row_link_covers(shadow->target) && g.n_wait_sources &&
+                     !address_filter_maybe(&g.wait_source_filter, shadow->target);
     if (row) shadow->row = (uint64_t)(uintptr_t)row;
     else if (!(shadow->row & 1u)) shadow->row = 1u;
     shadow->row_epoch = (clear ? wait_source_new_bits : wait_source_inserts) << 1 | clear;

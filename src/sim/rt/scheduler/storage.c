@@ -524,6 +524,23 @@ typedef struct {
     llg_wait_source_t* row;
 } llg_wait_slot_t;
 
+// The direct row links of the model's static storage (wait_queues.c): the
+// row of a key within the span the model noted (llg_storage_span) sits in a
+// slot of the key's address, one slot per 2^LLG_ROW_LINK_GRAIN_SHIFT bytes,
+// in pages of 2^LLG_ROW_LINK_PAGE_SHIFT bytes of the span made when a row of
+// theirs is first linked. Keys outside the span keep the row index.
+#define LLG_ROW_LINK_GRAIN_SHIFT 3u
+#define LLG_ROW_LINK_PAGE_SHIFT 9u
+#define LLG_ROW_LINK_PAGE_SLOTS (1u << (LLG_ROW_LINK_PAGE_SHIFT - LLG_ROW_LINK_GRAIN_SHIFT))
+typedef struct {
+    uintptr_t low;               // first byte of the linked span, page aligned
+    uintptr_t span;              // its bytes; 0 links no key
+    llg_wait_source_t*** pages;  // span >> LLG_ROW_LINK_PAGE_SHIFT entries
+    // The extents noted since the span was last laid out, [noted_low,
+    // noted_high); the next row creation covers them (row_links_cover).
+    uintptr_t noted_low, noted_high;
+} llg_row_links_t;
+
 struct llg_wait_source {
     const void* key;
     llg_wait_subscription_t* head;
