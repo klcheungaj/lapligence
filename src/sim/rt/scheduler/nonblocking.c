@@ -526,12 +526,27 @@ LLG_HOT void llg_nba_shadow(llg_nba_shadow_t* shadow, const sv4_t* value) {
 }
 
 // llg_nba_shadow_v has returned for the narrow updates that leave the target
-// of a shadow holding nothing as it is.
+// of a shadow holding nothing as it is. Its sites are statements of module
+// always procedures in their Active-region turns, which may mutate (only
+// LLG_CO_DEBUG tests it). The value keeps the target's shape from its first
+// update on, so a later one stores the two words and reads no shape.
 LLG_HOT void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, uint64_t b) {
-    if (!region_can_mutate("nonblocking scheduling")) return;
+#ifdef LLG_CO_DEBUG
+    if (region_is_read_only_now(g.current_region)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "nonblocking shadow update in a read-only region");
+        abort();
+    }
+#endif
     if (!nba_shadow_held(shadow)) nba_shadow_hold(shadow);
+    sv4_t* value = &shadow->value;
+    uint32_t width = llg_sv4_width(*value);
+    if (LLG_CO_LIKELY(width != 0)) {
+        LLG_NV_KEEPS_SHAPE(shadow->target, value);
+        llg_nv_store_words(value, a, b, width, llg_sv4_signed(*value));
+        return;
+    }
     const sv4_t* target = shadow->target;
-    llg_nv_put4(&shadow->value, a, b, llg_sv4_width(*target), llg_sv4_signed(*target));
+    llg_nv_put4(value, a, b, llg_sv4_width(*target), llg_sv4_signed(*target));
 }
 
 LLG_HOT void llg_nba_shadow_selected(llg_nba_shadow_t* shadow, sv4_t value,
@@ -574,6 +589,7 @@ void llg_nba_shadow_destroy(llg_nba_shadow_t* shadow) {
 #if LLG_SV4_USE_GMP && UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(llg_nba_shadow_t) == 64, "a shadow is one cache line");
 #endif
+_Static_assert(_Alignof(llg_nba_shadow_t) == 64, "a shadow starts a cache line");
 _Static_assert(_Alignof(llg_wait_source_t) > 1, "a row's address has its low bit clear");
 
 static LLG_NOINLINE llg_wait_source_t* nba_shadow_find_row(llg_nba_shadow_t* shadow) {

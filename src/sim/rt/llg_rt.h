@@ -4266,9 +4266,10 @@ void llg_nba_selected_after(sv4_t* target, sv4_t value,
 // llg_nba_after. `row` and `row_epoch` are the runtime's: the wait-source row
 // of `target`, or, with the low bit set, none and the plain-store fact of
 // `target` (scheduler/nonblocking.c), and the runtime count it was found at,
-// so that a commit finds both without a lookup.
+// so that a commit finds both without a lookup. A shadow starts a cache line,
+// so its update and commit each read one line (scheduler/nonblocking.c).
 typedef struct llg_nba_shadow {
-    struct llg_nba_shadow* next;
+    _Alignas(64) struct llg_nba_shadow* next;
     sv4_t* target;
     uint64_t sequence;
     sv4_t value;
@@ -4289,8 +4290,10 @@ LLG_INTERNAL void llg_nba_shadow_update_v(llg_nba_shadow_t* shadow, uint64_t a, 
 // passes as it names the variable, so the test does not load it from the
 // shadow. An update that leaves the target as it is costs the compare
 // (llg_nba_shadow_idle: the shadow holds nothing and the words are the
-// target's); the region checks of llg_nba_shadow_update_v hold for every
-// shadow site, an always procedure's statement in its Active-region turn.
+// target's). Every shadow site is an always procedure's statement in its
+// Active-region turn, which may mutate, so llg_nba_shadow_update_v tests the
+// region under LLG_CO_DEBUG only and stores the words into a value that keeps
+// the target's shape.
 static inline int32_t llg_nba_shadow_idle(const llg_nba_shadow_t* shadow, const sv4_t* target,
                                           uint64_t a, uint64_t b, uint32_t width,
                                           int8_t is_signed) {
