@@ -727,35 +727,40 @@ impl Frame<'_, '_> {
     }
 
     /// The cell of a local that owns nothing (`Self::cell_owns_nothing`),
-    /// registered nowhere, so no exit path has anything to end. A
-    /// coroutine's is a pooled slot its block releases at its end
-    /// (`Frame::end_block`): a C local unless a suspension lies in the block,
-    /// so a member's loop counter is a C value the compiler keeps in a
-    /// register, and a frame field otherwise; the frame holds as many as are
-    /// live at once.
+    /// registered nowhere, so no exit path has anything to end: a pooled slot
+    /// its block releases at its end (`Self::block_cell`). A coroutine's is a
+    /// C local unless a suspension lies in the block, so a member's loop
+    /// counter is a C value the compiler keeps in a register, and a frame
+    /// field otherwise.
     pub(super) fn plain_frame_cell(&mut self, ty: &str) -> String {
-        if self.layout.storage() == FrameStorage::CoFrame {
-            let kind = if ty == "double" {
-                Pooled::Double
-            } else {
-                Pooled::Value
-            };
-            let (id, cell) = self.reserve_pooled(kind, true);
-            // Outside every block (a formal) it is held to the end of the body.
-            if let Some(block) = self.block_cells.last_mut() {
-                block.push(id);
-            }
-            // A packed cell needs no zeroing: `Frame::local` puts its default
-            // or initial value next, a put that reads nothing of the slot.
-            // A compound literal would be a stack object of its own at -O0.
-            if ty == "double" {
-                self.line(format!("{cell} = 0.0;"));
-            }
-            return format!("&{cell}");
+        let kind = if ty == "double" {
+            Pooled::Double
+        } else {
+            Pooled::Value
+        };
+        let cell = self.block_cell(kind);
+        // A packed cell needs no zeroing: `Frame::local` puts its default
+        // or initial value next, a put that reads nothing of the slot.
+        // A compound literal would be a stack object of its own at -O0.
+        if ty == "double" {
+            self.line(format!("{cell} = 0.0;"));
         }
-        let cell = self.cell_storage(ty, "cell");
-        self.line(format!("{cell} = ({ty}){{0}};"));
         format!("&{cell}")
+    }
+
+    /// A pooled slot of `kind` for a local's cell or node, which the
+    /// innermost block releases at its end (`Frame::end_block`), when its
+    /// value scope has ended every node registered in it; outside every block
+    /// (a formal) it is held to the end of the body. A frame thus holds as
+    /// many cells as are live at once, not one per declaration: a C-stack
+    /// frame would otherwise keep every declared cell at -O0, and an
+    /// optimized one cannot share the address-taken cells of sibling blocks.
+    fn block_cell(&mut self, kind: Pooled) -> String {
+        let (id, cell) = self.reserve_cell(kind);
+        if let Some(block) = self.block_cells.last_mut() {
+            block.push(id);
+        }
+        cell
     }
 
     /// The proven cell of a local that owns memory, with the scope node that
@@ -766,13 +771,28 @@ impl Frame<'_, '_> {
     /// which neither publishes nor pins. A catalog model writes its locals
     /// with `llg_ba_from` and lets applications reach them, so its cells stay
     /// indexed.
+    /// A C-stack frame pools the node and a packed or real cell
+    /// (`Self::block_cell`); a coroutine declares them in its block's layout,
+    /// which sibling blocks share.
     pub(super) fn frame_cell(&mut self, ty: &str, destructor: Option<&str>) -> String {
-        let node = self.cell_storage("llg_value_scope_t", "cell_scope");
-        if self.layout.storage() == FrameStorage::CStack {
-            self.stack_cell_owners = true;
+        let pooled = match ty {
+            "sv4_t" => Some(Pooled::Value),
+            "double" => Some(Pooled::Double),
+            _ => None,
         }
-        let cell = self.cell_storage(ty, "cell");
-        self.line(format!("{cell} = ({ty}){{0}};"));
+        .filter(|_| self.layout.storage() == FrameStorage::CStack);
+        let node = if self.layout.storage() == FrameStorage::CStack {
+            self.stack_cell_owners = true;
+            self.block_cell(Pooled::Node)
+        } else {
+            self.cell_storage("llg_value_scope_t", "cell_scope")
+        };
+        let cell = match pooled {
+            Some(kind) => self.block_cell(kind),
+            None => self.cell_storage(ty, "cell"),
+        };
+        // A compound literal would be a stack object per site at -O0.
+        self.line(format!("memset(&{cell}, 0, sizeof({ty}));"));
         let register = if let Some(destructor) = destructor {
             format!("llg_value_scope_register_object(&{node}, &{cell}, {destructor})")
         } else if self.ctx.model.vpi_catalog {

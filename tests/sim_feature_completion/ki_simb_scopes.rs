@@ -77,7 +77,7 @@ endmodule
     );
     // `wide`; the copy of input `n`, `narrow` and `word` are pooled frame
     // fields (the `#1` lies in their block), `fraction` a real one.
-    assert_eq!(plain.matches("= (sv4_t){0};").count(), 1, "{plain}");
+    assert_eq!(plain.matches(", 0, sizeof(sv4_t));").count(), 1, "{plain}");
     assert_eq!(plain.matches("    sv4_t _llg_qv_").count(), 3, "{plain}");
     assert_eq!(plain.matches("    double _llg_qd_").count(), 1, "{plain}");
     assert_eq!(plain.matches("F->_llg_qd_0 = 0.0;").count(), 1, "{plain}");
@@ -120,21 +120,36 @@ fn region_marks(c: &str) -> Vec<(String, usize)> {
             .map_or(0, |at| at + 1);
         text[start..].to_owned()
     };
-    let marks: Vec<String> = c
-        .lines()
-        .filter_map(|line| line.split_once(" = llg_value_scope_mark()"))
-        .map(|(left, _)| identifier(left))
-        .filter(|name| name.starts_with("_llg_mark_") || name.starts_with("_llg_call_mark_"))
+    let lines: Vec<&str> = c.lines().collect();
+    // A C-stack frame's region marks are pooled (`_llg_pvs_`): sibling
+    // regions take the same variable, so a region's ends are those before
+    // the next region that takes its variable.
+    let marks: Vec<(usize, String)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| {
+            let (left, _) = line.split_once(" = llg_value_scope_mark()")?;
+            Some((at, identifier(left)))
+        })
+        .filter(|(_, name)| {
+            ["_llg_mark_", "_llg_call_mark_", "_llg_pvs_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        })
         .collect();
     marks
-        .into_iter()
-        .map(|name| {
+        .iter()
+        .map(|(at, name)| {
+            let next = marks
+                .iter()
+                .find(|(other, again)| other > at && again == name)
+                .map_or(lines.len(), |(other, _)| *other);
             let end = format!("{name});");
-            let ends = c
-                .lines()
+            let ends = lines[*at..next]
+                .iter()
                 .filter(|line| line.contains("llg_value_scopes_end_since(") && line.ends_with(&end))
                 .count();
-            (name, ends)
+            (name.clone(), ends)
         })
         .collect()
 }

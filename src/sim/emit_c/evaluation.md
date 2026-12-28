@@ -484,7 +484,9 @@ one of the registering entry points of `llg_rt.h` (`regions::REGISTERING_CALLS`)
 `Frame::line` sees every such call. The region names its mark when it opens
 and declares it, when it closes with owners, at the token it left where it
 opened (a C local or, with a resume point in the block, a frame field, as any
-declaration). A jump out of open regions (disable, break, continue, jump
+declaration). A C-stack frame's mark is a pooled slot (`owned/pooled.rs`)
+that the region holds while open and the token assigns, so sibling blocks
+share one variable instead of one per block at -O0. A jump out of open regions (disable, break, continue, jump
 states, cancellation to an activation's exit) leaves a token too: it becomes
 the end of the scopes since the mark of the outermost region it leaves that
 has owners, or nothing. `Frame::body` and `Frame::into_coframe` resolve both

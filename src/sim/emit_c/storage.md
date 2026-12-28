@@ -76,11 +76,15 @@ its declaration, initializer, formal copy, return value and every read of a
 temporary or a narrow tree take its words, and a routine that reads it by
 descriptor in such a body gets a pooled copy (`Frame::local_read_address`),
 so its address reaches no routine and the compiler keeps a loop counter in a
-register. A coroutine's word cell is a pooled slot that its block releases
-(`Frame::plain_frame_cell`): a C local while no resume point lies in the
-block, else a frame field, named by its address without a pointer of its own,
-so neither frame grows with the number of blocks that declare locals
-(`tests/fixtures/sim/stack_bounds/block_locals.sv`).
+register. A word cell is a pooled slot that its block releases
+(`Frame::plain_frame_cell`): in a coroutine a C local while no resume point
+lies in the block, else a frame field, named by its address without a pointer
+of its own, so neither frame grows with the number of blocks that declare
+locals (`tests/fixtures/sim/stack_bounds/block_locals.sv`). A C-stack frame
+pools its wider cells and their scope nodes the same way (`Frame::frame_cell`),
+as it pools its region marks (evaluation.md, value-scope regions): its native
+frame holds the cells live at once, whatever number of blocks declare them
+(`tests/fixtures/sim/stack_bounds/function_block_locals.sv`).
 
 A proven packed local of at most 64 bits or real local owns no memory on the
 compact descriptor, so outside a VPI catalog model its frame cell registers no

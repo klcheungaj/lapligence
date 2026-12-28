@@ -282,10 +282,7 @@ fn two_state_locals_in_proven_cells_skip_the_unknown_test() {
         incremented_local(false, ValueBackend::Compact, false),
         incremented_local(true, ValueBackend::Compact, true),
     ] {
-        assert!(
-            body.contains("LLG_NV_EXACT((LLG_NV_B(_llg_local_"),
-            "{body}"
-        );
+        assert!(body.contains("LLG_NV_EXACT((LLG_NV_B(&_llg_pv_"), "{body}");
     }
 }
 

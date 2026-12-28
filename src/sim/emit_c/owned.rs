@@ -1614,7 +1614,7 @@ impl<'a, 'm> Frame<'a, 'm> {
         let address = if eligible {
             let ty = if width == 0 { "double" } else { "sv4_t" };
             let pooled =
-                self.cell_owns_nothing(width) && self.layout.storage() == FrameStorage::CoFrame;
+                self.cell_owns_nothing(width) || self.layout.storage() == FrameStorage::CStack;
             let cell = if self.cell_owns_nothing(width) {
                 self.plain_frame_cell(ty)
             } else {
@@ -1907,6 +1907,12 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// unused variable); a body without such locals is the buffer itself.
     pub(super) fn body(&self) -> Cow<'_, str> {
         let code = self.resolve_frame_ends(self.resolve_regions(&self.code));
+        // A coroutine resolves its placeholders when its frame is laid out.
+        let code = if self.layout.storage() == FrameStorage::CStack {
+            self.pools.resolve_locals(code)
+        } else {
+            code
+        };
         let code = if self.native_use_checks == 0 {
             code
         } else {

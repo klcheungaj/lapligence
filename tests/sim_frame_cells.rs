@@ -173,7 +173,10 @@ fn static_effect_site_keeps_stack_cells() {
     for options in [OptConfig::default(), OptConfig::none()] {
         let source = render("static_effect_site", &options);
         assert!(source.contains("if (llg_static_init_variable) llg_rt_static_effect("));
-        assert!(source.contains("    sv4_t _llg_cell_"));
+        // Its locals are the function's pooled C-stack cells.
+        let mark = definition(&source, "fn_tb_mark");
+        assert!(mark.contains("    sv4_t _llg_pv_"), "{mark}");
+        assert!(!mark.contains("llg_value_scope_begin("), "{mark}");
     }
 }
 
