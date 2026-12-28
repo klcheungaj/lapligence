@@ -1168,6 +1168,15 @@ fn vcd_partitioned_nets_preserve_declared_shapes_and_values() {
 /// Runs `llg --top tb <args> <fixture>` in a fresh directory, requiring
 /// success, and returns the directory.
 fn run_fixture_with_args(fixture: &str, optimized: bool, args: &[&str]) -> sim_harness::TempDir {
+    run_fixture_output(fixture, optimized, args).0
+}
+
+/// [`run_fixture_with_args`] that also returns the run's output.
+fn run_fixture_output(
+    fixture: &str,
+    optimized: bool,
+    args: &[&str],
+) -> (sim_harness::TempDir, std::process::Output) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim/waveform")
         .join(format!("{fixture}.sv"));
@@ -1189,7 +1198,7 @@ fn run_fixture_with_args(fixture: &str, optimized: bool, args: &[&str]) -> sim_h
         "{fixture} {args:?}, optimized={optimized}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    dir
+    (dir, output)
 }
 
 fn read_text(path: &Path) -> String {
@@ -1335,6 +1344,51 @@ fn cli_wave_depth_limits_levels_below_each_top() {
             &["--wave", "out.vcd", "--wave-depth", depth],
         );
         assert_vcd_names(&read_text(&dir.path().join("out.vcd")), expected);
+    }
+}
+
+/// A million memory cells and 4,096 port aliases of one clock are registered at
+/// model start in about a second: the start stays linear in the number of
+/// registrations (a quadratic name check once stalled such designs for hours,
+/// so the run's time bound fails it). The display lines are a trusted
+/// simulator's.
+#[test]
+fn cli_wave_starts_a_design_with_a_million_registrations() {
+    if !sim::build::cmake_available() {
+        eprintln!("SKIP: cmake not available");
+        return;
+    }
+    for optimized in [true, false] {
+        let (dir, output) = run_fixture_output(
+            "many_registrations",
+            optimized,
+            &["--wave", "out.vcd", "--wave-depth", "1"],
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.starts_with("t="))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "t=2000 addr=0 q=1",
+                "t=4000 addr=349525 q=38",
+                "t=6000 addr=699050 q=75",
+                "t=8000 addr=1048575 q=112",
+            ],
+            "optimized={optimized}: {stdout}"
+        );
+        let vcd = read_text(&dir.path().join("out.vcd"));
+        let declarations = assert_vcd_names(&vcd, &["tb.addr", "tb.clk", "tb.data", "tb.q"]);
+        let clock: Vec<(u64, String)> = (0..=8u64)
+            .map(|step| (step * 1000, (step % 2).to_string()))
+            .collect();
+        assert_eq!(
+            vcd_changes(&vcd, &declarations["tb.clk"].2),
+            clock,
+            "optimized={optimized}: {vcd}"
+        );
     }
 }
 
