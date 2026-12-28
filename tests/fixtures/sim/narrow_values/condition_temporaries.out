@@ -1,0 +1,12 @@
+10 seen=110 101 100 000 pick=0011 calls=1
+10 bus=zzzzzzzz u0: 0 1 u1: 0 1
+15 assertion failed
+20 seen=111 101 100 110 pick=0001 calls=2
+20 bus=zz1011zz u0: 3 1 u1: 2 0
+25 assertion failed
+30 seen=111 101 000 110 pick=00xx calls=4
+30 bus=zz10x110 u0: 2 0 u1: 2 0
+40 seen=111 101 000 110 pick=0010 calls=5
+40 bus=zzzz0110 u0: 1 0 u1: 2 0
+50 seen=111 101 000 110 pick=0010 calls=6
+50 bus=zzzz0110 u0: 1 0 u1: 2 0

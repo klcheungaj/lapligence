@@ -63,22 +63,25 @@ impl Frame<'_, '_> {
         };
         let known = u8::from(op != IrBinOp::LogAnd);
         self.line(format!("if ({decisive}) {{"));
-        self.assign(
-            &format!("&{}", result.code),
-            &format!("sv4_from_u64({known}, 1, 0)"),
-        );
+        self.line(format!("llg_nv_put(&{}, {known}ULL, 1, 0);", result.code));
         self.line("} else {");
         let b = self.operand(right)?;
         let b = self.boolean_value(b);
-        let operation = match op {
-            IrBinOp::LogAnd => "sv4_logand",
-            IrBinOp::LogOr => "sv4_logor",
-            _ => "sv4_logimpl",
-        };
-        self.assign(
-            &format!("&{}", result.code),
-            &format!("{operation}({}, {})", a.code, b.code),
-        );
+        // Both branches put one unsigned bit when the right operand's
+        // value is combined in line; a routine's result has its own shape.
+        let mut result = result;
+        result.shaped = self.logical_form(op, &a, &b, &result);
+        if !result.shaped {
+            let operation = match op {
+                IrBinOp::LogAnd => "sv4_logand",
+                IrBinOp::LogOr => "sv4_logor",
+                _ => "sv4_logimpl",
+            };
+            self.assign(
+                &format!("&{}", result.code),
+                &format!("{operation}({}, {})", a.code, b.code),
+            );
+        }
         self.discard(b);
         self.line("}");
         self.discard(a);
@@ -523,6 +526,11 @@ impl Frame<'_, '_> {
                 // slot of its own at every site.
                 self.line(if known {
                     format!("{state} = (uint32_t)(({}) != 0);", selector.truth())
+                } else if let Some((ones, unknown)) = selector.truth_words() {
+                    format!(
+                        "if ({ones} != 0) {state} = 1u; \
+                         else if ({unknown} != 0) {state} = 2u; else {state} = 0u;"
+                    )
                 } else {
                     let value = selector.address();
                     format!(

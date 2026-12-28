@@ -586,3 +586,107 @@ fn a_selector_holding_a_conditional_is_its_own_tree() {
         "{body}"
     );
 }
+
+fn call(argument: IrExpr) -> IrExpr {
+    IrExpr::new(
+        IrExprKind::CallFn(Box::new(IrCallExpr::new(
+            0,
+            vec![IrCallArg::Val(argument)],
+            IrDepth::PROC,
+            false,
+        ))),
+        8,
+        false,
+        None,
+    )
+}
+
+/// A call that both renderings evaluate before anything else is a leaf of
+/// its tree: it runs first, and its result, which keeps the return type's
+/// shape, is read in place by its unknown plane.
+#[test]
+fn a_call_evaluated_first_is_a_leaf() {
+    let body = rendered(&add(call(read(0)), read(1), 8));
+    let call_at = body.find("f_next(").expect("the call");
+    let test = body.find("LLG_NV_EXACT(").expect("the tree's test");
+    assert!(call_at < test, "{body}");
+    assert!(
+        body.contains("LLG_NV_ADD(LLG_NV_A(&_llg_t[1], 8, 0), LLG_NV_A(&G_b, 8, 0), 8)"),
+        "{body}"
+    );
+    assert!(body.contains("LLG_NV_B(&_llg_t[1], 8, 0)"), "{body}");
+    assert!(
+        !body.contains("LLG_NV_TB(") && !body.contains("sv4_add_to("),
+        "{body}"
+    );
+    // A call as a second operand or as a conditional's selector runs where
+    // the exact path orders it: no tree is built around it.
+    let body = rendered(&add(read(1), call(read(0)), 8));
+    assert!(!body.contains("LLG_NV_ADD("), "{body}");
+    let body = rendered(&conditional(
+        binary(IrBinOp::Eq, call(read(0)), read(1), 1, false),
+        read(0),
+        read(1),
+    ));
+    assert!(!body.contains("LLG_NV_MUX("), "{body}");
+}
+
+/// The body and the C condition of `expr` tested as a condition.
+fn condition_body(expr: &IrExpr, backend: ValueBackend) -> (String, String) {
+    let model = model();
+    let ctx = RCtx {
+        value_backend: backend,
+        model: &model,
+        effects: &crate::sim::execution::EffectSummaries::new(&model),
+        func: None,
+        sampled: false,
+        activation_label: None,
+        constants: None,
+        sampled_reads: &SampledReads::default(),
+    };
+    let mut frame = Frame::new(&ctx);
+    model.validate_expr(expr, None).unwrap();
+    let condition = frame.condition(expr).unwrap();
+    assert!(frame.slots.iter().all(|live| !live));
+    (frame.body().into_owned(), condition)
+}
+
+/// `&&` whose right operand calls: the left operand is tested by its words
+/// and decides the result alone, the right one runs only in the other
+/// branch; on the compact backend both operands' planes are combined in
+/// line, so the result keeps its shape and the condition tests it in place.
+#[test]
+fn a_short_circuit_with_a_call_combines_its_operands_in_line() {
+    let right = binary(IrBinOp::Gt, call(read(0)), read(1), 1, false);
+    let expr = binary(IrBinOp::LogAnd, read(0), right, 1, false);
+    for backend in [ValueBackend::Compact, ValueBackend::Legacy] {
+        let (body, condition) = condition_body(&expr, backend);
+        // The left operand is copied: the call may write it.
+        assert!(
+            body.contains(
+                "if ((!((LLG_NV_A(&_llg_t[0], 8, 0) & ~LLG_NV_B(&_llg_t[0], 8, 0)) != 0) && "
+            ),
+            "{body}"
+        );
+        let decided = body.find(", 0ULL, 1, 0);").expect("the decided result");
+        let call_at = body.find("f_next(").expect("the call");
+        assert!(
+            decided < body.find("} else {").unwrap() && call_at > decided,
+            "{body}"
+        );
+        if backend == ValueBackend::Compact {
+            assert!(
+                body.contains("LLG_NX_LAND_A(") && !body.contains("sv4_logand_to("),
+                "{body}"
+            );
+            assert!(
+                body.contains(&format!("{condition} = ((LLG_NV_A(&_llg_t[")),
+                "{body}"
+            );
+            assert!(!body.contains("sv4_to_bool_at("), "{body}");
+        } else {
+            assert!(body.contains("sv4_logand_to("), "{body}");
+            assert!(body.contains("sv4_to_bool_at("), "{body}");
+        }
+    }
+}

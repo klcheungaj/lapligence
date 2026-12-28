@@ -295,3 +295,60 @@ commercial simulator's.
   casting type, then the cast shall return the value that a variable of the
   casting type would hold after being assigned the expression." (`int'(sa)`
   is `-4081`, the signed value of `32'shffff_f00f`.)
+
+`short_circuits.sv` evaluates `&&`, `||` and `->` whose right operand has
+effects (a function that counts its calls, `$urandom_range` of one value, a
+queue's `size()`), with left operands of 1 and 4 bits that are 0, 1, X and
+Z; it prints the results, stores them into 4-state and two-state variables,
+tests them in `if` conditions, and puts calls, system functions and queue
+methods first in comparisons and sums. `count` shows when the right operand
+ran. On the compact backend the operands are combined in line
+(`src/sim/emit_c/evaluation.md`, "Narrow trees"). The output equals the
+trusted commercial simulator's.
+
+- 11.4.7 L14847-14848: "The result of the evaluation of a logical operation
+  shall be 1 (defined as true), 0 (defined as false), or, if the result is
+  ambiguous, the unknown value (x)." (`and 2 ... r=x`, `or 2 ... r=1`.)
+- 11.4.7 L14853-14854: "The logical implication expression1 –> expression2 is
+  logically equivalent to (!expression1 || expression2)" (`impl 0 ... r=1`
+  without a call; `impl 2`: the X left operand runs the call.)
+- 11.4.7 L14896-14899: "The first operand expression shall always be
+  evaluated. — For &&, if the first operand value is logically false then the
+  second operand shall not be evaluated. — For ||, if the first operand value
+  is logically true then the second operand shall not be evaluated." (`and 0`
+  keeps `count`; `and 2` and `and 3`, X and Z, increment it.)
+- 6.11.2 L5489-5490: "When a 4-state value is automatically converted to a
+  2-state value, any unknown or high-impedance bits shall be converted to
+  zeros." (`and-bit 2 ... b=0`.)
+- 12.4 L17129-17131: "If the cond_predicate expression evaluates to true
+  (that is, has a nonzero known value), the first statement shall be
+  executed. If it evaluates to false (that is, has a zero value or the value
+  is x or z), the first statement shall not execute." (`if-and 2 not
+  taken`.)
+- 18.13.2 L31047: "The function shall return an unsigned integer in the range
+  of maxval ... minval." (`$urandom_range(3, 3)` is 3.) 7.10.2.1 L9080: "The
+  size() method returns the number of items in the queue." (`size 2 ...
+  r=0`.)
+
+`condition_temporaries.sv` tests conditions on values a model first copies
+into temporaries: cells of arrays read in the bodies of a generate loop,
+results of narrow operators that a short circuit tests, conditional
+operators whose condition holds X, ports bound to parts of a resolved net
+passed to functions, and sampled values in a concurrent assertion. The
+reference also prints its own message for each failed assertion (file, line
+and the offending expression), which is not part of the expected output; the
+rest equals the trusted commercial simulator's.
+
+- 12.4 L17129-17131 (lines above): an X or Z cell is false (`seen=... 100
+  000` at 10: `flags[2]` is X, `flags[3]` Z).
+- 11.4.11 L15149-15150: "If cond_predicate evaluates to an ambiguous value (x
+  or z), then both the first expression and the second expression shall be
+  evaluated, and their results shall be combined bit by bit" (`pick=00xx
+  calls=4` at 30.)
+- 16.9.3 L22696: "$stable returns true if the value of the expression did
+  not change." and 16.13.6 L24612-24613: "If there is no match of the
+  antecedent sequence_expr from a given start point, then evaluation of the
+  implication from that start point succeeds" (failures at 15 and 25 only.)
+- 16.12 L24235: "A bit with value X or Z is not counted towards the number
+  of ones." (`$countones`: `u0: 2` at 30.) 6.7 L5199 and 6.6.1 L4770-4771
+  (lines above): `bus=zz10x110`.

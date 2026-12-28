@@ -354,8 +354,21 @@ impl Frame<'_, '_> {
             }
             return Ok(result);
         }
-        let code = expressions::render(self, operation, &mut values, &mut strings)?;
-        let result = self.value(code, expression.width, expression.signed);
+        let result = match expressions::render(self, operation, &mut values, &mut strings)? {
+            expressions::Rendered::Value(code) => {
+                self.value(code, expression.width, expression.signed)
+            }
+            expressions::Rendered::Int(word)
+                if (expression.width, expression.signed) == (32, true) =>
+            {
+                self.word_value(&word, 32, true)
+            }
+            expressions::Rendered::Int(word) => self.value(
+                format!("sv4_from_u64((uint64_t)({word}), 32, 1)"),
+                expression.width,
+                expression.signed,
+            ),
+        };
         for value in values {
             self.discard(value);
         }

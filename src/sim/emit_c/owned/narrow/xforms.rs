@@ -210,6 +210,73 @@ impl Frame<'_, '_> {
         Ok(result)
     }
 
+    /// Put `left op right` (`&&`, `||`, `->`) into the fresh one-bit
+    /// `result` in line from both planes of the operands (11.4.7): `false`,
+    /// with nothing emitted, unless both are narrow `shaped` values on the
+    /// compact backend. The short circuit evaluates `right` only when `left`
+    /// does not decide the result, and calls this after it: the planes are
+    /// combined in two class scratch words and put at once, as a tree's root.
+    pub(in crate::sim::emit_c::owned) fn logical_form(
+        &mut self,
+        op: IrBinOp,
+        left: &Value,
+        right: &Value,
+        result: &Value,
+    ) -> bool {
+        let planes = |value: &Value| {
+            let narrow = (1..=u64::BITS).contains(&value.width);
+            (value.shaped && value.fill.is_none() && narrow).then(|| {
+                let leaf = format!(
+                    "{}, {}, {}",
+                    value.address(),
+                    value.width,
+                    u8::from(value.signed)
+                );
+                let a = format!("LLG_NV_A({leaf})");
+                // A two-state value holds no X or Z.
+                if value.two_state {
+                    Planes::known(a)
+                } else {
+                    Planes {
+                        a,
+                        b: format!("LLG_NV_B({leaf})"),
+                        no_z: false,
+                    }
+                }
+            })
+        };
+        if !self.inline_forms()
+            || !matches!(op, IrBinOp::LogAnd | IrBinOp::LogOr | IrBinOp::LogImpl)
+        {
+            return false;
+        }
+        let (Some(x), Some(y)) = (planes(left), planes(right)) else {
+            return false;
+        };
+        let shape = |value: &Value| Shape::new(value.width, value.signed);
+        let Some(Node {
+            first,
+            second,
+            b_first,
+            ..
+        }) = xform_binary(
+            op,
+            (&x, shape(left)),
+            (&y, shape(right)),
+            None,
+            Shape::bit(),
+        )
+        else {
+            return false;
+        };
+        let (one, other) = ("llg_class_words[0]", "llg_class_words[1]");
+        self.line(format!("{one} = {first};"));
+        self.line(format!("{other} = {};", second(one)));
+        let (a, b) = if b_first { (other, one) } else { (one, other) };
+        self.line(format!("llg_nv_put4(&{}, {a}, {b}, 1, 0);", result.code));
+        true
+    }
+
     /// The in-line exact rendering of `plan`, already rendered natively into
     /// `tree` (whose leaves it reads), or `None` when an operator or a leaf
     /// has no form.

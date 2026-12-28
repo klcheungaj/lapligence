@@ -845,6 +845,65 @@ fn two_state_conversions_take_the_inline_form() {
     );
 }
 
+/// `&&`, `||` and `->` whose right operand has effects (calls, a system
+/// function, queue methods) with 0, 1, X and Z left operands: the left
+/// operand alone decides or the right one runs, and on the compact backend
+/// both operands are combined in line (`Frame::logical_form`), with calls,
+/// system functions and queue methods that run first as tree leaves.
+#[test]
+fn short_circuits_with_effects_combine_in_line() {
+    let expected = include_str!("fixtures/sim/narrow_values/short_circuits.out");
+    for extra in [&[][..], &["--vpi"]] {
+        sim_cli::run_case_backend_parity(SUITE, "short_circuits", expected, extra, &[]);
+    }
+    let source = include_str!("fixtures/sim/narrow_values/short_circuits.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "short-circuits")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    for form in ["LLG_NX_LAND_A(", "LLG_NX_LOR_A(", "LLG_NX_LIMPL_A("] {
+        assert!(model.contains(form), "{form} missing");
+    }
+    for routine in [
+        "sv4_logand_to(",
+        "sv4_logor_to(",
+        "sv4_logimpl_to(",
+        "sv4_to_bool_at(",
+        "sv4_gt_to(",
+    ] {
+        assert!(!model.contains(routine), "{routine} called");
+    }
+}
+
+/// Conditions on cells of arrays read in generate bodies, on short-circuit
+/// results, on conditional operators with an X condition, on ports bound to
+/// parts of resolved nets passed to functions and on sampled values of an
+/// assertion: each tests its temporary's words in place, and the copies of
+/// alias cells and sampled images put their words.
+#[test]
+fn conditions_test_temporaries_by_their_words() {
+    let expected = include_str!("fixtures/sim/narrow_values/condition_temporaries.out");
+    for extra in [&[][..], &["--vpi"]] {
+        sim_cli::run_case_backend_parity(SUITE, "condition_temporaries", expected, extra, &[]);
+    }
+    let source = include_str!("fixtures/sim/narrow_values/condition_temporaries.sv");
+    let run = sim_harness::run_generated_sim(source, "tb", "condition-temporaries")
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.stdout, expected);
+    let model = &run.model_c;
+    for routine in [
+        "sv4_to_bool_at(",
+        "sv4_is_unknown_at(",
+        "llg_net_alias_read",
+        "sv4_logand_to(",
+        "sv4_logor_to(",
+    ] {
+        assert!(!model.contains(routine), "{routine} called");
+    }
+    assert!(model.contains("LLG_NV_A(llg_sampled_"), "{model}");
+    assert!(model.contains(".visible, 4, 0), LLG_NV_B("), "{model}");
+}
+
 #[test]
 fn shapes_selects_and_conversions() {
     sim_cli::run_case_backend_parity(

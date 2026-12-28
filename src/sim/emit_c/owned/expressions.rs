@@ -144,29 +144,26 @@ impl Frame<'_, '_> {
                     let image = self.ctx.sampled_reads.image(*index);
                     self.value(format!("(*{image})"), 0, false)
                 } else if sampled && signal.ty.width() != 0 {
+                    // Every Preponed sample copies the signal's storage into
+                    // the image (`rt/scheduler/sampling.c`), so it keeps the
+                    // type's shape as the storage does (`Frame::operand`).
                     let image = self.ctx.sampled_reads.image(*index);
-                    self.value(
-                        format!("sv4_clone({image})"),
-                        signal.ty.width(),
-                        signal.ty.signed(),
-                    )
+                    self.shaped_copy(&image, signal.ty.width(), signal.ty.signed())
                 } else {
                     if self.sampled_reads {
                         self.ctx.sampled_reads.input_opaque();
                     }
-                    let real = matches!(signal.ty, IrType::Real { .. });
-                    let code = if real {
-                        signal.c_name.clone()
+                    let (width, signed) = (signal.ty.width(), signal.ty.signed());
+                    if matches!(signal.ty, IrType::Real { .. }) {
+                        self.value(signal.c_name.clone(), width, signed)
                     } else if signal.net_alias.is_empty() {
-                        format!("sv4_clone(&{})", signal.c_name)
+                        self.shaped_copy(&format!("&{}", signal.c_name), width, signed)
                     } else {
-                        format!("llg_net_alias_read(&llg_net_alias_{index})")
-                    };
-                    let mut value = self.value(code, signal.ty.width(), signal.ty.signed());
-                    // A copy of storage, or of an alias's visible cell, which
-                    // keep the type's shape (`Frame::operand`).
-                    value.shaped = !real;
-                    value
+                        // `llg_net_alias_read` clones the visible cell,
+                        // which keeps the signal's shape (`Frame::operand`).
+                        let visible = format!("&llg_net_alias_{index}.visible");
+                        self.shaped_copy(&visible, width, signed)
+                    }
                 }
             }
             IrExprKind::LocalRead(name)
@@ -769,8 +766,9 @@ impl Frame<'_, '_> {
         if value.width != 0 {
             return value;
         }
-        let code = format!("sv4_from_u64({}, 1, 0)", value.truth());
-        self.replace(value, code, 1, false)
+        let result = self.word_value(&value.truth(), 1, false);
+        self.discard(value);
+        result
     }
 }
 

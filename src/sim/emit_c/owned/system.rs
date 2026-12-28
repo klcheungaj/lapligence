@@ -109,7 +109,7 @@ impl Frame<'_, '_> {
                         ),
                     );
                     self.discard(future);
-                    self.value(format!("sv4_from_u64({result}, 1, 0)"), 1, false)
+                    self.word_value(&result, 1, false)
                 }
                 kind => {
                     let domain = call
@@ -124,27 +124,20 @@ impl Frame<'_, '_> {
                     };
                     // The status compares the latest sample with the one before.
                     self.ctx.sampled_reads.input_domain(domain, 2);
-                    self.value(
-                        format!(
-                            "sv4_from_u64(llg_sampled_domain_status({domain}, {status}), 1, 0)"
-                        ),
+                    self.word_value(
+                        &format!("llg_sampled_domain_status({domain}, {status})"),
                         1,
                         false,
                     )
                 }
             },
-            IrSysFunc::Bits(arg) => {
-                self.value(format!("sv4_from_u64({}, 32, 1)", arg.width), 32, true)
-            }
+            IrSysFunc::Bits(arg) => self.word_value(&arg.width.to_string(), 32, true),
             IrSysFunc::Time {
                 precision_fs,
                 unit_fs,
                 kind,
-            } => self.value(
-                format!(
-                    "sv4_from_u64(llg_time_scaled({precision_fs}ULL, {unit_fs}ULL), {}, 0)",
-                    kind.width()
-                ),
+            } => self.word_value(
+                &format!("llg_time_scaled({precision_fs}ULL, {unit_fs}ULL)"),
                 kind.width(),
                 false,
             ),
@@ -157,20 +150,25 @@ impl Frame<'_, '_> {
                 true,
             ),
             IrSysFunc::Urandom { seed } => {
-                if let Some(seed) = seed {
+                let mut value = if let Some(seed) = seed {
                     let seed = self.expression(seed)?;
                     let code = format!("llg_urandom_seed({})", seed.code);
                     self.replace(seed, code, 32, false)
                 } else {
                     self.value("llg_urandom()".to_owned(), 32, false)
-                }
+                };
+                // Every path of the routine returns `sv4_from_u64` of 32
+                // unsigned bits (`rt/scheduler/process_registry.c`).
+                value.shaped = true;
+                value.two_state = true;
+                value
             }
             IrSysFunc::UrandomRange { max, min } => {
                 let max = self.expression(max)?;
                 let minimum = if let Some(min) = min {
                     self.expression(min)?
                 } else {
-                    self.value("sv4_from_u64(0, 32, 0)".to_owned(), 32, false)
+                    self.word_value("0", 32, false)
                 };
                 let code = format!(
                     "llg_urandom_range({}, {}, {})",
@@ -178,8 +176,11 @@ impl Frame<'_, '_> {
                     minimum.code,
                     u8::from(min.is_some())
                 );
-                let result = self.replace(max, code, 32, false);
+                let mut result = self.replace(max, code, 32, false);
                 self.discard(minimum);
+                // As `$urandom`'s.
+                result.shaped = true;
+                result.two_state = true;
                 result
             }
             IrSysFunc::RandJoinPick { lengths, ratio } => {
