@@ -3147,6 +3147,52 @@ processes or clock edges, at the cost of a few bytes per object.
   `-falign-functions=64` +0.2%, -0.4% and -0.2%; `mul65` never leaves one
   process turn, so its change is the runtime archive's code layout.
 
+### Narrow shadow updates by their words; rare step work behind one word
+
+- **Trade-off:** a changing update of a static shadow of at most 64 bits
+  decoded the variable's width and sign from its descriptor and tested the
+  region on every call, and 93% of the shadows of a large design model
+  started 32 bytes into a cache line, so an update and a commit each read
+  two lines of the shadow. The step loop tested the region callbacks, the
+  inertial updates, the switch networks and the delayed nonblocking updates
+  in every pending test, although most steps of most designs have none of
+  them. The update order, the commit order of every batch (T1-D11, T1-D18)
+  and the region order must not change.
+- **Decision:**
+  - `llg_nba_shadow_update_v` stores the two words into the shadow's value,
+    which keeps the variable's shape from its first update on; its sites run
+    in Active-region turns, so only `LLG_CO_DEBUG` tests the region.
+  - `llg_nba_shadow_t` starts a cache line (`_Alignas(64)`, still 64 bytes
+    on the compact backend).
+  - One word, `g.rare_work`, is set where a region callback, an inertial
+    update or switch work is queued and recomputed when time advances; the
+    pending tests read the lists only while it is set. Delayed nonblocking
+    updates join the queues when time advances to them (`step_advanced`),
+    since one is always due later than its issue, so the NBA pending tests
+    read only the queue heads and the held shadows; `commit_nbas` still
+    promotes them for a commit outside the step loop. `LLG_CO_DEBUG` checks
+    the word and the promotion.
+  - Not kept: requesting the target and row of the shadow a few places
+    ahead while committing (from the held list or from an array of held
+    shadows), and committing an always procedure's shadows as one group
+    (the targets are separate descriptors with separate readers, so there is
+    no wider compare or single fan-out to share).
+- **Evidence:** outputs unchanged: the 38 design testbenches (log hashes),
+  48 fixtures of the reached areas in the default, `--no-opt`, `--vpi` and
+  `--wave` modes, and the focused suites, also under `LLG_CO_DEBUG`. Sampled
+  profiles of `-g` builds (997 Hz, base and tip run side by side): the
+  update's share falls from 2.0-2.2% to 1.4-1.5% of `tb04`'s samples, and the
+  step loop's own share of `tb08` (the commit inlined) from 9.7% to 7.7%. The
+  commit is bound by the misses on the shadows, rows, targets and fan-outs a
+  batch touches: requesting them ahead (both forms) moved the stall into the
+  request instead of removing it (`tb04` 0.983 and 0.992 in paired runs), so
+  neither was kept. Final pass, five alternating rounds per testbench on one
+  core each under a load that varied by up to 40% between rounds (paired
+  median, rounds faster): `tb04` 1.028 (4/5), `tb02` 1.009 (4/5), `tb08`
+  1.018 (4/5), `tb19` 0.983 (2/5). Perf rows (19, 5 batched rounds; the nine
+  above +1.5% rerun with 10): all within -3.9% and +0.9%. Peak RSS unchanged
+  within the 256 KiB steps of the runs (`tb04` +36 kB of 194 MB).
+
 ### Observed passes, sampled reads and sampled consumers
 
 - **Trade-off:** three costs grew with the assertions and sampled reads of a
