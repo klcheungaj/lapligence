@@ -60,11 +60,33 @@ fn element_shadowed_with(source: &str, options: &CodegenOptions) -> Vec<String> 
         .arrays
         .iter()
         .enumerate()
-        .filter(|(index, _)| model.nba_element_shadowed(*index))
+        .filter(|(index, _)| model.nba_element_shadows(*index) != &IrElementShadows::None)
         .map(|(_, array)| array.hdl_name.replace('\u{1f}', "."))
         .collect::<Vec<_>>();
     names.sort();
     names
+}
+
+/// The dotted names of the arrays of `source` whose cells keep shadows,
+/// sorted, each with the cells of a table of written cells (`None`: a table
+/// of every cell).
+fn cell_shadows(source: &str) -> Vec<(String, Option<Vec<u64>>)> {
+    let (model, _) = assigned(source, &CodegenOptions::default());
+    let mut arrays = model
+        .arrays
+        .iter()
+        .enumerate()
+        .filter_map(|(index, array)| {
+            let cells = match model.nba_element_shadows(index) {
+                IrElementShadows::None => return None,
+                IrElementShadows::All => None,
+                IrElementShadows::Cells(cells) => Some(cells.clone()),
+            };
+            Some((array.hdl_name.replace('\u{1f}', "."), cells))
+        })
+        .collect::<Vec<_>>();
+    arrays.sort();
+    arrays
 }
 
 fn element_shadowed(source: &str) -> Vec<String> {
@@ -398,4 +420,78 @@ fn a_virtual_interface_member_array_keeps_the_records() {
            initial begin vb = b; #1 $display(\"%0d\", vb.mem[0]); end
          endmodule";
     assert_eq!(element_shadowed(source), names(&["tb.ctl"]));
+}
+
+/// Cells of one array that different procedures update, each at a constant
+/// index: a generate loop's stages, a 300-cell array past the table threshold,
+/// a cell two procedures update (it alone keeps its record), and a cell a
+/// combinational procedure stores (no shadow, the other cells keep theirs).
+/// A run-time index, a whole-array store or a monitored array keeps the
+/// records of every cell.
+#[test]
+fn constant_cells_of_different_procedures_keep_shadows_of_their_own() {
+    let source = "module tb; logic clk; logic [3:0] d; int i;
+           logic [3:0] stages [0:3]; logic [3:0] big [0:299]; logic [3:0] shared [0:3];
+           logic [3:0] runtime [0:3]; logic [3:0] whole [0:3]; logic [3:0] src [0:3];
+           logic [3:0] monitored [0:3]; logic [3:0] read_whole [0:1]; logic [3:0] one [0:3];
+           always_comb stages[0] = d;
+           for (genvar j = 1; j < 4; j++) begin : g
+             always_ff @(posedge clk) stages[j] <= stages[j-1];
+           end
+           always_ff @(posedge clk) big[299] <= d;
+           always_ff @(posedge clk) big[5] <= d;
+           always @(posedge clk) begin shared[1] <= d; shared[2] <= d; end
+           always @(negedge clk) shared[2] <= d;
+           always @(posedge clk) runtime[1] <= d;
+           always @(negedge clk) runtime[i] <= d;
+           always @(posedge clk) whole[1] <= d;
+           always @(negedge clk) whole = src;
+           always_ff @(posedge clk) monitored[0] <= d;
+           always_ff @(negedge clk) monitored[1] <= d;
+           initial $monitor(\"%0d\", monitored[1]);
+           always_ff @(posedge clk) read_whole[0] <= d;
+           always_ff @(negedge clk) read_whole[1] <= d;
+           always @(negedge clk) $display(\"%p\", read_whole);
+           always_ff @(posedge clk) begin one[0] <= d; one[2] <= d; end
+         endmodule";
+    assert_eq!(
+        cell_shadows(source),
+        [
+            ("tb.big".to_owned(), Some(vec![5, 299])),
+            ("tb.one".to_owned(), None),
+            ("tb.read_whole".to_owned(), Some(vec![0, 1])),
+            ("tb.shared".to_owned(), Some(vec![1])),
+            ("tb.stages".to_owned(), Some(vec![1, 2, 3])),
+        ]
+    );
+}
+
+#[test]
+fn model_wide_consumers_keep_every_constant_cell_record() {
+    let source = "module tb; logic clk; logic [3:0] d; logic [3:0] m [0:1];
+           initial $dumpvars;
+           always_ff @(posedge clk) m[0] <= d;
+           always_ff @(negedge clk) m[1] <= d;
+         endmodule";
+    let tasks = CodegenOptions {
+        wave_tasks: true,
+        ..Default::default()
+    };
+    assert_eq!(element_shadowed_with(source, &tasks), names(&["tb.m"]));
+    for options in [
+        CodegenOptions {
+            wave_tasks: true,
+            wave_deltas: true,
+            ..Default::default()
+        },
+        CodegenOptions {
+            vpi: true,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            element_shadowed_with(source, &options),
+            Vec::<String>::new()
+        );
+    }
 }

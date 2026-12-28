@@ -620,6 +620,40 @@ impl IrExpr {
         self.fill
     }
 
+    /// The index an `sv4_to_index_i64` of this expression yields, when it is
+    /// a known constant of at most 64 bits with no X or Z bit.
+    pub(in crate::sim) fn constant_index(&self) -> Option<i64> {
+        let IrExprKind::Const(constant) = &self.kind else {
+            return None;
+        };
+        let width = constant.width();
+        if self.fill.is_some()
+            || constant.fill().is_some()
+            || self.width != width
+            || self.signed != constant.signed()
+            || width == 0
+            || width > 64
+            || constant
+                .x_mask()
+                .iter()
+                .chain(constant.z_mask())
+                .any(|word| *word != 0)
+        {
+            return None;
+        }
+        let mask = if width == 64 {
+            u64::MAX
+        } else {
+            (1u64 << width) - 1
+        };
+        let bits = constant.bits().first().copied().unwrap_or(0) & mask;
+        if constant.signed() && (bits >> (width - 1)) & 1 == 1 {
+            Some((bits | !mask) as i64)
+        } else {
+            i64::try_from(bits).ok()
+        }
+    }
+
     /// A packed value expression resized to `(width, signed)` — the IR form of
     /// `sv4_resize(expr, w, s)` for non-real sources.  The extension follows
     /// the TARGET signedness; only use where that matches the LRM (same-width

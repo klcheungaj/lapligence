@@ -1560,6 +1560,7 @@ static void inertial_pending_insert(llg_inertial_t* driver) {
     else g.inertial_pending_tail = driver;
     if (before) before->next_pending = driver;
     else g.inertial_pending = driver;
+    g.rare_work = 1;
 }
 
 static void inertial_unlink_pending(llg_inertial_t* driver) {
@@ -2568,8 +2569,9 @@ static llg_inertial_t* inertial_due(llg_region_t region) {
     return NULL;
 }
 
-static int32_t inertial_ready(llg_region_t region) {
-    return inertial_due(region) != NULL;
+// Inertial updates are rare work (g.rare_work, scheduler.c).
+static inline int32_t inertial_ready(llg_region_t region) {
+    return LLG_CO_UNLIKELY(g.rare_work != 0) && inertial_due(region) != NULL;
 }
 
 static void commit_inertial(llg_region_t region) {

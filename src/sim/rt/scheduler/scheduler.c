@@ -10,8 +10,10 @@ static void report_zero_delay_loop(void) {
 // have work. Queued processes answer from one word (g.queued_regions, kept
 // where queues change: wait_queues.c), pending combinational members belong
 // to Active, and region callbacks are scanned only when the earliest one is
-// due now (the list is sorted by time). The inertial-update and delayed-NBA
-// lists are predicted empty.
+// due now (the list is sorted by time). Region callbacks, inertial updates
+// and switch work are rare: one word (g.rare_work) says whether any may
+// exist, so a step without them tests that word instead of each. Delayed
+// NBAs join the queues when time advances to them (step_advanced).
 #define REGION_BIT(region) ((uint32_t)1u << (region))
 // Regions `low` through `high`, both included.
 #define REGION_SPAN(low, high) ((((uint32_t)2u << (high)) - 1u) & ~(REGION_BIT(low) - 1u))
@@ -27,8 +29,13 @@ static LLG_NOINLINE int32_t callbacks_due_between(llg_region_t low, llg_region_t
 static LLG_HOT inline int32_t regions_pending(llg_region_t low, llg_region_t high) {
     return (g.queued_regions & REGION_SPAN(low, high)) != 0 ||
            (low <= LLG_REGION_ACTIVE && LLG_REGION_ACTIVE <= high && g.comb.ready) ||
-           (LLG_CO_UNLIKELY(g.callbacks != NULL && g.callbacks->time <= g.now) &&
-            callbacks_due_between(low, high));
+           (LLG_CO_UNLIKELY(g.rare_work != 0) && g.callbacks != NULL &&
+            g.callbacks->time <= g.now && callbacks_due_between(low, high));
+}
+
+// Switch work held for the first region that may update nets.
+static inline int32_t step_switches_pending(void) {
+    return LLG_CO_UNLIKELY(g.rare_work != 0) && switches_pending();
 }
 
 static llg_region_callback_t* take_region_callback(llg_region_t region) {
@@ -142,6 +149,10 @@ static void region_skip_check(llg_region_t region) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "region %s skipped with work queued", llg_region_name(region));
         abort();
     }
+    if (!g.rare_work && (g.callbacks || g.inertial_pending || switches_pending())) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "rare-work summary clear with work queued");
+        abort();
+    }
     for (int32_t i = 0; i < LLG_REGION_COUNT; i++) {
         if ((((g.queued_regions >> i) & 1u) != 0) != (g.process_queues[i].head != NULL)) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "queued-region summary differs from the %s queue", llg_region_name((llg_region_t)i));
@@ -155,7 +166,7 @@ static void region_skip_check(llg_region_t region) {
 // as the drain would: the drain's net and switch flush has work outside a
 // drain only while switch networks hold it for the first mutable region.
 static LLG_HOT inline int32_t run_region_queue(llg_region_t region) {
-    if (LLG_CO_LIKELY(!region_pending(region) && !switches_pending())) {
+    if (LLG_CO_LIKELY(!region_pending(region) && !step_switches_pending())) {
 #ifdef LLG_CO_DEBUG
         region_skip_check(region);
 #endif
@@ -288,7 +299,7 @@ static inline int32_t observed_pending(void) {
 // make each of its regions current, so it does that at once; the tests read
 // what those steps test first.
 static inline int32_t sets_may_run(void) {
-    return !g.finish && !g.suspended && !switches_pending();
+    return !g.finish && !g.suspended && !step_switches_pending();
 }
 
 // Make `high` current after skipping `low` through `high`.
@@ -552,6 +563,14 @@ static void run_end_of_simulation_assertions(void) {
     g.finish = saved_finish || g.finish;
 }
 
+// Time has advanced to g.now: the delayed NBAs due now join the queues, the
+// only place they can (a delayed NBA is always due later than its issue), and
+// the rare-work word drops what has drained.
+static LLG_HOT void step_advanced(void) {
+    promote_delayed_nbas();
+    g.rare_work = g.callbacks != NULL || g.inertial_pending != NULL || switches_pending();
+}
+
 static void (*time_slot_hook)(void);
 
 void llg_time_slot_hook(void (*hook)(void)) { time_slot_hook = hook; }
@@ -650,6 +669,7 @@ LLG_HOT void llg_rt_run(void) {
             g.nba_slot_sequence = g.nba_sequence;
             g.region_passes = 0;
             nba_pool_step();
+            step_advanced();
         }
         llg_wait_t* wait = g.timed_head;
         while (wait && wait->payload.timer.time == g.now) {

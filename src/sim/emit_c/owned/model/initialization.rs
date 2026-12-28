@@ -68,6 +68,7 @@ impl StorageBlock {
             };
             if names.len() < 2 {
                 for name in &names {
+                    tables.span(&format!("&{name}"), &format!("sizeof({name})"));
                     match kind {
                         StorageKind::Packed { .. } => {
                             init.push_str(&format!(
@@ -86,6 +87,7 @@ impl StorageBlock {
                 StorageKind::Real => "double",
             };
             let table = tables.pointer_table(element, &names);
+            tables.span_pointers(&table, element);
             let each = format!(
                 "for (size_t _llg_n = 0; _llg_n < sizeof({table}) / sizeof({table}[0]); ++_llg_n)"
             );
@@ -168,6 +170,7 @@ impl ArrayBlock {
         let rows = std::mem::take(&mut self.rows);
         if rows.len() < 2 {
             for row in &rows {
+                tables.array_span(&row.name, row.contents);
                 array_loop(
                     init,
                     destroy,
@@ -183,6 +186,17 @@ impl ArrayBlock {
             return;
         }
         let table = tables.array_table(&rows);
+        let contents = if rows.iter().any(|row| row.contents) {
+            format!(
+                "\n        if ({table}[_llg_n].contents) llg_storage_span({table}[_llg_n].contents, sizeof(sv4_t));"
+            )
+        } else {
+            String::new()
+        };
+        tables.spans.push_str(&format!(
+            "    {}\n    {{\n        llg_storage_span({table}[_llg_n].cells, {table}[_llg_n].total * sizeof(sv4_t));{contents}\n    }}\n",
+            table_loop(&table)
+        ));
         let cell = |fill: u8| {
             assign(
                 "&_llg_a->cells[_i]",
@@ -321,6 +335,9 @@ fn array_loop(
 #[derive(Default)]
 struct StorageTables {
     source: String,
+    /// The model's static storage extents (`llg_storage_span`), noted at
+    /// the start of the storage defaults, before anything subscribes.
+    spans: String,
     count: usize,
     constants: usize,
     array_type: bool,
@@ -336,6 +353,28 @@ impl StorageTables {
         self.constants += 1;
         let constructor = hoist_const_limbs(&emit_const(value), &name, &mut self.source);
         format!("    {}\n", assign(&format!("&{target}"), &constructor))
+    }
+
+    /// Notes `bytes` of static storage from `address`.
+    fn span(&mut self, address: &str, bytes: &str) {
+        self.spans
+            .push_str(&format!("    llg_storage_span({address}, {bytes});\n"));
+    }
+
+    /// Notes the objects of type `element` that pointer table `table` lists.
+    fn span_pointers(&mut self, table: &str, element: &str) {
+        self.spans.push_str(&format!(
+            "    llg_storage_span_pointers((const void* const*){table}, sizeof({table}) / sizeof({table}[0]), sizeof({element}));\n"
+        ));
+    }
+
+    /// Notes the cells of model array `name` and its contents marker.
+    fn array_span(&mut self, name: &str, contents: bool) {
+        self.span(name, &format!("sizeof({name})"));
+        if contents {
+            let marker = super::super::super::model::contents_marker_name(name);
+            self.span(&format!("&{marker}"), &format!("sizeof({marker})"));
+        }
     }
 
     fn pointer_table(&mut self, element: &str, names: &[String]) -> String {
@@ -628,6 +667,9 @@ fn net_storage_lifecycle(
         pool("llg_inertial_t*", "llg_net_segment_pool", segments),
     ];
     let each = table_loop("llg_net_storage");
+    tables.spans.push_str(&format!(
+        "    {each}\n        llg_storage_span(llg_net_storage[_llg_n].net, sizeof(llg_net_t));\n"
+    ));
     initialize.push_str(&format!(
         "    {{\n        llg_net_pools_t pools = {{ {} }};\n        {each}\n            llg_net_layout(llg_net_storage[_llg_n].net, &llg_net_shapes[llg_net_storage[_llg_n].shape], &pools);\n    }}\n",
         pools.join(", ")
@@ -766,6 +808,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
         .collect::<Vec<_>>();
     if !aliases.is_empty() {
         let table = tables.pointer_table("llg_net_alias_t", &aliases);
+        tables.span_pointers(&table, "llg_net_alias_t");
         alias_visible_lifecycle(&table, &mut initialize, &mut destroy);
         // All visible owners exist before bindings refresh any of them.
         initialize.push_str(&format!(
@@ -931,6 +974,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
                     let element_default = default.as_ref().map_or_else(String::new, |value| {
                         tables.fixed_default(&format!("{}[_i]", array.c_name), value)
                     });
+                    tables.array_span(&array.c_name, array.contents_marker);
                     array_loop(
                         &mut initialize,
                         &mut destroy,
@@ -990,6 +1034,7 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
         // The cell table of `render_array_net_cells`: in array order, each
         // view is described, copied and bound before the next.
         let each = table_loop("llg_array_net_cells");
+        tables.span("llg_array_nets", "sizeof(llg_array_nets)");
         initialize.push_str(&format!(
             "    {each} {{\n        const llg_array_net_cell_t* row = &llg_array_net_cells[_llg_n];\n        llg_net_alias_t* alias = &llg_array_nets[_llg_n];\n        alias->storage = row->cell;\n        alias->width = row->width;\n        alias->is_signed = row->is_signed;\n        alias->parts = &llg_array_net_parts[row->first_part];\n        alias->n_parts = row->n_parts;\n        alias->publication_target = row->cell;\n        sv4_copy(&alias->visible, alias->storage);\n        llg_net_alias_bind(alias);\n    }}\n"
         ));
@@ -1115,7 +1160,9 @@ pub(in crate::sim::emit_c) fn storage_lifecycle(
     if !model.classes.is_empty() {
         destroy.push_str("    llg_class_storage_destroy();\n");
     }
-    let storage = format!("static void llg_model_storage_defaults(void) {{\n{initialize}}}\n\nstatic void llg_model_storage_destroy(void) {{\n{destroy}    llg_model_constants_destroy();\n}}\n\n");
+    // The extents first: nothing subscribes before them.
+    let spans = std::mem::take(&mut tables.spans);
+    let storage = format!("static void llg_model_storage_defaults(void) {{\n{spans}{initialize}}}\n\nstatic void llg_model_storage_destroy(void) {{\n{destroy}    llg_model_constants_destroy();\n}}\n\n");
     let mut frame = Frame::new(ctx);
     frame.static_initialization = true;
     // SV static initialization may call legal zero-time user functions. The

@@ -31,9 +31,11 @@ static LLG_HOT void enqueue_region(llg_proc_t* p, llg_region_t region) {
     }
 }
 
-// Rows are stable; the index holds each row's key beside it, with linear
-// probing, and a filter in front of it answers most lookups of storage
-// without a row, the common write, without a probe. A small index is at most
+// Rows are stable. The model's static storage finds its row through a direct
+// link (below); the index holds the row of every other key, the storage the
+// runtime allocates, with the key beside it, with linear probing, and a
+// filter in front of it answers most lookups of storage without a row, the
+// common write, without a probe. A small index is at most
 // half full, for short probe sequences on hits; from LLG_WAIT_SOURCES_DENSE
 // entries on, where its memory counts, it may be three quarters full, and the
 // filter keeps the longer sequences to hits alone. Subscriber lists have
@@ -100,7 +102,8 @@ static void wait_sources_reserve(void) {
     wait_sources_refilter();
 }
 
-static LLG_HOT llg_wait_source_t* wait_source_find(const void* key) {
+// The row of a key outside the linked span (wait_source_find), from the index.
+static LLG_HOT llg_wait_source_t* wait_source_index_find(const void* key) {
     if (!key || !g.n_wait_sources || !address_filter_maybe(&g.wait_source_filter, key))
         return NULL;
     size_t mask = g.wait_sources_capacity - 1;
@@ -109,6 +112,30 @@ static LLG_HOT llg_wait_source_t* wait_source_find(const void* key) {
         if (entry->key == key) return entry->row;
         if (!entry->key) return NULL;
     }
+}
+
+// Whether `key` lies in the linked span: its row, if any, is linked.
+LLG_CO_INLINE int32_t row_link_covers(const void* key) {
+    return (uintptr_t)key - g.row_links.low < g.row_links.span;
+}
+
+// The slot of `key`, a key in the linked span, or NULL while its page has
+// no slot yet (so no row).
+LLG_CO_INLINE llg_wait_source_t** row_link_slot(const void* key) {
+    uintptr_t offset = (uintptr_t)key - g.row_links.low;
+    llg_wait_source_t** page = g.row_links.pages[offset >> LLG_ROW_LINK_PAGE_SHIFT];
+    if (!page) return NULL;
+    return &page[(offset & (((uintptr_t)1 << LLG_ROW_LINK_PAGE_SHIFT) - 1u)) >>
+                 LLG_ROW_LINK_GRAIN_SHIFT];
+}
+
+// A storage's row: its link within the linked span, else the index's entry.
+static LLG_HOT llg_wait_source_t* wait_source_find(const void* key) {
+    if (LLG_CO_LIKELY(row_link_covers(key))) {
+        llg_wait_source_t** slot = row_link_slot(key);
+        return slot ? *slot : NULL;
+    }
+    return wait_source_index_find(key);
 }
 
 // Backward-shift deletion keeps every probe sequence unbroken.
@@ -187,13 +214,131 @@ static int32_t late_cell(const void* key) {
     return low < late_range_count && late_ranges[low].start <= address;
 }
 
+// ── Direct row links ─────────────────────────────────────────────────────
+//
+// The model notes the extents of its static storage at start (generated
+// storage defaults). Their envelope, in whole pages, is the linked span: a
+// row of a key within it is linked in the key's slot, created with the row
+// and cleared when it is freed, and found without a hash; the index keeps
+// the rows of every other key (storage the runtime allocates, such as
+// automatic, dynamic or class storage). A page of slots is made when its
+// first row is linked, so the links take memory only where rows are.
+
+void llg_storage_span(const void* first, size_t bytes) {
+    if (!first || !bytes) return;
+    uintptr_t low = (uintptr_t)first;
+    if (bytes > UINTPTR_MAX - low) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "storage extent overflows the address space");
+        abort();
+    }
+    llg_row_links_t* links = &g.row_links;
+    if (links->noted_low == links->noted_high) {
+        links->noted_low = low;
+        links->noted_high = low + bytes;
+        return;
+    }
+    if (low < links->noted_low) links->noted_low = low;
+    if (low + bytes > links->noted_high) links->noted_high = low + bytes;
+}
+
+void llg_storage_span_pointers(const void* const* storage, size_t count, size_t bytes) {
+    for (size_t i = 0; i < count; i++) llg_storage_span(storage[i], bytes);
+}
+
+// Whether extents were noted outside the linked span.
+LLG_CO_INLINE int32_t row_links_stale(void) {
+    const llg_row_links_t* links = &g.row_links;
+    return links->noted_low != links->noted_high &&
+           (links->noted_low < links->low || links->noted_high > links->low + links->span);
+}
+
+// Links `row` in the slot of `key`, a key in the linked span, making its page
+// if it has none.
+static void row_link_set(const void* key, llg_wait_source_t* row) {
+    llg_row_links_t* links = &g.row_links;
+    uintptr_t offset = (uintptr_t)key - links->low;
+    llg_wait_source_t*** page = &links->pages[offset >> LLG_ROW_LINK_PAGE_SHIFT];
+    if (!*page)
+        *page = (llg_wait_source_t**)llg_checked_calloc(LLG_ROW_LINK_PAGE_SLOTS, sizeof(**page),
+                                                        "row link page");
+    llg_wait_source_t** slot = row_link_slot(key);
+    // Distinct storages never share the bytes of one slot.
+    if (*slot) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "two wait sources share a row link");
+        abort();
+    }
+#ifdef LLG_CO_DEBUG
+    if (wait_source_index_find(key)) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "a linked wait source is also indexed");
+        abort();
+    }
+#endif
+    *slot = row;
+}
+
+// Lays the span out over the noted extents and the span already linked: the
+// pages keep their slots, and the rows of the keys it now covers leave the
+// index for their links. Cached row states (llg_nba_shadow_t.row) are voided.
+static LLG_COLD LLG_NOINLINE void row_links_cover(void) {
+    llg_row_links_t* links = &g.row_links;
+    const uintptr_t page_mask = ((uintptr_t)1 << LLG_ROW_LINK_PAGE_SHIFT) - 1u;
+    uintptr_t low = links->noted_low & ~page_mask;
+    uintptr_t high = links->noted_high;
+    if (links->span) {
+        if (links->low < low) low = links->low;
+        if (links->low + links->span > high) high = links->low + links->span;
+    }
+    if (high > UINTPTR_MAX - page_mask) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "storage span overflows the address space");
+        abort();
+    }
+    high = (high + page_mask) & ~page_mask;
+    size_t count = (size_t)((high - low) >> LLG_ROW_LINK_PAGE_SHIFT);
+    llg_wait_source_t*** pages = (llg_wait_source_t***)llg_checked_calloc(
+        count, sizeof(*pages), "row link pages");
+    if (links->span) {
+        size_t shift = (size_t)((links->low - low) >> LLG_ROW_LINK_PAGE_SHIFT);
+        memcpy(pages + shift, links->pages,
+               (size_t)(links->span >> LLG_ROW_LINK_PAGE_SHIFT) * sizeof(*pages));
+    }
+    free(links->pages);
+    links->pages = pages;
+    links->low = low;
+    links->span = high - low;
+    links->noted_low = links->noted_high = 0;
+    // The indexed keys the span now covers move to their links; removal
+    // shifts later entries into a slot, which is then looked at again.
+    for (size_t slot = 0; slot < g.wait_sources_capacity;) {
+        const void* key = g.wait_sources[slot].key;
+        if (!key || !row_link_covers(key)) {
+            slot++;
+            continue;
+        }
+        llg_wait_source_t* row = g.wait_sources[slot].row;
+        wait_sources_remove(key);
+        g.n_wait_sources--;
+        row_link_set(key, row);
+    }
+    ++wait_source_inserts;
+    ++wait_source_new_bits;
+}
+
+// Frees the links and their pages (llg_rt_cleanup).
+static void row_links_release(void) {
+    llg_row_links_t* links = &g.row_links;
+    for (size_t page = 0; page < (size_t)(links->span >> LLG_ROW_LINK_PAGE_SHIFT); page++)
+        free(links->pages[page]);
+    free(links->pages);
+    *links = (llg_row_links_t){0};
+}
+
 // A new row for a key that has none. Freed rows are kept for reuse
 // (g.wait_source_free, linked through `next`): a storage written in each
 // turn, or waited on again after each wake, would otherwise allocate and
 // free its row every time. The pool holds at most the peak number of rows.
 static LLG_HOT llg_wait_source_t* wait_source_insert(const void* key) {
+    if (LLG_CO_UNLIKELY(row_links_stale())) row_links_cover();
     llg_wait_source_t* source = g.wait_source_free;
-    wait_sources_reserve();
     if (source) {
         g.wait_source_free = source->next;
         *source = (llg_wait_source_t){0};
@@ -203,11 +348,16 @@ static LLG_HOT llg_wait_source_t* wait_source_insert(const void* key) {
     }
     source->key = key;
     source->late = (uint8_t)late_cell(key);
-    wait_sources_place(g.wait_sources, g.wait_sources_capacity - 1, key, source);
-    size_t ones = g.wait_source_filter.ones;
-    address_filter_set(&g.wait_source_filter, key);
-    wait_source_new_bits += g.wait_source_filter.ones != ones;
-    g.n_wait_sources++;
+    if (row_link_covers(key)) {
+        row_link_set(key, source);
+    } else {
+        wait_sources_reserve();
+        wait_sources_place(g.wait_sources, g.wait_sources_capacity - 1, key, source);
+        size_t ones = g.wait_source_filter.ones;
+        address_filter_set(&g.wait_source_filter, key);
+        wait_source_new_bits += g.wait_source_filter.ones != ones;
+        g.n_wait_sources++;
+    }
     ++wait_source_inserts;
     return source;
 }
@@ -255,11 +405,16 @@ static LLG_OUTLYING void wait_source_unkeep(llg_wait_source_t* source) {
 // elsewhere is its key's row while it still names the key
 // (llg_nba_shadow_t.row).
 static LLG_HOT LLG_NOINLINE void wait_source_release(llg_wait_source_t* source) {
-    wait_sources_remove(source->key);
-    g.n_wait_sources--;
+    const void* key = source->key;
     source->key = NULL;
     source->next = g.wait_source_free;
     g.wait_source_free = source;
+    if (row_link_covers(key)) {
+        *row_link_slot(key) = NULL;
+        return;
+    }
+    wait_sources_remove(key);
+    g.n_wait_sources--;
     if (g.wait_source_filter.ones >
         g.n_wait_sources + g.wait_sources_capacity / LLG_WAIT_SOURCE_FILTER_STALE_DIVISOR)
         wait_sources_refilter();
@@ -388,6 +543,13 @@ static void free_value_watches(void) {
         llg_wait_source_t* source = g.wait_sources[slot].row;
         if (g.wait_sources[slot].key && source->watch) value_watch_drop(source);
         else slot++;
+    }
+    const llg_row_links_t* links = &g.row_links;
+    for (size_t page = 0; page < (size_t)(links->span >> LLG_ROW_LINK_PAGE_SHIFT); page++) {
+        for (size_t slot = 0; links->pages[page] && slot < LLG_ROW_LINK_PAGE_SLOTS; slot++) {
+            llg_wait_source_t* source = links->pages[page][slot];
+            if (source && source->watch) value_watch_drop(source);
+        }
     }
 }
 

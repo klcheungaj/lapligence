@@ -152,14 +152,20 @@ pub(in crate::sim::emit_c) fn nba_shadow_storage(model: &IrModel) -> Vec<&str> {
 
 /// The C names of the tables of shadows of array cells
 /// ([`IrModel::nba_element_shadows`], named like a variable's shadow after
-/// the array), with their cell counts, in array order.
+/// the array), with their entry counts, in array order.
 pub(in crate::sim::emit_c) fn nba_element_shadow_tables(model: &IrModel) -> Vec<(String, u64)> {
     model
         .arrays
         .iter()
         .enumerate()
-        .filter(|(index, _)| model.nba_element_shadowed(*index))
-        .map(|(_, array)| (nba_shadow_name(&array.c_name), array.total))
+        .filter(|(_, array)| array.is_model_storage() && !array.sparse())
+        .map(|(index, array)| {
+            (
+                nba_shadow_name(&array.c_name),
+                model.nba_element_shadows(index).entries(array),
+            )
+        })
+        .filter(|(_, entries)| *entries > 0)
         .collect()
 }
 

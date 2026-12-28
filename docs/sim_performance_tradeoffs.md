@@ -892,6 +892,52 @@ processes or clock edges, at the cost of a few bytes per object.
   `.bss`, +256 kB (one step); the rows stay within their 256 kB steps.
   The runtime grows by 1.1 KB of text in every model.
 
+### Constant cells of several writers
+
+- **Trade-off:** a generate loop whose iterations each update one stage of a
+  shared unpacked array (`for (genvar j = 1; ...) always_ff @(posedge clk)
+  st[j] <= st[j-1];`) made the array a multi-writer array: every stage update
+  queued a record, and no stage could skip an idle turn, since idle-turn
+  skipping admits only targets no other process assigns. On `tb06` these
+  stages were 84 of the 394 clock-domain members that ran every cycle without
+  a read set, with 168 of its 170 queued records per cycle. Treating cells
+  separately is exact only when no write can reach another cell than its
+  constant index says, and a table of shadows for every cell of a large
+  array costs 64 bytes per cell whether written or not.
+- **Decision:** an array every write of which selects a constant cell (no
+  whole-array store, run-time index or write outside an assignment's target;
+  the storage walk reports the cell of each element store) is a set of
+  variables. In a dense array (`IrElementShadows::Cells`,
+  [`nba_shadows.rs`](../src/sim/codegen/lowering/statements/nba_shadows.rs))
+  each cell whose every write is an untimed nonblocking update of one
+  procedure keeps a shadow, in a zeroed table of only those cells; generation
+  finds each update's entry from the constant index, so a shared body takes
+  it from its instance record like any literal, and the runtime is
+  unchanged. Arrays whose writes do not all select constant cells keep the
+  previous rules (a table of every cell for one writer of at most 256 cells,
+  records otherwise); the choice is static per array. Idle-turn skipping
+  ([`domain_skip.rs`](../src/sim/execution/domain_skip.rs)) takes such cells
+  as separate targets, and a member that reads only constant cells of a
+  dense array that running processes store watches those cells alone,
+  whatever the array's size (before: the contents marker, or every cell of
+  an array of at most 64 cells); a cell no assignment stores stays out.
+- **Evidence:** the generated C of 11 of the 38 testbenches changes
+  (`tb02`, `tb04`, `tb05`, `tb06`, `tb07`, `tb09`, `tb12`, `tb21`; `tb11`,
+  `tb19` and `tb22` only in read sets); the perf rows are byte-identical.
+  `tb06`: skippable members 2,487 -> 2,571, read-set entries 21,181 ->
+  18,659, 24 tables of 168 cells; per cycle (194,579 cycles) queued records
+  applied 169.7 -> 1.7, member turns run 620 -> 544, of them without a read
+  set 394 -> 310. Release-built models, 5 alternating rounds on one CPU each,
+  host load 6.5-15: `tb06` 20.07 -> 18.83 s (1.07x, paired 1.12x, 4 of 5
+  rounds faster), `tb02` 131.3 -> 127.4 s (1.03x, paired 1.12x, 4 of 5),
+  `tb05` 32.4 -> 32.1 s (1.01x, paired 1.06x, 4 of 5), `tb19` 1.00x (2 of
+  5); peak RSS within 1%. Outputs are the base's on the 11 testbenches
+  (default, `--no-opt` and `LLG_CO_DEBUG` builds; `--wave` with its VCD on
+  six of them) and on the 11 fixtures whose C changes, in every mode; with
+  `--vpi` the generated C is the base's. Of the 310 `tb06` members that still
+  run every cycle without a read set, 229 read a net alias view, which
+  idle-turn skipping does not watch.
+
 ### Waveform records: end-of-step values compared with the last record
 
 - **Trade-off:** a variable changed and restored within a time step (one
@@ -2435,9 +2481,10 @@ processes or clock edges, at the cost of a few bytes per object.
   checker free variables admits none. The member's read set (signals whole
   or over constant bit ranges; an array through its contents marker when the
   array keeps one anyway or only `initial` procedures store it, else cell by
-  cell for dense arrays of at most `WATCHED_CELLS` = 64 cells; nothing that no
-  writer stores into, nor what the member alone stores into) is named at its
-  join. The runtime (`domains.c`, "Skipping idle turns") puts a domain reader
+  cell for dense arrays of at most `WATCHED_CELLS` = 64 cells, or only the
+  constant cells it reads (see "Constant cells of several writers"); nothing
+  that no writer stores into, nor what the member alone stores into) is named
+  at its join. The runtime (`domains.c`, "Skipping idle turns") puts a domain reader
   on each storage's combinational fanout, or on a fanout of its own, so every
   path that marks combinational readers also sets the member's run flag; a
   subscribed member with a clear flag whose last turn held no shadow and
@@ -3187,6 +3234,55 @@ processes or clock edges, at the cost of a few bytes per object.
   +1.4% (spreads 7 to 19%), and with both sides built with
   `-falign-functions=64` +0.2%, -0.4% and -0.2%; `mul65` never leaves one
   process turn, so its change is the runtime archive's code layout.
+
+### Narrow shadow updates by their words; rare step work behind one word
+
+- **Trade-off:** a changing update of a static shadow of at most 64 bits
+  decoded the variable's width and sign from its descriptor and tested the
+  region on every call, and 93% of the shadows of a large design model
+  started 32 bytes into a cache line, so an update and a commit each read
+  two lines of the shadow. The step loop tested the region callbacks, the
+  inertial updates, the switch networks and the delayed nonblocking updates
+  in every pending test, although most steps of most designs have none of
+  them. The update order, the commit order of every batch (T1-D11, T1-D18)
+  and the region order must not change.
+- **Decision:**
+  - `llg_nba_shadow_update_v` stores the two words into the shadow's value,
+    which keeps the variable's shape from its first update on; its sites run
+    in Active-region turns, so only `LLG_CO_DEBUG` tests the region.
+  - `llg_nba_shadow_t` starts a cache line and is whole lines by
+    construction: its fields share a union with 64-byte-aligned line bytes
+    (one line on the compact backend and 32-bit targets, two for the legacy
+    descriptor), so no backend pads the type for the alignment (MSVC C4324);
+    `_Static_assert`s check the size and alignment.
+  - One word, `g.rare_work`, is set where a region callback, an inertial
+    update or switch work is queued and recomputed when time advances; the
+    pending tests read the lists only while it is set. Delayed nonblocking
+    updates join the queues when time advances to them (`step_advanced`),
+    since one is always due later than its issue, so the NBA pending tests
+    read only the queue heads and the held shadows; `commit_nbas` still
+    promotes them for a commit outside the step loop. `LLG_CO_DEBUG` checks
+    the word and the promotion.
+  - Not kept: requesting the target and row of the shadow a few places
+    ahead while committing (from the held list or from an array of held
+    shadows), and committing an always procedure's shadows as one group
+    (the targets are separate descriptors with separate readers, so there is
+    no wider compare or single fan-out to share).
+- **Evidence:** outputs unchanged: the 38 design testbenches (log hashes),
+  48 fixtures of the reached areas in the default, `--no-opt`, `--vpi` and
+  `--wave` modes, and the focused suites, also under `LLG_CO_DEBUG`. Sampled
+  profiles of `-g` builds (997 Hz, base and tip run side by side): the
+  update's share falls from 2.0-2.2% to 1.4-1.5% of `tb04`'s samples, and the
+  step loop's own share of `tb08` (the commit inlined) from 9.7% to 7.7%. The
+  commit is bound by the misses on the shadows, rows, targets and fan-outs a
+  batch touches: requesting them ahead (both forms) moved the stall into the
+  request instead of removing it (`tb04` 0.983 and 0.992 in paired runs), so
+  neither was kept. Final pass, five alternating rounds per testbench on one
+  core each under a load that varied by up to 40% between rounds (paired
+  median, rounds faster): `tb04` 1.028 (4/5), `tb02` 1.009 (4/5), `tb08`
+  1.018 (4/5), `tb19` 0.983 (2/5). Perf rows (19, 5 batched rounds; the nine
+  above +1.5% rerun with 10): all within -3.9% and +0.9%. Peak RSS unchanged
+  within the 256 KiB steps of the runs (`tb04` +36 kB of 194 MB).
 
 ### Observed passes, sampled reads and sampled consumers
 
@@ -4083,6 +4179,47 @@ processes or clock edges, at the cost of a few bytes per object.
   rows, four of them without a shadow), five more rounds each on separate
   physical cores: -3.5% to +0.4%. Peak RSS: the median of every testbench
   within 64 kB of the base, every row within one 256 kB step.
+
+### Direct row links for static storage; array cells as member outputs
+
+- **Trade-off:** every published write found its storage's wait-source row
+  in the address index: a filter test, then a hash probe for storage with a
+  row (`wait_source_find`, 2.1% of `tb03` and 1.5% of `tb01`, and 31% of a
+  synthetic ring whose links are continuous assignments into unpacked-array
+  cells). A link beside each storage needs memory per storage, and the
+  storage the runtime allocates (automatic, dynamic, class storage) has no
+  place known in advance. Separately, a combinational member that stored
+  an array cell at a constant index declared no outputs, so each of its
+  stores took the ordinary write: a row lookup, a change record and a walk
+  of the row's waiters.
+- **Decision:** the model notes the extents of its static storage first in
+  its storage defaults (`llg_storage_span`); the row of a key inside their
+  envelope sits in that key's slot (one per 8 bytes) of a page table whose
+  pages of 64 slots are made when their first row is linked and kept until
+  the end of the run, so a lookup is a subtraction, a bounds test and two
+  loads, without a probe, and slots take memory only where rows are. The
+  slot is set where the row is created and cleared where it is freed, so a
+  linked storage never reaches the index; the index and its filter keep the
+  rows of every other key. A member stores a dense packed cell of model
+  storage that it selects at a constant index as its output, through the
+  cell's own address. No per-target tunable.
+- **Evidence:** the profiles (997 Hz) show no index lookups left on `tb03` and
+  `tb01`, `wait_source_find` 2.12% -> 0.62% and 1.52% -> 1.04%, and the
+  publication share of `tb03` 7.6% -> 6.3%. CPU time of five alternating
+  rounds each, on a host loaded by other work (load 5 to 10, base `tb03`
+  runs 213 to 288 s): `tb03` 0.97x median (0.99 paired, 2/5), `tb01` 1.02x
+  (0.99 paired, 2/5), `tb19` 1.03x (5/5); the expected 1.3% is inside that
+  noise. A synthetic ring of 4,096 clocked cells with four continuous
+  assignment levels between neighbours through an unpacked array, 5,000
+  cycles: 45.2 -> 20.3 s (2.2x, 5/5); with 1,024 cells and 20,000 cycles
+  13.5 -> 7.5 s (1.8x, 5/5). Most of what remains there is the clock input
+  copy of each cell, which a per-cell clock domain waits on. Outputs are the
+  same on the 38 design testbenches, the perf rows and 1,184 fixtures in the
+  default, `--no-opt`, `--vpi` and `--wave` modes. Perf rows: -7.9% to
+  +2.8% on medians; the four above +1.5% ran five more rounds: three within
+  0.5% or faster, `scheduler.sv` ten times +5.6% and +2.9% (1/5 and 2/5
+  wins, spreads 13% to 28%), ambiguous. Peak RSS: `tb03` +0.4 MB (0.4%),
+  `tb01` +0.25 MB (0.2%), the rows unchanged.
 
 ## Rejected or deferred
 

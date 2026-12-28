@@ -140,12 +140,14 @@ the last effect refresh when `OptConfig::skip_idle` is on;
 and called functions that read only signals, fixed array cells, locals and
 constants and do nothing a skipped turn would drop, storage whose every
 writer is an assignment the storage walk reports, and targets no other
-process assigns; the rule is the module docs. The read set it names is what
-those bodies read (whole, or over the bit ranges of lowering's read walk,
-`IrProcess::member_reads`, a hint only, where they read a signal only
-through constant selects; an array through its contents marker when that
-costs no running store, else cell by cell when it is small; nothing that no
-writer stores into) and what the statement assigns. It changes no IR;
+process assigns (the cells of an array every assignment of which selects a
+constant cell are separate targets); the rule is the module docs. The read
+set it names is what those bodies read (whole, or over the bit ranges of
+lowering's read walk, `IrProcess::member_reads`, a hint only, where they read
+a signal only through constant selects; an array through its contents marker
+when that costs no running store, at the cells it reads when it reads only
+constant cells of a dense array, else cell by cell when it is small; nothing
+that no writer stores into) and what the statement assigns. It changes no IR;
 `codegen/lowering/array_markers.rs` keeps the contents markers the sets
 name, the emitter names the set at the member's join and the runtime does
 the rest (`rt/scheduler/readme.md`, Clock domains).

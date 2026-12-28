@@ -419,6 +419,25 @@ impl<'a, 'm> Frame<'a, 'm> {
         // are known here.
         if !array.real {
             if let Some(offset) = self.constant_cell_offset(array_index, indices) {
+                if writable && self.comb_output_array(array_index) {
+                    // The cell's own address, a constant the member's
+                    // description can name as an output.
+                    let address = array.cell_address(&format!("{offset}ULL"));
+                    if let Some(outputs) = self.comb_outputs.as_mut() {
+                        outputs.cells.insert(address.clone());
+                    }
+                    return Ok((
+                        Binding {
+                            address,
+                            width: array.elem_width,
+                            signed: array.signed,
+                            two_state: array.two_state,
+                            shortreal: array.shortreal,
+                            automatic: false,
+                        },
+                        "1".to_owned(),
+                    ));
+                }
                 let address =
                     self.fixed_cell_address(array_index, &format!("{offset}ULL"), writable)?;
                 let cell = if writable {
@@ -711,15 +730,19 @@ impl<'a, 'm> Frame<'a, 'm> {
                 let (binding, valid) = self.array_cell(*arr, indices, true)?;
                 let selection = self.selection(elem_sel, binding.width)?;
                 // The table entry of the cell: the cell's offset in the array
-                // indexes the array's table of shadows.
-                if self.ctx.model.nba_element_shadowed(*arr) {
-                    let array = self.ctx.model.array(*arr);
-                    let address = format!(
-                        "&{}[({}) - {}]",
-                        super::super::model::nba_shadow_name(&array.c_name),
-                        binding.address,
-                        self.dense_array_base(*arr)?
-                    );
+                // indexes a table of every cell, the cell's constant entry one
+                // of the cells with a writer of their own.
+                if let Some(shadow) = self.ctx.model.nba_cell_shadow(*arr, indices) {
+                    let table =
+                        super::super::model::nba_shadow_name(&self.ctx.model.array(*arr).c_name);
+                    let address = match shadow {
+                        IrCellShadow::Offset => format!(
+                            "&{table}[({}) - {}]",
+                            binding.address,
+                            self.dense_array_base(*arr)?
+                        ),
+                        IrCellShadow::Entry(entry) => format!("&{table}[{entry}ULL]"),
+                    };
                     let mut target = self.target_with(binding, valid, selection, None, lhs);
                     target.shadow = Some(ShadowTarget {
                         address,
@@ -1673,7 +1696,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 indices,
                 elem_sel: IrElemSel::Whole,
             } if nba
-                && self.ctx.model.nba_element_shadowed(*arr)
+                && self.ctx.model.nba_cell_shadow(*arr, indices).is_some()
                 && !self.ctx.model.array(*arr).real
                 && indices.iter().all(|index| narrow::pure(index, 0)) =>
             {
@@ -2026,7 +2049,9 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
             IrLhs::ArrayElem { arr, indices, .. } => {
                 let array = self.ctx.model.array(*arr);
-                if array.real || array.elem_width == 0 || self.ctx.model.nba_element_shadowed(*arr)
+                if array.real
+                    || array.elem_width == 0
+                    || self.ctx.model.nba_cell_shadow(*arr, indices).is_some()
                 {
                     return Ok(false);
                 }
@@ -2144,10 +2169,15 @@ impl<'a, 'm> Frame<'a, 'm> {
     }
 
     /// Whether `target` is an output of a combinational member's function:
-    /// the address of a model signal with packed storage of its own.
+    /// the address of a model signal with packed storage of its own, or of a
+    /// cell its function selects at a constant index
+    /// ([`Self::comb_output_array`]).
     pub(super) fn comb_output_target(&self, target: &str) -> bool {
-        self.comb_outputs.is_some()
-            && target
+        let Some(outputs) = self.comb_outputs.as_ref() else {
+            return false;
+        };
+        outputs.cells.contains(target)
+            || target
                 .strip_prefix('&')
                 .and_then(|name| self.storage_names?.signal_named(name))
                 .map(|index| self.ctx.model.signal(index))
@@ -2156,6 +2186,25 @@ impl<'a, 'm> Frame<'a, 'm> {
                         && signal.net_driver.is_none()
                         && signal.net_alias.is_empty()
                 })
+    }
+
+    /// Whether a combinational member's function stores the cells of
+    /// `array` it selects at a constant index as its outputs: dense packed
+    /// cells of model storage, which a net, a nonblocking shadow or a
+    /// descriptor does not keep. Readers of such a cell wait on the cell, so
+    /// its store marks only them.
+    fn comb_output_array(&self, array: usize) -> bool {
+        let info = self.ctx.model.array(array);
+        self.comb_outputs.is_some()
+            && info.is_model_storage()
+            && !info.real
+            && !info.sparse()
+            && !info.is_net()
+            && info.elem_width != 0
+            && matches!(
+                self.ctx.model.nba_element_shadows(array),
+                crate::sim::ir::IrElementShadows::None
+            )
     }
 
     /// How a store into plain group `net` names its writer
@@ -2384,6 +2433,10 @@ pub(in crate::sim::emit_c) struct CombOutputs {
     index: HashMap<String, usize>,
     /// `(first output, count)`, ascending.
     runs: Vec<(usize, usize)>,
+    /// The constant cell addresses the function stores into that may be
+    /// outputs (`Frame::comb_output_array`); one becomes an output when a
+    /// store names it.
+    cells: HashSet<String>,
 }
 
 impl CombOutputs {
