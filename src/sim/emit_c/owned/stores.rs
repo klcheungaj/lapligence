@@ -711,15 +711,19 @@ impl<'a, 'm> Frame<'a, 'm> {
                 let (binding, valid) = self.array_cell(*arr, indices, true)?;
                 let selection = self.selection(elem_sel, binding.width)?;
                 // The table entry of the cell: the cell's offset in the array
-                // indexes the array's table of shadows.
-                if self.ctx.model.nba_element_shadowed(*arr) {
-                    let array = self.ctx.model.array(*arr);
-                    let address = format!(
-                        "&{}[({}) - {}]",
-                        super::super::model::nba_shadow_name(&array.c_name),
-                        binding.address,
-                        self.dense_array_base(*arr)?
-                    );
+                // indexes a table of every cell, the cell's constant entry one
+                // of the cells with a writer of their own.
+                if let Some(shadow) = self.ctx.model.nba_cell_shadow(*arr, indices) {
+                    let table =
+                        super::super::model::nba_shadow_name(&self.ctx.model.array(*arr).c_name);
+                    let address = match shadow {
+                        IrCellShadow::Offset => format!(
+                            "&{table}[({}) - {}]",
+                            binding.address,
+                            self.dense_array_base(*arr)?
+                        ),
+                        IrCellShadow::Entry(entry) => format!("&{table}[{entry}ULL]"),
+                    };
                     let mut target = self.target_with(binding, valid, selection, None, lhs);
                     target.shadow = Some(ShadowTarget {
                         address,
@@ -1673,7 +1677,7 @@ impl<'a, 'm> Frame<'a, 'm> {
                 indices,
                 elem_sel: IrElemSel::Whole,
             } if nba
-                && self.ctx.model.nba_element_shadowed(*arr)
+                && self.ctx.model.nba_cell_shadow(*arr, indices).is_some()
                 && !self.ctx.model.array(*arr).real
                 && indices.iter().all(|index| narrow::pure(index, 0)) =>
             {
@@ -2026,7 +2030,9 @@ impl<'a, 'm> Frame<'a, 'm> {
             }
             IrLhs::ArrayElem { arr, indices, .. } => {
                 let array = self.ctx.model.array(*arr);
-                if array.real || array.elem_width == 0 || self.ctx.model.nba_element_shadowed(*arr)
+                if array.real
+                    || array.elem_width == 0
+                    || self.ctx.model.nba_cell_shadow(*arr, indices).is_some()
                 {
                     return Ok(false);
                 }

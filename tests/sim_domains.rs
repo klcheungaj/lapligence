@@ -239,14 +239,19 @@ fn idle_member_turns_are_skipped_unless_an_input_is_hidden_or_shared() {
     assert_eq!(skip_sites(&render("skip", &OptConfig::none(), false)), 0);
     assert_eq!(skip_sites(&render("skip", &OptConfig::default(), true)), 0);
 
+    skips_most_idle_turns("skip", expected);
+}
+
+/// Run `stem` with the skip report, and with the oracle of `LLG_CO_DEBUG`
+/// and short probes and retries, under which members subscribe, skip and
+/// park again and again and every skipped turn runs and must change nothing:
+/// each prints `expected` and, optimized, skips most member turns.
+fn skips_most_idle_turns(stem: &str, expected: &str) {
     // Keep any sanitizer or debug flags of the surrounding run.
     let flags = |extra: &str| match std::env::var("LLG_CFLAGS") {
         Ok(flags) if !flags.trim().is_empty() => format!("{flags} {extra}"),
         _ => extra.to_owned(),
     };
-    // The default tunables skip most turns of the run; with LLG_CO_DEBUG and
-    // a short probe and retry, members subscribe, skip and park again and
-    // again, and every skipped turn runs and must change nothing.
     for extra in [
         "-DLLG_DOMAIN_SKIP_REPORT",
         "-DLLG_DOMAIN_SKIP_REPORT -DLLG_CO_DEBUG -DLLG_DOMAIN_SKIP_PROBE=4 -DLLG_DOMAIN_SKIP_RETRY=8",
@@ -256,7 +261,7 @@ fn idle_member_turns_are_skipped_unless_an_input_is_hidden_or_shared() {
         for &optimized in crate::sim_harness::optimizer_modes() {
             let output = sim_cli::invoke_with_env(
                 SUITE,
-                "skip",
+                stem,
                 optimized,
                 &[],
                 &[("LLG_CFLAGS", cflags.as_str())],
@@ -279,6 +284,21 @@ fn idle_member_turns_are_skipped_unless_an_input_is_hidden_or_shared() {
             }
         }
     }
+}
+
+/// Members that each update one cell of a shared array at a constant index
+/// (a generate loop's stages) and members that read one cell, also of an
+/// array with more cells than a member watches one by one, may all skip
+/// their idle turns: each read set names one cell or signal.
+#[test]
+fn members_of_constant_cells_skip_their_idle_turns() {
+    const FINISH: &str = "INFO: cells.sv:41:5: [SIM-001] (tb @ 1 us) $finish called\n";
+    let expected = include_str!("fixtures/sim/domains/cells.out");
+    sim_cli::run_case(SUITE, "cells", expected, FINISH, &[]);
+    let on = render("cells", &OptConfig::default(), false);
+    assert_eq!(on.matches("llg_domain_skip_reserve(").count(), 1);
+    assert!(on.contains("llg_domain_skip_reserve(15u, 15u);"));
+    skips_most_idle_turns("cells", expected);
 }
 
 /// Members whose turns read no storage name empty read sets, the only read

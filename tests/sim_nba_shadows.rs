@@ -408,3 +408,49 @@ fn waveforms_record_the_committed_cells() {
         }
     }
 }
+
+/// Cells of one array that different procedures update at constant indices
+/// keep shadows of their own (a generate loop's stages, two procedures of
+/// the testbench), in a table of only those cells; a combinationally stored
+/// cell and an array also updated at a run-time index keep the ordinary
+/// stores. The model with the VPI catalog queues a record per update and
+/// prints the same, and both dump the same committed cells.
+#[test]
+fn constant_cells_of_different_procedures_keep_their_own_shadows() {
+    let expected = include_str!("fixtures/sim/nba_shadows/cells.out");
+    let finish = "INFO: cells.sv:60:8: [SIM-001] (tb @ 121 ns) $finish called\n";
+    run("cells", expected, finish);
+    sim_cli::run_case_with_args(SUITE, "cells", expected, finish, &[], &["--vpi"]);
+    // `pair` and the `pipe` of each of the three instances; the stages share
+    // one body, `pair[0]`'s narrow tree is one site. `mixed` keeps its two.
+    assert_eq!(
+        census("cells", false),
+        Census {
+            shadows: 0,
+            shadow_sites: 0,
+            element_tables: 4,
+            element_sites: 3,
+            record_sites: 2,
+        }
+    );
+    assert_eq!(census("cells", true), Census::variables(0, 0, 5));
+    for &optimized in sim_harness::optimizer_modes() {
+        let dumps = [&["--wave", "w.vcd"][..], &["--wave", "w.vcd", "--vpi"][..]].map(|args| {
+            let (directory, output) =
+                sim_cli::run_case_keeping_dir(SUITE, "cells", optimized, args, &[]);
+            let label = format!("cells {args:?}, optimized={optimized}");
+            assert!(output.status.success(), "{label}: {output:?}");
+            let text = std::fs::read_to_string(directory.path().join("w.vcd"))
+                .unwrap_or_else(|error| panic!("{label}: w.vcd: {error}"));
+            let dump = vcd::parse(&text).unwrap_or_else(|error| panic!("{label}: {error}"));
+            ["tb.u0.pipe$5B1$5D", "tb.u0.pipe$5B3$5D", "tb.pair$5B0$5D"]
+                .map(|cell| dump.step_values(cell))
+        });
+        assert!(
+            dumps[0].iter().all(|values| values.len() > 5),
+            "optimized={optimized}: {:?}",
+            dumps[0]
+        );
+        assert_eq!(dumps[0], dumps[1], "optimized={optimized}");
+    }
+}

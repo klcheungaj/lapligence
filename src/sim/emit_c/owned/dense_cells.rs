@@ -44,40 +44,9 @@ struct Store<'a> {
 /// The element position a constant dynamic-array index names. A negative or
 /// unknown index keeps the decoding access.
 pub(super) fn dyn_position(index: &IrExpr) -> Option<u64> {
-    constant_index(index).and_then(|position| u64::try_from(position).ok())
-}
-
-/// The index an `sv4_to_index_i64` of this constant yields, if it is known.
-fn constant_index(index: &IrExpr) -> Option<i64> {
-    let IrExprKind::Const(constant) = &index.kind else {
-        return None;
-    };
-    let width = constant.width();
-    if index.fill.is_some()
-        || constant.fill().is_some()
-        || index.width != width
-        || index.signed != constant.signed()
-        || width == 0
-        || width > 64
-        || constant
-            .x_mask()
-            .iter()
-            .chain(constant.z_mask())
-            .any(|word| *word != 0)
-    {
-        return None;
-    }
-    let mask = if width == 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    };
-    let bits = constant.bits().first().copied().unwrap_or(0) & mask;
-    if constant.signed() && (bits >> (width - 1)) & 1 == 1 {
-        Some((bits | !mask) as i64)
-    } else {
-        i64::try_from(bits).ok()
-    }
+    index
+        .constant_index()
+        .and_then(|position| u64::try_from(position).ok())
 }
 
 /// A captured operand: evaluating it once or once per element is the same.
@@ -125,24 +94,10 @@ impl Frame<'_, '_> {
         Some(Cell { array, offset })
     }
 
-    /// The linear cell constant in-range indices select, with the row-major
-    /// linearization of `array_cell`.
+    /// The linear cell constant in-range indices select
+    /// ([`crate::sim::ir::IrArray::constant_cell`]).
     pub(super) fn constant_cell_offset(&self, array: usize, indices: &[IrExpr]) -> Option<u64> {
-        let info = self.ctx.model.array(array);
-        if indices.len() != info.dims.len() {
-            return None;
-        }
-        let mut offset = 0u64;
-        for (index, &(left, right)) in indices.iter().zip(&info.dims) {
-            let index = constant_index(index)?;
-            if index < i64::from(left.min(right)) || index > i64::from(left.max(right)) {
-                return None;
-            }
-            let position = i64::from(left).abs_diff(index);
-            let extent = i64::from(left).abs_diff(i64::from(right)) + 1;
-            offset = offset.checked_mul(extent)?.checked_add(position)?;
-        }
-        Some(offset)
+        self.ctx.model.array(array).constant_cell(indices)
     }
 
     /// The runtime call family for a run starting at `first`, and the
@@ -310,7 +265,9 @@ impl Frame<'_, '_> {
                 let info = self.ctx.model.array(*arr);
                 // Each update of a cell with a shadow goes to its shadow
                 // (`store`), which a run's queued updates would bypass.
-                if info.is_net() || (*nba && self.ctx.model.nba_element_shadowed(*arr)) {
+                if info.is_net()
+                    || (*nba && self.ctx.model.nba_cell_shadow(*arr, indices).is_some())
+                {
                     return None;
                 }
                 (self.dense_cell(*arr, indices, elem_sel)?, rhs, nba)

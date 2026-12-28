@@ -430,18 +430,75 @@ fn a_cell_read_watches_the_contents_of_an_array_initial_procedures_store() {
     );
 }
 
+/// `mem[a]`: a cell of array 0 at a run-time index.
+fn cell_at_a() -> IrExpr {
+    IrExpr::new(
+        IrExprKind::ArrayRead {
+            arr: 0,
+            indices: vec![read(A)],
+            elem_sel: crate::sim::ir::IrElemSel::Whole,
+        },
+        1,
+        false,
+        None,
+    )
+}
+
+/// A 32-bit constant index.
+fn index(value: u64) -> IrExpr {
+    IrExpr::new(
+        IrExprKind::Const(
+            crate::sim::ir::IrConst::packed(vec![value], vec![0], vec![0], 32, false, None)
+                .unwrap(),
+        ),
+        32,
+        false,
+        None,
+    )
+}
+
+/// `mem[cell]`.
+fn cell_of(cell: u64) -> IrExpr {
+    IrExpr::new(
+        IrExprKind::ArrayRead {
+            arr: 0,
+            indices: vec![index(cell)],
+            elem_sel: crate::sim::ir::IrElemSel::Whole,
+        },
+        1,
+        false,
+        None,
+    )
+}
+
+/// `mem[cell] <= value`.
+fn store_cell_of(cell: u64, value: IrExpr) -> IrStmt {
+    IrStmt::Assign {
+        lhs: IrLhs::ArrayElem {
+            arr: 0,
+            indices: vec![index(cell)],
+            elem_sel: crate::sim::ir::IrElemSel::Whole,
+        },
+        rhs: value,
+        nba: true,
+    }
+}
+
 #[test]
 fn an_array_a_running_process_stores_is_watched_by_its_marker_or_cell_by_cell() {
-    // always @(posedge clk) x <= mem[0];
+    // always @(posedge clk) x <= mem[a];
     // always @(posedge clk) mem[0] <= y;
-    let reader = || clocked("reader", &[X], &[], vec![assign(X, cell(), true)]);
+    let reader = || clocked("reader", &[X], &[A], vec![assign(X, cell_at_a(), true)]);
     let writer = || clocked("writer", &[], &[Y], vec![store_cell(read(Y), true)]);
     // A marker would cost every store of the writer: the reader watches the cells.
     // The writer reads no cell, so its array does not join its set.
     let cells = (0..2).map(|index| IrDependency::ArrayElement { array: 0, index });
     assert_eq!(
         skips_with_array(vec![reader(), writer()]),
-        [Some(cells.collect()), Some(vec![scalar(Y)]),]
+        [
+            Some(std::iter::once(scalar(A)).chain(cells).collect()),
+            Some(vec![scalar(Y)]),
+        ]
     );
     // Too many cells to watch one by one.
     assert_eq!(
@@ -449,18 +506,70 @@ fn an_array_a_running_process_stores_is_watched_by_its_marker_or_cell_by_cell() 
         [None, Some(vec![scalar(Y)])]
     );
     // A process that waits on the contents keeps the marker anyway.
+    let contents = Some(vec![scalar(A), IrDependency::ArrayContents(0)]);
     assert_eq!(
         skips_with_cells(65, vec![reader(), writer(), comb_reader()])[..2],
-        [
-            Some(vec![IrDependency::ArrayContents(0)]),
-            Some(vec![scalar(Y)]),
-        ]
+        [contents.clone(), Some(vec![scalar(Y)])]
     );
     // A second process storing its cells keeps the writer running.
     let first = initial("first", &[], vec![store_cell(bit(), false)]);
     assert_eq!(
         skips_with_cells(65, vec![reader(), writer(), comb_reader(), first])[..2],
-        [Some(vec![IrDependency::ArrayContents(0)]), None]
+        [contents, None]
+    );
+}
+
+#[test]
+fn constant_cells_are_watched_and_assigned_one_by_one() {
+    // always @(posedge clk) x <= mem[1];
+    // always @(posedge clk) mem[1] <= y;  always @(posedge clk) mem[2] <= mem[1];
+    let reader = || clocked("reader", &[X], &[], vec![assign(X, cell_of(1), true)]);
+    let first = || clocked("first", &[], &[Y], vec![store_cell_of(1, read(Y))]);
+    let second = || clocked("second", &[], &[], vec![store_cell_of(2, cell_of(1))]);
+    let one = || Some(vec![IrDependency::ArrayElement { array: 0, index: 1 }]);
+    // Each cell has one writer, so both writers skip; the readers of cell 1 watch it
+    // alone, also in an array too large to watch cell by cell.
+    for cells in [4, 65, 4096] {
+        assert_eq!(
+            skips_with_cells(cells, vec![reader(), first(), second()]),
+            [one(), Some(vec![scalar(Y)]), one()]
+        );
+    }
+    // Cell 3 is never stored: a reader of it watches nothing of the array.
+    let constant = clocked("constant", &[X], &[], vec![assign(X, cell_of(3), true)]);
+    assert_eq!(
+        skips_with_cells(4, vec![constant, first()])[0],
+        Some(Vec::new())
+    );
+    // A process that waits on the contents leaves a constant-cell reader its cell.
+    assert_eq!(
+        skips_with_cells(65, vec![reader(), first(), comb_reader()])[..2],
+        [one(), Some(vec![scalar(Y)])]
+    );
+    // A second writer of cell 1 keeps both of its writers running.
+    let again = clocked("again", &[], &[], vec![store_cell_of(1, bit())]);
+    assert_eq!(
+        skips_with_cells(4, vec![reader(), first(), second(), again]),
+        [one(), None, one(), None]
+    );
+    // A store at a run-time index makes every cell's writer unknown.
+    let anywhere = clocked(
+        "anywhere",
+        &[],
+        &[A],
+        vec![IrStmt::Assign {
+            lhs: IrLhs::ArrayElem {
+                arr: 0,
+                indices: vec![read(A)],
+                elem_sel: crate::sim::ir::IrElemSel::Whole,
+            },
+            rhs: bit(),
+            nba: true,
+        }],
+    );
+    assert_eq!(
+        skips_with_cells(4, vec![reader(), first(), second(), anywhere])[..3],
+        [one(), None, None]
     );
 }
 

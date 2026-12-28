@@ -128,3 +128,15 @@ made." `sim_domains` also builds it with GCC or Clang trap-mode
 `nonnull-attribute` checks. 2 members. The expected values follow from the
 source alone: the trusted simulator was not reachable when the fixture was
 added.
+
+`cells.sv`: two instances of a chain whose cells `st[0]` to `st[4]` each one
+member updates at a constant index (`st[0]` and the four stages of a
+generate loop), with a member that reads the last cell, and three members of
+the testbench that update and read single cells of `big`, an array of 100
+cells, more than a member watches one by one. Every member may skip its idle
+turns (15 members, one cell or signal in each read set: a cell's writer
+needs no other writer of the array to stay away from that cell). The input
+changes every 20 cycles. 4.6 L3443: "Nonblocking assignment updates shall be
+performed in the order the statements were executed". `sim_domains` also
+runs it with the skip report and the `LLG_CO_DEBUG` oracle, which runs every
+turn it would skip and checks that it changes nothing.

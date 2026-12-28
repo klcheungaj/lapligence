@@ -1,0 +1,35 @@
+5 pair=1,0
+10 u0=3,1,x,x copy=6,6,x,x last=x/x picked=1/6 same=0/x mixed=3,0,0,0
+15 u0.pipe2=3
+15 pair=1,3
+20 u0=6,4,3,x copy=3,7,8,x last=x/x picked=3/8 same=0/x mixed=3,3,0,0
+25 u0.pipe2=6
+25 pair=4,6
+30 u0=9,7,6,6 copy=12,4,9,11 last=6/11 picked=6/11 same=0/1 mixed=3,6,3,0
+35 u0.pipe2=9
+35 pair=7,9
+40 u0=12,10,9,9 copy=9,13,6,12 last=9/12 picked=12/9 same=0/1 mixed=3,9,3,3
+45 u0.pipe2=12
+45 pair=10,12
+50 u0=15,13,12,12 copy=10,10,15,9 last=12/9 picked=13/10 same=0/1 mixed=6,12,3,3
+55 u0.pipe2=15
+55 pair=13,15
+60 u0=2,0,15,15 copy=7,11,12,2 last=15/2 picked=15/12 same=0/1 mixed=6,15,3,3
+65 u0.pipe2=2
+65 pair=0,2
+70 u0=5,3,2,2 copy=0,8,13,15 last=2/15 picked=2/15 same=0/1 mixed=6,2,6,3
+75 u0.pipe2=5
+75 pair=3,5
+80 u0=8,6,5,5 copy=13,1,10,0 last=5/0 picked=8/13 same=0/1 mixed=6,5,6,6
+85 u0.pipe2=8
+85 pair=6,8
+90 u0=11,9,8,8 copy=14,14,3,13 last=8/13 picked=9/14 same=0/1 mixed=9,8,6,6
+95 u0.pipe2=11
+95 pair=9,11
+100 u0=14,12,11,11 copy=11,15,0,6 last=11/6 picked=11/0 same=0/1 mixed=9,11,6,6
+105 u0.pipe2=14
+105 pair=12,14
+110 u0=1,15,14,14 copy=4,12,1,3 last=14/3 picked=14/3 same=0/1 mixed=9,14,9,6
+115 u0.pipe2=1
+115 pair=15,1
+120 u0=4,2,1,1 copy=1,5,14,4 last=1/4 picked=4/1 same=0/1 mixed=9,1,9,9
