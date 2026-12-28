@@ -295,13 +295,16 @@ fn slice_stores_reach_the_readers_of_any_part() {
     // two links, and the five readers; `always @(hi)` names its event and is
     // no member. Slice, input link, lane, output link, reader: five ranks.
     assert_eq!(members("slices"), (25, 5));
-    // The members of the four iterations share their functions.
+    // The lanes and links of the four iterations share their functions. The
+    // slice assignments of `g` are siblings (decision T1-D19): the first
+    // iteration of each roots their group with a function of its own, and
+    // three absorbed iterations are fewer than a body is shared for.
     let source = render("slices", &OptConfig::default());
     let shared = member_rows(&source)
         .into_iter()
         .filter(|(function, _)| function.starts_with("llg_shared_body_"))
         .count();
-    assert_eq!(shared, 20, "{source}");
+    assert_eq!(shared, 12, "{source}");
 }
 
 #[test]

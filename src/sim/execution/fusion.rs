@@ -424,13 +424,17 @@ impl Groups {
         if self.size[group] >= self.bound(group) {
             return Err(Kept::GroupFull);
         }
-        if reads
-            .iter()
-            .any(|read| self.stores[group].contains(&read.storage))
-        {
+        if self.stores_any(group, reads) {
             return Err(Kept::GroupStores);
         }
         Ok(group)
+    }
+
+    /// Whether a root of the group of representative `group` stores what `reads` reads.
+    fn stores_any(&self, group: usize, reads: &[Read]) -> bool {
+        reads
+            .iter()
+            .any(|read| self.stores[group].contains(&read.storage))
     }
 
     /// Intermediate `at`, reading `reads`, joins `group`, which `admit` let it.
@@ -534,6 +538,14 @@ fn join(
     match found.as_slice() {
         [] => Err(Kept::Unread),
         [group] => Ok(*group),
+        // Groups merge only for an intermediate that may join them.
+        _ if sibling
+            && found
+                .iter()
+                .any(|&group| groups.stores_any(group, &reads[intermediate])) =>
+        {
+            Err(Kept::GroupStores)
+        }
         _ if sibling => groups.merge(&found, 1).ok_or(Kept::ReaderGroups),
         _ => Err(Kept::ReaderGroups),
     }
