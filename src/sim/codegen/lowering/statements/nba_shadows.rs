@@ -14,10 +14,20 @@
 //! [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] packed cells get one shadow per cell by the same
 //! rules; the table costs 48 bytes per cell, which a memory written a few cells per
 //! clock does not repay. An unknown or out-of-range index writes nothing.
+//!
+//! An array that several processes write, each a different cell, is a set of
+//! variables: when every write of a dense array selects a constant cell (none is
+//! whole-array, at a run-time index or outside an assignment's target), each cell
+//! whose every write is such an update of one procedure keeps a shadow of its own
+//! ([`IrElementShadows::Cells`]), and the table holds only those cells, at entries
+//! generation finds from the constant index. A generate loop whose iterations each
+//! update one stage of a shared array is the common case.
+
+use std::collections::HashMap;
 
 use super::nba_merge::{observed_storage, plain_variable, MonitorReads};
 use crate::sim::ir::{
-    IrArray, IrContainerStmt, IrLhs, IrModel, IrProcess, IrProcessKind, IrStmt,
+    IrArray, IrContainerStmt, IrElementShadows, IrLhs, IrModel, IrProcess, IrProcessKind, IrStmt,
     LLG_NBA_ELEMENT_SHADOW_MAX_CELLS,
 };
 use crate::sim::opt::{walk_storage_references, SignalNames, StorageRefs};
@@ -40,19 +50,29 @@ pub(in crate::sim::codegen) fn assign_nba_shadows(
     };
     let mut writers = Writers {
         names: SignalNames::new(&model.signals),
+        arrays: &model.arrays,
         writers: vec![Writer::None; model.signals.len()],
         array_writers: vec![Writer::None; model.arrays.len()],
+        constant_cells: vec![true; model.arrays.len()],
+        cell_writers: HashMap::new(),
         eligible: model.processes.iter().map(eligible_process).collect(),
         process: None,
         brackets: Brackets::default(),
     };
     walk_storage_references(model, None, &mut writers);
+    let Writers {
+        writers: signal_writers,
+        array_writers,
+        constant_cells,
+        cell_writers,
+        ..
+    } = writers;
     // Every signal naming one storage shares its C name; the storage keeps a
     // shadow only when the writes through all of its names qualify.
     let mut storages: std::collections::HashMap<&str, Writer> = std::collections::HashMap::new();
     for (index, signal) in model.signals.iter().enumerate() {
         let writer = if plain_variable(&model.signals, index) {
-            writers.writers[index]
+            signal_writers[index]
         } else {
             Writer::Many
         };
@@ -75,14 +95,35 @@ pub(in crate::sim::codegen) fn assign_nba_shadows(
         .iter()
         .filter(|(name, writer)| matches!(writer, Writer::Process(_)) && !observed.contains(**name))
         .count();
+    // By array, the cells one procedure updates alone, ascending.
+    let mut single_cells: HashMap<usize, Vec<u64>> = HashMap::new();
+    for ((array, cell), writer) in cell_writers {
+        if matches!(writer, Writer::Process(_)) && constant_cells[array] {
+            single_cells.entry(array).or_default().push(cell);
+        }
+    }
     let element_shadows = model
         .arrays
         .iter()
-        .zip(&writers.array_writers)
-        .map(|(array, writer)| {
-            matches!(writer, Writer::Process(_))
+        .enumerate()
+        .map(|(index, array)| {
+            if observed.contains(&array.c_name) {
+                IrElementShadows::None
+            } else if matches!(array_writers[index], Writer::Process(_))
                 && element_shadow_storage(array)
-                && !observed.contains(&array.c_name)
+            {
+                IrElementShadows::All
+            } else if cell_shadow_storage(array) {
+                match single_cells.remove(&index) {
+                    Some(mut cells) => {
+                        cells.sort_unstable();
+                        IrElementShadows::Cells(cells)
+                    }
+                    None => IrElementShadows::None,
+                }
+            } else {
+                IrElementShadows::None
+            }
         })
         .collect();
     model.nba_shadows = shadows;
@@ -94,13 +135,18 @@ pub(in crate::sim::codegen) fn assign_nba_shadows(
 /// dense packed variable cells of the model, at most
 /// [`LLG_NBA_ELEMENT_SHADOW_MAX_CELLS`] of them.
 fn element_shadow_storage(array: &IrArray) -> bool {
+    cell_shadow_storage(array) && array.total <= LLG_NBA_ELEMENT_SHADOW_MAX_CELLS
+}
+
+/// Whether the cells of `array` can keep shadows at all: dense packed
+/// variable cells of the model, each a value at a fixed address.
+fn cell_shadow_storage(array: &IrArray) -> bool {
     array.is_model_storage()
         && !array.is_net()
         && !array.real
         && !array.descriptor
         && !array.sparse()
         && array.elem_width > 0
-        && array.total <= LLG_NBA_ELEMENT_SHADOW_MAX_CELLS
 }
 
 /// Whether the untimed nonblocking assignments of `process` may update
@@ -199,11 +245,17 @@ impl Brackets {
     }
 }
 
-/// The storage-walk recorder: the writer of each signal and array.
-struct Writers {
+/// The storage-walk recorder: the writer of each signal, array and constant
+/// cell.
+struct Writers<'a> {
     names: SignalNames,
+    arrays: &'a [IrArray],
     writers: Vec<Writer>,
     array_writers: Vec<Writer>,
+    /// By array: every write so far selects a constant cell.
+    constant_cells: Vec<bool>,
+    /// By array and constant cell: who writes the cell.
+    cell_writers: HashMap<(usize, u64), Writer>,
     /// By process index: [`eligible_process`].
     eligible: Vec<bool>,
     /// The process whose body the walk is in.
@@ -211,7 +263,28 @@ struct Writers {
     brackets: Brackets,
 }
 
-impl StorageRefs for Writers {
+impl Writers<'_> {
+    /// Record `writer` for the cell of `array` that a write selects (`None`:
+    /// no constant cell, which makes every cell's writer unknown).
+    fn cell_write(&mut self, array: usize, cell: Option<u64>, writer: Writer) {
+        match cell {
+            Some(cell) => {
+                let joined = self
+                    .cell_writers
+                    .entry((array, cell))
+                    .or_insert(Writer::None);
+                *joined = joined.join(writer);
+            }
+            None => {
+                if let Some(constant) = self.constant_cells.get_mut(array) {
+                    *constant = false;
+                }
+            }
+        }
+    }
+}
+
+impl StorageRefs for Writers<'_> {
     fn names(&self) -> &SignalNames {
         &self.names
     }
@@ -240,7 +313,17 @@ impl StorageRefs for Writers {
         }
         let writer = match site_root(lhs) {
             Some(SiteRoot::Signal(signal)) => self.writers.get_mut(signal),
-            Some(SiteRoot::Array(array)) => self.array_writers.get_mut(array),
+            Some(SiteRoot::Array(array)) => {
+                let cell = match lhs {
+                    IrLhs::ArrayElem { indices, .. } => self
+                        .arrays
+                        .get(array)
+                        .and_then(|record| record.constant_cell(indices)),
+                    _ => None,
+                };
+                self.cell_write(array, cell, Writer::Process(process));
+                self.array_writers.get_mut(array)
+            }
             None => None,
         };
         let Some(writer) = writer else {
@@ -262,6 +345,14 @@ impl StorageRefs for Writers {
     }
 
     fn array_write(&mut self, array: usize) {
+        self.cell_write(array, None, Writer::Many);
+        if let Some(writer) = self.array_writers.get_mut(array) {
+            *writer = Writer::Many;
+        }
+    }
+
+    fn array_element_write(&mut self, array: usize, cell: Option<u64>) {
+        self.cell_write(array, cell, Writer::Many);
         if let Some(writer) = self.array_writers.get_mut(array) {
             *writer = Writer::Many;
         }

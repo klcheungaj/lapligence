@@ -153,3 +153,47 @@ more writer: a blocking element assignment, a nonblocking element
 assignment of a second procedure, a whole-array nonblocking assignment, a
 delayed nonblocking element assignment, a `force` of an element, a
 whole-array `output` actual of a task and an element `ref` actual of a task.
+
+`narrow_words.sv`: one clocked procedure updates variables of 1, 8 (signed),
+32, 33, 63 (signed) and 64 bits, whose changing updates store the value's two
+words into the shadow (`llg_nba_shadow_update_v`), a 65-bit variable, which
+takes the descriptor path, and the cells of a four-cell array. Mode 0 changes
+every variable (the first of `b1`'s two whole updates merges); mode 1 changes
+each one under a run-time enable and sets it back in the same edge, so the
+batch commits the value the variable had; mode 2 writes X and Z bits and the
+most negative signed values; mode 3 writes known values, the cells through a
+loop index, twice. `$strobe` prints the committed values of every edge,
+including `sum`, a continuous assignment of two of them, and one waiter per
+variable counts its update events outside mode 1. 4.3 L3039-3040: "Every
+change in state of a net or variable in the system description being
+simulated is considered an update event."; 4.9.4 L3536-3538: "A nonblocking
+assignment statement (see 10.4.2) always computes the updated value and
+schedules the update as an NBA update event, either in the current time step
+if the delay is zero or as a future event if the delay is nonzero." The
+counts skip mode 1 because the reference simulator performs both updates of
+such an edge, and a waiter may see the first (4.7 L3465-3466 above); llg
+settles the batch at its check (T1-D11) and commits the shadow's last value
+once, which leaves the variable as it was. The expected output is the
+reference simulator's; with `--vpi` every update queues its record and the
+model prints the same.
+
+`cells.sv`: cells of one array that different procedures update, each at a
+constant index, keep shadows of their own: the three stages of a generate
+loop in each of three instances of `stage` (one shared body), and
+`pair[0]` and `pair[1]` of two procedures of the testbench. Each array's
+table holds only those cells (`pipe[0]` is stored by a combinational
+procedure and keeps its ordinary store), at entries generation finds from
+the constant index. `mixed`, which a procedure also updates at a run-time
+index, keeps its records. Readers: a continuous assignment of the last
+stage, one at a run-time index (`pipe[sel]`), a waiter on `u0.pipe[2]`, a
+whole-array copy and whole-array comparisons, which are unknown while a
+stage holds x. 7.4.3 L8095: "Equality operations on the array or slice of
+the array, e.g., A==B, A[i:j] != B[i:j]"; 7.6 L8436-8437: "Assignment shall
+be done by assigning each element of the source array to the corresponding
+element of the target array."; 11.4.5 L14794-14795: "For the logical
+equality and logical inequality operators (== and !=), if, due to unknown or
+high-impedance bits in the operands, the relation is ambiguous, then the
+result shall be a 1-bit unknown value (x)." The inputs change between the
+edges. The model with the VPI catalog queues a record per update and prints
+the same, and both dump the same committed cells. Its expected output is the
+reference simulator's.

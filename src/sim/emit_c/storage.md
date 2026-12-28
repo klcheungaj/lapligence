@@ -26,13 +26,18 @@ by its words, with the variable's address for the in-line compare),
 store into it fails generation, because lowering gives a variable a shadow
 only when every write of it is such an update. An array whose cells keep
 shadows (`IrModel::nba_element_shadows`) is declared with a zeroed table of
-`llg_nba_shadow_t`, one per cell, under the same name, released by count
-after the runtime cleanup; an update of a cell is
+`llg_nba_shadow_t` under the same name, released by count after the runtime
+cleanup: one entry per cell (`IrElementShadows::All`), or one per cell that
+has a writer of its own (`IrElementShadows::Cells`, an array every write of
+which selects a constant cell). An update of a cell is
 `llg_nba_element_shadow_v` (by words), `llg_nba_element_shadow` or
-`llg_nba_element_shadow_selected` with the cell's
-entry, indexed by the cell's offset in the array, and the cell, inside the
-index guard. A run of consecutive cell stores (`owned/dense_cells.rs`) does
-not take such an array's nonblocking updates.
+`llg_nba_element_shadow_selected` with the cell's entry and the cell, inside
+the index guard: in a table of every cell the entry is indexed by the cell's
+offset in the array, in a table of written cells it is the constant entry
+generation finds for the constant index (`IrModel::nba_cell_shadow`), which a
+shared body takes from its instance record like any literal. A run of
+consecutive cell stores (`owned/dense_cells.rs`) does not take such an
+array's nonblocking updates.
 
 NBA destinations, all address/ref/output call actuals and local wait dependencies
 keep heap cells. Typed binding names identify cells; never infer eligibility from

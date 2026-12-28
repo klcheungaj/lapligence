@@ -1,6 +1,13 @@
 
+// Delayed NBAs due now have joined the queues when the step loop advanced
+// time (step_advanced, scheduler.c).
 static int32_t nba_due(llg_region_t region) {
-    promote_delayed_nbas();
+#ifdef LLG_CO_DEBUG
+    if (g.delayed_nba_buckets && g.delayed_nba_buckets->time <= g.now) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "delayed nonblocking update due outside the queues");
+        abort();
+    }
+#endif
     return g.nba_queues[region].head != NULL ||
            (region == LLG_REGION_NBA && g.nba_shadow_head != NULL);
 }
@@ -206,6 +213,7 @@ static LLG_WARM LLG_NOINLINE int32_t nba_comb_marks_pending(size_t* seen) {
 // opens a record whose check marks members (`pending`), and the members are
 // marked in the order of the first writes either way.
 static LLG_HOT void commit_nbas(llg_region_t region) {
+    // Also for a commit outside the step loop, which advances no time.
     promote_delayed_nbas();
     llg_nba_queue_t* queue = &g.nba_queues[region];
     int32_t shadows = region == LLG_REGION_NBA;

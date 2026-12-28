@@ -299,6 +299,7 @@ static void switch_queue_publish(llg_net_t* net) {
         g_sw.n_publish = pending;
     }
     g_sw.publish[g_sw.n_publish++] = net;
+    g.rare_work = 1;
 }
 
 // Solve the dynamic component of `start` and record each node's result.
@@ -464,6 +465,7 @@ static void switch_mark_dirty(uint32_t node) {
     if (g_sw.dirty[node]) return;
     g_sw.dirty[node] = 1;
     g_sw.dirty_list[g_sw.n_dirty++] = node;
+    g.rare_work = 1;
 }
 
 // Inside a process turn or a batch of inertial commits the network waits for

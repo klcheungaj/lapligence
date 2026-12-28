@@ -22,10 +22,13 @@
 //!   of a running model: one that keeps a marker anyway (another dependency names its
 //!   contents) or that only `initial` procedures store into. A small dense array is
 //!   watched cell by cell instead (`IrDependency::ArrayElement`, at most
-//!   [`WATCHED_CELLS`] cells); a larger one keeps the member out;
-//! - no other process or subroutine assigns what it assigns, a signal or an array it
-//!   stores cells of, so a queued update of another writer never competes with one it
-//!   would have issued;
+//!   [`WATCHED_CELLS`] cells); a larger one keeps the member out. A dense array that
+//!   running processes store and the bodies read only at constant cells is watched at
+//!   those cells alone, whatever its size, and a cell no assignment stores stays out;
+//! - no other process or subroutine assigns what it assigns, a signal, an array it
+//!   stores cells of, or a cell of an array every assignment of which selects a constant
+//!   cell (the cells of such an array are separate targets), so a queued update of
+//!   another writer never competes with one it would have issued;
 //! - every write of a signal or array it reads or assigns is an assignment's own target
 //!   (a nonblocking, blocking or continuous assignment), which generated code stores
 //!   through the publishing or marking paths; a call's output, a reference actual, a force or
@@ -46,8 +49,8 @@ use std::collections::{HashMap, HashSet};
 use super::domains::{waits_on_edges_first, ClockDomains};
 use super::ExecutionProcess;
 use crate::sim::ir::{
-    IrCallArg, IrDependency, IrExpr, IrExprKind, IrLhs, IrModel, IrProcessKind, IrStmt, IrSysFunc,
-    IrType,
+    IrArray, IrCallArg, IrDependency, IrExpr, IrExprKind, IrLhs, IrModel, IrProcessKind, IrStmt,
+    IrSysFunc, IrType,
 };
 use crate::sim::opt::{
     walk_expr_mut, walk_stmts_mut, walk_storage_references, SignalNames, StorageRefs,
@@ -86,7 +89,7 @@ pub(super) fn skippable(
         };
         let start = block.operations.len() - body;
         let mut uses = Uses::default();
-        if !statements_pure(&mut block.operations[start..], &mut uses) {
+        if !statements_pure(&ir.arrays, &mut block.operations[start..], &mut uses) {
             continue;
         }
         let Some(called) = functions.reach(ir, &writers.names, &uses.callees) else {
@@ -96,7 +99,7 @@ pub(super) fn skippable(
             uses.reads.extend_from_slice(functions.reads(function));
             uses.arrays.extend_from_slice(functions.arrays(function));
         }
-        let Some(written) = writers.assigned_by(&block.operations[start..]) else {
+        let Some(written) = writers.assigned_by(ir, &block.operations[start..]) else {
             continue;
         };
         let hints = hints
@@ -159,6 +162,10 @@ struct Writers {
     /// By array, as `assigned` and `other` by storage.
     array_assigned: Vec<Who>,
     array_other: Vec<bool>,
+    /// By array: every assignment of it selects a constant cell.
+    constant_cells: Vec<bool>,
+    /// By array and constant cell, as `assigned` by storage.
+    cell_assigned: HashMap<(usize, u64), Who>,
     /// By array: some dependency names its contents, so it keeps a contents marker.
     array_marked: Vec<bool>,
     /// By array: an assignment outside an `initial` procedure stores its cells.
@@ -201,6 +208,8 @@ impl Writers {
             cells,
             array_assigned: vec![Who::Nobody; ir.arrays.len()],
             array_other: vec![false; ir.arrays.len()],
+            constant_cells: vec![true; ir.arrays.len()],
+            cell_assigned: HashMap::new(),
             array_marked: vec![false; ir.arrays.len()],
             array_running: vec![false; ir.arrays.len()],
             initial: ir
@@ -261,22 +270,52 @@ impl Writers {
     }
 
     /// How a member watches `array` it reads, if it can: through the contents marker
-    /// when the array keeps one anyway or only `initial` procedures store its cells (the
-    /// marker then costs no store after those), else cell by cell when it is dense and
-    /// has at most [`WATCHED_CELLS`] cells, whose stores then mark like any variable's.
-    fn array_watch(&self, ir: &IrModel, array: usize) -> Option<ArrayWatch> {
+    /// when only `initial` procedures store its cells (the marker then costs no store
+    /// after those); at the cells it reads when it reads only constant cells of a dense
+    /// array (`read`), whose stores then mark like any variable's; through the marker
+    /// when the array keeps one anyway; else cell by cell when it is dense and has at
+    /// most [`WATCHED_CELLS`] cells.
+    fn array_watch(
+        &self,
+        ir: &IrModel,
+        array: usize,
+        read: Option<Vec<u64>>,
+    ) -> Option<ArrayWatch> {
         if !self.array_watchable(ir, array) {
             return None;
         }
         if self.array_assigned[array] == Who::Nobody {
             return Some(ArrayWatch::Constant);
         }
-        if self.array_marked[array] || !self.array_running[array] {
+        if !self.array_running[array] {
             return Some(ArrayWatch::Contents);
         }
         let record = &ir.arrays[array];
+        if let Some(cells) = read.filter(|_| !record.sparse()) {
+            return Some(ArrayWatch::Read(cells));
+        }
+        if self.array_marked[array] {
+            return Some(ArrayWatch::Contents);
+        }
         (!record.sparse() && record.total <= WATCHED_CELLS)
             .then_some(ArrayWatch::Cells(record.total))
+    }
+
+    /// Whether a member that assigns the cell of `array` that a write selects (`None`:
+    /// no constant cell) is its only assigner, the cells of an array whose every
+    /// assignment selects a constant cell being separate targets.
+    fn assigns_alone(&self, array: usize, cell: Option<u64>, process: usize) -> bool {
+        self.array_assigned[array] == Who::Process(process)
+            || cell.is_some_and(|cell| {
+                self.constant_cells[array]
+                    && self.cell_assigned.get(&(array, cell)) == Some(&Who::Process(process))
+            })
+    }
+
+    /// Whether the cell `cell` of `array`, whose every assignment selects a constant
+    /// cell, is assigned at all after the initializers.
+    fn cell_constant(&self, array: usize, cell: u64) -> bool {
+        self.constant_cells[array] && !self.cell_assigned.contains_key(&(array, cell))
     }
 
     /// The dependency on all of `storage`.
@@ -288,9 +327,9 @@ impl Writers {
         }
     }
 
-    /// The storages and the arrays the assignments of `body` store into, when each is a
-    /// plain signal or a cell of a fixed array.
-    fn assigned_by(&self, body: &[IrStmt]) -> Option<Written> {
+    /// The storages and the array cells the assignments of `body` store into, when each
+    /// is a plain signal or a cell of a fixed array.
+    fn assigned_by(&self, ir: &IrModel, body: &[IrStmt]) -> Option<Written> {
         let mut written = Written::default();
         let mut plain = true;
         each_assignment(body, &mut |lhs| match assignment_root(lhs) {
@@ -301,13 +340,18 @@ impl Writers {
                     written.storages.push(self.storage[signal]);
                 }
             }
-            AssignmentRoot::Array(array) => written.arrays.push(array),
+            AssignmentRoot::Array(array, indices) => written.arrays.push((
+                array,
+                ir.arrays
+                    .get(array)
+                    .and_then(|record| record.constant_cell(indices)),
+            )),
             AssignmentRoot::Other => plain = false,
         });
-        for list in [&mut written.storages, &mut written.arrays] {
-            list.sort_unstable();
-            list.dedup();
-        }
+        written.storages.sort_unstable();
+        written.storages.dedup();
+        written.arrays.sort_unstable();
+        written.arrays.dedup();
         plain.then_some(written)
     }
 
@@ -349,19 +393,31 @@ impl Writers {
                 _ => {}
             }
         }
-        let mut arrays = uses.arrays.clone();
-        arrays.sort_unstable();
-        arrays.dedup();
-        let watches = arrays
-            .iter()
-            .map(|&array| self.array_watch(ir, array))
+        // By array read, in array order: the constant cells read, or `None` when some
+        // read selects no constant cell.
+        let mut reads_by_array: Vec<(usize, Option<Vec<u64>>)> = Vec::new();
+        let mut array_reads = uses.arrays.clone();
+        array_reads.sort_unstable();
+        array_reads.dedup();
+        for (array, cell) in array_reads {
+            match reads_by_array.last_mut() {
+                Some((last, cells)) if *last == array => match (cells.as_mut(), cell) {
+                    (Some(cells), Some(cell)) => cells.push(cell),
+                    _ => *cells = None,
+                },
+                _ => reads_by_array.push((array, cell.map(|cell| vec![cell]))),
+            }
+        }
+        let watches = reads_by_array
+            .into_iter()
+            .map(|(array, cells)| Some((array, self.array_watch(ir, array, cells)?)))
             .collect::<Option<Vec<_>>>()?;
-        if !written.arrays.iter().all(|&array| {
-            self.array_watchable(ir, array) && self.array_assigned[array] == Who::Process(process)
+        if !written.arrays.iter().all(|&(array, cell)| {
+            self.array_watchable(ir, array) && self.assigns_alone(array, cell, process)
         }) {
             return None;
         }
-        let mut set = Vec::with_capacity(order.len() + arrays.len());
+        let mut set = Vec::with_capacity(order.len() + watches.len());
         for storage in order {
             // Nothing stores into it after the initializers: it never changes.
             if self.assigned[storage] == Who::Nobody && !self.other[storage] {
@@ -383,13 +439,19 @@ impl Writers {
                 None => set.push(Self::whole(ir, storage)),
             }
         }
-        for (array, watch) in arrays.into_iter().zip(watches) {
+        for (array, watch) in watches {
             match watch {
                 ArrayWatch::Constant => {}
                 ArrayWatch::Contents => set.push(IrDependency::ArrayContents(array)),
                 ArrayWatch::Cells(total) => {
                     set.extend((0..total).map(|index| IrDependency::ArrayElement { array, index }))
                 }
+                ArrayWatch::Read(cells) => set.extend(
+                    cells
+                        .into_iter()
+                        .filter(|&index| !self.cell_constant(array, index))
+                        .map(|index| IrDependency::ArrayElement { array, index }),
+                ),
             }
         }
         let alone = written.storages.iter().all(|&storage| {
@@ -404,8 +466,8 @@ impl Writers {
 /// What an assignment's target stores into.
 enum AssignmentRoot<'a> {
     Signal(usize),
-    /// A cell of a fixed array.
-    Array(usize),
+    /// A cell of a fixed array, at these indices.
+    Array(usize, &'a [IrExpr]),
     /// A C address: a local, or the storage a signal's name spells.
     Address(&'a str),
     Other,
@@ -421,7 +483,7 @@ fn assignment_root(lhs: &IrLhs) -> AssignmentRoot<'_> {
             assignment_root(target)
         }
         IrLhs::WholeRef { addr, .. } => AssignmentRoot::Address(addr.trim_start_matches('&')),
-        IrLhs::ArrayElem { arr, .. } => AssignmentRoot::Array(*arr),
+        IrLhs::ArrayElem { arr, indices, .. } => AssignmentRoot::Array(*arr, indices),
         IrLhs::Ref { .. } | IrLhs::Stream { .. } => AssignmentRoot::Other,
     }
 }
@@ -460,6 +522,39 @@ fn each_assignment(body: &[IrStmt], visit: &mut impl FnMut(&IrLhs)) {
     }
 }
 
+impl Writers {
+    /// A store into `array`, at the constant cell `cell` (`None`: none, or all).
+    fn array_store(&mut self, array: usize, cell: Option<u64>) {
+        let Some(other) = self.array_other.get_mut(array) else {
+            return;
+        };
+        if self.array_target == Some(array) {
+            // The assignment's own target, as in `write`.
+            self.array_target = None;
+            let who = self.process.map_or(Who::Many, Who::Process);
+            self.array_assigned[array] = self.array_assigned[array].join(who);
+            match cell {
+                Some(cell) => {
+                    let assigned = self
+                        .cell_assigned
+                        .entry((array, cell))
+                        .or_insert(Who::Nobody);
+                    *assigned = assigned.join(who);
+                }
+                None => self.constant_cells[array] = false,
+            }
+            if !self
+                .process
+                .is_some_and(|process| self.initial.get(process) == Some(&true))
+            {
+                self.array_running[array] = true;
+            }
+        } else {
+            *other = true;
+        }
+    }
+}
+
 impl StorageRefs for Writers {
     fn names(&self) -> &SignalNames {
         &self.names
@@ -489,7 +584,7 @@ impl StorageRefs for Writers {
         };
         (self.target, self.array_target) = match root {
             AssignmentRoot::Signal(signal) => (Some(signal), None),
-            AssignmentRoot::Array(array) => (None, Some(array)),
+            AssignmentRoot::Array(array, _) => (None, Some(array)),
             AssignmentRoot::Address(_) | AssignmentRoot::Other => (None, None),
         };
     }
@@ -506,23 +601,11 @@ impl StorageRefs for Writers {
     }
 
     fn array_write(&mut self, array: usize) {
-        let Some(other) = self.array_other.get_mut(array) else {
-            return;
-        };
-        if self.array_target == Some(array) {
-            // The assignment's own target, as in `write`.
-            self.array_target = None;
-            let who = self.process.map_or(Who::Many, Who::Process);
-            self.array_assigned[array] = self.array_assigned[array].join(who);
-            if !self
-                .process
-                .is_some_and(|process| self.initial.get(process) == Some(&true))
-            {
-                self.array_running[array] = true;
-            }
-        } else {
-            *other = true;
-        }
+        self.array_store(array, None);
+    }
+
+    fn array_element_write(&mut self, array: usize, cell: Option<u64>) {
+        self.array_store(array, cell);
     }
 
     fn dependency(&mut self, dependency: &IrDependency) {
@@ -561,7 +644,7 @@ impl StorageRefs for Writers {
 const WATCHED_CELLS: u64 = 64;
 
 /// How a member watches an array it reads.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ArrayWatch {
     /// Not at all: nothing stores into its cells after the initializers.
     Constant,
@@ -569,13 +652,16 @@ enum ArrayWatch {
     Contents,
     /// Cell by cell, the array's cells counted.
     Cells(u64),
+    /// At these cells, the only ones the member reads (ascending).
+    Read(Vec<u64>),
 }
 
-/// What a member's assignments store into: signal storages and fixed arrays.
+/// What a member's assignments store into: signal storages and the cells of fixed
+/// arrays (`None`: no constant cell).
 #[derive(Default)]
 struct Written {
     storages: Vec<usize>,
-    arrays: Vec<usize>,
+    arrays: Vec<(usize, Option<u64>)>,
 }
 
 /// One read of a signal by a body: `whole` unless it is the operand of a constant bit or
@@ -590,15 +676,16 @@ struct Read {
 #[derive(Default)]
 struct Uses {
     reads: Vec<Read>,
-    /// The fixed arrays it reads cells of.
-    arrays: Vec<usize>,
+    /// The fixed arrays it reads cells of, with the constant cell each read selects
+    /// (`None`: none).
+    arrays: Vec<(usize, Option<u64>)>,
     callees: Vec<usize>,
 }
 
 /// Whether `statements` only branch, loop, declare locals, assign and call functions,
 /// with expressions that read nothing but signals, array cells, locals and constants.
 /// Their reads and the functions they call are added to `uses`.
-fn statements_pure(statements: &mut [IrStmt], uses: &mut Uses) -> bool {
+fn statements_pure(arrays: &[IrArray], statements: &mut [IrStmt], uses: &mut Uses) -> bool {
     let mut pure = true;
     // The reads, and the operands of constant selects among them, by node address: the
     // walk visits an operand before its select.
@@ -618,7 +705,9 @@ fn statements_pure(statements: &mut [IrStmt], uses: &mut Uses) -> bool {
             IrExprKind::BitSel { base, idx } if matches!(idx.kind, IrExprKind::Const(_)) => {
                 selected.insert(std::ptr::from_ref::<IrExpr>(base));
             }
-            IrExprKind::ArrayRead { arr, .. } => uses.arrays.push(*arr),
+            IrExprKind::ArrayRead { arr, indices, .. } => {
+                uses.arrays.push(array_read(arrays, *arr, indices))
+            }
             _ => {}
         }
     });
@@ -630,6 +719,16 @@ fn statements_pure(statements: &mut [IrStmt], uses: &mut Uses) -> bool {
     pure && statements
         .iter()
         .all(|statement| statement_pure(statement, &mut uses.callees))
+}
+
+/// A read of a cell of `array` at `indices`, with the constant cell it selects.
+fn array_read(arrays: &[IrArray], array: usize, indices: &[IrExpr]) -> (usize, Option<u64>) {
+    (
+        array,
+        arrays
+            .get(array)
+            .and_then(|record| record.constant_cell(indices)),
+    )
 }
 
 fn statement_pure(statement: &IrStmt, callees: &mut Vec<usize>) -> bool {
@@ -795,7 +894,7 @@ impl Functions {
     }
 
     /// The arrays a function [`Functions::reach`] returned reads cells of.
-    fn arrays(&self, function: usize) -> &[usize] {
+    fn arrays(&self, function: usize) -> &[(usize, Option<u64>)] {
         self.uses(function)
             .map_or(&[], |uses| uses.arrays.as_slice())
     }
@@ -814,6 +913,7 @@ fn function_body_pure(
     function: usize,
     uses: &mut Uses,
 ) -> bool {
+    let arrays = &ir.arrays;
     let Some(func) = ir.funcs.get_mut(function) else {
         return false;
     };
@@ -849,13 +949,15 @@ fn function_body_pure(
                         signal,
                         whole: true,
                     }),
-                    IrExprKind::ArrayRead { arr, .. } => uses.arrays.push(arr),
+                    IrExprKind::ArrayRead {
+                        arr, ref indices, ..
+                    } => uses.arrays.push(array_read(arrays, arr, indices)),
                     _ => {}
                 }
             });
         }
     }
-    pure && statements_pure(&mut func.body, uses)
+    pure && statements_pure(arrays, &mut func.body, uses)
 }
 
 #[cfg(test)]
