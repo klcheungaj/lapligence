@@ -73,7 +73,8 @@ fn groups(c: &str) -> (Vec<&str>, usize) {
 /// generate block, three converting ones, two read by one assignment, a
 /// part-selected one, one an `always_comb` reads, the two same-level ones of
 /// `od`, one read by an assignment declared before it and three nets are
-/// absorbed. Kept: the intermediate with readers in two groups.
+/// absorbed; the generate block's three iterations form one group (decision
+/// T1-D19). Kept: the intermediate with readers in two groups.
 #[test]
 fn intermediates_join_the_group_of_their_readers() {
     let c = render("pairs", CodegenOptions::default());
@@ -89,6 +90,8 @@ fn intermediates_join_the_group_of_their_readers() {
             "tb.cv.assign",
             "tb.g[0].assign",
             "tb.g[1].assign",
+            "tb.g[1].assign",
+            "tb.g[2].assign",
             "tb.g[2].assign",
             "tb.lt.assign",
             "tb.nt.assign",
@@ -103,14 +106,14 @@ fn intermediates_join_the_group_of_their_readers() {
         ],
         "{c}"
     );
-    assert_eq!(roots, 17, "{c}");
+    assert_eq!(roots, 15, "{c}");
     // Each root evaluates its group once the runtime has fused it.
     assert_eq!(
         c.matches("if (LLG_CO_LIKELY(llg_comb_fused)) {").count(),
-        17,
+        15,
         "{c}"
     );
-    assert!(c.contains("llg_comb_fuse(llg_comb_groups, 19u);"), "{c}");
+    assert!(c.contains("llg_comb_fuse(llg_comb_groups, 21u);"), "{c}");
 }
 
 /// A tree with an intermediate read twice, a two-state and a signed

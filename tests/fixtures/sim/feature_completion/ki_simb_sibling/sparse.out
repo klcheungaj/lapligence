@@ -1,0 +1,9 @@
+0 own=xxxxxxx0 shared=00000000
+1 own=xxxxxx00 shared=10000001
+2 own=xxxxx000 shared=10000010
+3 own=xxxx0000 shared=10000100
+4 own=xxx00000 shared=10001000
+5 own=xx000000 shared=10010000
+6 own=x0000000 shared=10100000
+7 own=00000000 shared=11000000
+8 own=10100101 shared=xxxxx010 changes=1 shared_changes=4

@@ -506,3 +506,353 @@ fn a_full_group_leaves_the_next_intermediate_to_root_its_own() {
         Some(&[assign(first_full, read(0))][..])
     );
 }
+
+/// Sibling models: named packed signals of the given widths, and continuous assignments of
+/// instance 1, each `(c name, source line, target, value, read signals)`: those of one line are
+/// iterations of one statement of a generate loop.
+fn sibling_model(
+    signals: &[(&str, u32)],
+    assignments: Vec<(String, u32, IrLhs, IrExpr, Vec<usize>)>,
+    observed: fn(&mut IrModel),
+) -> ExecutionModel {
+    let ir_signals = signals
+        .iter()
+        .map(|(name, width)| {
+            IrSignal::new(
+                (*name).to_owned(),
+                None,
+                IrType::packed(*width, false).unwrap(),
+                None,
+            )
+            .unwrap()
+        })
+        .collect();
+    let processes = assignments
+        .into_iter()
+        .map(|(name, line, lhs, rhs, reads)| {
+            let origin = crate::sim::semantic::Origin::Source {
+                path: "siblings.sv".into(),
+                line,
+                column: 3,
+                end_line: line,
+                end_column: 40,
+                logical: None,
+            };
+            let mut process = IrProcess::new_with_origin(
+                name.clone(),
+                format!("top.{name}"),
+                IrShape::SensLoop {
+                    reads: reads
+                        .iter()
+                        .map(|&signal| IrDependency::scalar(signals[signal].0))
+                        .collect(),
+                },
+                Vec::new(),
+                vec![IrStmt::Assign {
+                    lhs,
+                    rhs,
+                    nba: false,
+                }],
+                origin,
+            )
+            .into_continuous_assignment();
+            process.set_instance(Some(1));
+            process
+        })
+        .collect::<Vec<IrProcess>>();
+    let spawns = processes
+        .iter()
+        .map(|process| process.c_name().to_owned())
+        .collect();
+    let mut ir = IrModel::from_parts(
+        "top".into(),
+        1,
+        IrModelParts {
+            signals: ir_signals,
+            processes,
+            spawns,
+            ..IrModelParts::default()
+        },
+    )
+    .unwrap();
+    ir.vpi_catalog = false;
+    observed(&mut ir);
+    ExecutionModel::lower(ir).unwrap()
+}
+
+/// The 32-bit constant `value`, a select index.
+fn index_const(value: u64) -> IrExpr {
+    IrExpr::new(
+        IrExprKind::Const(
+            crate::sim::ir::IrConst::packed(vec![value], vec![0], vec![0], 32, false, None)
+                .unwrap(),
+        ),
+        32,
+        false,
+        None,
+    )
+}
+
+fn read_of(signal: usize, width: u32) -> IrExpr {
+    IrExpr::new(IrExprKind::SigRead(signal), width, false, None)
+}
+
+/// `signal[left:right]` of a signal `width` bits wide.
+fn part_of(signal: usize, width: u32, left: i64, right: i64) -> IrExpr {
+    IrExpr::new(
+        IrExprKind::PartSel {
+            base: Box::new(read_of(signal, width)),
+            left,
+            right,
+        },
+        u32::try_from(left - right + 1).unwrap(),
+        false,
+        None,
+    )
+}
+
+fn binary(op: IrBinOp, a: IrExpr, b: IrExpr) -> IrExpr {
+    let width = a.width.max(b.width);
+    IrExpr::new(
+        IrExprKind::Bin {
+            op,
+            a: Box::new(a),
+            b: Box::new(b),
+        },
+        width,
+        false,
+        None,
+    )
+}
+
+fn concat(parts: Vec<IrExpr>) -> IrExpr {
+    let width = parts.iter().map(|part| part.width).sum();
+    IrExpr::new(IrExprKind::Concat { parts }, width, false, None)
+}
+
+const SA: usize = 0;
+const SB: usize = 1;
+const SW: usize = 2;
+
+/// `w[2i+1:2i] = a[2i+1:2i] ^ b[2i+1:2i]` for i in 0..4.
+fn lane_iterations(line: u32) -> Vec<(String, u32, IrLhs, IrExpr, Vec<usize>)> {
+    (0..4i64)
+        .map(|i| {
+            (
+                format!("pw{i}"),
+                line,
+                IrLhs::Part(SW, 2 * i + 1, 2 * i, false),
+                binary(
+                    IrBinOp::BitXor,
+                    part_of(SA, 8, 2 * i + 1, 2 * i),
+                    part_of(SB, 8, 2 * i + 1, 2 * i),
+                ),
+                vec![SA, SB],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn iterations_of_one_statement_form_one_group_storing_once() {
+    let model = sibling_model(&[("a", 8), ("b", 8), ("w", 8)], lane_iterations(10), |_| {});
+    let fusion = fusion(&model);
+    assert_eq!(fusion.root_of(0), None);
+    for process in 1..4 {
+        assert_eq!(fusion.root_of(process), Some(0), "w{process}");
+    }
+    // The four parts of w, contiguous, become one store of their concatenation, the highest
+    // part first.
+    let values = (0..4i64)
+        .rev()
+        .map(|i| {
+            binary(
+                IrBinOp::BitXor,
+                part_of(SA, 8, 2 * i + 1, 2 * i),
+                part_of(SB, 8, 2 * i + 1, 2 * i),
+            )
+        })
+        .collect();
+    assert_eq!(
+        fusion.fused_body(0),
+        Some(
+            &[IrStmt::Assign {
+                lhs: IrLhs::Part(SW, 7, 0, false),
+                rhs: concat(values),
+                nba: false,
+            }][..]
+        )
+    );
+}
+
+#[test]
+fn iterations_reading_storage_of_their_own_stay_apart() {
+    // w[i] = s_i: every iteration reads another storage, so each wakes alone.
+    let assignments = (0..4usize)
+        .map(|i| {
+            (
+                format!("pw{i}"),
+                10,
+                IrLhs::Part(4, i as i64, i as i64, false),
+                IrExpr::new(
+                    IrExprKind::BitSel {
+                        base: Box::new(read_of(i, 2)),
+                        idx: Box::new(index_const(0)),
+                    },
+                    1,
+                    false,
+                    None,
+                ),
+                vec![i],
+            )
+        })
+        .collect();
+    let model = sibling_model(
+        &[("s0", 2), ("s1", 2), ("s2", 2), ("s3", 2), ("w", 4)],
+        assignments,
+        |_| {},
+    );
+    assert_eq!(fusion(&model).absorbed(), 0);
+}
+
+#[test]
+fn statements_on_other_lines_or_in_a_model_with_observers_stay_apart() {
+    let mut assignments = lane_iterations(10);
+    assignments[1].1 = 11;
+    assignments[3].1 = 12;
+    let model = sibling_model(&[("a", 8), ("b", 8), ("w", 8)], assignments, |_| {});
+    let fusion_of = fusion(&model);
+    // Lines 10 and 11 hold one iteration each besides w0 and w2.
+    assert_eq!(fusion_of.root_of(2), Some(0));
+    assert_eq!(fusion_of.absorbed(), 1);
+    for observed in [
+        (|ir: &mut IrModel| ir.vpi_catalog = true) as fn(&mut IrModel),
+        |ir: &mut IrModel| ir.waveform = true,
+    ] {
+        let model = sibling_model(
+            &[("a", 8), ("b", 8), ("w", 8)],
+            lane_iterations(10),
+            observed,
+        );
+        assert_eq!(fusion(&model).absorbed(), 0);
+    }
+}
+
+#[test]
+fn an_intermediate_read_by_two_sibling_groups_joins_them_as_one() {
+    // t_i = a[2i+1:2i]; n[i] = t_i[0] & t_i[1]; l[2i+1:2i] = t_i ^ b[2i+1:2i]: t_i, read by the
+    // groups of n and l, merges them and joins.
+    const N: usize = 2;
+    const L: usize = 3;
+    let mut signals = vec![("a", 8), ("b", 8), ("n", 4), ("l", 8)];
+    signals.extend([("t0", 2), ("t1", 2), ("t2", 2), ("t3", 2)]);
+    let bit = |signal: usize, index: u64| {
+        IrExpr::new(
+            IrExprKind::BitSel {
+                base: Box::new(read_of(signal, 2)),
+                idx: Box::new(index_const(index)),
+            },
+            1,
+            false,
+            None,
+        )
+    };
+    let mut assignments = Vec::new();
+    for i in 0..4usize {
+        let t = 4 + i;
+        let low = 2 * i as i64;
+        assignments.push((
+            format!("pt{i}"),
+            20,
+            IrLhs::Whole(t),
+            part_of(SA, 8, low + 1, low),
+            vec![SA],
+        ));
+        assignments.push((
+            format!("pn{i}"),
+            21,
+            IrLhs::Part(N, i as i64, i as i64, false),
+            binary(IrBinOp::BitAnd, bit(t, 0), bit(t, 1)),
+            vec![t],
+        ));
+        assignments.push((
+            format!("pl{i}"),
+            22,
+            IrLhs::Part(L, low + 1, low, false),
+            binary(IrBinOp::BitXor, read_of(t, 2), part_of(SB, 8, low + 1, low)),
+            vec![t, SB],
+        ));
+    }
+    let model = sibling_model(&signals, assignments, |_| {});
+    let fusion = fusion(&model);
+    // n0, the first member of the highest rank, roots all twelve.
+    assert_eq!(fusion.absorbed(), 11);
+    for process in (0..12).filter(|&process| process != 1) {
+        assert_eq!(fusion.root_of(process), Some(1), "member {process}");
+    }
+    let body = fusion.fused_body(1).expect("the group's evaluation");
+    // t_i, a select of a, stands at each read; n and l are one store each.
+    assert_eq!(body.len(), 2, "{body:?}");
+    let a_part = |i: i64| part_of(SA, 8, 2 * i + 1, 2 * i);
+    let bit_of = |i: i64, index: u64| {
+        IrExpr::new(
+            IrExprKind::BitSel {
+                base: Box::new(a_part(i)),
+                idx: Box::new(index_const(index)),
+            },
+            1,
+            false,
+            None,
+        )
+    };
+    let n_values = (0..4i64)
+        .rev()
+        .map(|i| binary(IrBinOp::BitAnd, bit_of(i, 0), bit_of(i, 1)))
+        .collect();
+    let l_values = (0..4i64)
+        .rev()
+        .map(|i| binary(IrBinOp::BitXor, a_part(i), part_of(SB, 8, 2 * i + 1, 2 * i)))
+        .collect();
+    assert!(body.contains(&IrStmt::Assign {
+        lhs: IrLhs::Part(N, 3, 0, false),
+        rhs: concat(n_values),
+        nba: false,
+    }));
+    assert!(body.contains(&IrStmt::Assign {
+        lhs: IrLhs::Part(L, 7, 0, false),
+        rhs: concat(l_values),
+        nba: false,
+    }));
+}
+
+#[test]
+fn a_long_loop_splits_into_groups_of_the_bound_and_stores_of_one_word() {
+    // w[i] = a[i] for i in 0..300: groups of LLG_SIBLING_GROUP_MEMBERS consecutive iterations,
+    // each storing its bits in runs of at most LLG_SIBLING_STORE_BITS.
+    let count = 300usize;
+    let width = count as u32;
+    let assignments = (0..count)
+        .map(|i| {
+            (
+                format!("pw{i}"),
+                10,
+                IrLhs::Part(1, i as i64, i as i64, false),
+                part_of(0, width, i as i64, i as i64),
+                vec![0],
+            )
+        })
+        .collect();
+    let model = sibling_model(&[("a", width), ("w", width)], assignments, |_| {});
+    let fusion = fusion(&model);
+    let bound = LLG_SIBLING_GROUP_MEMBERS;
+    assert_eq!(fusion.absorbed(), count - 2);
+    for process in 1..count {
+        let root = if process < bound { 0 } else { bound };
+        let expected = (process != root).then_some(root);
+        assert_eq!(fusion.root_of(process), expected, "w{process}");
+    }
+    let stores = |root: usize| fusion.fused_body(root).map(<[IrStmt]>::len);
+    let word = siblings::LLG_SIBLING_STORE_BITS as usize;
+    assert_eq!(stores(0), Some(bound.div_ceil(word)));
+    assert_eq!(stores(bound), Some((count - bound).div_ceil(word)));
+}

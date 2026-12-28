@@ -238,6 +238,14 @@ fn t1_d18_unchanged_update_takes_no_place() {
 }
 
 #[test]
+fn t1_d19_sibling_groups_settle_before_readers() {
+    run_decision(
+        "T1-D19_sibling_groups_settle_before_readers",
+        include_str!("fixtures/sim/lrm_decisions/T1-D19_sibling_groups_settle_before_readers.out"),
+    );
+}
+
+#[test]
 fn t1_d9_output_port_delay_merges() {
     run_decision(
         "T1-D9_output_port_delay_merges",

@@ -42,14 +42,15 @@
 // queued like any other change.
 //
 // Groups (llg_comb_fuse, execution/fusion.rs): logic of one instance whose
-// intermediate outputs nothing but the group reads. Through the hold every
-// member evaluates alone, so time 0 is that of the members. When the hold
-// ends, each fanout reader that names an absorbed member names its root
-// instead (comb_fuse_groups) and llg_comb_fused is set: a change of what an
-// absorbed member read queues the root, and the root's evaluation computes
-// the absorbed members' values itself in place of reading their outputs, which
-// nothing writes from then on. The settle pass is the same with and without
-// groups.
+// intermediate outputs nothing but the group reads, and the iterations of a
+// generate loop's statement (T1-D19). Through the hold every member evaluates
+// alone, so time 0 is that of the members. When the hold ends, each fanout
+// reader that names an absorbed member names its root instead, consecutive
+// readers of one root whose bits touch become one (comb_fuse_groups), and
+// llg_comb_fused is set: a change of what an absorbed member read queues the
+// root, and the root's evaluation computes the absorbed members' values itself
+// in place of reading their outputs, which nothing writes from then on. The
+// settle pass is the same with and without groups.
 
 // Position of the lowest set bit of a nonzero word. A de Bruijn product
 // needs no compiler builtin, so the runtime keeps one source for every
@@ -1033,7 +1034,8 @@ LLG_INTERNAL uint8_t llg_comb_fused;
 
 // The hold is over: every reader entry of an absorbed member names its root
 // from now on, and roots compute what their absorbed members did. A member
-// queued now still evaluates once, alone.
+// queued now still evaluates once, alone. A fanout keeps its first entry and
+// may hold fewer readers.
 static LLG_COLD LLG_OUTLYING void comb_fuse_groups(void) {
     llg_comb_t* comb = &g.comb;
 #ifdef LLG_CO_DEBUG
@@ -1048,13 +1050,36 @@ static LLG_COLD LLG_OUTLYING void comb_fuse_groups(void) {
     }
 #endif
     for (uint32_t i = 0; i < comb->n_fanouts; i++) {
-        const llg_comb_fanout_t* fanout = &comb->fanouts[i];
-        llg_comb_reader_t* reader = &comb->readers[fanout->first];
-        const llg_comb_reader_t* end = reader + (fanout->count & LLG_COMB_READERS);
-        for (; reader < end; reader++) {
-            uint32_t root = comb->fused_into[reader->member];
-            if (root) reader->member = root - 1u;
+        llg_comb_fanout_t* fanout = &comb->fanouts[i];
+        llg_comb_reader_t* readers = &comb->readers[fanout->first];
+        uint32_t count = fanout->count & LLG_COMB_READERS, kept = 0;
+        for (uint32_t k = 0; k < count; k++) {
+            llg_comb_reader_t reader = readers[k];
+            uint32_t root = comb->fused_into[reader.member];
+            if (root) reader.member = root - 1u;
+            // Consecutive readers of one member whose bits touch (the
+            // iterations of a group reading slices of one storage) become one,
+            // at the place of the first: a change walks one entry per group
+            // and marks the members in the same order.
+            llg_comb_reader_t* last = kept ? &readers[kept - 1u] : NULL;
+            if (last && last->member == reader.member) {
+                if (!last->width || !reader.width) {
+                    last->lsb = 0;
+                    last->width = 0;
+                    continue;
+                }
+                uint64_t low = last->lsb < reader.lsb ? last->lsb : reader.lsb;
+                uint64_t last_end = (uint64_t)last->lsb + last->width;
+                uint64_t end = (uint64_t)reader.lsb + reader.width;
+                if (reader.lsb <= last_end && last->lsb <= end) {
+                    last->lsb = (uint32_t)low;
+                    last->width = (uint32_t)((end > last_end ? end : last_end) - low);
+                    continue;
+                }
+            }
+            readers[kept++] = reader;
         }
+        fanout->count = (fanout->count & LLG_COMB_DOMAIN_READERS) | kept;
     }
     free(comb->fused_into);
     comb->fused_into = NULL;

@@ -89,6 +89,26 @@ own body to the fused one. An intermediate's output then keeps its last
 value, and a root evaluated where an intermediate's value would not have
 changed stores what it holds.
 
+Sibling roots (`execution/fusion/siblings.rs`, decision T1-D19) share one
+group: the iterations of one statement of a generate loop inside one module
+instance (same instance and source origin, not a port link) that store
+constant parts of one storage, or each a whole storage of its own, and read
+the same sources. A source is a storage, or the outputs of one class (a
+statement key with its sources) as one, so the iterations of a chain of
+generate statements stay siblings level by level; iterations reading
+storage of their own (a register per iteration) keep their own wakes. A set
+whose members read what it stores is no set. Roots join the group of their
+set's earlier root, and an intermediate with siblings whose readers span
+several groups merges them, while their roots have one rank, the union
+holds at most `LLG_SIBLING_GROUP_MEMBERS` members and none of its members
+reads what a root of another stores (an intermediate reading what a root of
+its group stores stays out). The root of a group with several is its first root of
+the highest rank; its fused evaluation computes the intermediates (one that
+is a select of a storage stands at each read), then every root's assignment
+lowest rank first, and stores each run of contiguous constant parts of one
+storage (the drivers of a plain net share its storage) once, at most
+`LLG_SIBLING_STORE_BITS` bits wide (`siblings::coalesce`).
+
 `execution/domains.rs` marks the members of clock domains
 (`ExecutionModel::domains`, decision T1-D16), computed with the ranks and for
 the same reasons once before optimization. A member is an `always @(e) s`

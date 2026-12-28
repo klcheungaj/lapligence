@@ -17,9 +17,19 @@
 //! queued where the write that changed its input wakes it (decision T1-D15), and an
 //! intermediate's output keeps the value of its last evaluation alone. A root evaluated where an
 //! intermediate's value would not have changed stores what the root already holds.
+//!
+//! Sibling roots, the iterations of one statement of a generate loop inside one module instance
+//! (`siblings.rs`, decision T1-D19), share one group of at most [`LLG_SIBLING_GROUP_MEMBERS`]
+//! members, and an intermediate of such a statement whose readers belong to several groups of its
+//! instance merges them. The group's evaluation computes its intermediates, then every root's
+//! assignment, each run of contiguous constant parts of one storage as one store; its
+//! representative root, the first of the highest rank, is the group's root at run time. Every
+//! root keeps its target, so only intermediates lose storage.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+
+mod siblings;
 
 use super::{CombinationalOrder, ExecutionProcess};
 use crate::sim::ir::{IrExpr, IrExprKind, IrLhs, IrModel, IrStmt};
@@ -34,6 +44,12 @@ use crate::sim::opt::{
 /// A group that reaches it leaves the next intermediate to start a group of its own, so the
 /// grouping, and with it the order the groups are queued in, follows the bound.
 pub const LLG_FUSE_GROUP_MEMBERS: usize = 16;
+
+/// The most members a group of sibling roots holds, intermediates included. A change of any input
+/// of the group evaluates all of them: the bound keeps the root's function, which is shared by the
+/// instances, to a size a C compiler builds in linear time, and leaves a longer generate loop to
+/// several groups of consecutive iterations.
+pub const LLG_SIBLING_GROUP_MEMBERS: usize = 256;
 
 /// The groups of a model's members and the evaluation each root takes.
 #[derive(Clone, Debug, Default)]
@@ -135,8 +151,11 @@ pub enum Kept {
     ReaderGroups,
     /// A reader reads part of the output, or with another type.
     PartialRead,
-    /// Its readers' group holds `LLG_FUSE_GROUP_MEMBERS` members.
+    /// Its readers' group holds `LLG_FUSE_GROUP_MEMBERS` members (`LLG_SIBLING_GROUP_MEMBERS` for a
+    /// group of sibling roots).
     GroupFull,
+    /// It reads what a root of its readers' group stores.
+    GroupStores,
 }
 
 /// No group, in the analysis's tables by member position.
@@ -228,17 +247,30 @@ fn analyze(
             outcome: Outcome::Kept(kept.unwrap_or(Kept::Unread)),
         });
     }
-    // Highest rank first: an intermediate's readers have a higher rank, so their groups are
-    // known when it is taken.
-    let mut descending = (0..members.len()).collect::<Vec<_>>();
-    descending.sort_unstable_by_key(|&at| (Reverse(order.rank(&processes[members[at]])), at));
-    // By position: the position of its group's root, and a root's group size.
-    let mut root_of = vec![NONE; members.len()];
-    let mut size = vec![0usize; members.len()];
     let ranks = members
         .iter()
         .map(|&index| order.rank(&processes[index]))
         .collect::<Vec<_>>();
+    let siblings = siblings::Siblings::of(
+        ir,
+        &uses,
+        processes,
+        &members,
+        &member_of,
+        &position,
+        &ranks,
+        &statements,
+        &reads,
+    );
+    // Highest rank first: an intermediate's readers have a higher rank, so their groups are
+    // known when it is taken.
+    let mut descending = (0..members.len()).collect::<Vec<_>>();
+    descending.sort_unstable_by_key(|&at| (Reverse(ranks[at]), at));
+    // By position: a member of its group (`groups.find` gives the group); NONE for none.
+    let mut root_of = vec![NONE; members.len()];
+    let mut groups = Groups::new(members.len());
+    // By sibling set: a member of the group its next root joins.
+    let mut set_group = HashMap::<u32, usize>::new();
     for &at in &descending {
         if let Some((output, _)) = &values[at] {
             let joined = join(
@@ -249,44 +281,83 @@ fn analyze(
                 &ranks,
                 &root_of,
                 &reads,
-            );
-            match joined.and_then(|root| {
-                (size[root] < LLG_FUSE_GROUP_MEMBERS)
-                    .then_some(root)
-                    .ok_or(Kept::GroupFull)
-            }) {
-                Ok(root) => {
-                    root_of[at] = root;
-                    size[root] += 1;
+                &mut groups,
+                siblings.set(at).is_some(),
+            )
+            .and_then(|group| groups.admit(group, &reads[at]));
+            match joined {
+                Ok(group) => {
+                    root_of[at] = group;
+                    groups.add(at, group, &reads[at]);
                     continue;
                 }
                 Err(kept) => census[at].outcome = Outcome::Kept(kept),
             }
         }
-        if statements[at].is_some() {
+        if let Some(statement) = statements[at] {
             root_of[at] = at;
-            size[at] = 1;
+            groups.root(at, ranks[at], &reads[at], uses.stored(statement));
+            if let Some(set) = siblings.set(at) {
+                let joined = set_group
+                    .get(&set)
+                    .is_some_and(|&other| groups.merge(&[other, at], 0).is_some());
+                if !joined {
+                    set_group.insert(set, at);
+                }
+            }
         }
     }
-    // The members of each group, lowest rank first: an order of their dependencies.
-    let mut grouped = (0..members.len())
-        .filter(|&at| root_of[at] != NONE && size[root_of[at]] > 1)
+    // The members of each group by its representative, in position order.
+    let mut grouped = HashMap::<usize, Vec<usize>>::new();
+    for (at, &root) in root_of.iter().enumerate() {
+        if root != NONE {
+            let group = groups.find(at);
+            grouped.entry(group).or_default().push(at);
+        }
+    }
+    let mut grouped = grouped
+        .into_values()
+        .filter(|group| group.len() > 1)
         .collect::<Vec<_>>();
-    grouped.sort_unstable_by_key(|&at| (root_of[at], order.rank(&processes[members[at]]), at));
-    for group in grouped.chunk_by(|left, right| root_of[*left] == root_of[*right]) {
-        let root = root_of[group[0]];
-        let Some(statement) = statements[root] else {
-            continue;
-        };
-        let intermediates = group
+    grouped.sort_unstable_by_key(|group| group[0]);
+    for group in grouped {
+        // Its roots, the highest rank first, and its intermediates, lowest rank first: an order
+        // of their dependencies.
+        let mut roots = group
             .iter()
             .copied()
-            .filter(|&at| at != root)
+            .filter(|&at| root_of[at] == at)
             .collect::<Vec<_>>();
-        let body = fused_evaluation(ir, &uses, statement, &intermediates, &values, &reads, group);
+        roots.sort_unstable_by_key(|&at| (Reverse(ranks[at]), at));
+        let mut intermediates = group
+            .iter()
+            .copied()
+            .filter(|&at| root_of[at] != at)
+            .collect::<Vec<_>>();
+        intermediates.sort_unstable_by_key(|&at| (ranks[at], at));
+        let root = roots[0];
+        roots.sort_unstable_by_key(|&at| (ranks[at], at));
+        let assignments = roots
+            .iter()
+            .filter_map(|&at| statements[at])
+            .collect::<Vec<_>>();
+        let siblings = roots.len() > 1;
+        let mut body = fused_evaluation(
+            ir,
+            &uses,
+            &assignments,
+            &intermediates,
+            &values,
+            &reads,
+            &group,
+            siblings,
+        );
+        if siblings {
+            body = siblings::coalesce(ir, &uses, body);
+        }
         fusion.fused.insert(members[root], body);
         census[root].outcome = Outcome::Root;
-        for &at in &intermediates {
+        for &at in group.iter().filter(|&&at| at != root) {
             fusion.absorbed.insert(members[at], members[root]);
             census[at].outcome = Outcome::Absorbed {
                 root: members[root],
@@ -296,8 +367,137 @@ fn analyze(
     (fusion, census)
 }
 
-/// The group (its root's position) every reader of intermediate `intermediate`'s `output`
-/// belongs to, or why the intermediate joins none.
+/// The groups of members while they form: a union of positions, with each group's size, roots, the
+/// rank of its roots and what its roots store and its members read (by its representative).
+struct Groups {
+    parent: Vec<usize>,
+    size: Vec<usize>,
+    roots: Vec<usize>,
+    rank: Vec<u32>,
+    stores: Vec<HashSet<u32>>,
+    reads: Vec<HashSet<u32>>,
+}
+
+impl Groups {
+    fn new(count: usize) -> Self {
+        Self {
+            parent: (0..count).collect(),
+            size: vec![0; count],
+            roots: vec![0; count],
+            rank: vec![0; count],
+            stores: vec![HashSet::new(); count],
+            reads: vec![HashSet::new(); count],
+        }
+    }
+
+    /// The representative of the group of `at`.
+    fn find(&mut self, mut at: usize) -> usize {
+        while self.parent[at] != at {
+            self.parent[at] = self.parent[self.parent[at]];
+            at = self.parent[at];
+        }
+        at
+    }
+
+    /// The most members the group of representative `group` may hold.
+    fn bound(&self, group: usize) -> usize {
+        if self.roots[group] > 1 {
+            LLG_SIBLING_GROUP_MEMBERS
+        } else {
+            LLG_FUSE_GROUP_MEMBERS
+        }
+    }
+
+    /// `at`, of rank `rank`, roots a group of its own, storing into `stored`.
+    fn root(&mut self, at: usize, rank: u32, reads: &[Read], stored: Option<u32>) {
+        self.size[at] = 1;
+        self.roots[at] = 1;
+        self.rank[at] = rank;
+        self.stores[at].extend(stored);
+        self.reads[at].extend(reads.iter().map(|read| read.storage));
+    }
+
+    /// Whether an intermediate reading `reads` may join `group`: below its bound, and reading
+    /// nothing a root of it stores, which the group computes after its intermediates.
+    fn admit(&mut self, group: usize, reads: &[Read]) -> Result<usize, Kept> {
+        let group = self.find(group);
+        if self.size[group] >= self.bound(group) {
+            return Err(Kept::GroupFull);
+        }
+        if reads
+            .iter()
+            .any(|read| self.stores[group].contains(&read.storage))
+        {
+            return Err(Kept::GroupStores);
+        }
+        Ok(group)
+    }
+
+    /// Intermediate `at`, reading `reads`, joins `group`, which `admit` let it.
+    fn add(&mut self, at: usize, group: usize, reads: &[Read]) {
+        let group = self.find(group);
+        self.parent[at] = group;
+        self.size[group] += 1;
+        self.reads[group].extend(reads.iter().map(|read| read.storage));
+    }
+
+    /// One group of the groups of `members`, when their roots have one rank (the union is
+    /// evaluated where each of them was), the union and `extra` members more hold at most
+    /// `LLG_SIBLING_GROUP_MEMBERS` members and none of its members reads what a root of another
+    /// stores; else none, and nothing changes.
+    fn merge(&mut self, members: &[usize], extra: usize) -> Option<usize> {
+        let mut found = Vec::with_capacity(members.len());
+        for &at in members {
+            let group = self.find(at);
+            if !found.contains(&group) {
+                found.push(group);
+            }
+        }
+        let [first, rest @ ..] = found.as_slice() else {
+            return None;
+        };
+        if rest.is_empty() {
+            return Some(*first);
+        }
+        let total = found.iter().map(|&group| self.size[group]).sum::<usize>() + extra;
+        if total > LLG_SIBLING_GROUP_MEMBERS
+            || rest
+                .iter()
+                .any(|&group| self.rank[group] != self.rank[*first])
+        {
+            return None;
+        }
+        for (index, &group) in found.iter().enumerate() {
+            for &other in &found[index + 1..] {
+                if self.stores[group]
+                    .iter()
+                    .any(|storage| self.reads[other].contains(storage))
+                    || self.stores[other]
+                        .iter()
+                        .any(|storage| self.reads[group].contains(storage))
+                {
+                    return None;
+                }
+            }
+        }
+        let into = *first;
+        for &group in rest {
+            self.parent[group] = into;
+            self.size[into] += self.size[group];
+            self.roots[into] += self.roots[group];
+            let stores = std::mem::take(&mut self.stores[group]);
+            self.stores[into].extend(stores);
+            let reads = std::mem::take(&mut self.reads[group]);
+            self.reads[into].extend(reads);
+        }
+        Some(into)
+    }
+}
+
+/// The group (a member of it) every reader of intermediate `intermediate`'s `output` belongs to,
+/// or why the intermediate joins none. The groups of its readers merge when `sibling`, it being an
+/// iteration of a generate loop's statement with siblings, and `Groups::merge` lets them.
+#[allow(clippy::too_many_arguments)]
 fn join(
     intermediate: usize,
     readers: &[usize],
@@ -306,8 +506,10 @@ fn join(
     ranks: &[u32],
     root_of: &[usize],
     reads: &[Vec<Read>],
+    groups: &mut Groups,
+    sibling: bool,
 ) -> Result<usize, Kept> {
-    let mut group = NONE;
+    let mut found = Vec::new();
     for &reader in readers {
         let at = position[reader];
         // A group computes its members lowest rank first.
@@ -318,10 +520,10 @@ fn join(
         if root == NONE {
             return Err(Kept::ReaderShape);
         }
-        if group != NONE && group != root {
-            return Err(Kept::ReaderGroups);
+        let group = groups.find(root);
+        if !found.contains(&group) {
+            found.push(group);
         }
-        group = root;
         if reads[at]
             .iter()
             .any(|read| read.storage as usize == output && !read.whole)
@@ -329,24 +531,28 @@ fn join(
             return Err(Kept::PartialRead);
         }
     }
-    if group == NONE {
-        Err(Kept::Unread)
-    } else {
-        Ok(group)
+    match found.as_slice() {
+        [] => Err(Kept::Unread),
+        [group] => Ok(*group),
+        _ if sibling => groups.merge(&found, 1).ok_or(Kept::ReaderGroups),
+        _ => Err(Kept::ReaderGroups),
     }
 }
 
 /// The evaluation of a group's root: `intermediates` (positions, lowest rank first) computed
-/// into the reads of their outputs, then the root's assignment `statement`. `group` is every
-/// member's position.
+/// into the reads of their outputs, then the roots' assignments `roots`, in order. `group` is
+/// every member's position. With `inline_selects`, an intermediate whose value is a select of a
+/// storage stands inline at every read, as cheap as a read of a local.
+#[allow(clippy::too_many_arguments)]
 fn fused_evaluation(
     ir: &IrModel,
     uses: &Uses,
-    statement: &IrStmt,
+    roots: &[&IrStmt],
     intermediates: &[usize],
     values: &[Option<(usize, IrExpr)>],
     reads: &[Vec<Read>],
     group: &[usize],
+    inline_selects: bool,
 ) -> Vec<IrStmt> {
     let outputs = intermediates
         .iter()
@@ -360,7 +566,7 @@ fn fused_evaluation(
     }
     // By storage: what a read of an intermediate's output becomes.
     let mut replacements = HashMap::<u32, IrExpr>::new();
-    let mut body = Vec::with_capacity(intermediates.len() + 1);
+    let mut body = Vec::with_capacity(intermediates.len() + roots.len());
     for (local, &at) in intermediates.iter().enumerate() {
         let Some((output, value)) = &values[at] else {
             continue;
@@ -374,7 +580,7 @@ fn fused_evaluation(
         walk_expr_mut(&mut value, &mut |expression| {
             substitute(uses, &replacements, expression)
         });
-        if count == 1 {
+        if count == 1 || (inline_selects && storage_select(&value)) {
             replacements.insert(storage, value);
             continue;
         }
@@ -397,13 +603,38 @@ fn fused_evaluation(
             two_state: ty.two_state(),
         });
     }
-    let mut root = [statement.clone()];
-    walk_stmts_mut(&mut root, &mut |expression| {
+    let mut assignments = roots
+        .iter()
+        .map(|&statement| statement.clone())
+        .collect::<Vec<_>>();
+    walk_stmts_mut(&mut assignments, &mut |expression| {
         substitute(uses, &replacements, expression)
     });
-    let [root] = root;
-    body.push(root);
+    body.extend(assignments);
     body
+}
+
+/// Whether `value` is a read of a storage or a constant select of one.
+fn storage_select(value: &IrExpr) -> bool {
+    let constant = |expression: &IrExpr| matches!(expression.kind, IrExprKind::Const(_));
+    match &value.kind {
+        IrExprKind::SigRead(_) => value.fill.is_none(),
+        IrExprKind::PartSel { base, .. } => matches!(base.kind, IrExprKind::SigRead(_)),
+        IrExprKind::BitSel { base, idx } => {
+            matches!(base.kind, IrExprKind::SigRead(_)) && constant(idx)
+        }
+        IrExprKind::IdxPartSel {
+            base,
+            base_idx,
+            width_expr,
+            ..
+        } => {
+            matches!(base.kind, IrExprKind::SigRead(_))
+                && constant(base_idx)
+                && constant(width_expr)
+        }
+        _ => false,
+    }
 }
 
 /// `expression` with a read of storage in `replacements` replaced by its value there.
@@ -643,6 +874,9 @@ struct Uses {
     /// (process, storage) of every store of a process, sorted and unique once built.
     stores: Vec<(u32, u32)>,
     store_starts: Vec<u32>,
+    /// The processes of `stores` by storage: `store_writers[writer_starts[s]..writer_starts[s + 1]]`.
+    store_writers: Vec<u32>,
+    writer_starts: Vec<u32>,
     /// By storage.
     writers: Vec<Who>,
     /// By storage: read outside every process (an assertion, a subroutine, a monitor
@@ -669,6 +903,8 @@ impl Uses {
             read_starts: Vec::new(),
             stores: Vec::new(),
             store_starts: Vec::new(),
+            store_writers: Vec::new(),
+            writer_starts: Vec::new(),
             writers: vec![Who::Nobody; ir.signals.len()],
             observed: vec![false; ir.signals.len()],
             array_writer: vec![false; ir.processes.len()],
@@ -697,7 +933,38 @@ impl Uses {
             uses.stores.iter().map(|(process, _)| *process),
             ir.processes.len(),
         );
+        let mut by_storage = uses
+            .stores
+            .iter()
+            .map(|&(process, storage)| (storage, process))
+            .collect::<Vec<_>>();
+        by_storage.sort_unstable();
+        uses.writer_starts = starts(
+            by_storage.iter().map(|(storage, _)| *storage),
+            ir.signals.len(),
+        );
+        uses.store_writers = by_storage.into_iter().map(|(_, process)| process).collect();
         uses
+    }
+
+    /// The processes that store into `storage`.
+    fn writer_processes(&self, storage: usize) -> &[u32] {
+        &self.store_writers
+            [self.writer_starts[storage] as usize..self.writer_starts[storage + 1] as usize]
+    }
+
+    /// The storage assignment `statement` stores into, when it is a signal or a select of one.
+    fn stored(&self, statement: &IrStmt) -> Option<u32> {
+        let IrStmt::Assign { lhs, .. } = statement.unlocated() else {
+            return None;
+        };
+        match lhs {
+            IrLhs::Whole(signal)
+            | IrLhs::Bit(signal, ..)
+            | IrLhs::Part(signal, ..)
+            | IrLhs::IdxPart(signal, ..) => self.storage.get(*signal).copied(),
+            _ => None,
+        }
     }
 
     /// The processes that read `storage`.
