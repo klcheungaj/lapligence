@@ -1592,7 +1592,9 @@ impl<'a, 'm> Frame<'a, 'm> {
     }
     /// Declare local `name`; `declaration` is the declaring statement's
     /// identity (`frame_cells::declaration_id`) for the proof's scoped
-    /// admission, `None` for the locals a frame declares itself.
+    /// admission, `None` for the locals a frame declares itself. A VPI
+    /// catalog model keeps the procedure-wide rule: its applications reach
+    /// the automatics of task and function frames.
     fn local(
         &mut self,
         name: &str,
@@ -1604,8 +1606,10 @@ impl<'a, 'm> Frame<'a, 'm> {
     ) -> Result<(), String> {
         let pointer = self.name("local");
         let eligible = match declaration {
-            Some(declaration) => self.cell_eligibility.admits(name, declaration),
-            None => self.cell_eligibility.permits(name),
+            Some(declaration) if !self.ctx.model.vpi_catalog => {
+                self.cell_eligibility.admits(name, declaration)
+            }
+            _ => self.cell_eligibility.permits(name),
         };
         let address = if eligible {
             let ty = if width == 0 { "double" } else { "sv4_t" };

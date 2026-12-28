@@ -1,10 +1,13 @@
 use llg::core::compile::{compile_checked, CompileOpts};
 use llg::core::db::Db;
-use llg::sim::{codegen::generate_from_db_with_opts, opt::OptConfig};
+use llg::sim::codegen::{
+    generate_from_db_with_codegen_options, generate_from_db_with_opts, CodegenOptions,
+};
+use llg::sim::opt::OptConfig;
 
 use crate::sim_cli;
 
-fn render(stem: &str, options: &OptConfig) -> String {
+fn database(stem: &str) -> Db {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sim/frame_cells")
         .join(format!("{stem}.sv"));
@@ -14,10 +17,26 @@ fn render(stem: &str, options: &OptConfig) -> String {
         ..Default::default()
     })
     .expect("frame cells fixture compiles");
-    let db = Db::from_slang(&compiled.snapshot).expect("owned frame cells database");
-    generate_from_db_with_opts(&db, options)
+    Db::from_slang(&compiled.snapshot).expect("owned frame cells database")
+}
+
+fn render(stem: &str, options: &OptConfig) -> String {
+    generate_from_db_with_opts(&database(stem), options)
         .expect("frame cells emit")
         .model_c
+}
+
+/// The model C of fixture `stem` with the VPI catalog.
+fn render_with_catalog(stem: &str) -> String {
+    generate_from_db_with_codegen_options(
+        &database(stem),
+        &CodegenOptions {
+            vpi: true,
+            ..Default::default()
+        },
+    )
+    .expect("frame cells emit with the VPI catalog")
+    .model_c
 }
 
 #[test]
@@ -348,6 +367,15 @@ fn block_automatics_take_their_initial_values_at_every_entry() {
         let nest = definition(&source, "fn_tb_nest_co");
         assert!(nest.contains("llg_value_scope_register_cells("), "{nest}");
     }
+    // A catalog model keeps the procedure-wide proof, which the queue method
+    // fails, and indexed nodes.
+    let catalog = render_with_catalog("block_entry");
+    let first = definition(&catalog, "p_tb_proc_2");
+    assert!(heap_locals(first) >= 7, "{first}");
+    assert!(
+        !catalog.contains("llg_value_scope_register_cells("),
+        "{catalog}"
+    );
 }
 
 /// Wide block automatics live when their block is left early: a loop body
