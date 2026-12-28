@@ -239,6 +239,18 @@ nothing array-wide. Every rendering of the marker goes through
 in-range selection of a descriptor emits its linear index directly
 (`Frame::array_cell`).
 
+A combinational member stores the cells it selects at a constant index as
+its outputs (`Frame::comb_output_array`): a dense packed cell of model
+storage that no net, nonblocking shadow or descriptor keeps is written
+through its own address (`&<array>[<cell>ULL]`, no pooled pointer), the
+description names that address, and the store is the member's
+(`llg_comb_store`, `llg_comb_store_v`, `llg_comb_store_bits_v`). So
+`assign s[j+1] = f(s[j])` in a generate loop, or an output port connected to
+an array element, marks only the members that read the stored cell and,
+while nothing else observes the cell, opens no change record; a cell with
+a contents marker, a waiter or another observer is published by the
+ordinary write (`comb_store_published`).
+
 A sampled expression selects a descriptor cell through
 `llg_fixed_array_sampled_peek`, and `llg_model_sampled_arrays` flags each
 array the rendered model reads that way (`llg_fixed_array_sampled`). A flagged

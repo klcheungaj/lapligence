@@ -159,3 +159,26 @@ continuous assignment drives, keeps the forced value until the next
 procedural assignment; the release of `n` gives it its driver's value.
 10.6.2 L13390-13393 and L13397-13399 (quoted above for `observers.sv`). The
 lines are those of a trusted simulator.
+
+`array_cells.sv`: continuous assignments into the cells of unpacked arrays,
+each a member whose output is the cell it selects at a constant index: a
+generate chain `s[j+1] = {s[j][6:0], s[j][7]} ^ 8'h5a` through `s[0]` and
+`s[3]` of two instances, whose output ports drive `out[0]` and `out[1]`, a
+72-bit cell, an `always_comb` that writes two cells of a two-state array
+(`two[1]` keeps its 0), and the low half of a cell (`parts[1]`, whose high
+half stays X). Each chain applies the step three times: 01 gives 8f, 80
+gives 83, 33 gives 1e and 0f gives ff. `wide[1]` is `{out[0], out[1], 56'h0}`
+with `in[0]` in its low byte. Waiting on `out[0]` or `out[1]` counts that
+cell's changes only, so changing `in[0]` wakes the waiter on `out[0]` and the
+one on `picked` (`out[sel]`, a run-time index), not the one on `out[1]`; the
+unchanged write of `in[1]` at step 4 wakes none. The counters arm at 1 ns,
+after the time-0 values settled. 6.5 L4653-4655: "Thus, a structure or array
+can have one element assigned procedurally and another element assigned
+continuously. And, elements of a structure or array can be assigned with
+multiple continuous assignments, provided that each element is covered by no
+more than a single continuous assignment."; 9.4.2 L11767-11769: "The
+execution of a procedural statement can be synchronized with a value change
+on a net or variable or the occurrence of a declared event. The value changes
+on nets and variables can be used as events to trigger the execution of a
+statement."; 10.3.2 L12819-12821 (quoted above for `chain.sv`). The lines are
+those of a trusted simulator.
