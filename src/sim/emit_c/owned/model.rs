@@ -1527,9 +1527,17 @@ fn member_function_unlocated<'a, 'm>(
     let outputs = frame.comb_outputs.take().unwrap_or_default();
     let (entries, counts) = outputs.describe_entries();
     let description = format!(
-        "if (llg_comb_describe{}(describe, (const llg_wait_dependency_t[]){{ {} }}, {}, {}, {}{}u, {}u, {})) goto _llg_return;",
+        "if (llg_comb_describe{}(describe, {}, {}, {}, {}{}u, {}u, {})) goto _llg_return;",
         if counts.is_some() { "_runs" } else { "" },
-        dependencies.join(", "),
+        // A member whose evaluation reads nothing that changes waits on nothing.
+        if dependencies.is_empty() {
+            "NULL".to_owned()
+        } else {
+            format!(
+                "(const llg_wait_dependency_t[]){{ {} }}",
+                dependencies.join(", ")
+            )
+        },
         dependencies.len(),
         if entries.is_empty() {
             "NULL".to_owned()

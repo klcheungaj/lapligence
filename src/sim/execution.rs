@@ -10,6 +10,7 @@ mod domain_skip;
 mod domains;
 mod effects;
 mod fusion;
+mod member_dependencies;
 mod member_functions;
 mod recursion;
 
@@ -317,6 +318,12 @@ impl ExecutionModel {
     pub(crate) fn mark_skippable_members(&mut self) {
         let skips = domain_skip::skippable(&mut self.ir, &mut self.processes, &self.domains);
         self.domains.set_skips(skips);
+    }
+
+    /// Drop the dependencies combinational members' evaluations do not read
+    /// (`execution/member_dependencies.rs`), on the operations the model runs.
+    pub(crate) fn prune_member_dependencies(&mut self) {
+        member_dependencies::prune(&mut self.ir, &mut self.processes, &self.combinational);
     }
 
     /// The functions only members run.

@@ -1,6 +1,8 @@
 //! opt — conservative, correctness-preserving passes over an [`IrModel`], run between
 //! lowering ([`crate::sim::codegen`]) and C11 emission ([`crate::sim::emit_c`]). Passes
-//! never recompute wake behavior; wait sensitivity lists are fixed at lowering.
+//! never recompute wake behavior; wait sensitivity lists are fixed at lowering, except
+//! that `opt::run` then drops from the lists of combinational members what their
+//! optimized evaluations no longer read (`execution/member_dependencies.rs`).
 //!
 //! - `fold_constants`: bottom-up folding over [`core::elab::Value`] math (X/Z-correct);
 //!   division, modulo and power fold only for known operands of at most 64 bits (wider

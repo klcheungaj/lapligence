@@ -158,6 +158,18 @@ that no writer stores into) and what the statement assigns. It changes no IR;
 name, the emitter names the set at the member's join and the runtime does
 the rest (`rt/scheduler/readme.md`, Clock domains).
 
+`execution/member_dependencies.rs` drops from the dependency lists of
+combinational members that evaluate first (continuous drivers,
+`always_comb`, `always_latch`) the signals and arrays their optimized
+evaluation no longer reads, such as the operands of a branch that a
+constant condition never takes (`ExecutionModel::prune_member_dependencies`,
+run by `opt::run` after the last effect refresh, from the trigger and the
+lowered shape alike): only for a pure evaluation that carries nothing from
+one evaluation to the next, for which such a wake would store the values
+its outputs hold (decision T1-D15; the rule is the module docs). An
+`always @*` procedure keeps its list, as its first evaluation follows a
+change of any dependency.
+
 `execution/member_functions.rs` finds the plain functions only members run
 (`ExecutionModel::member_functions`), again after each effect refresh: a
 function that is no task, method, dispatch target, interface method or DPI
