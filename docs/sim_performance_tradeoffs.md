@@ -2519,6 +2519,16 @@ processes or clock edges, at the cost of a few bytes per object.
   register rows and the assertion row never idle and park after their probe;
   rows stay within noise of the model before the option, the narrow row
   within 0-3% over 45 interleaved rounds.
+- **Evidence (net alias views):** on tb06, 175 of the 310 member turns per
+  cycle that ran without a read set read only views besides watchable
+  storage; watching the views' visible cells cut the member turns run from
+  105.8M to 74.8M (without a read set 60.3M to 26.3M). Release models over
+  dev, one CPU per testbench, 5 alternating rounds: tb06 1.09x (paired
+  1.09x), tb02 1.07x (paired 1.08x), tb05 1.10x (paired 1.04x), tb19 1.04x;
+  peak RSS +0.8% (tb06, tb02) and +1.7% (tb05). Arrays of more than
+  `WATCHED_CELLS` cells stay out: watching the 45 tb06 members that read
+  them cell by cell would save another 6.4M turns but grow the read sets
+  from 21K to 56K entries and the own fanouts from 9K to 44K.
 
 ### Narrow expressions evaluated natively
 
