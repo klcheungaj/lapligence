@@ -2501,6 +2501,69 @@ processes or clock edges, at the cost of a few bytes per object.
   and +1.6% aligned, `scheduler` at ten times its size +1.1% and +0.7%,
   `wide_values` +0.9% and +0.3%, `scheduler` -0.9% and +0.7%.
 
+### Clock domains through port copies
+
+- **Trade-off:** an input port that keeps a variable of its own (decisions
+  A21-D1, A21-D2: a source that starts at 0 rather than x, a type
+  conversion such as a `bit` clock into a `logic` port, or any port of a
+  design with assertions) gave each instance's clocked processes a list of
+  their own, so one clock or reset made one domain per instance, and every
+  edge paid each domain's carrier wake, turn and re-arm. Sharing the port's
+  storage would show at time 0, the reason the copy stays; keying domains by
+  the clock alone would need a second trigger per member for asynchronous
+  edges.
+- **Decision:** after the domains are found,
+  [`execution/domains/copies.rs`](../src/sim/execution/domains/copies.rs)
+  points each member's list at the first copy of a class of port links that
+  compute the same value from one source (or from the copies of one class)
+  at one rank outside every loop, the only writers of copies that start at
+  their default; the copies change together in every settle, so the members
+  wake in the same time step on the same edges (decision T1-D16). The first
+  instance of a class no longer shares its member body with the others (its
+  list names its own copy, theirs name it): one more body per class. The
+  links still run in every settle, also where no member reads its own copy
+  any more.
+- **Evidence:** quick-built llg, release models, 5 alternating rounds on one
+  CPU each (load 14-16): a 4,096-register ring with an asynchronous reset
+  that starts at 0 and constant data 21.2 s to 0.244 s (86.9x; the
+  reference 0.17 s); the same ring enabled in one cycle of 16 51.2 s to
+  12.2 s (4.2x; 33-36 s to 6-7 s on a quiet lane; the reference 2.53 s: the
+  rest is the 4,096 evaluations per cycle of the enables, below). None of
+  the 38 design testbenches has such a class (their models without
+  optimization are unchanged); the assertion row has one (the clock copies
+  of its 32 lanes, kept by the time-0 rule for designs with assertions): at
+  100 times its cycles +6.2% median, 3 of 10 wins, minimum -1.6%, its time
+  being the assertion engine's (ambiguous under load).
+
+### Member dependencies after folding
+
+- **Trade-off:** a member's dependency list comes from its source, so a
+  conditional on a parameter (`(DIV == 1) ? 1'b1 : (phase % DIV == 0)`)
+  kept the operands of the branch the optimizer removes, and every change
+  of them evaluated the member again for a value that cannot change: 4,096
+  evaluations per cycle in a ring with such enables. Taking the list from
+  the optimized operations costs one walk of each member after the passes.
+- **Decision:**
+  [`execution/member_dependencies.rs`](../src/sim/execution/member_dependencies.rs),
+  run by `opt::run` after the last effect refresh, drops from the list of a
+  member that evaluates first (continuous driver, `always_comb`,
+  `always_latch`) what its pure evaluation no longer reads, when the
+  evaluation carries nothing from one evaluation to the next (decision
+  T1-D15). An `always @*` procedure keeps its list: its first evaluation
+  follows a change of any dependency. Without optimization nothing folds and
+  the lists stay.
+- **Evidence:** same setup: the ring with constant enables and a synchronous
+  reset 0.850 s to 0.234 s (3.6x); with four levels of continuous
+  assignments between registers (5,000 cycles) 18.98 s to 8.70 s (2.2x,
+  with the untaken-branch fix of the time-0 observer rule that let its clock
+  port collapse; the reference 2.30 s). Eight of the 38 testbenches drop a
+  few dependencies (tb21: 2 of 1,093; tb02: 11 of 2,865, 4 members left
+  with none), the same outputs; medians over 5 or 10 alternating rounds
+  under load 6-19: tb09 -8.9%, tb05 -1.6%, tb21 -1.2%, tb04 -0.9%, tb06
+  -0.4%, tb07 +0.7%, tb02 +2.7% (3 of 10 wins), tb12 +3.5% (2 of 10; a
+  profile pair shows the same mechanism shares within sampling noise, so
+  placement in the LTO build is the likely cause).
+
 ### Idle member turns
 
 - **Trade-off:** on the idle-heavy testbenches most clock domain member turns

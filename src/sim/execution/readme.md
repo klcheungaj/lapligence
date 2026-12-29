@@ -129,8 +129,14 @@ assignment from a blocking store), and every storage of its
 `IrProcess::writes` one its own body stores into, so no callee stores for it.
 A model with the VPI object catalog has no members. The runtime groups the
 members by the list they arm (`rt/scheduler/domains.c`), so a domain spans
-instances and modules, and another storage (an uncollapsed port), edge or
-list order is another domain; the order argument is in the decision. Members
+instances and modules, and another storage, edge or list order is another
+domain; the order argument is in the decision. An uncollapsed input port
+that follows its source in step is no other storage:
+`execution/domains/copies.rs` points the members' lists at the first port of
+the source, by classes of port links that compute the same value from one
+source (or from the ports of one class) at one rank outside every loop and
+are the only writers of ports that start at their default (the argument is
+in its module docs). Members
 and combinational members are disjoint by their wait (`WaitEvents` over
 signals here, `WaitAny` or a signal suspension there), so a pass that merges
 combinational processes leaves membership alone as long as the storage walk
@@ -156,6 +162,18 @@ that no writer stores into) and what the statement assigns. It changes no IR;
 `codegen/lowering/array_markers.rs` keeps the contents markers the sets
 name, the emitter names the set at the member's join and the runtime does
 the rest (`rt/scheduler/readme.md`, Clock domains).
+
+`execution/member_dependencies.rs` drops from the dependency lists of
+combinational members that evaluate first (continuous drivers,
+`always_comb`, `always_latch`) the signals and arrays their optimized
+evaluation no longer reads, such as the operands of a branch that a
+constant condition never takes (`ExecutionModel::prune_member_dependencies`,
+run by `opt::run` after the last effect refresh, from the trigger and the
+lowered shape alike): only for a pure evaluation that carries nothing from
+one evaluation to the next, for which such a wake would store the values
+its outputs hold (decision T1-D15; the rule is the module docs). An
+`always @*` procedure keeps its list, as its first evaluation follows a
+change of any dependency.
 
 `execution/member_functions.rs` finds the plain functions only members run
 (`ExecutionModel::member_functions`), again after each effect refresh: a

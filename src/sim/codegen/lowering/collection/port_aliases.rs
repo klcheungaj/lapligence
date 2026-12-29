@@ -546,7 +546,9 @@ impl Codegen<'_> {
     /// decision T0-D2) naming the formal with a matching edge or in its
     /// `iff` condition or implicit sensitivity, and, in a design with any
     /// assertion, clocking block, covergroup, checker or sampled-value
-    /// function, every formal (their time-zero sampled values differ).
+    /// function, every formal (their time-zero sampled values differ). An
+    /// untaken generate branch observes nothing, although an instance there
+    /// keeps its port connections as assertion expressions.
     pub(super) fn time_zero_observers(
         &self,
         nodes: &[NodeId],
@@ -561,10 +563,11 @@ impl Codegen<'_> {
             NodeKind::SysCall { name } => SAMPLED_FUNCTIONS.contains(&name.as_str()),
             _ => false,
         };
-        if self.db.has_checker_instances()
-            || !self.db.clocking_blocks().is_empty()
-            || !self.db.covergroups().is_empty()
-            || self.db.node_ids().any(samples)
+        let instantiated = |id: &NodeId| !self.db.is_uninstantiated(*id);
+        if self.db.checker_instances().iter().any(instantiated)
+            || self.db.clocking_blocks().keys().any(instantiated)
+            || self.db.covergroups().keys().any(instantiated)
+            || self.db.instantiated_node_ids().any(samples)
         {
             return all();
         }

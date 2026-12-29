@@ -404,3 +404,39 @@ fn continuous_assignments_into_array_cells_store_member_outputs() {
         }
     }
 }
+
+#[test]
+fn members_wait_only_on_what_their_folded_evaluation_reads() {
+    sim_cli::run_case(
+        SUITE,
+        "folded",
+        include_str!("fixtures/sim/combinational/folded.out"),
+        "INFO: folded.sv:28:5: [SIM-001] (tb @ 12 ns) $finish called\n",
+        &[],
+    );
+    // By output: the signals of the dependencies its member's description
+    // names.
+    let dependencies = |source: &str, output: &str| {
+        let line = source
+            .lines()
+            .find(|line| {
+                line.contains("if (llg_comb_describe(describe,")
+                    && line.contains(&format!("{{ &G_tb_{output} }}"))
+            })
+            .unwrap_or_else(|| panic!("a member stores {output}\n{source}"));
+        ["phase", "count"]
+            .into_iter()
+            .filter(|signal| line.contains(&format!(".sig = &G_tb_{signal}")))
+            .collect::<Vec<_>>()
+    };
+    let optimized = render("folded", &OptConfig::default());
+    assert_eq!(dependencies(&optimized, "en"), Vec::<&str>::new());
+    assert_eq!(dependencies(&optimized, "sel"), ["count"]);
+    assert_eq!(dependencies(&optimized, "mix"), ["count"]);
+    // An `always @*` procedure waits first: it keeps every dependency.
+    assert_eq!(dependencies(&optimized, "star"), ["phase"]);
+    let unoptimized = render("folded", &OptConfig::none());
+    assert_eq!(dependencies(&unoptimized, "en"), ["phase"]);
+    assert_eq!(dependencies(&unoptimized, "sel"), ["phase", "count"]);
+    assert_eq!(dependencies(&unoptimized, "mix"), ["phase", "count"]);
+}

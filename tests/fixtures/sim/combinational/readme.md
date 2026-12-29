@@ -185,3 +185,24 @@ on a net or variable or the occurrence of a declared event. The value changes
 on nets and variables can be used as events to trigger the execution of a
 statement."; 10.3.2 L12819-12821 (quoted above for `chain.sv`). The lines are
 those of a trusted simulator.
+
+`folded.sv`: conditionals whose condition compares the parameter `DIV` (1):
+a continuous assignment of `1'b1`, an `always_comb` of `count[1]`, an
+`always_comb` whose default assignment stores `count` before the branch adds
+1, and an `always @*` procedure of 7. With optimization the conditions fold,
+and the members of the first three wait on what the branch taken reads:
+`en` on nothing, `sel` on the bit of `count`, `mix` on `count`; an
+evaluation after a change of `phase`, which only the branches not taken
+read, would store the values they hold. The `always @*` procedure keeps
+`phase`: it waits first, and its first evaluation is at the first change of
+`phase` (1 ns), which prints 7 from then on. Without optimization every
+member keeps `phase`; the prints are the same. 9.2.2.2.1 L11184-11186: "The
+implicit sensitivity list of an always_comb includes the expansions of the
+longest static prefix of each variable or select expression that is read
+within the block or within any function called within the block"; 9.4.2.2
+L11891-11894: "The implicit event_expression, @*, is a convenient shorthand
+that eliminates these problems by adding all nets and variables that are
+read by the statement (which can be a statement group) of a
+procedural_timing_ control_statement to the event_expression."; 10.3.2
+L12819-12821 (quoted above for `chain.sv`). The lines are those of a
+trusted simulator.

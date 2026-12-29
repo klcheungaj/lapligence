@@ -1270,6 +1270,48 @@ endmodule
     assert_eq!(links(&model), 1, "hierarchical observer: {model}");
 }
 
+/// An untaken generate branch is no part of the design: the instance there
+/// (whose port connections the frontend keeps as assertion expressions) is
+/// no assertion that samples every formal at time 0.
+#[test]
+fn untaken_generate_branches_observe_no_formal() {
+    let top = |taken: &str| {
+        format!(
+            "module child(input logic a);
+  logic q;
+  always_ff @(posedge a) q <= 1;
+endmodule
+module leaf(input logic [3:0] p, output logic [3:0] r);
+  assign r = p;
+endmodule
+module tb;
+  logic x = 1'b0;
+  logic [3:0] s [2];
+  logic [3:0] t [2];
+  child u(.a(x));
+  for (genvar i = 0; i < 2; i++) begin : g
+    if (i == {taken}) begin : h
+      leaf l(.p(s[i]), .r(t[i]));
+    end else begin : e
+      leaf l(.p(s[i]), .r(t[i]));
+    end
+  end
+  always #1 x = ~x;
+  initial #4 $finish;
+endmodule
+"
+        )
+    };
+    let model = render(&top("0"));
+    assert_eq!(links(&model), 0, "untaken branches: {model}");
+    // The same check with a real sampled-value function keeps the link.
+    let model = render(&top("0").replace(
+        "initial #4 $finish;",
+        "logic r; initial begin if ($sampled(x)) r = 0; #4 $finish; end",
+    ));
+    assert_eq!(links(&model), 1, "sampled value: {model}");
+}
+
 #[test]
 fn instances_with_timing_checks_keep_their_links() {
     let model = render(
