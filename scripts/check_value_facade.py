@@ -38,7 +38,7 @@ METADATA = {
     # declared widths.
     'rt/llg_vpi_runtime.c': ('element', 'leaf', 'node', 'part', 'part->node', 'part->typespec',
                              'part.shape', 'place.shape', 'shape', 'stored', 'typespec'),
-    'rt/llg_wave.c': ('g_wave.regs[alias]', 'g_wave.regs[i]', 'reg'),
+    'rt/llg_wave.c': ('g_wave.regs[alias]', 'g_wave.regs[i]', 'reg', 'head'),
     'rt/scheduler/activations.c': ('binding->descriptor',),
     # Member description entries, dependency rows and fanout readers: the
     # bits a member reads; a plain net group's store sizes a driver's value
