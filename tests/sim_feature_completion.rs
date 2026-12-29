@@ -426,6 +426,8 @@ mod ki_continuous_dynamic_reads;
 
 #[path = "sim_feature_completion/ki_simb_arrays_big.rs"]
 mod ki_simb_arrays_big;
+#[path = "sim_feature_completion/ki_simb_assoc_readmem.rs"]
+mod ki_simb_assoc_readmem;
 #[path = "sim_feature_completion/ki_simb_big_arrays_3.rs"]
 mod ki_simb_big_arrays_3;
 #[path = "sim_feature_completion/ki_simb_cells.rs"]

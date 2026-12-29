@@ -1,0 +1,26 @@
+ 0 20 30 40 60 70 80 100 110 120 140 150 160 180 190
+aa visited 15 num 10
+ 5:98 20:2 40:4 70:7 80:8 100:10 110:11 140:14 160:16 190:19
+prev of deleted 100: 1 -> 80
+next of deleted 100: 1 -> 110
+next past the end: 0 -> 1000
+prev before the start: 0 -> -5
+next before the start: 1 -> 5
+backward visited 9 num 0
+first of empty: 0
+big num 20000
+big first -10000
+big last 10010
+big forward visits 20000 sum 112368 num 13334
+big backward visits 13341 sum 62106 num 10672
+ p-10000:-10000 n-10000:-9998 p-8766:-8767 n-8766:-8764 p-7532:-7534 n-7532:-7531 p-6298:-6299 n-6298:-6296 p-5064:-5066 n-5064:-5063 p-3830:-3832 n-3830:-3829 p-2596:-2597 n-2596:-2594 p-1362:-1363 n-1362:-1361 p-128:-131 n-128:-127 p1106:1103 n1106:1108 p2340:2339 n2340:2341 p3574:3572 n3574:3577 p4808:4807 n4808:4811 p6042:6041 n6042:6043 p7276:7274 n7276:7277 p8510:8509 n8510:8512 p9744:9743 n9744:9746
+big drained num 0
+ [] [alpha] [bravo] [charlie2] [delta] [echo]
+string prev of deleted: 1 -> [bravo]
+string next of deleted: 1 -> [delta]
+string next past the end: 0 -> [zulu]
+wide visits 300 num 225
+wide prev 1 -> 00000254000000000000001bf
+addr visits 3000 num 1500 checksum eec5e52c1a717e46
+addr first -9220599281240009261
+addr last 9196397524756688162
