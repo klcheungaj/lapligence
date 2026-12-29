@@ -168,13 +168,12 @@ static void llg_memory_push_digit(llg_memory_stream_t* stream, llg_memory_value_
     stream->codes[value->digits++] = (uint8_t)(numeric | ((uint32_t)state << 4));
 }
 
-// The unsigned value of `count` digit codes of `bits` bits each, most
-// significant first, built at its full width in one pass.
+// The unsigned value, wider than 64 bits, of `count` digit codes of `bits`
+// bits each, most significant first, built at its full width in one pass.
 static sv4_t llg_memory_digit_value(const uint8_t* codes, uint64_t count, uint32_t bits) {
     uint32_t width = (uint32_t)(count * bits);
     const uint64_t ones = (UINT64_C(1) << bits) - 1u;
-    sv4_t value = SV4_EMPTY;
-    if (width > 64u) value = sv4_zero(width, 0);
+    sv4_t value = sv4_zero(width, 0);
     uint64_t known = 0, x = 0, z = 0;
     uint32_t used = 0;
     size_t word = 0;
@@ -185,51 +184,42 @@ static sv4_t llg_memory_digit_value(const uint8_t* codes, uint64_t count, uint32
         else if (state == 1) x |= ones << used;
         else z |= ones << used;
         used += bits;
-        if (used == 64u && width > 64u) {
+        if (used == 64u) {
             llg_sv4_set_word(&value, word++, known, x, z);
             known = x = z = 0;
             used = 0;
         }
     }
-    if (width <= 64u) return sv4_from_masks(known, x, z, width, 0);
     if (used) llg_sv4_set_word(&value, word, known, x, z);
     return value;
 }
 
+// Digit codes of memory-file characters: LLG_MEMORY_DIGIT marks a digit of
+// either radix (a binary digit has a value of at most 1), the low nibble is
+// its value and bits 4-5 its state (1 = X, 2 = Z).
+#define LLG_MEMORY_DIGIT 0x80u
+static const uint8_t llg_memory_digit_codes[256] = {
+    ['0'] = 0x80, ['1'] = 0x81, ['2'] = 0x82, ['3'] = 0x83, ['4'] = 0x84,
+    ['5'] = 0x85, ['6'] = 0x86, ['7'] = 0x87, ['8'] = 0x88, ['9'] = 0x89,
+    ['a'] = 0x8a, ['b'] = 0x8b, ['c'] = 0x8c, ['d'] = 0x8d, ['e'] = 0x8e, ['f'] = 0x8f,
+    ['A'] = 0x8a, ['B'] = 0x8b, ['C'] = 0x8c, ['D'] = 0x8d, ['E'] = 0x8e, ['F'] = 0x8f,
+    ['x'] = 0x90, ['X'] = 0x90, ['z'] = 0xa0, ['Z'] = 0xa0,
+};
+
+// The digit code of `c` in `radix`, or 0 when it is not a digit.
+static uint32_t llg_memory_digit_code(int32_t c, int32_t radix) {
+    if (c < 0 || c > 255) return 0;
+    uint32_t code = llg_memory_digit_codes[c];
+    if (radix == 2 && (code & 15u) > 1u) return 0;
+    return code;
+}
+
 static int32_t llg_memory_digit(int32_t c, int32_t radix, int32_t* state, uint32_t* numeric) {
-    if (c == 'x' || c == 'X') {
-        *state = 1;
-        *numeric = 0;
-        return 1;
-    }
-    if (c == 'z' || c == 'Z') {
-        *state = 2;
-        *numeric = 0;
-        return 1;
-    }
-    if (c >= '0' && c <= '1') {
-        *state = 0;
-        *numeric = (uint32_t)(c - '0');
-        return 1;
-    }
-    if (radix == 16) {
-        if (c >= '2' && c <= '9') {
-            *state = 0;
-            *numeric = (uint32_t)(c - '0');
-            return 1;
-        }
-        if (c >= 'a' && c <= 'f') {
-            *state = 0;
-            *numeric = (uint32_t)(c - 'a' + 10);
-            return 1;
-        }
-        if (c >= 'A' && c <= 'F') {
-            *state = 0;
-            *numeric = (uint32_t)(c - 'A' + 10);
-            return 1;
-        }
-    }
-    return 0;
+    uint32_t code = llg_memory_digit_code(c, radix);
+    if (!code) return 0;
+    *state = (int32_t)((code >> 4) & 3u);
+    *numeric = code & 15u;
+    return 1;
 }
 
 static int32_t llg_memory_next_noncomment(llg_memory_stream_t* stream) {
@@ -272,17 +262,48 @@ static void llg_memory_consume_bad_token(llg_memory_stream_t* stream) {
     }
 }
 
+// Move the digits of a number that outgrows 64 bits from the masks to the
+// digit codes.
+static void llg_memory_spill_digits(llg_memory_stream_t* stream, llg_memory_value_t* value,
+                                    uint32_t bits, uint64_t known, uint64_t x, uint64_t z) {
+    const uint64_t ones = (UINT64_C(1) << bits) - 1u;
+    uint64_t count = value->digits;
+    value->digits = 0;
+    for (uint64_t i = count; i-- > 0;) {
+        uint32_t shift = (uint32_t)(i * bits);
+        int32_t state = (x >> shift) & 1u ? 1 : (z >> shift) & 1u ? 2 : 0;
+        llg_memory_push_digit(stream, value, bits, state, (uint32_t)((known >> shift) & ones));
+    }
+}
+
 static int32_t llg_memory_parse_digits(llg_memory_stream_t* stream, int32_t radix, int32_t first,
                                    llg_memory_value_t* value) {
     const uint32_t bits = radix == 2 ? 1u : 4u;
+    const uint64_t ones = (UINT64_C(1) << bits) - 1u;
+    // A number of at most 64 bits, the usual word, is built in these masks;
+    // the digit count stays local until it outgrows them.
+    uint64_t known = 0, x = 0, z = 0;
+    uint64_t digits = 0;
     int32_t c = first;
     int32_t saw_digit = 0;
     int32_t malformed = 0;
     while (c != EOF) {
-        int32_t state = 0;
-        uint32_t numeric;
-        if (llg_memory_digit(c, radix, &state, &numeric)) {
-            llg_memory_push_digit(stream, value, bits, state, numeric);
+        uint32_t code = llg_memory_digit_code(c, radix);
+        if (code) {
+            uint32_t state = (code >> 4) & 3u;
+            if (digits * bits < 64u) {
+                known = known << bits | (code & 15u);
+                x = x << bits | (state == 1u ? ones : 0u);
+                z = z << bits | (state == 2u ? ones : 0u);
+                ++digits;
+            } else {
+                if (digits * bits == 64u) {
+                    value->digits = digits;
+                    llg_memory_spill_digits(stream, value, bits, known, x, z);
+                }
+                llg_memory_push_digit(stream, value, bits, (int32_t)state, code & 15u);
+                digits = value->digits;
+            }
             saw_digit = 1;
         } else if (c == '_') {
             // Underscores are separators inside a memory word.
@@ -298,8 +319,13 @@ static int32_t llg_memory_parse_digits(llg_memory_stream_t* stream, int32_t radi
         }
         c = llg_memory_getc(stream);
     }
+    if (digits * bits <= 64u) value->digits = digits;
     if (!saw_digit || malformed || value->too_wide) return LLG_MEMORY_TOKEN_ERROR;
-    sv4_replace(&value->value, llg_memory_digit_value(stream->codes, value->digits, bits));
+    if (value->digits * bits <= 64u)
+        sv4_replace(&value->value,
+                    sv4_from_masks(known, x, z, (uint32_t)(value->digits * bits), 0));
+    else
+        sv4_replace(&value->value, llg_memory_digit_value(stream->codes, value->digits, bits));
     return LLG_MEMORY_TOKEN_DATA;
 }
 
@@ -756,6 +782,11 @@ static int32_t llg_memory_convert_word(const char* filename, llg_memory_value_t*
         return 0;
     }
     int32_t had_unknown = sv4_is_unknown(token->value);
+    if (!had_unknown && llg_sv4_width(token->value) <= 64u && elem_width <= 64u) {
+        // The usual word: zero-extend or truncate its known bits.
+        *converted = sv4_from_u64(sv4_to_u64(token->value), elem_width, elem_signed);
+        return 1;
+    }
     if (two_state && had_unknown) {
         sv4_replace(&token->value, sv4_to_two_state(token->value));
     }
