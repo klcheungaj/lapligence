@@ -18,6 +18,7 @@ use crate::sim::ir::IrValidationError;
 pub fn run(model: &mut ExecutionModel, cfg: &OptConfig) -> Result<(), IrValidationError> {
     passes::run_execution(model, cfg);
     model.refresh_effects()?;
+    model.prune_member_dependencies();
     if cfg.skip_idle {
         model.mark_skippable_members();
     }

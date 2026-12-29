@@ -1,0 +1,16 @@
+1 q 0 1 2 3 r x x n x seen x x
+1 resets 1 1 1 1 0 0 0 clocks 0 0 0 0 0 0 1 wakes 0 0
+3 q 0 1 2 3 r 10 11 n 12 seen x x
+3 resets 1 1 1 1 1 1 1 clocks 0 0 0 0 0 0 1 wakes 0 0
+5 q 4 1 2 3 r 12 11 n 12 seen 0 1
+5 resets 1 1 1 1 1 1 1 clocks 1 1 1 1 1 1 1 wakes 1 1
+7 q 4 5 2 3 r 12 13 n 13 seen 4 1
+7 resets 1 1 1 1 1 1 1 clocks 2 2 2 2 2 2 2 wakes 2 2
+9 q 4 5 6 3 r 14 13 n 13 seen 4 5
+9 resets 1 1 1 1 1 1 1 clocks 3 3 3 3 3 3 3 wakes 3 3
+11 q 0 1 2 3 r 14 13 n 15 seen 4 5
+11 resets 2 2 2 2 1 1 1 clocks 3 3 3 3 3 3 4 wakes 3 3
+13 q 4 1 2 3 r 14 15 n 15 seen 0 1
+13 resets 2 2 2 2 1 1 1 clocks 4 4 4 4 4 4 4 wakes 4 4
+15 q 4 5 2 3 r 16 15 n 15 seen 4 1
+15 resets 2 2 2 2 1 1 1 clocks 5 5 5 5 5 5 5 wakes 5 5

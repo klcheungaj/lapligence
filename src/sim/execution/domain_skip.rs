@@ -507,7 +507,7 @@ impl Writers {
 }
 
 /// What an assignment's target stores into.
-enum AssignmentRoot<'a> {
+pub(super) enum AssignmentRoot<'a> {
     Signal(usize),
     /// A cell of a fixed array, at these indices.
     Array(usize, &'a [IrExpr]),
@@ -516,7 +516,7 @@ enum AssignmentRoot<'a> {
     Other,
 }
 
-fn assignment_root(lhs: &IrLhs) -> AssignmentRoot<'_> {
+pub(super) fn assignment_root(lhs: &IrLhs) -> AssignmentRoot<'_> {
     match lhs {
         IrLhs::Whole(signal)
         | IrLhs::Bit(signal, ..)
@@ -552,7 +552,7 @@ fn target_signals(lhs: &IrLhs, signals: &mut Vec<usize>) {
 }
 
 /// Every assignment target in `body`, nested statements included.
-fn each_assignment(body: &[IrStmt], visit: &mut impl FnMut(&IrLhs)) {
+pub(super) fn each_assignment(body: &[IrStmt], visit: &mut impl FnMut(&IrLhs)) {
     for statement in body {
         match statement.unlocated() {
             IrStmt::Assign { lhs, .. } | IrStmt::DelayedAssign { lhs, .. } => visit(lhs),
@@ -743,25 +743,29 @@ struct Written {
 /// One read of a signal by a body: `whole` unless it is the operand of a constant bit or
 /// part select.
 #[derive(Clone, Copy, Debug)]
-struct Read {
-    signal: usize,
+pub(super) struct Read {
+    pub(super) signal: usize,
     whole: bool,
 }
 
 /// What a body reads and calls.
 #[derive(Default)]
-struct Uses {
-    reads: Vec<Read>,
+pub(super) struct Uses {
+    pub(super) reads: Vec<Read>,
     /// The fixed arrays it reads cells of, with the constant cell each read selects
     /// (`None`: none).
-    arrays: Vec<(usize, Option<u64>)>,
-    callees: Vec<usize>,
+    pub(super) arrays: Vec<(usize, Option<u64>)>,
+    pub(super) callees: Vec<usize>,
 }
 
 /// Whether `statements` only branch, loop, declare locals, assign and call functions,
 /// with expressions that read nothing but signals, array cells, locals and constants.
 /// Their reads and the functions they call are added to `uses`.
-fn statements_pure(arrays: &[IrArray], statements: &mut [IrStmt], uses: &mut Uses) -> bool {
+pub(super) fn statements_pure(
+    arrays: &[IrArray],
+    statements: &mut [IrStmt],
+    uses: &mut Uses,
+) -> bool {
     let mut pure = true;
     // The reads, and the operands of constant selects among them, by node address: the
     // walk visits an operand before its select.
@@ -917,7 +921,7 @@ fn values_only(args: &[IrCallArg]) -> bool {
 
 /// What each function's own body reads and calls, when it is pure in the sense of
 /// [`statements_pure`] (callees aside), found once each.
-struct Functions {
+pub(super) struct Functions {
     /// By function: `None` until walked; `Some(None)` when its body is impure.
     bodies: Vec<Option<Option<Uses>>>,
     /// By function: the last [`Functions::reach`] that met it.
@@ -926,7 +930,7 @@ struct Functions {
 }
 
 impl Functions {
-    fn new(functions: usize) -> Self {
+    pub(super) fn new(functions: usize) -> Self {
         Self {
             bodies: (0..functions).map(|_| None).collect(),
             seen: vec![0; functions],
@@ -936,7 +940,7 @@ impl Functions {
 
     /// The functions `roots` call, transitively, when every one of them is pure; walks
     /// each body once over all calls.
-    fn reach(
+    pub(super) fn reach(
         &mut self,
         ir: &mut IrModel,
         names: &SignalNames,
@@ -964,13 +968,13 @@ impl Functions {
     }
 
     /// The reads of a function [`Functions::reach`] returned.
-    fn reads(&self, function: usize) -> &[Read] {
+    pub(super) fn reads(&self, function: usize) -> &[Read] {
         self.uses(function)
             .map_or(&[], |uses| uses.reads.as_slice())
     }
 
     /// The arrays a function [`Functions::reach`] returned reads cells of.
-    fn arrays(&self, function: usize) -> &[(usize, Option<u64>)] {
+    pub(super) fn arrays(&self, function: usize) -> &[(usize, Option<u64>)] {
         self.uses(function)
             .map_or(&[], |uses| uses.arrays.as_slice())
     }

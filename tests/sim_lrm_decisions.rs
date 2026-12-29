@@ -206,6 +206,14 @@ fn t1_d16_clocked_processes_in_declaration_order() {
 }
 
 #[test]
+fn t1_d16_members_on_port_copies() {
+    run_decision(
+        "T1-D16_members_on_port_copies",
+        include_str!("fixtures/sim/lrm_decisions/T1-D16_members_on_port_copies.out"),
+    );
+}
+
+#[test]
 fn t1_d17_group_woken_at_its_input() {
     run_decision(
         "T1-D17_group_woken_at_its_input",
