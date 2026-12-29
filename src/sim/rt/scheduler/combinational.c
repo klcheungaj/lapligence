@@ -65,8 +65,11 @@ static inline uint32_t comb_lowest_bit(uint64_t word) {
     return position[((word & (~word + 1u)) * UINT64_C(0x022fdd63cc95386d)) >> 58];
 }
 
-// No member follows in a rank queue.
+// No output: an entry that names a dependency; also the bound on members.
 #define LLG_COMB_NONE UINT32_MAX
+
+// The line a fanout fills (llg_comb_fanout_t).
+#define LLG_COMB_FANOUT_ALIGN 64u
 
 static void report_zero_delay_loop(void); // scheduler/scheduler.c
 
@@ -213,8 +216,15 @@ static LLG_COLD LLG_OUTLYING void comb_build_fanouts(void) {
         if (!i || list->items[i].key != list->items[i - 1].key) keys++;
         if (list->items[i].output == LLG_COMB_NONE) readers++;
     }
-    comb->fanouts = (llg_comb_fanout_t*)llg_checked_calloc(
-        keys ? keys : 1u, sizeof(*comb->fanouts), "combinational fanouts");
+    // On a line boundary: one line of slack, as aligned_alloc is not in the
+    // MSVC C library.
+    _Static_assert(sizeof(llg_comb_fanout_t) <= LLG_COMB_FANOUT_ALIGN, "a fanout fits a line");
+    uint8_t* block = (uint8_t*)llg_checked_calloc((keys ? keys : 1u) + 1u, sizeof(*comb->fanouts),
+                                                  "combinational fanouts");
+    size_t misalign = (size_t)((uintptr_t)block % LLG_COMB_FANOUT_ALIGN);
+    comb->fanout_block = block;
+    comb->fanouts = (llg_comb_fanout_t*)(void*)(block + (misalign ? LLG_COMB_FANOUT_ALIGN - misalign
+                                                                  : 0u));
     comb->readers = (llg_comb_reader_t*)llg_checked_calloc(
         readers ? readers : 1u, sizeof(*comb->readers), "combinational readers");
     comb->outputs = (llg_comb_fanout_t**)llg_checked_calloc(
@@ -238,10 +248,11 @@ static LLG_COLD LLG_OUTLYING void comb_build_fanouts(void) {
                     last->width == entry->width)
                     continue;
             }
-            comb->readers[n_readers++] =
-                (llg_comb_reader_t){entry->member, entry->lsb, entry->width};
+            comb->readers[n_readers++] = (llg_comb_reader_t){
+                entry->member, comb->member_ranks[entry->member], entry->lsb, entry->width};
         }
         fanout->count = n_readers - fanout->first;
+        if (fanout->count) fanout->reader = comb->readers[fanout->first];
         if (fanout->count > LLG_COMB_READERS) {
             llg_msg(LLG_MSG_INTERNAL, NULL, "too many combinational readers of one storage");
             abort();
@@ -263,19 +274,18 @@ static LLG_COLD LLG_OUTLYING void comb_build_fanouts(void) {
 
 // ── Rank queues ─────────────────────────────────────────────────────────────
 
-// Member `member`, idle, joins the queue of its rank.
-static inline void comb_enqueue(llg_comb_t* comb, uint32_t member) {
-    llg_comb_link_t* link = &comb->links[member];
-    uint32_t index = link->rank - 1u;
+// Member `member` of rank `rank`, idle, joins the queue of its rank. The
+// counts are read before the slot is written: a slot may alias them, which
+// would make the compiler read them again behind the store.
+static inline void comb_enqueue(llg_comb_t* comb, uint32_t member, uint32_t rank) {
+    uint32_t index = rank - 1u;
+    llg_comb_queue_t* queue = &comb->queues[index];
+    uint32_t tail = queue->tail, head = queue->head;
     comb->states[member] = LLG_COMB_QUEUED;
-    link->next = LLG_COMB_NONE;
     comb->pending_count++;
-    if (comb->heads[index] != LLG_COMB_NONE) {
-        comb->links[comb->tails[index]].next = member;
-        comb->tails[index] = member;
-        return;
-    }
-    comb->heads[index] = comb->tails[index] = member;
+    queue->tail = tail + 1u;
+    comb->slots[queue->first + (tail & queue->mask)] = member;
+    if (tail != head) return;
     uint32_t word = index >> 6;
     comb->pending[word] |= UINT64_C(1) << (index & 63u);
     comb->summary[word >> 6] |= UINT64_C(1) << (word & 63u);
@@ -285,11 +295,13 @@ static inline void comb_enqueue(llg_comb_t* comb, uint32_t member) {
 // The first queued member of the lowest pending rank; the caller has seen
 // pending_count. `low` is that rank or a bound below it: it moves down when
 // a rank below it becomes pending and up when its queue empties, so a pass
-// that finds the next rank pending touches no bitmap word to find it.
+// that finds the next rank pending touches no bitmap word to find it. The
+// slot of the member behind it in the ring, the next one taken unless its
+// evaluation marks a lower rank, is fetched while this one runs.
 static LLG_HOT uint32_t comb_take_member(llg_comb_t* comb) {
     uint32_t index = comb->low;
-    uint32_t member = comb->heads[index];
-    if (member == LLG_COMB_NONE) {
+    llg_comb_queue_t* queue = &comb->queues[index];
+    if (queue->head == queue->tail) {
         uint32_t word = index >> 6;
         // The word may hold bits below `low` only if they are clear.
         if (!comb->pending[word]) {
@@ -300,12 +312,15 @@ static LLG_HOT uint32_t comb_take_member(llg_comb_t* comb) {
         }
         index = (word << 6) + comb_lowest_bit(comb->pending[word]);
         comb->low = index;
-        member = comb->heads[index];
+        queue = &comb->queues[index];
     }
-    uint32_t next = comb->links[member].next;
-    comb->heads[index] = next;
+    uint32_t head = queue->head + 1u, tail = queue->tail;
+    uint32_t member = comb->slots[queue->first + ((head - 1u) & queue->mask)];
+    queue->head = head;
     comb->pending_count--;
-    if (next == LLG_COMB_NONE) {
+    if (head != tail) {
+        LLG_PREFETCH(&comb->members[comb->slots[queue->first + (head & queue->mask)]]);
+    } else {
         uint32_t word = index >> 6;
         comb->pending[word] &= ~(UINT64_C(1) << (index & 63u));
         if (!comb->pending[word]) comb->summary[word >> 6] &= ~(UINT64_C(1) << (word & 63u));
@@ -314,13 +329,14 @@ static LLG_HOT uint32_t comb_take_member(llg_comb_t* comb) {
     return member;
 }
 
-// A change of what member `member` reads: an idle member joins its rank's
-// queue; one not started, already queued or running (its own store) does
-// not. Held, the carrier waits in the Active queue like a woken process.
-static inline void comb_mark(uint32_t member) {
+// A change of what member `member` of rank `rank` reads: an idle member
+// joins its rank's queue; one not started, already queued or running (its
+// own store) does not. Held, the carrier waits in the Active queue like a
+// woken process.
+static inline void comb_mark(uint32_t member, uint32_t rank) {
     llg_comb_t* comb = &g.comb;
     if (comb->states[member] != LLG_COMB_IDLE) return;
-    comb_enqueue(comb, member);
+    comb_enqueue(comb, member, rank);
     if (LLG_CO_LIKELY(!comb->hold)) comb->ready = 1;
     else if (!comb->passing) enqueue_region(comb->carrier, LLG_REGION_ACTIVE);
 }
@@ -363,11 +379,33 @@ static LLG_WARM LLG_NOINLINE void domain_mark_readers(const llg_comb_fanout_t* f
     uint32_t at = domain_fanout_index(fanout);
     const llg_comb_reader_t* reader = &g.domain_skips.readers[g.domain_skips.reader_first[at]];
     const llg_comb_reader_t* end = &g.domain_skips.readers[g.domain_skips.reader_first[at + 1u]];
+    // As in comb_mark_readers_of: the changed bits of one word are found once.
+    int32_t narrow = old && llg_sv4_width(*value) <= 64u;
+    uint64_t changed = 0;
+    if (narrow) {
+        llg_sv4_vpi_word_t x = llg_sv4_vpi_word(*old, 0), y = llg_sv4_vpi_word(*value, 0);
+        changed = (x.aval ^ y.aval) | (x.bval ^ y.bval);
+    }
     for (; reader < end; reader++) {
-        if (reader->width && old && comb_bits_same(*old, *value, reader->lsb, reader->width))
+        if (reader->width && old &&
+            (narrow ? !((changed >> reader->lsb) & (UINT64_MAX >> (64u - reader->width)))
+                    : comb_bits_same(*old, *value, reader->lsb, reader->width)))
             continue;
         g.domain_skips.skip_state[reader->member] |= LLG_DOMAIN_SKIP_RUN;
     }
+}
+
+// One reader of comb_mark_readers_of: `changed` holds the changed bits of a
+// `narrow` value.
+LLG_CO_INLINE void comb_mark_reader(const llg_comb_reader_t* reader, int32_t complete,
+                                     int32_t narrow, uint64_t changed, const sv4_t* old,
+                                     const sv4_t* value, uint32_t writer) {
+    if (reader->width && complete &&
+        (narrow ? !((changed >> reader->lsb) & (UINT64_MAX >> (64u - reader->width)))
+                : comb_bits_same(*old, *value, reader->lsb, reader->width)))
+        return;
+    if (reader->member + 1u == writer) return;
+    comb_mark(reader->member, reader->rank);
 }
 
 // Mark the `count` readers of `fanout` whose bits differ between `old` and
@@ -377,8 +415,6 @@ static LLG_WARM LLG_NOINLINE void domain_mark_readers(const llg_comb_fanout_t* f
 LLG_CO_INLINE int32_t comb_mark_readers_of(const llg_comb_fanout_t* fanout, uint32_t count,
                                            const sv4_t* old, const sv4_t* value,
                                            uint32_t writer) {
-    const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
-    const llg_comb_reader_t* end = reader + count;
     int32_t complete = old && value && llg_sv4_width(*old) == llg_sv4_width(*value);
     // A value of at most 64 bits is one word: its changed bits are found once.
     // Registration keeps each reader's bits inside the storage, so shifts stay
@@ -389,15 +425,13 @@ LLG_CO_INLINE int32_t comb_mark_readers_of(const llg_comb_fanout_t* fanout, uint
         llg_sv4_vpi_word_t x = llg_sv4_vpi_word(*old, 0), y = llg_sv4_vpi_word(*value, 0);
         changed = (x.aval ^ y.aval) | (x.bval ^ y.bval);
     }
-    for (; reader < end; reader++) {
-        if (reader->width && complete &&
-            (narrow ? !((changed >> reader->lsb) &
-                        (UINT64_MAX >> (64u - reader->width)))
-                    : comb_bits_same(*old, *value, reader->lsb, reader->width)))
-            continue;
-        if (reader->member + 1u == writer) continue;
-        comb_mark(reader->member);
-    }
+    if (!count) return complete;
+    // The first from the fanout's copy, the others from the table.
+    comb_mark_reader(&fanout->reader, complete, narrow, changed, old, value, writer);
+    const llg_comb_reader_t* reader = &g.comb.readers[fanout->first + 1u];
+    const llg_comb_reader_t* end = reader + (count - 1u);
+    for (; reader < end; reader++)
+        comb_mark_reader(reader, complete, narrow, changed, old, value, writer);
     return complete;
 }
 
@@ -410,18 +444,26 @@ static LLG_WARM LLG_NOINLINE void comb_mark_readers_domain(const llg_comb_fanout
     domain_mark_readers(fanout, complete ? old : NULL, value);
 }
 
-// Mark the readers of `fanout` whose bits differ between `old` and `value`,
-// every reader when `old` is not the complete old value (NULL, or another
-// width than `value`), except member `writer` - 1 (none when `writer` is 0).
-// The readers of clock domain members are marked out of line, so that the
-// walk of the others keeps its code.
-static LLG_HOT void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
-                                      const sv4_t* value, uint32_t writer) {
+// comb_mark_readers of a fanout with readers. The readers of clock domain
+// members are marked out of line, so that the walk of the others keeps its
+// code.
+static LLG_HOT LLG_NOINLINE void comb_mark_readers_walk(const llg_comb_fanout_t* fanout,
+                                                        const sv4_t* old, const sv4_t* value,
+                                                        uint32_t writer) {
     if (LLG_CO_UNLIKELY(fanout->count & LLG_COMB_DOMAIN_READERS)) {
         comb_mark_readers_domain(fanout, old, value, writer);
         return;
     }
     (void)comb_mark_readers_of(fanout, fanout->count, old, value, writer);
+}
+
+// Mark the readers of `fanout` whose bits differ between `old` and `value`,
+// every reader when `old` is not the complete old value (NULL, or another
+// width than `value`), except member `writer` - 1 (none when `writer` is 0).
+// The fanout of an output no member reads costs its store one test.
+LLG_CO_INLINE void comb_mark_readers(const llg_comb_fanout_t* fanout, const sv4_t* old,
+                                     const sv4_t* value, uint32_t writer) {
+    if (fanout->count) comb_mark_readers_walk(fanout, old, value, writer);
 }
 
 // A publication of a storage members read reached its subscription, which
@@ -743,16 +785,17 @@ LLG_CO_INLINE void comb_mark_readers_part_of(const llg_comb_fanout_t* fanout, ui
                                              const sv4_t* target, uint32_t lsb,
                                              const sv4_t* value) {
     uint32_t end = lsb + llg_sv4_width(*value);
-    const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
-    const llg_comb_reader_t* last = reader + count;
-    for (; reader < last; reader++) {
+    // The first from the fanout's copy, the others from the table.
+    for (uint32_t k = 0; k < count; k++) {
+        const llg_comb_reader_t* reader =
+            k ? &g.comb.readers[fanout->first + k] : &fanout->reader;
         if (reader->width) {
             uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
             uint32_t high = reader->lsb + reader->width < end ? reader->lsb + reader->width : end;
             if (low >= high || llg_net_bits_same(target, low, value, low - lsb, high - low))
                 continue;
         }
-        comb_mark(reader->member);
+        comb_mark(reader->member, reader->rank);
     }
 }
 
@@ -765,16 +808,23 @@ static LLG_WARM LLG_NOINLINE void comb_mark_readers_part_domain(const llg_comb_f
     domain_mark_readers_part(fanout, target, lsb, value);
 }
 
-// Mark the readers of `fanout` whose bits among [lsb, lsb + width of
-// `value`) differ between `target` and `value`, which is to be stored there;
-// those of clock domain members out of line, as comb_mark_readers does.
-static LLG_HOT void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
-                                           uint32_t lsb, const sv4_t* value) {
+// comb_mark_readers_part of a fanout with readers; those of clock domain
+// members out of line, as comb_mark_readers does.
+static LLG_HOT LLG_NOINLINE void comb_mark_readers_part_walk(const llg_comb_fanout_t* fanout,
+                                                             const sv4_t* target, uint32_t lsb,
+                                                             const sv4_t* value) {
     if (LLG_CO_UNLIKELY(fanout->count & LLG_COMB_DOMAIN_READERS)) {
         comb_mark_readers_part_domain(fanout, target, lsb, value);
         return;
     }
     comb_mark_readers_part_of(fanout, fanout->count, target, lsb, value);
+}
+
+// Mark the readers of `fanout` whose bits among [lsb, lsb + width of
+// `value`) differ between `target` and `value`, which is to be stored there.
+LLG_CO_INLINE void comb_mark_readers_part(const llg_comb_fanout_t* fanout, const sv4_t* target,
+                                          uint32_t lsb, const sv4_t* value) {
+    if (fanout->count) comb_mark_readers_part_walk(fanout, target, lsb, value);
 }
 
 // Store `value` into bits [lsb, lsb + width of `value`) of plain group
@@ -810,15 +860,16 @@ static void llg_net_store_part(llg_net_t* net, const sv4_t* value, uint32_t lsb,
 LLG_CO_INLINE void comb_mark_readers_bits_of(const llg_comb_fanout_t* fanout, uint32_t readers,
                                              uint32_t lsb, uint32_t count, uint64_t diff) {
     uint32_t end = lsb + count;
-    const llg_comb_reader_t* reader = &g.comb.readers[fanout->first];
-    const llg_comb_reader_t* last = reader + readers;
-    for (; reader < last; reader++) {
+    // The first from the fanout's copy, the others from the table.
+    for (uint32_t k = 0; k < readers; k++) {
+        const llg_comb_reader_t* reader =
+            k ? &g.comb.readers[fanout->first + k] : &fanout->reader;
         if (reader->width) {
             uint32_t low = reader->lsb > lsb ? reader->lsb : lsb;
             uint32_t high = reader->lsb + reader->width < end ? reader->lsb + reader->width : end;
             if (low >= high || !((diff >> (low - lsb)) & LLG_CW_MASK(high - low))) continue;
         }
-        comb_mark(reader->member);
+        comb_mark(reader->member, reader->rank);
     }
 }
 
@@ -830,16 +881,23 @@ static LLG_WARM LLG_NOINLINE void comb_mark_readers_bits_domain(const llg_comb_f
     domain_mark_readers_bits(fanout, lsb, count, diff);
 }
 
-// comb_mark_readers_part for a store of `count` bits from `lsb` whose
-// changed bits are the set bits of `diff`; the readers of clock domain
+// comb_mark_readers_bits of a fanout with readers; those of clock domain
 // members out of line, as comb_mark_readers does.
-static LLG_WARM void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uint32_t lsb,
-                                            uint32_t count, uint64_t diff) {
+static LLG_WARM LLG_NOINLINE void comb_mark_readers_bits_walk(const llg_comb_fanout_t* fanout,
+                                                              uint32_t lsb, uint32_t count,
+                                                              uint64_t diff) {
     if (LLG_CO_UNLIKELY(fanout->count & LLG_COMB_DOMAIN_READERS)) {
         comb_mark_readers_bits_domain(fanout, lsb, count, diff);
         return;
     }
     comb_mark_readers_bits_of(fanout, fanout->count, lsb, count, diff);
+}
+
+// comb_mark_readers_part for a store of `count` bits from `lsb` whose
+// changed bits are the set bits of `diff`.
+LLG_CO_INLINE void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uint32_t lsb,
+                                          uint32_t count, uint64_t diff) {
+    if (fanout->count) comb_mark_readers_bits_walk(fanout, lsb, count, diff);
 }
 
 // llg_net_store_part of the words (`a`, `b`) of `count` (1..64) bits, once
@@ -1070,7 +1128,10 @@ static LLG_COLD LLG_OUTLYING void comb_fuse_groups(void) {
         for (uint32_t k = 0; k < count; k++) {
             llg_comb_reader_t reader = readers[k];
             uint32_t root = comb->fused_into[reader.member];
-            if (root) reader.member = root - 1u;
+            if (root) {
+                reader.member = root - 1u;
+                reader.rank = comb->member_ranks[reader.member];
+            }
             // Consecutive readers of one member whose bits touch (the
             // iterations of a group reading slices of one storage) become one,
             // at the place of the first: a change walks one entry per group
@@ -1094,6 +1155,7 @@ static LLG_COLD LLG_OUTLYING void comb_fuse_groups(void) {
             readers[kept++] = reader;
         }
         fanout->count = (fanout->count & LLG_COMB_DOMAIN_READERS) | kept;
+        if (kept) fanout->reader = readers[0];
     }
     free(comb->fused_into);
     comb->fused_into = NULL;
@@ -1151,19 +1213,39 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
     comb->count = count;
     comb->members = (llg_comb_slot_t*)llg_checked_calloc(count, sizeof(*comb->members),
                                                          "combinational members");
-    comb->links = (llg_comb_link_t*)llg_checked_calloc(count, sizeof(*comb->links),
-                                                       "combinational member queues");
+    comb->member_ranks = (uint32_t*)llg_checked_malloc(count, sizeof(*comb->member_ranks),
+                                                       "combinational member ranks");
     comb->states = (uint8_t*)llg_checked_calloc(count, sizeof(*comb->states),
                                                 "combinational member states");
     // One queue and one bit more than the ranks: `low` may point behind the
-    // last rank.
+    // last rank. A ring is a power of two at least the members of its rank.
     size_t words = ((size_t)highest + 64u) / 64u;
-    comb->heads = (uint32_t*)llg_checked_malloc((size_t)highest + 1u, sizeof(*comb->heads),
+    comb->queues = (llg_comb_queue_t*)llg_checked_calloc(
+        (size_t)highest + 1u, sizeof(*comb->queues), "combinational rank queues");
+    for (uint32_t member = 0; member < count; member++) {
+        uint32_t rank = members[member].rank;
+        if (!members[member].fn || !rank || rank > highest) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member %" PRIu32, member);
+            abort();
+        }
+        comb->member_ranks[member] = rank;
+        comb->queues[rank - 1u].mask++;
+    }
+    size_t n_slots = 0;
+    for (size_t index = 0; index <= highest; index++) {
+        llg_comb_queue_t* queue = &comb->queues[index];
+        uint32_t size = 1u;
+        while (size < queue->mask) size <<= 1;
+        if (n_slots > UINT32_MAX - size) {
+            llg_msg(LLG_MSG_INTERNAL, NULL, "too many combinational members");
+            abort();
+        }
+        queue->first = (uint32_t)n_slots;
+        queue->mask = size - 1u;
+        n_slots += size;
+    }
+    comb->slots = (uint32_t*)llg_checked_malloc(n_slots, sizeof(*comb->slots),
                                                 "combinational rank queues");
-    comb->tails = (uint32_t*)llg_checked_malloc((size_t)highest + 1u, sizeof(*comb->tails),
-                                                "combinational rank queues");
-    for (size_t index = 0; index <= highest; index++)
-        comb->heads[index] = comb->tails[index] = LLG_COMB_NONE;
     comb->pending = (uint64_t*)llg_checked_calloc(words + (words + 63u) / 64u,
                                                   sizeof(*comb->pending),
                                                   "combinational pending set");
@@ -1175,15 +1257,9 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_comb_register(const llg_comb_member_
     for (uint32_t member = 0; member < count; member++) {
         const llg_comb_member_t* row = &members[member];
         llg_comb_slot_t* slot = &comb->members[member];
-        if (!row->fn || !row->rank || row->rank > highest) {
-            llg_msg(LLG_MSG_INTERNAL, NULL, "invalid combinational member %" PRIu32, member);
-            abort();
-        }
         slot->fn = row->fn;
         slot->context = (void*)(uintptr_t)row->context;
         slot->label = row->label ? row->label : "combinational member";
-        comb->links[member].rank = row->rank;
-        comb->links[member].next = LLG_COMB_NONE;
         llg_comb_describe_t describe = {member, 0, 0};
         row->fn(slot->context, NULL, &describe);
         if (!describe.described) {
@@ -1243,7 +1319,7 @@ static LLG_COLD LLG_OUTLYING void comb_redrive(const void* row) {
     if (!comb->table || at < first) return;
     uintptr_t index = (at - first) / sizeof(*comb->table);
     if (index >= comb->count) return;
-    comb_mark((uint32_t)index);
+    comb_mark((uint32_t)index, comb->member_ranks[index]);
 }
 
 // Only cleanup frees runners. It discards the region queues without
@@ -1269,14 +1345,14 @@ static LLG_COLD LLG_OUTLYING void comb_release(void) {
     }
     free(comb->temps);
     free(comb->tokens);
-    free(comb->fanouts);
+    free(comb->fanout_block);
     free(comb->readers);
     free(comb->outputs);
     free(comb->members);
-    free(comb->links);
+    free(comb->member_ranks);
     free(comb->states);
-    free(comb->heads);
-    free(comb->tails);
+    free(comb->queues);
+    free(comb->slots);
     free(comb->pending);
     free(comb->fused_into);
     free(comb_entries.items);

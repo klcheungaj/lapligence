@@ -71,17 +71,21 @@ typedef struct {
     uint8_t flags;     // LLG_COMB_WAITS_FIRST
 } llg_comb_slot_t;
 
-// What marking a member reads and writes, apart from the slot that only an
-// evaluation reads.
+// The queue of one rank: the members marked at that rank, in mark order, in
+// a ring of `mask` + 1 entries of llg_comb_t.slots from `first`. The ring
+// holds every member of the rank, as a member is queued at most once.
 typedef struct {
-    uint32_t rank;  // from 1
-    uint32_t next;  // the next member in its rank's queue
-} llg_comb_link_t;
+    uint32_t first;
+    uint32_t mask;
+    uint32_t head;  // count of members taken
+    uint32_t tail;  // count of members queued
+} llg_comb_queue_t;
 
-// A member that reads a storage: bits [lsb, lsb + width), or every change
-// when `width` is 0.
+// A member that reads a storage, with its rank: bits [lsb, lsb + width), or
+// every change when `width` is 0.
 typedef struct {
     uint32_t member;
+    uint32_t rank;
     uint32_t lsb;
     uint32_t width;
 } llg_comb_reader_t;
@@ -97,6 +101,9 @@ typedef struct {
     uint32_t count;
     // The storage's plain-store fact (plain_store_learn).
     uint64_t quiet;
+    // A copy of the first of its readers, if any, in the line the stores
+    // read for the plain-store rule.
+    llg_comb_reader_t reader;
 } llg_comb_fanout_t;
 
 #define LLG_COMB_READERS 0x7fffffffu
@@ -106,14 +113,14 @@ typedef struct {
 typedef struct {
     // By member, in the order of the model's table.
     llg_comb_slot_t* members;
-    llg_comb_link_t* links;
+    uint32_t* member_ranks;  // from 1
     uint8_t* states;
     const llg_comb_member_t* table;
     uint32_t count;
-    // By rank - 1: its queued members, in mark order (`tails` is valid while
-    // `heads` is set), and one queue that stays empty behind the last rank.
-    uint32_t* heads;
-    uint32_t* tails;
+    // By rank - 1: its queue, and one queue that stays empty behind the last
+    // rank; the rings of all of them.
+    llg_comb_queue_t* queues;
+    uint32_t* slots;
     uint64_t* pending;       // bit rank - 1: that queue is not empty
     uint64_t* summary;       // bit w: pending[w] is not zero (same block)
     uint32_t ranks;          // the highest rank the model gave
@@ -134,7 +141,8 @@ typedef struct {
     uint32_t output_base;
     uint32_t n_outputs;
     uint32_t n_fanouts;
-    llg_comb_fanout_t* fanouts;
+    llg_comb_fanout_t* fanouts;  // on a line boundary in `fanout_block`
+    void* fanout_block;
     llg_comb_reader_t* readers;
     // By member output (`llg_comb_slot_t.outputs` + k): the fanout of the
     // signal it stores.

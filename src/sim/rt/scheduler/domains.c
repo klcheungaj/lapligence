@@ -719,7 +719,8 @@ static LLG_COLD LLG_OUTLYING void domain_skip_build(void) {
         for (end = first; end < n && entries[end].key == entries[first].key; end++) {
             const llg_domain_entry_t* entry = &entries[end];
             if (domain_entry_reads(entries, first, end))
-                skips->readers[k++] = (llg_comb_reader_t){entry->id, entry->lsb, entry->width};
+                // A clock domain member is marked to run, never queued: no rank.
+                skips->readers[k++] = (llg_comb_reader_t){entry->id, 0u, entry->lsb, entry->width};
         }
     }
 #ifdef LLG_DOMAIN_SKIP_REPORT

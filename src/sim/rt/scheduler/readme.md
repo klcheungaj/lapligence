@@ -283,7 +283,12 @@ the readers twice. A record that a member's evaluation opened (a function it
 calls writing what it reads) notes the member (`comb_writer`), and its check
 marks every reader but that one: like a process that waits again after its
 body, a member does not see its own changes. A marked member joins the queue
-of its rank (a bitmap and one summary level over the ranks); the carrier, an
+of its rank, a ring with room for every member of the rank (a member is
+queued once), under a bitmap and one summary level over the ranks. Each
+reader names its member's rank, and a fanout carries a copy of its first
+reader in the line its stores read for the plain-store rule, so a write
+with one reader reads no reader table and one with none costs its store one
+test; the carrier, an
 unregistered runtime process, evaluates them in its turn, the settle pass,
 lowest rank first and in marking order within a rank, and
 `run_region_queue(Active)` takes it before the Active queue whenever

@@ -478,6 +478,8 @@ mod ki_simb_defects_9;
 mod ki_simb_desc_arrays;
 #[path = "sim_feature_completion/ki_simb_desc_arrays_2.rs"]
 mod ki_simb_desc_arrays_2;
+#[path = "sim_feature_completion/ki_simb_fanout.rs"]
+mod ki_simb_fanout;
 #[path = "sim_feature_completion/ki_simb_fuse.rs"]
 mod ki_simb_fuse;
 #[path = "sim_feature_completion/ki_simb_hybrid.rs"]
