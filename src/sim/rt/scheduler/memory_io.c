@@ -19,12 +19,20 @@ typedef struct {
 // The words of a load come from a file or, for `$sreadmemb/$sreadmemh`
 // (IEEE 1800-2009 D.14), from text in the model. Both reach the one parser
 // through this stream, so values, `@` addresses, comments, X/Z and range
-// rules cannot differ between them.
+// rules cannot differ between them. A file is read in blocks of
+// LLG_MEMORY_READ_BLOCK bytes into `block`; `data[offset..length)` is the
+// unread part of the block or the text. `codes` collects the digits of one
+// number (llg_memory_parse_digits).
+#define LLG_MEMORY_READ_BLOCK 65536u
+
 typedef struct {
     FILE* file;
-    const char* text;
+    const uint8_t* data;
     size_t length;
     size_t offset;
+    uint8_t* block;
+    uint8_t* codes;
+    size_t codes_capacity;
 } llg_memory_stream_t;
 
 // The text the generated code supplies for the load it is about to call,
@@ -46,22 +54,29 @@ void llg_memory_text_end(void) {
     memset(&llg_memory_text, 0, sizeof(llg_memory_text));
 }
 
+static int32_t llg_memory_refill(llg_memory_stream_t* stream) {
+    if (!stream->file) return EOF;
+    stream->length = fread(stream->block, 1, LLG_MEMORY_READ_BLOCK, stream->file);
+    stream->offset = 0;
+    if (!stream->length) return EOF;
+    return stream->data[stream->offset++];
+}
+
 static int32_t llg_memory_getc(llg_memory_stream_t* stream) {
-    if (stream->file) return fgetc(stream->file);
-    return stream->offset < stream->length ? (uint8_t)stream->text[stream->offset++] : EOF;
+    if (stream->offset < stream->length) return stream->data[stream->offset++];
+    return llg_memory_refill(stream);
 }
 
 // Pushes back one character that `llg_memory_getc` just returned.
 static void llg_memory_ungetc(int32_t c, llg_memory_stream_t* stream) {
-    if (stream->file) {
-        (void)ungetc(c, stream->file);
-    } else if (stream->offset != 0) {
-        --stream->offset;
-    }
+    (void)c;
+    if (stream->offset != 0) --stream->offset;
 }
 
 static void llg_memory_close(llg_memory_stream_t* stream) {
     if (stream->file) fclose(stream->file);
+    free(stream->block);
+    free(stream->codes);
 }
 
 static int32_t llg_memory_stream_failed(const llg_memory_stream_t* stream) {
@@ -111,7 +126,7 @@ static void llg_memory_error(const char* path, const char* format, ...) {
 static int32_t llg_memory_open_read(const char* label, llg_memory_stream_t* stream) {
     memset(stream, 0, sizeof(*stream));
     if (llg_memory_text.active) {
-        stream->text = llg_memory_text.data;
+        stream->data = (const uint8_t*)llg_memory_text.data;
         stream->length = llg_memory_text.length;
         return 1;
     }
@@ -120,6 +135,8 @@ static int32_t llg_memory_open_read(const char* label, llg_memory_stream_t* stre
         llg_memory_warning(label, "open for reading failed: %s", strerror(errno));
         return 0;
     }
+    stream->block = (uint8_t*)llg_checked_malloc(LLG_MEMORY_READ_BLOCK, 1, "memory file buffer");
+    stream->data = stream->block;
     return 1;
 }
 
@@ -131,23 +148,52 @@ static char* llg_memory_path_copy(llg_string_t path) {
     return copy;
 }
 
-// Append one binary or hexadecimal digit, retaining the least significant
-// token-capacity bits. The caller diagnoses an over-width token separately.
-static void llg_memory_append_digit(llg_memory_value_t* value, uint32_t bits,
-                                    int32_t state, uint32_t numeric) {
+// Record one digit code (its value, and its state 1 = X or 2 = Z in the high
+// nibble) of the number being read. A number of more digits than the widest
+// value holds is marked over-width; the caller diagnoses it.
+static void llg_memory_push_digit(llg_memory_stream_t* stream, llg_memory_value_t* value,
+                                  uint32_t bits, int32_t state, uint32_t numeric) {
     if (value->too_wide) return;
     if (value->digits >= (LLG_SUPPORTED_WIDTH_LIMIT - 1u) / bits) {
         value->too_wide = 1;
         return;
     }
-    uint32_t required = (uint32_t)((value->digits + 1u) * bits);
-    if (required > llg_sv4_width(value->value)) {
-        uint32_t capacity = llg_sv4_width(value->value) ? llg_sv4_width(value->value) * 2u : 64u;
-        if (capacity >= LLG_SUPPORTED_WIDTH_LIMIT) capacity = LLG_SUPPORTED_WIDTH_LIMIT - 1u;
-        sv4_replace(&value->value, sv4_resize(value->value, capacity, 0));
+    if (value->digits == stream->codes_capacity) {
+        size_t capacity = stream->codes_capacity ? stream->codes_capacity * 2u : 64u;
+        uint8_t* grown = (uint8_t*)realloc(stream->codes, capacity);
+        if (!grown) llg_fatal_allocation("memory file word", capacity, 1);
+        stream->codes = grown;
+        stream->codes_capacity = capacity;
     }
-    llg_sv4_append_digit(&value->value, bits, state == 1 ? 2u : state == 2 ? 3u : 0u, numeric);
-    ++value->digits;
+    stream->codes[value->digits++] = (uint8_t)(numeric | ((uint32_t)state << 4));
+}
+
+// The unsigned value of `count` digit codes of `bits` bits each, most
+// significant first, built at its full width in one pass.
+static sv4_t llg_memory_digit_value(const uint8_t* codes, uint64_t count, uint32_t bits) {
+    uint32_t width = (uint32_t)(count * bits);
+    const uint64_t ones = (UINT64_C(1) << bits) - 1u;
+    sv4_t value = SV4_EMPTY;
+    if (width > 64u) value = sv4_zero(width, 0);
+    uint64_t known = 0, x = 0, z = 0;
+    uint32_t used = 0;
+    size_t word = 0;
+    for (uint64_t i = count; i-- > 0;) {
+        uint32_t code = codes[i];
+        uint32_t state = code >> 4;
+        if (state == 0) known |= (uint64_t)(code & 15u) << used;
+        else if (state == 1) x |= ones << used;
+        else z |= ones << used;
+        used += bits;
+        if (used == 64u && width > 64u) {
+            llg_sv4_set_word(&value, word++, known, x, z);
+            known = x = z = 0;
+            used = 0;
+        }
+    }
+    if (width <= 64u) return sv4_from_masks(known, x, z, width, 0);
+    if (used) llg_sv4_set_word(&value, word, known, x, z);
+    return value;
 }
 
 static int32_t llg_memory_digit(int32_t c, int32_t radix, int32_t* state, uint32_t* numeric) {
@@ -236,7 +282,7 @@ static int32_t llg_memory_parse_digits(llg_memory_stream_t* stream, int32_t radi
         int32_t state = 0;
         uint32_t numeric;
         if (llg_memory_digit(c, radix, &state, &numeric)) {
-            llg_memory_append_digit(value, bits, state, numeric);
+            llg_memory_push_digit(stream, value, bits, state, numeric);
             saw_digit = 1;
         } else if (c == '_') {
             // Underscores are separators inside a memory word.
@@ -253,8 +299,7 @@ static int32_t llg_memory_parse_digits(llg_memory_stream_t* stream, int32_t radi
         c = llg_memory_getc(stream);
     }
     if (!saw_digit || malformed || value->too_wide) return LLG_MEMORY_TOKEN_ERROR;
-    sv4_replace(&value->value, sv4_resize(value->value,
-                (uint32_t)(value->digits * bits), 0));
+    sv4_replace(&value->value, llg_memory_digit_value(stream->codes, value->digits, bits));
     return LLG_MEMORY_TOKEN_DATA;
 }
 

@@ -59,7 +59,8 @@ opening the file `path` names (which only labels the diagnostics, printed as
 `memory string`), through the `llg_memory_stream_t` that every parser function
 reads, so file and text loads share one tokenizer, address and range rules
 (S26-D16..D20). The text is not copied and not NUL-terminated; the stream stops
-at `length`. One slot suffices because a load never suspends. Do not add a file
+at `length`. A file is read in blocks of `LLG_MEMORY_READ_BLOCK` bytes, and the
+digits of a word are collected before its value is built once at its width. One slot suffices because a load never suspends. Do not add a file
 read path that bypasses `llg_memory_open_read`.
 Binary rank-one `$fread` advances low-to-high HDL addresses independently of physical
 declaration order, clamps count at the high bound, and consumes/writes nothing for
