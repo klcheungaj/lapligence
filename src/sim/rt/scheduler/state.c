@@ -141,8 +141,9 @@ typedef struct {
     uint32_t output_base;
     uint32_t n_outputs;
     uint32_t n_fanouts;
-    llg_comb_fanout_t* fanouts;  // on a line boundary in `fanout_block`
-    void* fanout_block;
+    // On a line boundary, behind the address of their block
+    // (comb_build_fanouts).
+    llg_comb_fanout_t* fanouts;
     llg_comb_reader_t* readers;
     // By member output (`llg_comb_slot_t.outputs` + k): the fanout of the
     // signal it stores.

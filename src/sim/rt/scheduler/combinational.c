@@ -216,15 +216,18 @@ static LLG_COLD LLG_OUTLYING void comb_build_fanouts(void) {
         if (!i || list->items[i].key != list->items[i - 1].key) keys++;
         if (list->items[i].output == LLG_COMB_NONE) readers++;
     }
-    // On a line boundary: one line of slack, as aligned_alloc is not in the
-    // MSVC C library.
+    // On a line boundary, as aligned_alloc is not in the MSVC C library: a
+    // line of slack in front, whose last bytes keep the block's address for
+    // comb_release (calloc aligns the block at least to a pointer, so the
+    // first fanout starts at least a pointer into it).
     _Static_assert(sizeof(llg_comb_fanout_t) <= LLG_COMB_FANOUT_ALIGN, "a fanout fits a line");
-    uint8_t* block = (uint8_t*)llg_checked_calloc((keys ? keys : 1u) + 1u, sizeof(*comb->fanouts),
-                                                  "combinational fanouts");
-    size_t misalign = (size_t)((uintptr_t)block % LLG_COMB_FANOUT_ALIGN);
-    comb->fanout_block = block;
-    comb->fanouts = (llg_comb_fanout_t*)(void*)(block + (misalign ? LLG_COMB_FANOUT_ALIGN - misalign
-                                                                  : 0u));
+    size_t slack = (LLG_COMB_FANOUT_ALIGN + sizeof(*comb->fanouts) - 1u) / sizeof(*comb->fanouts);
+    uint8_t* block = (uint8_t*)llg_checked_calloc((keys ? keys : 1u) + slack,
+                                                  sizeof(*comb->fanouts), "combinational fanouts");
+    uint8_t* start =
+        block + (LLG_COMB_FANOUT_ALIGN - (size_t)((uintptr_t)block % LLG_COMB_FANOUT_ALIGN));
+    memcpy(start - sizeof block, &block, sizeof block);
+    comb->fanouts = (llg_comb_fanout_t*)(void*)start;
     comb->readers = (llg_comb_reader_t*)llg_checked_calloc(
         readers ? readers : 1u, sizeof(*comb->readers), "combinational readers");
     comb->outputs = (llg_comb_fanout_t**)llg_checked_calloc(
@@ -295,9 +298,7 @@ static inline void comb_enqueue(llg_comb_t* comb, uint32_t member, uint32_t rank
 // The first queued member of the lowest pending rank; the caller has seen
 // pending_count. `low` is that rank or a bound below it: it moves down when
 // a rank below it becomes pending and up when its queue empties, so a pass
-// that finds the next rank pending touches no bitmap word to find it. The
-// slot of the member behind it in the ring, the next one taken unless its
-// evaluation marks a lower rank, is fetched while this one runs.
+// that finds the next rank pending touches no bitmap word to find it.
 static LLG_HOT uint32_t comb_take_member(llg_comb_t* comb) {
     uint32_t index = comb->low;
     llg_comb_queue_t* queue = &comb->queues[index];
@@ -318,9 +319,7 @@ static LLG_HOT uint32_t comb_take_member(llg_comb_t* comb) {
     uint32_t member = comb->slots[queue->first + ((head - 1u) & queue->mask)];
     queue->head = head;
     comb->pending_count--;
-    if (head != tail) {
-        LLG_PREFETCH(&comb->members[comb->slots[queue->first + (head & queue->mask)]]);
-    } else {
+    if (head == tail) {
         uint32_t word = index >> 6;
         comb->pending[word] &= ~(UINT64_C(1) << (index & 63u));
         if (!comb->pending[word]) comb->summary[word >> 6] &= ~(UINT64_C(1) << (word & 63u));
@@ -1376,7 +1375,11 @@ static LLG_COLD LLG_OUTLYING void comb_release(void) {
     }
     free(comb->temps);
     free(comb->tokens);
-    free(comb->fanout_block);
+    if (comb->fanouts) {
+        void* block;
+        memcpy(&block, (uint8_t*)comb->fanouts - sizeof block, sizeof block);
+        free(block);
+    }
     free(comb->readers);
     free(comb->outputs);
     free(comb->members);
