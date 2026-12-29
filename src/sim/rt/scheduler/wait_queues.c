@@ -375,7 +375,7 @@ static LLG_HOT void wait_subscription_insert(llg_wait_subscription_t* node,
     *slot = node;
 }
 
-static void wait_subscription_unlink(llg_wait_subscription_t* node);
+LLG_CO_INLINE void wait_subscription_unlink(llg_wait_subscription_t* node);
 static uint32_t value_watch_checks(const llg_wait_source_t* source);
 static void change_narrow_promote(llg_wait_source_t* row);
 
@@ -426,7 +426,9 @@ static LLG_HOT LLG_NOINLINE void wait_source_release(llg_wait_source_t* source) 
         wait_sources_refilter();
 }
 
-static LLG_HOT void wait_subscription_unlink(llg_wait_subscription_t* node) {
+// Always in line: hot paths inline it anyway, and an out-of-line copy only
+// cold callers reach would lie behind the model instead of with the marks.
+LLG_CO_INLINE void wait_subscription_unlink(llg_wait_subscription_t* node) {
     *node->prev_link = node->next;
     if (node->next) node->next->prev_link = node->prev_link;
     node->prev_link = NULL;
