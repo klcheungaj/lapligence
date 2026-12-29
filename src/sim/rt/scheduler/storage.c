@@ -518,6 +518,28 @@ typedef struct llg_change {
     uint32_t comb_writer;
 } llg_change_t;
 
+// The record of a packed storage of at most 64 bits whose row needs nothing
+// of a record but the value before, the cursor and the serial
+// (dependencies.c, "Narrow records"): kept by its row from the first such
+// write on, so that a write opens it with a few stores into one line and
+// the check reads it there. Its row's `narrow_open` tells that it is open,
+// `narrow_marked` is llg_change_t.comb_marked; `before_a`, `before_b` are
+// the words of the value before (value/class.h).
+typedef struct llg_change_narrow {
+    llg_wait_subscription_t cursor;
+    uint64_t serial;
+    uint64_t before_a;
+    uint64_t before_b;
+    uint32_t index; // In g.changes.
+    uint32_t comb_writer;
+} llg_change_narrow_t;
+#define LLG_CHANGE_NARROW_ALIGN 64u
+
+// An entry of g.changes: an llg_change_t, or an llg_change_narrow_t with
+// bit 0 set (dependencies.c, change_entry_narrow); 0 for a forgotten one.
+typedef uintptr_t llg_change_entry_t;
+#define LLG_CHANGE_ENTRY_NARROW ((uintptr_t)1u)
+
 // An entry of the row index (wait_queues.c); a NULL key is a free entry.
 typedef struct {
     const void* key;
@@ -577,6 +599,12 @@ struct llg_wait_source {
     // read the storage (comb_build_fanouts), which stays for the run: its
     // record's check marks them (commit_nbas keeps that order).
     uint8_t comb;
+    // `narrow` is open (its cursor is linked), and its comb_marked.
+    uint8_t narrow_open;
+    uint8_t narrow_marked;
+    // The narrow record this row keeps once it opened one, until the row is
+    // freed (dependencies.c, "Narrow records").
+    llg_change_narrow_t* narrow;
 };
 
 // One limb covers scalar clocks and packed values through 64 bits. Larger

@@ -28,6 +28,8 @@ static sv4_t* fixed_array_contents_marker(const sv4_t* target);
 static void change_forget(const void* key);
 static void change_forget_history(llg_clocking_edge_t* edge);
 static llg_change_t* change_find_unrowed(const void* target);
+static void change_narrow_promote_all(void);
+static inline sv4_t change_narrow_before(const struct llg_change_narrow* narrow);
 // Set while a check settles deferred changes (change_flush).
 static int32_t change_settling;
 static LLG_NOINLINE int32_t publish_deps_wake(llg_wait_expression_payload_t* payload,
@@ -128,6 +130,7 @@ static void dependency_bind(const void* key, uint8_t kind, sv4_t* dependency,
     ++llg_dependency_binding_count;
     ++dependency_bind_epoch;
     ++comb_observer_epoch;
+    if (LLG_CO_UNLIKELY(g.change_narrows)) change_narrow_promote_all();
 }
 
 void llg_dependency_bind(sv4_t* target, sv4_t* dependency) {
@@ -422,6 +425,12 @@ static int32_t clocking_event_current(const llg_wait_src_t* srcs, int32_t n) {
             llg_clocking_edge_t* edge = find_clocking_edge(srcs[i].sig);
             if (LLG_CO_UNLIKELY(g.change_count)) {
                 llg_wait_source_t* source = wait_source_find(srcs[i].sig);
+                if (source && source->narrow_open) {
+                    sv4_t before = change_narrow_before(source->narrow);
+                    int32_t occurred = ev_matches(before, *srcs[i].sig, srcs[i].kind);
+                    llg_nv_descriptor_end(&before);
+                    if (occurred) return 1;
+                }
                 llg_change_t* change = source && source->change ? source->change
                                      : edge && edge->change ? edge->change
                                      : change_find_unrowed(srcs[i].sig);
@@ -975,6 +984,33 @@ static LLG_NOINLINE llg_change_t* change_reuse(void) {
     return llg_checked_calloc(1, sizeof(*change), "value change");
 }
 
+static LLG_NOINLINE void change_grow(void) {
+    size_t capacity = g.change_capacity ? g.change_capacity * 2 : 16;
+    llg_change_entry_t* grown = llg_checked_malloc(capacity, sizeof(*grown), "value changes");
+    if (g.change_count) memcpy(grown, g.changes, g.change_count * sizeof(*grown));
+    free(g.changes);
+    g.changes = grown;
+    g.change_capacity = capacity;
+}
+
+// Appends a record to the records of this check, in first-write order.
+static inline void change_push(llg_change_entry_t entry) {
+    if (LLG_CO_UNLIKELY(g.change_count == g.change_capacity)) change_grow();
+    g.changes[g.change_count++] = entry;
+}
+
+// The record of an entry of g.changes that is no narrow record, else NULL.
+static inline llg_change_t* change_entry_full(llg_change_entry_t entry) {
+    return entry & LLG_CHANGE_ENTRY_NARROW ? NULL : (llg_change_t*)entry;
+}
+
+// The narrow record of an entry of g.changes, else NULL.
+static inline llg_change_narrow_t* change_entry_narrow(llg_change_entry_t entry) {
+    return entry & LLG_CHANGE_ENTRY_NARROW
+               ? (llg_change_narrow_t*)(entry & ~LLG_CHANGE_ENTRY_NARROW)
+               : NULL;
+}
+
 // A record for a value of `width` bits (0: no packed value).
 static LLG_HOT llg_change_t* change_take(llg_change_kind_t kind, uint32_t width) {
     llg_change_t* change;
@@ -988,14 +1024,6 @@ static LLG_HOT llg_change_t* change_take(llg_change_kind_t kind, uint32_t width)
     } else {
         change = change_reuse();
     }
-    if (g.change_count == g.change_capacity) {
-        size_t capacity = g.change_capacity ? g.change_capacity * 2 : 16;
-        llg_change_t** grown = llg_checked_malloc(capacity, sizeof(*grown), "value changes");
-        if (g.change_count) memcpy(grown, g.changes, g.change_count * sizeof(*grown));
-        free(g.changes);
-        g.changes = grown;
-        g.change_capacity = capacity;
-    }
     change->kind = kind;
     change->fire = 0;
     change->edge = NULL;
@@ -1007,7 +1035,7 @@ static LLG_HOT llg_change_t* change_take(llg_change_kind_t kind, uint32_t width)
     change->comb_writer = g.comb.evaluating;
     change->serial = ++g.change_serial;
     change->index = g.change_count;
-    g.changes[g.change_count++] = change;
+    change_push((llg_change_entry_t)(uintptr_t)change);
     return change;
 }
 
@@ -1020,10 +1048,19 @@ static LLG_HOT void change_attach(llg_change_t* change, llg_wait_source_t* sourc
     source->change = change;
 }
 
+// The narrow record whose cursor `cursor` is, else NULL (a cursor of an
+// llg_change_t, the first member of both).
+static inline const llg_change_narrow_t* change_cursor_narrow(
+    const llg_wait_subscription_t* cursor) {
+    const llg_wait_source_t* row = cursor->source;
+    return row->narrow_open && cursor == &row->narrow->cursor ? row->narrow : NULL;
+}
+
 // The serial of the record whose check walks from `cursor`: a check passes
-// the cursor of its record, the first member of llg_change_t.
+// the cursor of its record.
 static inline uint64_t change_cursor_serial(const llg_wait_subscription_t* cursor) {
-    return ((const llg_change_t*)(const void*)cursor)->serial;
+    const llg_change_narrow_t* narrow = change_cursor_narrow(cursor);
+    return narrow ? narrow->serial : ((const llg_change_t*)(const void*)cursor)->serial;
 }
 
 static llg_change_t* change_open(llg_wait_source_t* source, llg_change_kind_t kind,
@@ -1091,6 +1128,166 @@ static void change_save_before(llg_change_t* change, const sv4_t* before) {
         sv4_copy(&change->before, before);
 }
 
+// ── Narrow records ──────────────────────────────────────────────────────────
+//
+// A packed storage of at most 64 bits whose row needs nothing of a record but
+// the value before, a cursor and a serial keeps one llg_change_narrow_t from
+// its first record on, until the row is freed (memory on use): a deferred
+// write opens it with a few stores into one line (change_narrow_open), and
+// the check settles it like the record of a packed storage with a row
+// (change_settle_narrow; sig_settle with its cursor and serial), so the
+// waiters, the members' marks and every consumer of the check see what a
+// full record gives them. A row needs a full record when its storage has
+// bound markers or a contents marker (routed at the write, fired at the
+// check), is a late cell (settled in two parts), has write walkers or value
+// watches (VPI value-change callbacks, coverage), or has a rowless record of
+// this turn to move onto the row (change_open_packed). A marker bound, an
+// array marked or a watch added while narrow records are open makes them
+// full records first, in place (change_narrow_promote, _all), so later
+// writes and the check see what a full record gives them. Records come from
+// blocks of lines and go back to g.change_narrow_free with their row.
+
+static LLG_NOINLINE llg_change_narrow_t* change_narrow_cut(void) {
+    enum { LLG_CHANGE_NARROW_BLOCK = 64u };
+    _Static_assert(sizeof(llg_change_narrow_t) <= LLG_CHANGE_NARROW_ALIGN,
+                   "a narrow record fits one line");
+    uint8_t* block = (uint8_t*)llg_checked_calloc(LLG_CHANGE_NARROW_BLOCK + 1u,
+                                                  LLG_CHANGE_NARROW_ALIGN, "narrow value changes");
+    *(void**)block = g.change_narrow_blocks;
+    g.change_narrow_blocks = block;
+    uintptr_t first = ((uintptr_t)block + sizeof(void*) + LLG_CHANGE_NARROW_ALIGN - 1u) &
+                      ~(uintptr_t)(LLG_CHANGE_NARROW_ALIGN - 1u);
+    uint8_t* at = block + (first - (uintptr_t)block);
+    for (uint32_t i = 1; i < LLG_CHANGE_NARROW_BLOCK; i++) {
+        llg_change_narrow_t* spare = (llg_change_narrow_t*)(void*)(at + i * LLG_CHANGE_NARROW_ALIGN);
+        spare->cursor.next = (llg_wait_subscription_t*)g.change_narrow_free;
+        g.change_narrow_free = spare;
+    }
+    return (llg_change_narrow_t*)(void*)at;
+}
+
+static void change_narrow_blocks_release(void) {
+    while (g.change_narrow_blocks) {
+        void* next = *(void**)g.change_narrow_blocks;
+        free(g.change_narrow_blocks);
+        g.change_narrow_blocks = next;
+    }
+    g.change_narrow_free = NULL;
+}
+
+// The narrow record `row` keeps, given to it now if it has none.
+static LLG_NOINLINE llg_change_narrow_t* change_narrow_attach(llg_wait_source_t* row) {
+    llg_change_narrow_t* narrow = g.change_narrow_free;
+    if (narrow) g.change_narrow_free = (llg_change_narrow_t*)(void*)narrow->cursor.next;
+    else narrow = change_narrow_cut();
+    narrow->cursor = (llg_wait_subscription_t){0};
+    narrow->cursor.source = row;
+    row->narrow = narrow;
+    return narrow;
+}
+
+// Whether a deferred write of `target`, whose row is `row`, with the value
+// `before` before it, may open the row's narrow record (above).
+static inline int32_t change_narrow_fits(const llg_wait_source_t* row, const sv4_t* target,
+                                         const sv4_t* before) {
+    uint32_t width = llg_sv4_width(*target);
+    return width - 1u < 64u && llg_sv4_width(*before) == width && !row->late &&
+           !row->write_walkers && !row->watchers &&
+           !dependency_bound(target, LLG_DEPENDENCY_BINDING_PACKED) &&
+           !(fixed_marked_arrays && fixed_marked_written(target));
+}
+
+static LLG_HOT void change_narrow_open(llg_wait_source_t* row, const sv4_t* target,
+                                       const sv4_t* before) {
+#ifdef LLG_CO_DEBUG
+    if (row->change || row->narrow_open || row->key != target) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "narrow change record on a row with a record");
+        abort();
+    }
+#endif
+    llg_change_narrow_t* narrow = row->narrow;
+    if (LLG_CO_UNLIKELY(narrow == NULL)) narrow = change_narrow_attach(row);
+    narrow->before_a = LLG_NV_A(before, llg_sv4_width(*target), llg_sv4_signed(*target));
+    narrow->before_b = LLG_NV_B(before, llg_sv4_width(*target), llg_sv4_signed(*target));
+    narrow->serial = ++g.change_serial;
+    narrow->comb_writer = g.comb.evaluating;
+    narrow->index = (uint32_t)g.change_count;
+    row->narrow_open = 1;
+    row->narrow_marked = 0;
+    wait_subscription_insert(&narrow->cursor, &row->head);
+    ++g.change_rows;
+    ++g.change_narrows;
+    change_push((llg_change_entry_t)(uintptr_t)narrow | LLG_CHANGE_ENTRY_NARROW);
+}
+
+// The value before of an open narrow record, as a descriptor of its
+// storage's shape; llg_nv_descriptor_end releases it.
+static inline sv4_t change_narrow_before(const llg_change_narrow_t* narrow) {
+    const sv4_t* target = (const sv4_t*)narrow->cursor.source->key;
+    return llg_nv_descriptor(narrow->before_a, narrow->before_b, llg_sv4_width(*target),
+                             llg_sv4_signed(*target));
+}
+
+// Unlinking the cursor may free the row, which takes the record back.
+static LLG_HOT void change_close_narrow(llg_change_narrow_t* narrow) {
+    narrow->cursor.source->narrow_open = 0;
+    --g.change_rows;
+    --g.change_narrows;
+    wait_subscription_unlink(&narrow->cursor);
+}
+
+// The open narrow record of `row` as an llg_change_t in its place: the same
+// position among the subscribers, serial, place in g.changes, value before
+// and marks.
+// A record the check is settling now has left g.changes: its check runs
+// every consumer the row has by then, as a full record's would.
+static LLG_COLD LLG_NOINLINE void change_narrow_promote(llg_wait_source_t* row) {
+    llg_change_narrow_t* narrow = row->narrow;
+    if (narrow->index >= g.change_count ||
+        g.changes[narrow->index] !=
+            ((llg_change_entry_t)(uintptr_t)narrow | LLG_CHANGE_ENTRY_NARROW))
+        return;
+    llg_change_t* change = change_take(LLG_CHANGE_PACKED, llg_sv4_width(*(const sv4_t*)row->key));
+    --g.change_count;
+    change->index = narrow->index;
+    g.changes[narrow->index] = (llg_change_entry_t)(uintptr_t)change;
+    change->serial = narrow->serial;
+    change->comb_writer = narrow->comb_writer;
+    change->comb_marked = row->narrow_marked;
+    change->key = row->key;
+    change->cursor.source = row;
+    change->cursor.wait = NULL;
+    wait_subscription_insert(&change->cursor, narrow->cursor.prev_link);
+    sv4_t before = change_narrow_before(narrow);
+    change_save_before(change, &before);
+    llg_nv_descriptor_end(&before);
+    row->change = change;
+    row->narrow_open = 0;
+    --g.change_narrows;
+    // The new cursor keeps the row.
+    wait_subscription_unlink(&narrow->cursor);
+}
+
+static LLG_COLD LLG_NOINLINE void change_narrow_promote_all(void) {
+    for (size_t i = 0; g.change_narrows && i < g.change_count; i++) {
+        llg_change_narrow_t* narrow = change_entry_narrow(g.changes[i]);
+        if (narrow) change_narrow_promote(narrow->cursor.source);
+    }
+}
+
+// Whether `row` has no open record, or one every write of which was a
+// member's store that marked the members reading the storage.
+static inline uint8_t change_row_marked(const llg_wait_source_t* row) {
+    if (row->narrow_open) return row->narrow_marked;
+    return (uint8_t)(!row->change || row->change->comb_marked);
+}
+
+// Sets comb_marked of the open record of `row`, if any.
+static inline void change_row_mark(llg_wait_source_t* row, uint8_t marked) {
+    if (row->narrow_open) row->narrow_marked = marked;
+    else if (row->change) row->change->comb_marked = marked;
+}
+
 // Whether packed markers are bound to the record's storage: looked up once
 // per record unless a binding was added since.
 static LLG_HOT int32_t change_bound(llg_change_t* change, const void* key) {
@@ -1105,9 +1302,10 @@ static LLG_HOT int32_t change_bound(llg_change_t* change, const void* key) {
 // opened by an earlier write of this turn moves to the row, keeping its
 // before value, so that the storage keeps one record.
 // `source` is the storage's row, or NULL when it has none.
+// A row of its own for a narrow storage (change_narrow_fits) opens the
+// row's narrow record instead, unless a rowless record moves.
 static LLG_HOT llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
                                                      sv4_t* target, const sv4_t* before) {
-    if (!source) source = wait_source_insert(target);
     // Only a turn with a rowless record open can hold one for this storage.
     llg_change_t* moved = NULL;
     if (g.change_count > g.change_rows) {
@@ -1121,16 +1319,21 @@ static LLG_HOT llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
         }
     }
     if (moved) {
+        if (!source) source = wait_source_insert(target);
         moved->kind = LLG_CHANGE_PACKED;
         change_attach(moved, source);
+    } else if (source && change_narrow_fits(source, target, before)) {
+        change_narrow_open(source, target, before);
     } else {
+        if (!source) source = wait_source_insert(target);
         change_save_before(change_open(source, LLG_CHANGE_PACKED, llg_sv4_width(*before)), before);
     }
     return source;
 }
 
 // Called before a deferred packed write stores, or with the old value after
-// it. Returns the row, whose `change` tells whether a check will settle it.
+// it. Returns the row, whose `change` or `narrow_open` tells whether a check
+// will settle it.
 // `eager` also opens the record for waited bound markers and array contents
 // markers; otherwise sig_publish opens it while it routes them (one pass over
 // the bindings instead of two). A storage that only clocking history observes
@@ -1139,7 +1342,7 @@ static LLG_HOT llg_wait_source_t* change_open_packed(llg_wait_source_t* source,
 // `source` is the storage's row, or NULL when it has none.
 static LLG_HOT llg_wait_source_t* change_begin_at(sv4_t* target, const sv4_t* before, int32_t eager,
                                                   llg_wait_source_t* source) {
-    if (source && source->change) return source;
+    if (source && (source->change || source->narrow_open)) return source;
     if (wait_source_observed(source) || g.deferred_triggers ||
         (eager && (dependency_bindings_waited(target, LLG_DEPENDENCY_BINDING_PACKED) ||
                    fixed_array_contents_waited(target))))
@@ -1167,6 +1370,7 @@ static llg_wait_source_t* change_begin(sv4_t* target, const sv4_t* before, int32
 // record so that the caller skips a second lookup.
 static llg_change_t* change_marker_defer(sv4_t* marker, int32_t* rowless, int32_t* opened) {
     llg_wait_source_t* source = wait_source_find(marker);
+    if (LLG_CO_UNLIKELY(source && source->narrow_open)) change_narrow_promote(source);
     if (rowless) *rowless = source == NULL;
     if (opened) *opened = 0;
     if (source && source->change)
@@ -1269,7 +1473,7 @@ static llg_wait_source_t* change_begin_real(double* target, double before) {
 }
 
 static void change_forget_history(llg_clocking_edge_t* edge) {
-    g.changes[edge->change->index] = NULL;
+    g.changes[edge->change->index] = 0;
     change_close(edge->change);
 }
 
@@ -1278,9 +1482,15 @@ static void change_forget_history(llg_clocking_edge_t* edge) {
 // has records open: a few records are scanned instead of a row lookup.
 static void change_forget(const void* key) {
     llg_change_t* change = NULL;
+    llg_change_narrow_t* narrow = NULL;
     if (g.change_count <= 8) {
         for (size_t i = 0; i < g.change_count; i++) {
-            llg_change_t* open = g.changes[i];
+            llg_change_narrow_t* open_narrow = change_entry_narrow(g.changes[i]);
+            llg_change_t* open = change_entry_full(g.changes[i]);
+            if (open_narrow && open_narrow->cursor.source->key == key) {
+                narrow = open_narrow;
+                break;
+            }
             if (open && open->key == key) {
                 change = open;
                 break;
@@ -1288,17 +1498,28 @@ static void change_forget(const void* key) {
         }
     } else {
         llg_wait_source_t* source = wait_source_find(key);
-        if (source) change = source->change;
-        if (!change) change = change_find_unrowed(key);
+        if (source) {
+            change = source->change;
+            if (source->narrow_open) narrow = source->narrow;
+        }
+        if (!change && !narrow) change = change_find_unrowed(key);
+    }
+    if (narrow) {
+        g.changes[narrow->index] = 0;
+        change_close_narrow(narrow);
+        return;
     }
     if (!change) return;
-    g.changes[change->index] = NULL;
+    g.changes[change->index] = 0;
     change_close(change);
 }
 
 static void changes_release(void) {
-    for (size_t i = 0; i < g.change_count; i++)
-        if (g.changes[i]) change_close(g.changes[i]);
+    for (size_t i = 0; i < g.change_count; i++) {
+        llg_change_narrow_t* narrow = change_entry_narrow(g.changes[i]);
+        if (narrow) change_close_narrow(narrow);
+        else if (g.changes[i]) change_close(change_entry_full(g.changes[i]));
+    }
     g.change_count = 0;
     free(g.changes);
     g.changes = NULL;
@@ -1731,7 +1952,8 @@ static LLG_HOT void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     // Consumers above can drop a row no record keeps alive.
     if (cursor) source = cursor->source;
     else if (source == &wait_source_absent) source = NULL;
-    else if (!deferred || (source && !source->change)) source = wait_source_find(target);
+    else if (!deferred || (source && !source->change && !source->narrow_open))
+        source = wait_source_find(target);
     int32_t watched = source && source->watchers;
     llg_timing_watch_t* timing = source ? source->timing : NULL;
     if (cursor) {
@@ -1743,7 +1965,10 @@ static LLG_HOT void sig_publish(sv4_t* target, sv4_t old, sv4_t value,
     } else {
         int32_t noted = source && source->change;
         if (LLG_CO_UNLIKELY(source && source->write_walkers)) wait_write_walk(source, target, NULL);
-        if (noted) {
+        if (source && source->narrow_open) {
+            // As below: a storage with a narrow record routes no markers.
+            source->narrow_marked = 0;
+        } else if (noted) {
             // A member's store sets it again after this write
             // (comb_store_published); any other write leaves the check to
             // mark the members that read the storage.
@@ -2172,6 +2397,21 @@ static void rowless_settle(llg_change_t* change, sv4_t* target) {
     }
 }
 
+// A narrow record's check: change_settle's for a packed storage with a row,
+// whose storage has no bound markers and no contents marker.
+static LLG_HOT void change_settle_narrow(llg_change_narrow_t* narrow) {
+    llg_wait_source_t* row = narrow->cursor.source;
+    sv4_t* target = (sv4_t*)(uintptr_t)row->key;
+    uint32_t width = llg_sv4_width(*target);
+    int8_t is_signed = llg_sv4_signed(*target);
+    if (LLG_NV_A(target, width, is_signed) == narrow->before_a &&
+        LLG_NV_B(target, width, is_signed) == narrow->before_b)
+        return;
+    sv4_t before = llg_nv_descriptor(narrow->before_a, narrow->before_b, width, is_signed);
+    sig_settle(target, row, &narrow->cursor, before, *target, LLG_BOUND_NONE, NULL);
+    llg_nv_descriptor_end(&before);
+}
+
 // The check of every record but a packed storage's with a row: history and
 // rowless records, real storage and markers.
 static LLG_WARM LLG_NOINLINE void change_settle_other(llg_change_t* change) {
@@ -2302,8 +2542,16 @@ static LLG_HOT void change_flush(void) {
     change_settling = 1;
     int32_t late_left = 0;
     for (size_t i = 0; i < g.change_count; i++) {
-        llg_change_t* change = g.changes[i];
-        if (!change) continue;
+        llg_change_entry_t entry = g.changes[i];
+        if (!entry) continue;
+        llg_change_narrow_t* narrow = change_entry_narrow(entry);
+        if (narrow) {
+            g.changes[i] = 0;
+            change_settle_narrow(narrow);
+            change_close_narrow(narrow);
+            continue;
+        }
+        llg_change_t* change = (llg_change_t*)entry;
         if (change->kind == LLG_CHANGE_MARKER) {
             late_left = 1;
             continue;
@@ -2313,14 +2561,15 @@ static LLG_HOT void change_flush(void) {
             late_left = 1;
             continue;
         }
-        g.changes[i] = NULL;
+        g.changes[i] = 0;
         change_settle(change);
         change_close(change);
     }
     for (size_t i = 0; late_left && i < g.change_count; i++) {
-        llg_change_t* change = g.changes[i];
+        // Narrow records settled in the first pass.
+        llg_change_t* change = change_entry_full(g.changes[i]);
         if (!change) continue;
-        g.changes[i] = NULL;
+        g.changes[i] = 0;
         if (change->kind != LLG_CHANGE_MARKER) change_settle_late_second(change);
         else change_settle(change);
         change_close(change);

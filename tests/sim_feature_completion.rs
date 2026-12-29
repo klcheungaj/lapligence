@@ -428,6 +428,8 @@ mod ki_simb_arrays_big;
 mod ki_simb_big_arrays_3;
 #[path = "sim_feature_completion/ki_simb_cells.rs"]
 mod ki_simb_cells;
+#[path = "sim_feature_completion/ki_simb_change_narrow.rs"]
+mod ki_simb_change_narrow;
 #[path = "sim_feature_completion/ki_simb_class_values.rs"]
 mod ki_simb_class_values;
 #[path = "sim_feature_completion/ki_simb_class_wide.rs"]

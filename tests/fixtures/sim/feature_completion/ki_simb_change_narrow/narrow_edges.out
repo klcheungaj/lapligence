@@ -1,0 +1,5 @@
+2 pos_s=1 neg_s=1 s=0
+3 pos_l=1 neg_l=0
+4 t2=1 any_t2=0
+5 t3=8 any_t3=1 any_s3=1
+36 pos_w=4 ticks=4 n_clk=4

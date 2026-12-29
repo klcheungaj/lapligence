@@ -219,6 +219,8 @@ static void fixed_dense_map_set(uintptr_t low, uintptr_t high) {
 static void fixed_marked_dense_add(uintptr_t low, uintptr_t high) {
     ++fixed_marked_arrays;
     ++comb_observer_epoch;
+    // A marked cell's record fires the contents marker (change_narrow_fits).
+    if (LLG_CO_UNLIKELY(g.change_narrows)) change_narrow_promote_all();
     if (low < fixed_dense_low) fixed_dense_low = low;
     if (high > fixed_dense_high) fixed_dense_high = high;
     if (fixed_dense_map && low >= fixed_dense_map_low && high <= fixed_dense_map_high) {
@@ -532,6 +534,7 @@ void llg_fixed_array_sampled(llg_fixed_array_t* array) {
     array->sampled = llg_checked_calloc(1, sizeof(*array->sampled), "fixed sampled values");
     ++fixed_marked_arrays;
     ++comb_observer_epoch;
+    if (LLG_CO_UNLIKELY(g.change_narrows)) change_narrow_promote_all();
     for (struct llg_fixed_block* block = array->blocks; block; block = block->next) fixed_block_file(block);
 }
 

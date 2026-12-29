@@ -377,6 +377,7 @@ static LLG_HOT void wait_subscription_insert(llg_wait_subscription_t* node,
 
 static void wait_subscription_unlink(llg_wait_subscription_t* node);
 static uint32_t value_watch_checks(const llg_wait_source_t* source);
+static void change_narrow_promote(llg_wait_source_t* row);
 
 // Gives the row its keep-alive subscription (`keep`) unless it has one.
 static LLG_OUTLYING void wait_source_keep(llg_wait_source_t* source) {
@@ -409,6 +410,11 @@ static LLG_HOT LLG_NOINLINE void wait_source_release(llg_wait_source_t* source) 
     source->key = NULL;
     source->next = g.wait_source_free;
     g.wait_source_free = source;
+    if (source->narrow) {
+        source->narrow->cursor.next = (llg_wait_subscription_t*)(void*)g.change_narrow_free;
+        g.change_narrow_free = source->narrow;
+        source->narrow = NULL;
+    }
     if (row_link_covers(key)) {
         *row_link_slot(key) = NULL;
         return;
@@ -492,6 +498,8 @@ static LLG_OUTLYING void value_watch_checked(const llg_wait_source_t* source, co
 static int32_t value_watch_insert(const void* key, int32_t at_check) {
     if (!key) return 0;
     llg_wait_source_t* source = wait_source_get(key);
+    // A watched storage keeps full records (change_narrow_fits).
+    if (LLG_CO_UNLIKELY(source->narrow_open)) change_narrow_promote(source);
     if (!source->watch) {
         llg_value_watch_node_t* node = (llg_value_watch_node_t*)llg_checked_calloc(
             1, sizeof(*node), "value watch");

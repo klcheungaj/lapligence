@@ -1303,8 +1303,8 @@ typedef struct {
     uint64_t sampled_time;
     int32_t sampled_time_valid;
     // Value changes of this process turn or NBA region, in first-write order
-    // (T1-D11, dependencies.c); a forgotten one leaves NULL.
-    llg_change_t** changes;
+    // (T1-D11, dependencies.c); a forgotten one leaves 0.
+    llg_change_entry_t* changes;
     size_t change_count;
     size_t change_capacity;
     size_t change_rows; // Open records on wait-source rows.
@@ -1529,6 +1529,12 @@ typedef struct {
     uint64_t property_abort_window;
     // Last, so that no other field moves (llg_domain_skips_t).
     llg_domain_skips_t domain_skips;
+    // Narrow records (dependencies.c, "Narrow records"): those no row keeps,
+    // linked by cursor.next, the blocks they were cut from, and how many
+    // are open.
+    llg_change_narrow_t* change_narrow_free;
+    void* change_narrow_blocks;
+    size_t change_narrows;
 } llg_rt_ctx_t;
 
 static llg_rt_ctx_t g;

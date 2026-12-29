@@ -437,10 +437,19 @@ static LLG_HOT void comb_published(const llg_wait_subscription_t* cursor, const 
     // so `prev_link` is that subscription's `next`, its first member; the
     // subscription is the fanout's first member.
     const llg_comb_fanout_t* fanout = (const llg_comb_fanout_t*)(const void*)cursor->prev_link;
-    const llg_change_t* change =
-        serial != UINT64_MAX ? (const llg_change_t*)(const void*)cursor : NULL;
-    if (change && change->comb_marked) return;
-    comb_mark_readers(fanout, target ? old : NULL, target, change ? change->comb_writer : 0u);
+    uint32_t writer = 0;
+    if (serial != UINT64_MAX) {
+        const llg_change_narrow_t* narrow = change_cursor_narrow(cursor);
+        if (narrow) {
+            if (cursor->source->narrow_marked) return;
+            writer = narrow->comb_writer;
+        } else {
+            const llg_change_t* change = (const llg_change_t*)(const void*)cursor;
+            if (change->comb_marked) return;
+            writer = change->comb_writer;
+        }
+    }
+    comb_mark_readers(fanout, target ? old : NULL, target, writer);
 }
 
 // ── Stores ──────────────────────────────────────────────────────────────────
@@ -531,8 +540,8 @@ static inline int32_t comb_plain_rule(llg_comb_fanout_t* fanout, sv4_t* target, 
     int32_t alone = node->prev_link == &node->source->head;
 #ifdef LLG_CO_DEBUG
     const llg_wait_source_t* row = node->source;
-    if (alone && (row->change || row->checks || row->write_walkers || row->watchers ||
-                  row->timing)) {
+    if (alone && (row->change || row->narrow_open || row->checks || row->write_walkers ||
+                  row->watchers || row->timing)) {
         llg_msg(LLG_MSG_INTERNAL, NULL, "combinational fanout alone on a row with consumers");
         abort();
     }
@@ -584,22 +593,21 @@ static LLG_HOT LLG_NOINLINE void comb_store_published(llg_comb_fanout_t* fanout,
         llg_ba(target, value);
         return;
     }
-    llg_change_t* open = row->change;
-    uint8_t marked = (uint8_t)(!open || open->comb_marked);
+    uint8_t marked = change_row_marked(row);
     comb_mark_readers(fanout, target, &value, 0u);
     // The fanout's subscription keeps the row, so the write needs no lookup.
     sig_write_at(target, value, change_defer_active, row);
-    if (row->change) row->change->comb_marked = marked;
+    change_row_mark(row, marked);
 }
 
 // A nonblocking commit of `value` into `target`, whose row is `row`
 // (commit_nbas, which calls it only while no record whose check marks members
 // is open): when the members' subscription is the row's only one, the commit
-// marks the readers itself instead of leaving them to the check. A value of
-// at most 64 bits under the plain-store rule is a member's plain store; any
-// other is the ordinary write, and the record it opens (the value changed) is
-// marked for now, as its check would mark it (comb_published), so the check
-// marks nobody. The readers still run after the commit, in the settle pass.
+// marks the readers itself instead of leaving them to the check. A value
+// under the plain-store rule is a member's plain store; any other is the
+// ordinary write, and the record it opens (the value changed) is marked for
+// now, as its check would mark it (comb_published), so the check marks
+// nobody. The readers still run after the commit, in the settle pass.
 // A late cell (marked in the check's second pass), a forced target and the
 // time-0 hold, where a mark queues the carrier among the processes the check
 // wakes, keep the ordinary commit. Returns whether the commit is done. Out of
@@ -612,16 +620,23 @@ static LLG_HOT LLG_NOINLINE int32_t comb_commit_store(llg_wait_source_t* row, sv
     if (width != llg_sv4_width(*value) || (g.forces_active && llg_is_forced(target))) return 0;
     // The subscription is the fanout's first member.
     llg_comb_fanout_t* fanout = (llg_comb_fanout_t*)(void*)head;
-    if (width <= 64u && comb_plain(fanout, target, value)) {
-        if (!llg_nv_same(target, value)) comb_plain_store(fanout, target, value);
+    if (comb_plain(fanout, target, value)) {
+        if (width <= 64u ? !llg_nv_same(target, value) : !sv4_same(*target, *value))
+            comb_plain_store(fanout, target, value);
         return 1;
     }
     llg_change_t* open = row->change;
+    uint8_t narrow_open = row->narrow_open;
     sig_write_at(target, *value, change_defer_active, row);
     llg_change_t* change = row->change;
     if (change && change != open && change->kind == LLG_CHANGE_PACKED) {
         comb_mark_readers(fanout, &change->before, target, 0u);
         change->comb_marked = 1;
+    } else if (row->narrow_open && !narrow_open) {
+        sv4_t before = change_narrow_before(row->narrow);
+        comb_mark_readers(fanout, &before, target, 0u);
+        llg_nv_descriptor_end(&before);
+        row->narrow_marked = 1;
     }
     return 1;
 }
@@ -781,11 +796,10 @@ static void llg_net_store_part(llg_net_t* net, const sv4_t* value, uint32_t lsb,
             // As comb_store_published: the record tells its check that every
             // write it covers marked the readers.
             llg_wait_source_t* row = fanout->node.source;
-            llg_change_t* open = row->change;
-            uint8_t marked = (uint8_t)(!open || open->comb_marked);
+            uint8_t marked = change_row_marked(row);
             comb_mark_readers_part(fanout, target, lsb, value);
             sig_write_range(target, lsb, *value);
-            if (row->change) row->change->comb_marked = marked;
+            change_row_mark(row, marked);
         }
     }
     if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + llg_sv4_width(*value) - 1u);
@@ -861,13 +875,13 @@ LLG_INTERNAL LLG_WARM void llg_net_store_bits_v(llg_net_t* net, int64_t low, uin
         // As comb_store_published: the record tells its check that every
         // write it covers marked the readers.
         row = fanout->node.source;
-        marked = (uint8_t)(!row->change || row->change->comb_marked);
+        marked = change_row_marked(row);
         comb_mark_readers_bits(fanout, lsb, count, diff);
     }
     value = llg_nv_descriptor(a, b, count, 0);
     sig_write_range(target, lsb, value);
     llg_nv_descriptor_end(&value);
-    if (row && row->change) row->change->comb_marked = marked;
+    if (row) change_row_mark(row, marked);
     if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + count - 1u);
 }
 

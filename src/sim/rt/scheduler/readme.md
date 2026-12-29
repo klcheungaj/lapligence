@@ -203,7 +203,7 @@ target has no row), so the shadow stays 64 bytes, and outlives the rows of
 other storage coming and going.
 A shadow whose target's row has only the members' subscription commits as a
 member's store (`comb_commit_store` in `combinational.c`), marking the readers
-at the commit: a plain store when the value fits 64 bits and the rule holds,
+at the commit: a plain store of a value of any width when the rule holds,
 the ordinary write otherwise, whose record the commit marks the readers for
 as its check would, so that the check marks nobody (`comb_marked`). A late
 cell, a forced target and the time-0 hold
@@ -476,7 +476,17 @@ that observes a record runs them, and they take no place among the functions
 of the others. NBAs that mature from an earlier slot
 commit and check before the NBAs issued in this slot (`g.nba_slot_sequence`).
 Writes outside a turn publish at once. Records and freed wait-source rows are
-pooled, so a storage written in every turn allocates nothing. The model's
+pooled, so a storage written in every turn allocates nothing. A packed
+storage of at most 64 bits whose row needs nothing of a record but the value
+before, a cursor and a serial keeps a narrow record of one line from its
+first record until the row is freed (`llg_change_narrow_t`, "Narrow records"
+in `dependencies.c`): its first write in a turn stores the value's words, a
+serial and the cursor and appends the record to `g.changes` (tagged entries),
+and its check is a packed record's check with the same cursor and serial.
+Bound markers, a contents marker, late cells, write walkers, value watches
+and a rowless record to move keep the full record; a marker bound, an array
+marked or a watch added while narrow records are open turns them into full
+records in place, keeping their position, serial and value before. The model's
 static storage finds its row without a hash: the model notes the extents of
 its storage first in its storage defaults (`llg_storage_span`), and the row of
 a key within their envelope sits in the slot of the key's address in a page

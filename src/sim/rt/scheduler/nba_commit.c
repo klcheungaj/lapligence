@@ -185,7 +185,10 @@ static LLG_HOT void apply_nba(llg_nba_t* next) {
 // its walk reaches the members' subscription of a `comb` row unless a store
 // or commit marked them already (comb_marked). A late cell's record marks
 // them in the second pass, after every commit of the batch.
-static inline int32_t nba_change_marks_members(const llg_change_t* change) {
+static inline int32_t nba_change_marks_members(llg_change_entry_t entry) {
+    const llg_change_narrow_t* narrow = change_entry_narrow(entry);
+    if (narrow) return !narrow->cursor.source->narrow_marked && narrow->cursor.source->comb;
+    const llg_change_t* change = change_entry_full(entry);
     return change && (change->kind == LLG_CHANGE_PACKED || change->kind == LLG_CHANGE_REAL) &&
            !change->comb_marked && change->cursor.source->comb && !change->cursor.source->late;
 }

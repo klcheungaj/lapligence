@@ -640,6 +640,7 @@ void llg_rt_cleanup(void) {
         free(g.wait_source_free);
         g.wait_source_free = next;
     }
+    change_narrow_blocks_release();
     words_release();
     nba_pool_release();
     memset(&g, 0, sizeof(g));

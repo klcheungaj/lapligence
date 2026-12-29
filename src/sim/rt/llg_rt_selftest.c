@@ -3065,6 +3065,97 @@ static void test_wait_source_rows(void) {
     sv4_destroy(&ws_watched);
 }
 
+// Narrow records (dependencies.c): a waiter of a narrow signal sees one
+// change per turn, none for a change undone in the turn; a marker bound and
+// a value watch added while the record is open make it a full record in
+// place, so the marker fires and the watch runs at the check, and the
+// waiters keep their order.
+static sv4_t nr_sig = SV4_EMPTY, nr_other = SV4_EMPTY, nr_marker = SV4_EMPTY;
+static char nr_log[16];
+static int32_t nr_n, nr_watch_hits;
+
+static void nr_note(char id) {
+    if (nr_n < (int32_t)sizeof(nr_log) - 1) nr_log[nr_n++] = id;
+}
+
+static void nr_watch(const void* key) {
+    if (key == &nr_other) nr_watch_hits++;
+}
+
+LLG_SELFTEST_PROCESS(nr_sig_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&nr_sig}, 1));
+        nr_note('s');
+    }
+}
+
+LLG_SELFTEST_PROCESS(nr_other_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any(self, (sv4_t*[]){&nr_other}, 1));
+        nr_note('o');
+    }
+}
+
+LLG_SELFTEST_PROCESS(nr_marker_waiter, 1) {
+    LLG_SELFTEST_BEGIN(1);
+    for (;;) {
+        LLG_SELFTEST_AWAIT(1, llg_arm_any_dependencies(
+            self, (llg_wait_dependency_t[]){{.sig = &nr_marker}}, 1));
+        nr_note('m');
+    }
+}
+
+LLG_SELFTEST_PROCESS(nr_writer, 4) {
+    LLG_SELFTEST_BEGIN(4);
+    LLG_SELFTEST_AWAIT(1, llg_arm_time(self, 1));
+    // Undone in the turn: nothing wakes.
+    llg_ba(&nr_sig, test_temp(SV4_C(1, 8)));
+    llg_ba(&nr_sig, test_temp(SV4_C(0, 8)));
+    LLG_SELFTEST_AWAIT(2, llg_arm_time(self, 1));
+    nr_note('|');
+    // Bound while open: the marker's waiter wakes after the signal's.
+    llg_ba(&nr_other, test_temp(SV4_C(3, 8)));
+    llg_ba(&nr_sig, test_temp(SV4_C(1, 8)));
+    llg_dependency_bind(&nr_sig, &nr_marker);
+    llg_ba(&nr_sig, test_temp(SV4_C(2, 8)));
+    LLG_SELFTEST_AWAIT(3, llg_arm_time(self, 1));
+    nr_note('|');
+    // Watched while open: the watch runs once, at the check.
+    llg_ba(&nr_other, test_temp(SV4_C(4, 8)));
+    llg_value_watch_add_at_check(&nr_other);
+    llg_ba(&nr_other, test_temp(SV4_C(5, 8)));
+    LLG_SELFTEST_AWAIT(4, llg_arm_time(self, 1));
+    LLG_SELFTEST_FINISH();
+}
+
+static void test_narrow_records(void) {
+    llg_rt_init();
+    llg_value_watch_hook(nr_watch);
+    sv4_replace(&nr_sig, SV4_C(0, 8));
+    sv4_replace(&nr_other, SV4_C(0, 8));
+    sv4_replace(&nr_marker, SV4_C(0, 1));
+    nr_n = 0;
+    nr_watch_hits = 0;
+    llg_spawn(&nr_sig_waiter_desc, "nr-sig");
+    llg_spawn(&nr_other_waiter_desc, "nr-other");
+    llg_spawn(&nr_marker_waiter_desc, "nr-marker");
+    llg_spawn(&nr_writer_desc, "nr-writer");
+    llg_rt_run();
+    nr_log[nr_n] = '\0';
+    CHECK(strcmp(nr_log, "|osm|o") == 0);
+    CHECK(nr_watch_hits == 1);
+    if (strcmp(nr_log, "|osm|o") != 0 || nr_watch_hits != 1)
+        selftest_report(stderr, LLG_SEVERITY_INFO, __LINE__, "narrow records: %s, %" PRId32 " watch hits",
+                        nr_log, nr_watch_hits);
+    llg_value_watch_hook(NULL);
+    llg_rt_cleanup();
+    sv4_destroy(&nr_sig);
+    sv4_destroy(&nr_other);
+    sv4_destroy(&nr_marker);
+}
+
 // Row links at scale: 100,003 cells noted as static storage, a value watch
 // (a row each) on every third, then on every sixth after half of them are
 // removed; each write of a cell outside a turn reaches the watch of its own
@@ -4432,6 +4523,7 @@ static int32_t run_selftests(int32_t argc, char** argv) {
     test_nba_shadows_unchanged();
     test_nba_shadow_rows();
     test_wait_source_rows();
+    test_narrow_records();
     test_row_links_scale();
     test_clear_temporaries();
     test_force_wakes_waiters();
