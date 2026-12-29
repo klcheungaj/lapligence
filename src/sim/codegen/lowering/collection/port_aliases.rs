@@ -16,7 +16,7 @@ use crate::IdSet;
 
 /// Sampled-value system functions: their time-zero value of the formal is
 /// its own initial value under a copy (decision T0-D5).
-const SAMPLED_FUNCTIONS: &[&str] = &[
+pub(in crate::sim::codegen::lowering) const SAMPLED_FUNCTIONS: &[&str] = &[
     "$sampled",
     "$past",
     "$rose",

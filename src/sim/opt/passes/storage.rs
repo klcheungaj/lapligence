@@ -27,6 +27,15 @@ pub(in crate::sim) trait StorageRefs {
     fn names(&self) -> &SignalNames;
     fn read(&mut self, signal: usize);
     fn write(&mut self, signal: usize);
+    /// A value read of `signal` by expression `expression`
+    /// (`IrExprKind::SigRead`); every other read is a [`Self::read`].
+    fn value_read(&mut self, signal: usize, _expression: &IrExpr) {
+        self.read(signal);
+    }
+    /// An element read of fixed array `array` by expression `expression`
+    /// (`IrExprKind::ArrayRead`). Fixed arrays are not signal storage: the
+    /// storage pass ignores this.
+    fn array_value_read(&mut self, _array: usize, _expression: &IrExpr) {}
     /// An address actual (`&G_sig` or `G_sig`), writable unless it is
     /// read-only. Function-scope names match no signal.
     fn address(&mut self, address: &str, write: bool) {
@@ -1600,7 +1609,7 @@ fn collect_lhs_read<R: StorageRefs>(l: &IrLhs, model: &IrModel, rw: &mut R) {
 
 fn collect_expr_reads<R: StorageRefs>(e: &IrExpr, model: &IrModel, rw: &mut R) {
     match &e.kind {
-        IrExprKind::SigRead(i) => rw.read(*i),
+        IrExprKind::SigRead(i) => rw.value_read(*i, e),
         // Activation locals and formals, constants, fixed-array storage and
         // scheduler facts are not signal storage. `Verbatim` is rejected by
         // the owned emitter.
@@ -1784,7 +1793,7 @@ fn collect_expr_reads<R: StorageRefs>(e: &IrExpr, model: &IrModel, rw: &mut R) {
             indices,
             elem_sel,
         } => {
-            let _ = arr;
+            rw.array_value_read(*arr, e);
             for i in indices {
                 collect_expr_reads(i, model, rw);
             }

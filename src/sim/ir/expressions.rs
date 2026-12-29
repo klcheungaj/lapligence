@@ -584,6 +584,30 @@ impl IrExpr {
         }
     }
 
+    /// The value a blocking store of this right-hand side leaves in packed
+    /// storage of type `ty`, as a read of the storage sees it: converted to
+    /// its width and sign, and to two states for a two-state type.
+    pub(in crate::sim) fn stored_as(self, ty: &IrType) -> IrExpr {
+        let mut value = self;
+        if value.width != ty.width() || value.signed != ty.signed() {
+            value = IrExpr::new(
+                IrExprKind::Convert { a: Box::new(value) },
+                ty.width(),
+                ty.signed(),
+                None,
+            );
+        }
+        if ty.two_state() && !matches!(value.kind, IrExprKind::ToTwoState { .. }) {
+            value = IrExpr::new(
+                IrExprKind::ToTwoState { a: Box::new(value) },
+                ty.width(),
+                ty.signed(),
+                None,
+            );
+        }
+        value
+    }
+
     /// Construct an expression after checking its local width/fill contract.
     /// Cross-table references are checked by [`IrModel::validate`].
     pub fn try_new(

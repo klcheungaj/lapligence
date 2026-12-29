@@ -45,6 +45,13 @@ mod storage;
 use storage::mark_unused_storage;
 pub(in crate::sim) use storage::{walk_storage_references, SignalNames, StorageRefs};
 
+/// `expression` with its constant operations folded, as the constant folding pass leaves it.
+pub(in crate::sim) fn folded(expression: &IrExpr) -> IrExpr {
+    let mut folded = expression.clone();
+    walk_expr_mut(&mut folded, &mut fold_expr);
+    folded
+}
+
 /// Run the enabled passes over `model` in a fixed order.
 #[cfg(test)]
 pub(crate) fn run_ir(model: &mut IrModel, cfg: &OptConfig) {

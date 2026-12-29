@@ -48,6 +48,7 @@ mod gates;
 mod initialization;
 mod lexical_scopes;
 pub(super) use lexical_scopes::LexicalScopes;
+pub(super) use port_aliases::SAMPLED_FUNCTIONS;
 mod locals;
 mod lvalues;
 mod module_paths;

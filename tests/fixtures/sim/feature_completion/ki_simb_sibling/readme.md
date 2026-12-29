@@ -15,7 +15,9 @@ numbers refer to `docs/specification/SystemVerilog-1800-2009.txt`.
 
 - `lanes.sv`: lanes of two instances, each decoding a code through a wire of
   its own and driving one bit of one net and nine bits of another; inputs
-  start as x, change in some lanes, in all, and to x and z.
+  start as x, change in some lanes, in all, and to x and z. The wires are
+  copies, read at their source (decision T1-D20), so each statement that
+  stores a target forms a group of its own.
 - `reduce.sv`: a reduction tree whose levels are generate loops of pairs
   read through wires of their own, an odd element passing through.
 - `sparse.sv`: iterations reading a register of their own (no group) and

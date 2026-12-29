@@ -1,0 +1,20 @@
+0 monitor wmon=00
+0 strobe wstrobe=00
+5 monitor wmon=01
+10 strobe wstrobe=01
+15 edge f=02 s=01 p=01
+15 monitor wmon=02
+20 strobe wstrobe=02
+25 waited wwait=03
+25 monitor wmon=03
+30 strobe wstrobe=03
+35 monitor wmon=04
+40 strobe wstrobe=04
+45 monitor wmon=05
+50 strobe wstrobe=05
+55 edge f=06 s=05 p=05
+55 monitor wmon=06
+60 strobe wstrobe=06
+65 monitor wmon=07
+70 strobe wstrobe=07
+72 hier whier=07

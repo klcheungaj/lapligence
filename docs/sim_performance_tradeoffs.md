@@ -2325,6 +2325,46 @@ processes or clock edges, at the cost of a few bytes per object.
   adds 13 % to generation and 44 % to its model C, since each root's body
   holds its iterations.
 
+### Copies read at their source
+
+- **Trade-off:** a continuous assignment whose value is just another
+  storage, a constant select of one or a constant cell of an array (a copy:
+  a lane's slice of a bus, a renamed port, a cell of a net array) is a
+  combinational member of its own (T1-D15) with storage of its own: each
+  change of its source pays a take from its rank's queue, a call, a store
+  and a walk of its readers before any reader runs. In the dense and
+  attention testbenches such members are a large part of all evaluations.
+  Reading the source in the copy's place removes that work and the
+  storage, but readers then wake on what the copy waited on, the copy's
+  target can no longer be dumped or reached through VPI, and at time 0 a
+  reader sees the source where it could have seen the target's start value
+  (decision T1-D20).
+- **Decision (simb-copy-forward):** on the finished IR, in a model without
+  the VPI catalog and without waveform support, a copy of a module instance
+  loses its process and its target's storage when only processes of that
+  instance name the target, by value or in the sensitivity list of a
+  continuous assignment, gate, `always_comb` or `always_latch` without a
+  delay (`src/sim/codegen/lowering/copy_forward.rs`). Readers read the
+  copy's value, converted to the target's type, and wait on its
+  sensitivity; chains collapse. Targets that anything else observes stay:
+  hierarchical names, `force`, assertions, sampled values, clocking blocks,
+  `$monitor`, `$strobe`, subroutines, waits in a body, other instances and
+  port connections, a reader that stores the source with a blocking
+  assignment, and net-array cells the design names otherwise than at
+  constant indices. Generate iterations that shared a copy as an
+  intermediate no longer join one group through it (T1-D19): each
+  statement that stores a target forms a group of its own.
+- **Evidence:** copies forwarded: 5,632 in `tb04` (about 47 % of its
+  member evaluations by the per-member counts of the gap review), 5,329 in
+  `tb02` (39 %) and `tb06` (28 %), 5,356 in `tb05` (35 %), 12,260 in `tb03`
+  (26 %), 2,315 in `tb07`. Alternating runs on one CPU, 5 rounds: `tb04`
+  1.29x (5/5 faster), `tb02` 1.23x (5/5), `tb07` 1.25x (5/5), `tb05` 1.14x
+  (4/5), `tb06` 1.14x (5/5), `tb03` 1.08x (5/5); `tb19` 0.97x over 10
+  rounds (4/10 faster, its fastest run the tip's) with 0.06 % fewer
+  evaluations and no member evaluated more often, within its spread. Peak
+  RSS falls by 1.8 % to 12.0 % (`tb19` +1.0 %). Every perf row generates
+  the same model C.
+
 ### Clock domains
 
 - **Trade-off:** every clocked process waited on its clock by itself, so at
