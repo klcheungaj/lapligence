@@ -140,3 +140,24 @@ changes every 20 cycles. 4.6 L3443: "Nonblocking assignment updates shall be
 performed in the order the statements were executed". `sim_domains` also
 runs it with the skip report and the `LLG_CO_DEBUG` oracle, which runs every
 turn it would skip and checks that it changes nothing.
+
+`port_copies.sv`: `logic` input ports of registers that keep variables of
+their own and follow one source through their port connections: the `bit`
+clock (a conversion), a reset that starts at 0 (decision A21-D2 keeps its
+ports, as their change from x to 0 at time 0 is a negedge the registers
+see), the same clock in two levels of instances (`mid` to `leaf`, back to
+`bit`), and the inverted clock. Four registers of a ring sit in the two
+branches of a generate loop, two more on a reset that starts at x (whose
+ports share it), one on `~clk`. The members behind the ports of one source
+wait on its first port: 4 domains (`sim_domains` counts their lists; one
+per register before). The testbench prints what the registers stored and
+counted: the ring's registers reset at 0 ns and again at 11 ns, the other
+two at 2 ns; every register counts each clock edge once, the one on `~clk`
+also its posedge from x at 0 ns. 4.9.6 L3574-3580: "Ports connect processes
+through implicit continuous assignment statements or implicit bidirectional
+connections. [...] If an input port, then a continuous assignment from an
+outside expression to a local (input) net or variable"; 4.9.1 L3509-3511:
+"A continuous assignment process is also evaluated at time 0 in order to
+propagate constant values. This includes implicit continuous assignments
+inferred from port connections (see 4.9.6)."; 9.4.2 L11772-11773 (above).
+The lines are those of a trusted simulator.

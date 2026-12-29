@@ -126,8 +126,14 @@ assignment from a blocking store), and every storage of its
 `IrProcess::writes` one its own body stores into, so no callee stores for it.
 A model with the VPI object catalog has no members. The runtime groups the
 members by the list they arm (`rt/scheduler/domains.c`), so a domain spans
-instances and modules, and another storage (an uncollapsed port), edge or
-list order is another domain; the order argument is in the decision. Members
+instances and modules, and another storage, edge or list order is another
+domain; the order argument is in the decision. An uncollapsed input port
+that follows its source in step is no other storage:
+`execution/domains/copies.rs` points the members' lists at the first port of
+the source, by classes of port links that compute the same value from one
+source (or from the ports of one class) at one rank outside every loop and
+are the only writers of ports that start at their default (the argument is
+in its module docs). Members
 and combinational members are disjoint by their wait (`WaitEvents` over
 signals here, `WaitAny` or a signal suspension there), so a pass that merges
 combinational processes leaves membership alone as long as the storage walk

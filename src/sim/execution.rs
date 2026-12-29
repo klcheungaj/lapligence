@@ -241,7 +241,7 @@ impl ExecutionModel {
         options: ExecutionAnalysisOptions,
     ) -> Result<Self, IrValidationError> {
         ir.validate()?;
-        let (processes, summaries) = build_processes(&mut ir);
+        let (mut processes, summaries) = build_processes(&mut ir);
         let combinational = CombinationalOrder::of(&ir, &processes, |operations| {
             let mut effects = EffectSet::default();
             let mut visited_calls = CallVisits::summarized_stateless_calls(&summaries);
@@ -267,6 +267,7 @@ impl ExecutionModel {
             }
             effects.into_vec()
         });
+        domains::wait_on_first_copies(&ir, &mut processes, &domains, &combinational);
         let analysis = ExecutionAnalysis::analyze_summarized(
             &ir,
             &processes,

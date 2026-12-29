@@ -19,6 +19,9 @@ use crate::sim::ir::{
 };
 use crate::sim::opt::{walk_storage_references, SignalNames, StorageRefs};
 
+mod copies;
+pub(super) use copies::wait_on_first_copies;
+
 /// Which processes are clock domain members.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClockDomains {

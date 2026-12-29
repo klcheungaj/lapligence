@@ -121,6 +121,35 @@ fn processes_another_process_could_observe_stay_out() {
     assert_eq!(members("excluded"), 6);
 }
 
+/// The event lists the members of a model join, one per domain: each join
+/// names its list after the call.
+fn domain_lists(source: &str) -> std::collections::BTreeSet<&str> {
+    source
+        .lines()
+        .filter_map(|line| line.find("llg_domain_join_").map(|at| &line[at..]))
+        .collect()
+}
+
+#[test]
+fn members_on_port_copies_of_one_source_form_one_domain() {
+    sim_cli::run_case(
+        SUITE,
+        "port_copies",
+        include_str!("fixtures/sim/domains/port_copies.out"),
+        "INFO: port_copies.sv:81:5: [SIM-001] (tb @ 15 ns) $finish called\n",
+        &[],
+    );
+    for options in [OptConfig::default(), OptConfig::none()] {
+        let source = render("port_copies", &options, false);
+        // The registers of the generate loop on the clock and the reset that
+        // starts at 0, the two on the clock and the reset that starts at x,
+        // the register on the inverted clock and the two leaves: their lists
+        // name the first copy of each source.
+        let lists = domain_lists(&source);
+        assert_eq!(lists.len(), 4, "{lists:#?}");
+    }
+}
+
 #[test]
 fn four_state_and_vector_clocks_wake_their_domains_on_their_edges() {
     sim_cli::run_case(
