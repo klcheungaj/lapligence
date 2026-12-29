@@ -4377,18 +4377,18 @@ processes or clock edges, at the cost of a few bytes per object.
   - Open: `tb01` writes 111 million times per run through bound markers and
     rowless storage (marker rows only members read); those keep full
     records.
-- **Evidence:** CPU time of five alternating rounds per row, base the dev
-  head it merges, on one CPU per row (load 9 falling to 2): `tb03` 1.05x
-  (5/5), `tb01` 1.03x (5/5), `tb08` 1.02x (3/5; five more rounds under load
-  up to 26 pool to 1.08x, 6/10), `tb19` 0.99x (3/5). Profiles (997 Hz): the
-  publication share of `tb03` 9.8% -> 6.7%, `tb08` 10.6% -> 9.1%, `tb01`
-  11.9% -> 11.4%. Outputs are the same on the 38 design testbenches (also
-  with `LLG_CO_DEBUG`), the perf rows and 233 fixtures in the default,
-  `--no-opt`, `--vpi` and `--wave` modes. Perf rows: millisecond rows move
-  within their spread; `assertions.sv` x100 +3.2% after ten rounds (3/10
-  wins, its publication share 11.9% -> 8.8%), ambiguous. Peak RSS: the
-  design testbenches unchanged (`tb03` -0.2%), small rows by at most one
-  256 kB step.
+- **Evidence:** CPU time of alternating rounds on one CPU per row, base the
+  dev head it merges (load 4 to 10), five rounds, ten for the gate rows and
+  every row above +1.5%: `tb03` 1.04x (5/5), `tb01` 1.02x (8/10, minima
+  1.03x), `tb08` 1.04x (8/10), `tb19` 0.99x (2/5). Profiles (997 Hz) before
+  the last dev merge: the publication share of `tb03` 9.8% -> 6.7%, `tb08`
+  10.6% -> 9.1%, `tb01` 11.9% -> 11.4%. Outputs are the same on the 38
+  design testbenches (also with `LLG_CO_DEBUG`), the perf rows and 240
+  fixtures in the default, `--no-opt`, `--vpi` and `--wave` modes. Perf
+  rows: `v_rtl_wide` -29% (5/5) and `c_many_registers` -18% (5/5);
+  `d_prio_mux` +3.1% after ten rounds (2/10 wins, 33 ms runs), ambiguous;
+  the other millisecond rows move within their spread. Peak RSS: `tb01`
+  -0.2%, `tb03` +0.1%, the rows unchanged or one 256 kB step.
 
 ## Rejected or deferred
 
