@@ -1,0 +1,10 @@
+10 bus=1 port=2 gate=00 shared=4 slow=3 cell=3 cat=1 forced=2 viewed=4
+110 bus=7 port=2 gate=00 shared=4 slow=3 cell=5 cat=3 forced=2 viewed=c
+210 bus=7 port=c gate=00 shared=4 slow=3 cell=b cat=f forced=c viewed=f
+310 bus=7 port=c gate=11 shared=4 slow=9 cell=b cat=f forced=c viewed=f
+410 bus=7 port=c gate=11 shared=5 slow=9 cell=b cat=f forced=c viewed=f
+510 bus=7 port=c gate=11 shared=5 slow=9 cell=b cat=f forced=9 viewed=f
+610 bus=7 port=c gate=11 shared=5 slow=9 cell=b cat=f forced=9 viewed=6
+710 bus=7 port=c gate=11 shared=a slow=9 cell=b cat=f forced=c viewed=6
+810 bus=7 port=c gate=11 shared=a slow=9 cell=b cat=f forced=c viewed=f
+910 bus=0 port=0 gate=11 shared=a slow=9 cell=0 cat=0 forced=0 viewed=0

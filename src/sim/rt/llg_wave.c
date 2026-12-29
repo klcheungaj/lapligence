@@ -361,9 +361,8 @@ static int32_t freeze_registrations(void) {
             g_wave.map[slot].first_reg = i;
             g_wave.map[slot].last_reg = i;
         } else {
-            uint32_t first = g_wave.map[slot].first_reg;
-            if (g_wave.regs[first].is_real != reg->is_real ||
-                g_wave.regs[first].width != reg->width) {
+            const registration_t* head = &g_wave.regs[g_wave.map[slot].first_reg];
+            if (head->is_real != reg->is_real || head->width != reg->width) {
                 wave_error("aliases of `%s` have incompatible waveform types",
                            reg->name);
                 return 0;

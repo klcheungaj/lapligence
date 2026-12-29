@@ -141,6 +141,28 @@ performed in the order the statements were executed". `sim_domains` also
 runs it with the skip report and the `LLG_CO_DEBUG` oracle, which runs every
 turn it would skip and checks that it changes nothing.
 
+`views.sv`: nine instances of one module whose member copies its input
+port, bound to a constant select, a net-array element or a concatenation of
+nets, so the formal is a net alias view of the nets' bits (or, for the
+net-array element, the cell itself). One kind of writer changes each view's
+nets every 100 ns: a continuous assignment, another instance's output port,
+gates, a net of two drivers (one enabled at a time), a net delay, a `force`
+and `release` of the nets and a `force` and `release` of the view itself
+(`t_viewed.d`). The members reading views watch their visible cells and skip
+their idle turns (8 members, one read set each); the one bound to the
+net-array element reads a cell no read set names and runs every turn.
+10.6.2 L13397-13399: "A force procedural statement on a
+net shall override all drivers of the net—gate outputs, module outputs, and
+continuous assignments—until a release procedural statement is executed on
+the net. When released, the net shall immediately be assigned the value
+determined by the drivers of the net."; 10.3.2 L12911-12912: "This syntax,
+called a net delay, means that any value change that is to be applied to
+wireA by some other statement shall be delayed for ten time units before it
+takes effect."; 4.3 L3039-3040 (above). `sim_domains` also runs it with the
+skip report and the `LLG_CO_DEBUG` oracle, which runs every turn it would
+skip and checks that it changes nothing. Every expected value is the
+reference's, and the same with `--no-skip-idle`.
+
 `port_copies.sv`: `logic` input ports of registers that keep variables of
 their own and follow one source through their port connections: the `bit`
 clock (a conversion), a reset that starts at 0 (decision A21-D2 keeps its

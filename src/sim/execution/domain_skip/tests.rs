@@ -681,3 +681,105 @@ fn a_model_with_writers_the_storage_walk_does_not_see_skips_nothing() {
     assert_eq!(skippable(false), 1);
     assert_eq!(skippable(true), 0);
 }
+
+/// The read sets of `processes` in a model where `w` is a net alias view of
+/// one group (bound bit by bit after validation, as lowering leaves a port
+/// bound to a constant select).
+fn skips_with_view(processes: Vec<IrProcess>) -> Vec<Option<Vec<IrDependency>>> {
+    let count = processes.len();
+    let model = model(
+        processes,
+        Vec::new(),
+        |_| {},
+        |ir| {
+            ir.net_groups.push(crate::sim::ir::IrNetGroup {
+                c_name: "g_net_0".to_owned(),
+                width: width(W),
+                signed: false,
+                kind: crate::sim::ir::IrNetKind::Wire,
+                n_drivers: 1,
+                driver_strengths: vec![(6, 6)],
+                propagation_delay: None,
+                propagation_segments: Vec::new(),
+                starts_unknown: false,
+                driven_runs: Vec::new(),
+                runtime_delay: false,
+                strength_view: None,
+                silent_slots: 0,
+                plain: false,
+                stored_cell: None,
+            });
+            ir.signals[W].net_alias = (0..width(W))
+                .map(|bit| crate::sim::ir::IrNetAliasBinding {
+                    group: 0,
+                    slot: 0,
+                    signal_bit: bit,
+                    group_bit: bit,
+                })
+                .collect();
+        },
+    );
+    let domains = model.domains();
+    let mut skips = model
+        .processes()
+        .iter()
+        .map(|process| domains.skip_reads(process).map(<[IrDependency]>::to_vec))
+        .collect::<Vec<_>>();
+    skips.truncate(count);
+    skips
+}
+
+fn view() -> IrDependency {
+    IrDependency::scalar(format!("llg_net_alias_{W}.visible"))
+}
+
+#[test]
+fn a_net_alias_view_is_watched_at_its_visible_cell() {
+    let range = |lsb: u32, width: u32| IrDependency::PackedRange {
+        storage: Box::new(view()),
+        lsb,
+        width,
+    };
+    // always @(posedge clk) x <= w; with nothing assigning `w`: its nets
+    // change it, so it is watched all the same.
+    let whole = clocked("whole", &[X], &[W], vec![assign(X, read(W), true)]);
+    // always @(posedge clk) y <= w[2:1]; the walk names the view's bits.
+    let mut ranged = clocked("ranged", &[Y], &[], vec![assign(Y, select(2, 1), true)]);
+    ranged.member_reads = Some(vec![range(1, 2)]);
+    // A force and a release of the view force its nets, which refresh it.
+    let release = initial(
+        "release",
+        &[],
+        vec![IrStmt::Release {
+            lhs: IrLhs::Part(W, 3, 0, false),
+        }],
+    );
+    assert_eq!(
+        skips_with_view(vec![whole, ranged, release]),
+        [Some(vec![view()]), Some(vec![range(1, 2)]), None]
+    );
+}
+
+#[test]
+fn a_view_whose_own_storage_is_stored_keeps_its_readers_running() {
+    let reader = || clocked("reader", &[X], &[W], vec![assign(X, read(W), true)]);
+    // An assignment, or a store outside one: an output actual of a call.
+    let assigned = initial("assigned", &[W], vec![assign(W, read(A), false)]);
+    assert_eq!(skips_with_view(vec![reader(), assigned]), [None, None]);
+    let address = initial(
+        "address",
+        &[],
+        vec![IrStmt::Assign {
+            lhs: IrLhs::WholeRef {
+                addr: format!("&{}", NAMES[W]),
+                width: width(W),
+                signed: false,
+                two_state: false,
+                shortreal: false,
+            },
+            rhs: read(A),
+            nba: false,
+        }],
+    );
+    assert_eq!(skips_with_view(vec![reader(), address]), [None, None]);
+}

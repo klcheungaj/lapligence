@@ -137,8 +137,10 @@ impl SignalNames {
         self.0.get(name).copied()
     }
 
-    /// The signal a scalar, real or packed-range dependency names.
-    fn dependency(
+    /// The signal a scalar, real or packed-range dependency names: a net
+    /// alias view by its visible cell ([`IrModel::dependency_name`]), else
+    /// the first signal of the C name.
+    pub(in crate::sim) fn dependency(
         &self,
         dependency: &IrDependency,
         signals: &[crate::sim::ir::IrSignal],
