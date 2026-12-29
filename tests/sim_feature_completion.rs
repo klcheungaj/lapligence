@@ -2,6 +2,8 @@
 
 #[path = "support/c_compiler.rs"]
 mod c_compiler;
+#[path = "support/comb_members.rs"]
+mod comb_members;
 #[path = "support/fuzz.rs"]
 mod fuzz;
 #[path = "support/sim_cli.rs"]
@@ -494,6 +496,9 @@ mod ki_simb_sampled;
 mod ki_simb_scopes;
 #[path = "sim_feature_completion/ki_simb_sibling.rs"]
 mod ki_simb_sibling;
+
+#[path = "sim_feature_completion/ki_simb_copy.rs"]
+mod ki_simb_copy;
 #[path = "sim_feature_completion/ki_simb_store.rs"]
 mod ki_simb_store;
 

@@ -5,45 +5,15 @@
 //! stores contiguous parts of one target at once. Every `.out` here is the
 //! output of an industry-standard simulator on the same source. The fixture
 //! readme says what each source exercises.
+use super::comb_members::member_labels;
 use super::sim_cli;
-use llg::core::compile::{compile_sources_checked, CompileOpts, OwnedSource};
-use llg::core::db::Db;
-use llg::sim::codegen::{generate_from_db_with_codegen_options, CodegenOptions, WaveformOptions};
+use llg::sim::codegen::{CodegenOptions, WaveformOptions};
 
 const SUITE: &str = "feature_completion/ki_simb_sibling";
 
 /// The model C of the fixture `name` (top `tb`) with `options`.
 fn render(name: &str, options: CodegenOptions) -> String {
-    let path = format!(
-        "{}/tests/fixtures/sim/{SUITE}/{name}.sv",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let source = std::fs::read_to_string(&path).expect("fixture source");
-    let compiled = compile_sources_checked(
-        &[OwnedSource::compilation_unit(format!("{name}.sv"), &source)],
-        &CompileOpts {
-            top: Some("tb".to_owned()),
-            ..Default::default()
-        },
-    )
-    .expect("valid fixture");
-    let database = Db::from_slang(&compiled.snapshot).expect("owned database");
-    generate_from_db_with_codegen_options(&database, &options)
-        .expect("fixture emits C")
-        .model_c
-}
-
-/// The member table rows of `c` (`llg_comb_members`): each row's label.
-fn member_labels(c: &str) -> Vec<&str> {
-    let table = c
-        .split_once("llg_comb_members[")
-        .map(|(_, rest)| &rest[..rest.find("};").unwrap_or(rest.len())])
-        .unwrap_or("");
-    table
-        .lines()
-        .filter(|row| row.trim_end().ends_with("u },"))
-        .filter_map(|row| row.split("\"").nth(1))
-        .collect()
+    super::comb_members::render(SUITE, name, options)
 }
 
 /// The groups of `c` (`llg_comb_groups`): for each root's label, the labels
@@ -77,25 +47,27 @@ fn absorbed(groups: &[(&str, Vec<&str>)]) -> usize {
     groups.iter().map(|(_, absorbed)| absorbed.len()).sum()
 }
 
-/// Each instance's lanes form one group: the four statements of a lane
-/// (`t`, `x`, `neg[c]`, `lanes[c*9+:9]`) of all six lanes, rooted by the
-/// first iteration of the highest level; the two instances stay apart.
+/// Each instance's lanes form one group per statement that stores a target
+/// (`neg[c]`, `lanes[c*9+:9]`) over all six lanes, rooted by its first
+/// iteration: the lane wires `t` and `x` are copies, read at their source
+/// (decision T1-D20), so no intermediate joins the two. The two instances
+/// stay apart.
 #[test]
-fn the_lanes_of_one_instance_form_one_group() {
+fn the_lanes_of_one_instance_form_a_group_per_statement() {
     let c = render("lanes", CodegenOptions::default());
     let groups = groups(&c);
-    assert_eq!(groups.len(), 2, "{groups:?}");
+    assert_eq!(groups.len(), 4, "{groups:?}");
     for (index, (root, members)) in groups.iter().enumerate() {
-        let row = format!("tb.u{index}.gen_lane");
+        let row = format!("tb.u{}.gen_lane", index / 2);
         assert!(root.starts_with(&row), "{root}");
-        assert_eq!(members.len(), 23, "{members:?}");
+        assert_eq!(members.len(), 5, "{members:?}");
         assert!(
             members.iter().all(|label| label.starts_with(&row)),
             "{members:?}"
         );
     }
     // neg and lanes are each stored once per evaluation of a group.
-    assert!(c.contains("llg_comb_fuse(llg_comb_groups, 46u);"), "{c}");
+    assert!(c.contains("llg_comb_fuse(llg_comb_groups, 20u);"), "{c}");
     for args in [&[][..], &["--vpi"][..]] {
         sim_cli::run_case_with_args(
             SUITE,

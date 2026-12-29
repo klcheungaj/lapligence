@@ -65,7 +65,10 @@ lowest pending rank, so a false or missing edge costs a repeated evaluation,
 never a result.
 
 `execution/fusion.rs` groups members (`MemberFusion`, decision T1-D17,
-emitted by `emit_c/model.rs`). An intermediate is a member whose one output,
+emitted by `emit_c/model.rs`). Copies, continuous assignments of a storage
+select that only their own instance reads, are no members: lowering
+forwards them before this model is built (`codegen/lowering/copy_forward.rs`,
+T1-D20), so their readers read the source. An intermediate is a member whose one output,
 written by it alone, is read only by members of its module instance
 (`IrProcess::instance`; a port link belongs to none) and by nothing else the
 storage walk sees (no other process, sensitivity, assertion, function,

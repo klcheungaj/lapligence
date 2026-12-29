@@ -1,0 +1,6 @@
+10 pw=01,05,09,0d again=0d pick=fa sum=05
+20 pw=02,07,0c,11 again=11 pick=f3 sum=09
+30 pw=03,09,0f,15 again=15 pick=ea sum=0d
+40 pw=04,0b,12,19 again=19 pick=fb sum=11
+50 pw=05,0d,15,1d again=1d pick=f2 sum=15
+60 pick=e7 sum=19

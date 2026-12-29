@@ -17,12 +17,13 @@ refer to `docs/specification/SystemVerilog-1800-2009.txt`.
 
 ## `pairs.sv`: intermediates of several shapes
 
-A module instantiated twice and once with 72 bits, generate iterations, an
-intermediate wider than its source, a signed one and a two-state one (whose
-reader sees x and z bits as 0), two intermediates read by one assignment, a
-part select of an intermediate, an `always_comb` reader, two outputs of one
-level of the logic, an intermediate read by an assignment declared before
-it, and net intermediates join groups. Kept: an intermediate read by the
+A module instantiated twice and once with 72 bits, generate iterations, two
+intermediates read by one assignment, a part select of an intermediate, an
+`always_comb` reader, two outputs of one level of the logic, an
+intermediate read by an assignment declared before it, and net
+intermediates join groups. An intermediate wider than its source, a signed
+one and a two-state one (whose reader sees x and z bits as 0) are copies,
+read at their source (decision T1-D20). Kept: an intermediate read by the
 logic of two outputs. Inputs start as x, change one at a time, together,
 back and forth within one process turn, and to x and z.
 

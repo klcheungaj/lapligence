@@ -771,24 +771,7 @@ fn absorbable(ir: &IrModel, uses: &Uses, statement: &IrStmt, output: usize) -> O
     if ty.width() == 0 {
         return None;
     }
-    let mut value = rhs.clone();
-    if value.width != ty.width() || value.signed != ty.signed() {
-        value = IrExpr::new(
-            IrExprKind::Convert { a: Box::new(value) },
-            ty.width(),
-            ty.signed(),
-            None,
-        );
-    }
-    if ty.two_state() && !matches!(value.kind, IrExprKind::ToTwoState { .. }) {
-        value = IrExpr::new(
-            IrExprKind::ToTwoState { a: Box::new(value) },
-            ty.width(),
-            ty.signed(),
-            None,
-        );
-    }
-    Some(value)
+    Some(rhs.clone().stored_as(ty))
 }
 
 /// The storage `statement` reads, by storage.

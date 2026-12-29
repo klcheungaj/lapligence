@@ -1314,6 +1314,23 @@ impl IrStmt {
         }
     }
 
+    /// Whether this statement waits for or schedules after a delay, constant
+    /// or not: the statements [`Self::delay_expressions`] reads delays of.
+    pub(in crate::sim) fn delayed(&self) -> bool {
+        matches!(
+            self.unlocated(),
+            Self::Delay { .. }
+                | Self::DelayedAssign { .. }
+                | Self::ClockingDrive { .. }
+                | Self::DelayedStringAssign { .. }
+                | Self::DelayedChandleAssign { .. }
+                | Self::NonblockingEventTrigger { ticks: Some(_), .. }
+                | Self::InertialAssign { .. }
+                | Self::InertialEnable(_)
+                | Self::SetNetDelay { .. }
+        )
+    }
+
     /// Delay expressions this statement evaluates: a procedural or
     /// nonblocking delay, or the runtime-valued delays of an inertial driver.
     pub(in crate::sim) fn delay_expressions(&self) -> Vec<&IrExpr> {

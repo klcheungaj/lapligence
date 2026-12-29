@@ -6,8 +6,8 @@ module stage (
     output logic o
 );
   logic m;
-  assign m = i;
-  always_comb o = m;
+  assign m = ~i;  // inverts: a plain copy is read at its source (T1-D20)
+  always_comb o = ~m;
 endmodule
 
 module tb;

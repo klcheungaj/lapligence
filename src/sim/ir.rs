@@ -178,7 +178,7 @@ pub(in crate::sim) use virtual_dispatch::VirtualDispatch;
 mod initialization;
 pub use initialization::{IrInitPhase, IrInitStep, IrInitTarget, IrInitialization};
 mod storage;
-pub(in crate::sim) use storage::IrCellNames;
+pub(in crate::sim) use storage::{constant_cell, IrCellNames};
 pub use storage::{
     IrArray, IrNetAliasBinding, IrNetArray, IrNetCellRun, IrNetGroup, IrNetKind, IrSignal,
 };

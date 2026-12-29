@@ -221,6 +221,7 @@ fn sorted_node_set(nodes: &HashSet<NodeId>) -> Vec<NodeId> {
 mod array_markers;
 mod assertion_context;
 mod clocking_context;
+mod copy_forward;
 mod delays;
 mod evaluation_order;
 mod initialization;
@@ -540,6 +541,8 @@ struct LoweredModel {
     coverage_api_used: bool,
     /// Storage that `$monitor` reports mark at each write.
     monitor_reads: statements::nba_merge::MonitorReads,
+    /// What the design says of the storage copy forwarding removes.
+    copy_facts: copy_forward::CopyFacts,
     /// Some port sink shares variable storage (decisions A21-D1..D3), which
     /// a model that keeps the VPI catalog does not allow.
     shared_variable_ports: bool,
@@ -1021,6 +1024,7 @@ fn lower_model_with(
     let sdf_logs = std::mem::take(&mut cg.sdf_logs);
     let coverage_api_used = cg.coverage_api_used;
     let monitor_reads = std::mem::take(&mut cg.monitor_reads);
+    let copy_facts = cg.copy_facts(&model);
     let shared_variable_ports = cg.shared_variable_ports;
     // A plain group drops its driver slots, which the VPI catalog keeps.
     let plain_nets = cg.plain_nets.any() || model.net_groups.iter().any(|group| group.plain);
@@ -1034,6 +1038,7 @@ fn lower_model_with(
         sdf_logs,
         coverage_api_used,
         monitor_reads,
+        copy_facts,
         shared_variable_ports,
         retry_ports,
         strength_link_ports,
@@ -1149,6 +1154,7 @@ fn finish_generation(
         sdf_logs,
         coverage_api_used,
         monitor_reads,
+        copy_facts,
         ..
     } = lowered;
     // Subroutine lowering lists the automatic variables of every frame
@@ -1165,6 +1171,9 @@ fn finish_generation(
     if !model.vpi_catalog && !coverage_api_used {
         model.assertion_coverage = None;
     }
+    // Once the VPI catalog and the coverage tables are settled: both observe
+    // storage a forwarded copy no longer has.
+    copy_forward::forward_copies(&mut model, &copy_facts);
     // After the coverage tables are settled: their toggle and FSM watches
     // see each write.
     statements::nba_merge::merge_overridden_nbas(&mut model, &monitor_reads);

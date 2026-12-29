@@ -254,6 +254,22 @@ fn t1_d19_sibling_groups_settle_before_readers() {
 }
 
 #[test]
+fn t1_d20_copies_read_at_their_source() {
+    run_decision(
+        "T1-D20_copies_read_at_their_source",
+        include_str!("fixtures/sim/lrm_decisions/T1-D20_copies_read_at_their_source.out"),
+    );
+}
+
+#[test]
+fn t1_d20_copy_read_at_time_zero() {
+    run_decision(
+        "T1-D20_copy_read_at_time_zero",
+        include_str!("fixtures/sim/lrm_decisions/T1-D20_copy_read_at_time_zero.out"),
+    );
+}
+
+#[test]
 fn t1_d9_output_port_delay_merges() {
     run_decision(
         "T1-D9_output_port_delay_merges",

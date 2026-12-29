@@ -6,45 +6,15 @@
 //! of an industry-standard simulator on the same source; `order.out` and
 //! `time_zero.out` are llg's (decisions T1-D17 and T1-D15). The fixture
 //! readme says what each source exercises.
+use super::comb_members::member_labels;
 use super::sim_cli;
-use llg::core::compile::{compile_sources_checked, CompileOpts, OwnedSource};
-use llg::core::db::Db;
-use llg::sim::codegen::{generate_from_db_with_codegen_options, CodegenOptions, WaveformOptions};
+use llg::sim::codegen::{CodegenOptions, WaveformOptions};
 
 const SUITE: &str = "feature_completion/ki_simb_fuse";
 
 /// The model C of the fixture `name` (top `tb`) with `options`.
 fn render(name: &str, options: CodegenOptions) -> String {
-    let path = format!(
-        "{}/tests/fixtures/sim/{SUITE}/{name}.sv",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let source = std::fs::read_to_string(&path).expect("fixture source");
-    let compiled = compile_sources_checked(
-        &[OwnedSource::compilation_unit(format!("{name}.sv"), &source)],
-        &CompileOpts {
-            top: Some("tb".to_owned()),
-            ..Default::default()
-        },
-    )
-    .expect("valid fixture");
-    let database = Db::from_slang(&compiled.snapshot).expect("owned database");
-    generate_from_db_with_codegen_options(&database, &options)
-        .expect("fixture emits C")
-        .model_c
-}
-
-/// The member table rows of `c` (`llg_comb_members`): each row's label.
-fn member_labels(c: &str) -> Vec<&str> {
-    let table = c
-        .split_once("llg_comb_members[")
-        .map(|(_, rest)| &rest[..rest.find("};").unwrap_or(rest.len())])
-        .unwrap_or("");
-    table
-        .lines()
-        .filter(|row| row.trim_end().ends_with("u },"))
-        .filter_map(|row| row.split("\"").nth(1))
-        .collect()
+    super::comb_members::render(SUITE, name, options)
 }
 
 /// The groups of `c` (`llg_comb_groups`): the labels of the absorbed members,
@@ -70,11 +40,12 @@ fn groups(c: &str) -> (Vec<&str>, usize) {
 }
 
 /// The intermediates of chains of modules instantiated three times and of a
-/// generate block, three converting ones, two read by one assignment, a
-/// part-selected one, one an `always_comb` reads, the two same-level ones of
-/// `od`, one read by an assignment declared before it and three nets are
-/// absorbed; the generate block's three iterations form one group (decision
-/// T1-D19). Kept: the intermediate with readers in two groups.
+/// generate block, two read by one assignment, a part-selected one, one an
+/// `always_comb` reads, the two same-level ones of `od`, one read by an
+/// assignment declared before it and three nets are absorbed; the generate
+/// block's three iterations form one group (decision T1-D19). The three
+/// converting ones of `cv` are copies, read at their source (decision
+/// T1-D20). Kept: the intermediate with readers in two groups.
 #[test]
 fn intermediates_join_the_group_of_their_readers() {
     let c = render("pairs", CodegenOptions::default());
@@ -85,9 +56,6 @@ fn intermediates_join_the_group_of_their_readers() {
             "tb.c72.assign",
             "tb.c8a.assign",
             "tb.c8b.assign",
-            "tb.cv.assign",
-            "tb.cv.assign",
-            "tb.cv.assign",
             "tb.g[0].assign",
             "tb.g[1].assign",
             "tb.g[1].assign",
@@ -106,14 +74,14 @@ fn intermediates_join_the_group_of_their_readers() {
         ],
         "{c}"
     );
-    assert_eq!(roots, 15, "{c}");
+    assert_eq!(roots, 12, "{c}");
     // Each root evaluates its group once the runtime has fused it.
     assert_eq!(
         c.matches("if (LLG_CO_LIKELY(llg_comb_fused)) {").count(),
-        15,
+        12,
         "{c}"
     );
-    assert!(c.contains("llg_comb_fuse(llg_comb_groups, 21u);"), "{c}");
+    assert!(c.contains("llg_comb_fuse(llg_comb_groups, 18u);"), "{c}");
 }
 
 /// A tree with an intermediate read twice, a two-state and a signed

@@ -7,7 +7,7 @@
 module tb;
   logic a, b;
   wire y;
-  assign y = a;
+  assign y = ~a;  // a plain copy is read at its source (T1-D20)
   logic z;
   always_comb z = b;
   initial begin
