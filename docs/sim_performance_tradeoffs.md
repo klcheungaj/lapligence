@@ -2360,13 +2360,16 @@ processes or clock edges, at the cost of a few bytes per object.
   or a sampled value, or read through a port. Member evaluations, counted
   per member over a run: `tb07` 296.5M to 127.0M (-57 %), `tb04` 686.9M to
   364.2M (-47 %), `tb02` 660.6M to 440.5M (-33 %), `tb05` 143.1M to 101.9M
-  (-29 %). Alternating runs on one CPU, 5 rounds: `tb04`
-  1.29x (5/5 faster), `tb02` 1.23x (5/5), `tb07` 1.25x (5/5), `tb05` 1.14x
-  (4/5), `tb06` 1.14x (5/5), `tb03` 1.08x (5/5); `tb19` 0.97x over 10
-  rounds (4/10 faster, its fastest run the tip's) with 0.06 % fewer
-  evaluations and no member evaluated more often, within its spread. Peak
-  RSS falls by 1.8 % to 12.0 % (`tb19` +1.0 %). Every perf row generates
-  the same model C.
+  (-29 %), `tb06` 78.3M to 63.6M (-19 %). In `tb03` the adder-tree lanes,
+  whose copies joined two statements into one sibling group (T1-D19), form
+  a group per statement: their evaluations double and the total rises by
+  0.65 %. Alternating runs on one CPU against port-copy domains and folded
+  member dependencies: `tb04` 1.51x (5/5 faster), `tb07` 1.37x (5/5),
+  `tb02` 1.32x (5/5); over 10 rounds `tb05` 1.06x (7/10), `tb03` 1.05x
+  (8/10), `tb06` 1.04x (7/10), and `tb19` 0.98x (3/10, its fastest runs
+  equal) with 0.06 % fewer evaluations, within its spread. Peak RSS falls
+  by up to 12 % (`tb19` unchanged). Every perf row generates the same
+  model C.
 
 ### Clock domains
 
