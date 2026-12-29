@@ -1404,6 +1404,7 @@ endmodule
 module tb;
   logic x = 1'b1;
   mid u(.a(x));
+  initial #1 $display(\"%b\", u.l.y);
   initial #2 $finish;
 endmodule
 ",
@@ -1415,7 +1416,8 @@ endmodule
     );
     assert_eq!(links_named(&model, "\"tb.u.l.link\""), 0, "{model}");
     assert_eq!(net_groups(&model), 1, "{model}");
-    // `assign y = b`, a combinational member, reads the kept net `a`, not
+    // `assign y = b`, a combinational member (`tb` names `y`, so it is no
+    // copy read at its source, decision T1-D20), reads the kept net `a`, not
     // `x`.
     assert!(
         model.lines().any(|line| line.contains("llg_comb_store(")

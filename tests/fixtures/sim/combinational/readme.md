@@ -66,7 +66,9 @@ starts before either is evaluated again and reads x: until every process has
 started, a member that a start woke waits behind the starts still queued
 (decisions T0-D2 and T1-D15), so a procedure that sets the run up, such as one
 that annotates delays, precedes every re-evaluation. A `#0` and a later time
-read 1. 4.8 L3475-3486, on `assign p = q;` against `#1 q = 0; $display(p);`:
+read the new values (`y=0 z=1`). The assignment inverts `a`: a plain copy
+`assign y = a` is read at its source (decision T1-D20), so the procedure
+would read 1 through it. 4.8 L3475-3486, on `assign p = q;` against `#1 q = 0; $display(p);`:
 "The simulator is correct in displaying either a 1 or a 0."; 9.2.2.2
 L11176-11177 (quoted above for `chain.sv`).
 
@@ -86,7 +88,8 @@ and 10 ns with nonblocking ones. Three procedures wait on `a` and store what
 they read: the outputs of an `always_comb`, an `always @*` and an
 `always_latch` procedure (one waiter is declared before the three, one after
 them), and the far end of two instances that each hold a continuous
-assignment and an `always_comb`. A member that the write woke is evaluated
+assignment and an `always_comb`, each inverting its input (a plain copy
+would be read at its source, decision T1-D20, and hold no member). A member that the write woke is evaluated
 before the waiters the same write woke, so both waiters read `~a` three times
 (`000` while `a` is 1) and the third reads `a`, at every wake and whatever
 the declaration order; before, a waiter read the old and the new values in
