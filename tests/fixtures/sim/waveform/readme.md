@@ -28,6 +28,11 @@ These file-backed designs cover the ordinary Verilog waveform tasks in IEEE
   vector from a generate loop, a chain through an instance and a reader of
   parts of both; `llg --wave` records each settled value, as a trusted
   simulator dumps them at the end of each step (x and z sources included).
+- `many_registrations.sv` registers 1,048,576 memory cells and 4,096 port
+  aliases of one clock; `llg --wave --wave-depth 1` must start and finish it
+  within the run's time bound (model start stays linear in the number of
+  registrations), print the display lines a trusted simulator prints, and dump
+  the four top-level signals.
 - `output_redirect.sv` writes a waveform, a `$fopen` file and `$writememh`
   output and reads `$readmemh` input, so one built model can be rerun with
   `LLG_SIM_OUT_DIR`, `LLG_SIM_WAVE_FILE` and `LLG_SIM_LOG_FILE`.

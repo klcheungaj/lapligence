@@ -97,6 +97,8 @@ typedef enum { DUMP_IDLE, DUMP_PENDING, DUMP_ON, DUMP_OFF } dump_state_t;
 typedef struct {
     void* key;
     uint32_t first_reg;
+    // The address's last alias in registration order: appends are O(1).
+    uint32_t last_reg;
 } map_entry_t;
 
 
@@ -147,6 +149,10 @@ typedef struct {
     uint32_t reg_cap;
     map_entry_t* map;
     uint32_t map_cap;
+    // Open-addressed set of registration index + 1 by name, for the
+    // duplicate-name check; registration ends at the freeze, which frees it.
+    uint32_t* names;
+    uint32_t names_cap;
     uint64_t precision_fs;
     wave_event_t queue[LLG_WAVE_QUEUE_CAP];
     llg_atomic_u64_t head;
@@ -293,6 +299,43 @@ static uint32_t hash_ptr(const void* ptr) {
     return (uint32_t)x;
 }
 
+static uint32_t hash_name(const char* name) {
+    uint64_t x = 0xcbf29ce484222325ULL;
+    for (const char* p = name; *p; p++) {
+        x ^= (uint8_t)*p;
+        x *= 0x100000001b3ULL;
+    }
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    return (uint32_t)x;
+}
+
+static uint32_t name_slot(const char* name) {
+    uint32_t slot = hash_name(name) & (g_wave.names_cap - 1u);
+    while (g_wave.names[slot] &&
+           strcmp(g_wave.regs[g_wave.names[slot] - 1u].name, name) != 0)
+        slot = (slot + 1u) & (g_wave.names_cap - 1u);
+    return slot;
+}
+
+// Keeps the name set at most half full for `count` names; it is rebuilt from
+// the registrations, so it also comes back after the freeze released it.
+static int32_t reserve_names(uint32_t count) {
+    if ((uint64_t)count * 2u <= g_wave.names_cap) return 1;
+    if (count > (UINT32_MAX >> 2)) return 0;
+    uint32_t cap = g_wave.names_cap ? g_wave.names_cap : 64u;
+    while (cap < count * 2u) cap <<= 1u;
+    uint32_t* names = (uint32_t*)calloc(cap, sizeof(uint32_t));
+    if (!names) return 0;
+    free(g_wave.names);
+    g_wave.names = names;
+    g_wave.names_cap = cap;
+    for (uint32_t i = 0; i < g_wave.reg_count; i++)
+        g_wave.names[name_slot(g_wave.regs[i].name)] = i + 1u;
+    return 1;
+}
+
 static int32_t freeze_registrations(void) {
     uint32_t cap = 8u;
     while (cap < g_wave.reg_count * 2u) cap <<= 1u;
@@ -316,19 +359,22 @@ static int32_t freeze_registrations(void) {
         if (!g_wave.map[slot].key) {
             g_wave.map[slot].key = reg->ptr;
             g_wave.map[slot].first_reg = i;
+            g_wave.map[slot].last_reg = i;
         } else {
-            uint32_t alias = g_wave.map[slot].first_reg;
-            if (g_wave.regs[alias].is_real != reg->is_real ||
-                g_wave.regs[alias].width != reg->width) {
+            uint32_t first = g_wave.map[slot].first_reg;
+            if (g_wave.regs[first].is_real != reg->is_real ||
+                g_wave.regs[first].width != reg->width) {
                 wave_error("aliases of `%s` have incompatible waveform types",
                            reg->name);
                 return 0;
             }
-            while (g_wave.regs[alias].next_alias != LLG_WAVE_NO_REG)
-                alias = g_wave.regs[alias].next_alias;
-            g_wave.regs[alias].next_alias = i;
+            g_wave.regs[g_wave.map[slot].last_reg].next_alias = i;
+            g_wave.map[slot].last_reg = i;
         }
     }
+    free(g_wave.names);
+    g_wave.names = NULL;
+    g_wave.names_cap = 0;
     return 1;
 }
 
@@ -581,6 +627,25 @@ static uint32_t selected_canonical(uint32_t reg_index) {
     return LLG_WAVE_NO_REG;
 }
 
+// The selected_canonical of every registration, or NULL after reporting.
+// Each alias chain is walked twice from its first registration, so the table
+// is linear in the registrations however many aliases an address has.
+static uint32_t* canonical_table(void) {
+    uint32_t* table = (uint32_t*)malloc(
+        (size_t)(g_wave.reg_count ? g_wave.reg_count : 1u) * sizeof(uint32_t));
+    if (!table) {
+        wave_error("out of memory while ordering waveform aliases");
+        return NULL;
+    }
+    for (uint32_t i = 0; i < g_wave.reg_count; i++) {
+        if (canonical_index(i) != i) continue;
+        uint32_t chosen = selected_canonical(i);
+        for (uint32_t j = i; j != LLG_WAVE_NO_REG; j = g_wave.regs[j].next_alias)
+            table[j] = chosen;
+    }
+    return table;
+}
+
 static uint32_t separator_count(const char* name) {
     uint32_t count = 0;
     if (!name) return 0;
@@ -790,12 +855,12 @@ static char* leaf_name(const char* name) {
     return serialize_identifier(leaf, strlen(leaf));
 }
 
-static void vcd_var(writer_t* w, uint32_t reg_index) {
+static void vcd_var(writer_t* w, uint32_t reg_index, uint32_t canonical) {
     const registration_t* reg = &g_wave.regs[reg_index];
     char* serialized = leaf_name(reg->name);
     if (!serialized) return;
     char id[8];
-    compact_id(selected_canonical(reg_index), id);
+    compact_id(canonical, id);
     switch ((var_kind_t)reg->var_kind) {
         case VAR_REAL: writer_printf(w, "$var real 64 %s ", id); break;
         case VAR_EVENT: writer_printf(w, "$var event 1 %s ", id); break;
@@ -813,18 +878,24 @@ static void vcd_header(writer_t* w) {
     writer_printf(w, "$date\n  reproducible build\n$end\n");
     writer_printf(w, "$version\n  Lapligence asynchronous waveform writer\n$end\n");
     writer_printf(w, "$timescale %s $end\n", timescale);
+    uint32_t* canonical = canonical_table();
+    if (!canonical) return;
     uint32_t* order = sorted_registrations();
-    if (!order) return;
+    if (!order) {
+        free(canonical);
+        return;
+    }
     const char* previous = NULL;
     for (uint32_t pos = 0; pos < g_wave.reg_count; pos++) {
         uint32_t i = order[pos];
         if (!g_wave.regs[i].selected) continue;
         scope_transition(w, previous, &g_wave.regs[i]);
-        vcd_var(w, i);
+        vcd_var(w, i, canonical[i]);
         previous = g_wave.regs[i].name;
     }
     scope_transition(w, previous, NULL);
     free(order);
+    free(canonical);
     writer_printf(w, "$enddefinitions $end\n");
 }
 
@@ -842,8 +913,12 @@ static void fst_header(writer_t* w) {
         wave_error("out of memory while creating FST handles");
         return;
     }
-    uint32_t* order = sorted_registrations();
-    if (!order) return;
+    uint32_t* canonical_of = canonical_table();
+    uint32_t* order = canonical_of ? sorted_registrations() : NULL;
+    if (!order) {
+        free(canonical_of);
+        return;
+    }
     const char* previous = NULL;
     for (uint32_t pos = 0; pos < g_wave.reg_count; pos++) {
         uint32_t i = order[pos];
@@ -853,9 +928,10 @@ static void fst_header(writer_t* w) {
         char* serialized = leaf_name(reg->name);
         if (!serialized) {
             free(order);
+            free(canonical_of);
             return;
         }
-        uint32_t canonical = selected_canonical(i);
+        uint32_t canonical = canonical_of[i];
         fstHandle alias = w->fst_handles[canonical];
         enum fstVarType type = FST_VT_VCD_WIRE;
         if (reg->var_kind == VAR_REAL) type = FST_VT_VCD_REAL;
@@ -868,6 +944,7 @@ static void fst_header(writer_t* w) {
         if (!handle) {
             wave_error("failed to create FST variable `%s`", reg->name);
             free(order);
+            free(canonical_of);
             return;
         }
         if (!alias) w->fst_handles[canonical] = handle;
@@ -876,6 +953,7 @@ static void fst_header(writer_t* w) {
     }
     scope_transition(w, previous, NULL);
     free(order);
+    free(canonical_of);
 }
 
 static void writer_close_file(writer_t* w) {
@@ -1054,14 +1132,17 @@ static void writer_event(writer_t* w, uint32_t first) {
 }
 
 static void vcd_off_values(writer_t* w) {
+    uint32_t* canonical = canonical_table();
+    if (!canonical) return;
     for (uint32_t i = 0; i < g_wave.reg_count; i++) {
-        if (!g_wave.regs[i].selected || selected_canonical(i) != i) continue;
+        if (!g_wave.regs[i].selected || canonical[i] != i) continue;
         char id[8];
         compact_id(i, id);
         if (g_wave.regs[i].var_kind == VAR_REAL) writer_printf(w, "rNaN %s\n", id);
         else if (g_wave.regs[i].width == 1u) writer_printf(w, "x%s\n", id);
         else writer_printf(w, "bx %s\n", id);
     }
+    free(canonical);
 }
 
 #ifndef LLG_WAVE_DELTAS
@@ -1496,6 +1577,7 @@ static void free_state(void) {
     for (uint32_t i = 0; i < g_wave.reg_count; i++) free(g_wave.regs[i].name);
     free(g_wave.regs);
     free(g_wave.map);
+    free(g_wave.names);
     free(g_wave.dirty);
     llg_mutex_destroy(&g_wave.mutex);
     llg_cond_destroy(&g_wave.not_empty);
@@ -1549,11 +1631,14 @@ static int32_t register_value(const char* name, const char* scopes, void* ptr,
         wave_error("invalid waveform registration");
         return -1;
     }
-    for (uint32_t i = 0; i < g_wave.reg_count; i++) {
-        if (strcmp(g_wave.regs[i].name, name) == 0) {
-            wave_error("duplicate waveform name `%s`", name);
-            return -1;
-        }
+    if (!reserve_names(g_wave.reg_count + 1u)) {
+        wave_error("out of memory while registering `%s`", name);
+        return -1;
+    }
+    uint32_t name_index = name_slot(name);
+    if (g_wave.names[name_index]) {
+        wave_error("duplicate waveform name `%s`", name);
+        return -1;
     }
     if (g_wave.reg_count == g_wave.reg_cap) {
         uint32_t cap = g_wave.reg_cap ? g_wave.reg_cap * 2u : 64u;
@@ -1582,6 +1667,7 @@ static int32_t register_value(const char* name, const char* scopes, void* ptr,
         wave_error("out of memory while registering `%s`", name);
         return -1;
     }
+    g_wave.names[name_index] = g_wave.reg_count;
     return 0;
 }
 

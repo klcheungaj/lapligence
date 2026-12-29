@@ -48,33 +48,95 @@ static void selftest_report(FILE* stream, int32_t severity, int32_t line, const 
     } \
 } while (0)
 
-static int32_t file_contains(const char* path, const char* needle) {
+static char* read_text(const char* path) {
     FILE* file = fopen(path, "rb");
-    if (!file) return 0;
+    if (!file) return NULL;
     if (llg_file_seek64(file, 0, SEEK_END) != 0) {
         fclose(file);
-        return 0;
+        return NULL;
     }
     int64_t size = llg_file_tell64(file);
     if (size < 0 || (uint64_t)size >= SIZE_MAX || llg_file_seek64(file, 0, SEEK_SET) != 0) {
         fclose(file);
-        return 0;
+        return NULL;
     }
     char* text = (char*)malloc((size_t)size + 1u);
     if (!text) {
         fclose(file);
-        return 0;
+        return NULL;
     }
     if (fread(text, 1u, (size_t)size, file) != (size_t)size) {
         free(text);
         fclose(file);
-        return 0;
+        return NULL;
     }
     text[size] = 0;
     fclose(file);
+    return text;
+}
+
+static int32_t file_contains(const char* path, const char* needle) {
+    char* text = read_text(path);
+    if (!text) return 0;
     int32_t found = strstr(text, needle) != NULL;
     free(text);
     return found;
+}
+
+static uint32_t file_count(const char* path, const char* needle) {
+    char* text = read_text(path);
+    if (!text) return 0;
+    uint32_t count = 0;
+    size_t length = strlen(needle);
+    for (const char* at = strstr(text, needle); at; at = strstr(at + length, needle)) count++;
+    free(text);
+    return count;
+}
+
+#define SCALE_COUNT 32768u
+
+// Registration, aliasing and the header stay linear in the number of
+// registrations: every alias of one address keeps the identifier of its first
+// selected name, and a repeated name is still refused after the name set grew
+// many times.
+static int32_t many_registrations(const char* path) {
+    sv4_t shared = SV4_C(1, 1);
+    sv4_t* cells = (sv4_t*)calloc(SCALE_COUNT, sizeof(sv4_t));
+    char name[48];
+    int32_t ok = 0;
+    if (!cells) goto done;
+    for (uint32_t i = 0; i < SCALE_COUNT; i++) cells[i] = SV4_C(i & 0xffu, 8);
+    if (llg_wave_model_init(1) != 0) goto done;
+    if (llg_wave_register_sv4("top\037clk", &shared, 1) != 0) goto done;
+    for (uint32_t i = 0; i < SCALE_COUNT; i++) {
+        snprintf(name, sizeof name, "top\037mem[%" PRIu32 "]", i);
+        if (llg_wave_register_sv4(name, &cells[i], 8) != 0) goto done;
+        snprintf(name, sizeof name, "top\037u%" PRIu32 "\037clk", i);
+        if (llg_wave_register_sv4(name, &shared, 1) != 0) goto done;
+    }
+    llg_wave_file(path, 0);
+    llg_wave_dumpvars(0);
+    llg_wave_slot_end(0);
+    if (llg_wave_close(0) != 0) goto done;
+    if (file_count(path, "$var wire 1 ! clk $end") != SCALE_COUNT + 1u ||
+        file_count(path, "$var wire 1 ") != SCALE_COUNT + 1u ||
+        file_count(path, "$var wire 8 ") != SCALE_COUNT || file_count(path, "\n1!\n") != 1u)
+        goto done;
+    // The refusal reports one SIM-018 error and fails the close.
+    if (llg_wave_model_init(1) != 0) goto done;
+    for (uint32_t i = 0; i < SCALE_COUNT; i++) {
+        snprintf(name, sizeof name, "top\037mem[%" PRIu32 "]", i);
+        if (llg_wave_register_sv4(name, &cells[i], 8) != 0) goto done;
+    }
+    ok = llg_wave_register_sv4("top\037mem[12345]", &shared, 1) != 0;
+    if (llg_wave_close(0) == 0) ok = 0;
+done:
+    if (cells)
+        for (uint32_t i = 0; i < SCALE_COUNT; i++) sv4_destroy(&cells[i]);
+    free(cells);
+    sv4_destroy(&shared);
+    (void)remove(path);
+    return ok;
 }
 
 #ifndef LLG_WAVE_DELTAS
@@ -215,6 +277,7 @@ int main(void) {
 #ifndef LLG_WAVE_DELTAS
     CHECK(restored_and_ordered("llg_wave_restore_selftest.vcd"));
 #endif
+    CHECK(many_registrations("llg_wave_scale_selftest.vcd"));
 
     sv4_replace(&packed, SV4_C(0, 8));
     CHECK(llg_wave_model_init(1) == 0);
