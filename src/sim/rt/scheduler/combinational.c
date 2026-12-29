@@ -900,15 +900,12 @@ LLG_CO_INLINE void comb_mark_readers_bits(const llg_comb_fanout_t* fanout, uint3
     if (fanout->count) comb_mark_readers_bits_walk(fanout, lsb, count, diff);
 }
 
-// llg_net_store_part of the words (`a`, `b`) of `count` (1..64) bits, once
-// clipped to the net: the bits are compared, marked and set on the words of
-// the resolved value, without a descriptor where the value keeps its planes
-// (value/class.h).
-LLG_INTERNAL LLG_WARM void llg_net_store_bits_v(llg_net_t* net, int64_t low, uint32_t count,
-                                                uint64_t a, uint64_t b, uint32_t output) {
-    if (!net || !region_can_mutate("net write")) return;
-    uint32_t lsb;
-    if (!llg_nv_window(net->width, low, &count, &a, &b, &lsb)) return;
+// llg_net_store_part of the words (`a`, `b`) of `count` (1..64) bits from
+// `lsb`, all inside the net, the words masked to them: the bits are
+// compared, marked and set on the words of the resolved value, without a
+// descriptor where the value keeps its planes (value/class.h).
+LLG_CO_INLINE void net_store_inside(llg_net_t* net, uint32_t lsb, uint32_t count, uint64_t a,
+                                    uint64_t b, uint32_t output) {
     sv4_t* target = &net->resolved;
     uint64_t diff =
         (llg_nv_range_a(target, lsb, count) ^ a) | (llg_nv_range_b(target, lsb, count) ^ b);
@@ -941,6 +938,40 @@ LLG_INTERNAL LLG_WARM void llg_net_store_bits_v(llg_net_t* net, int64_t low, uin
     llg_nv_descriptor_end(&value);
     if (row) change_row_mark(row, marked);
     if (net->n_aliases) llg_net_alias_refresh_range(net, lsb, lsb + count - 1u);
+}
+
+// net_store_inside of bits a driver names inside the net (llg_net_store_in).
+LLG_CO_INLINE void net_store_in(llg_net_t* net, int64_t low, uint32_t count, uint64_t a,
+                                uint64_t b, uint32_t output) {
+    if (!net || !region_can_mutate("net write")) return;
+#ifdef LLG_CO_DEBUG
+    if (low < 0 || !count || count > 64u || (uint64_t)low + count > net->width) {
+        llg_msg(LLG_MSG_INTERNAL, NULL, "plain net store outside its net");
+        abort();
+    }
+#endif
+    net_store_inside(net, (uint32_t)low, count, a & LLG_CW_MASK(count), b & LLG_CW_MASK(count),
+                     output);
+}
+
+LLG_INTERNAL LLG_WARM void llg_net_store_bits_v(llg_net_t* net, int64_t low, uint32_t count,
+                                                uint64_t a, uint64_t b, uint32_t output) {
+    if (!net || !region_can_mutate("net write")) return;
+    uint32_t lsb;
+    if (!llg_nv_window(net->width, low, &count, &a, &b, &lsb)) return;
+    net_store_inside(net, lsb, count, a, b, output);
+}
+
+LLG_INTERNAL LLG_WARM void llg_net_store_in_v(llg_net_t* net, int64_t low, uint32_t count,
+                                              uint64_t a, uint64_t b, uint32_t output) {
+    net_store_in(net, low, count, a, b, output);
+}
+
+LLG_INTERNAL LLG_WARM void llg_net_store_in(llg_net_t* net, int64_t low, uint32_t count,
+                                            const sv4_t* value, uint32_t output) {
+    // The sign only feeds LLG_CO_DEBUG's shape check of the read.
+    net_store_in(net, low, count, LLG_NV_A(value, count, llg_sv4_signed(*value)),
+                 LLG_NV_B(value, count, llg_sv4_signed(*value)), output);
 }
 
 LLG_INTERNAL LLG_WARM void llg_net_store_bits(llg_net_t* net, int64_t low, uint32_t count,

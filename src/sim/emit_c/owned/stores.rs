@@ -18,6 +18,29 @@ fn net_part_count(left: i64, right: i64) -> Result<u32, String> {
         .ok_or_else(|| "a plain net part has ascending bounds".to_owned())
 }
 
+/// The value of a select's index that is a known, non-negative constant.
+fn known_index(expr: &IrExpr) -> Option<i64> {
+    match &expr.kind {
+        IrExprKind::Const(constant)
+            if expr.width == constant.width && expr.signed == constant.signed =>
+        {
+            narrow::known_constant(constant)
+                .filter(|value| !constant.signed || value >> (constant.width - 1) & 1 == 0)
+                .and_then(|value| i64::try_from(value).ok())
+        }
+        _ => None,
+    }
+}
+
+/// The low bit of a store at `low` where it is a known constant.
+fn known_store_low(low: &StoreLow<'_>) -> Option<i64> {
+    match low {
+        StoreLow::Known(low) => Some(*low),
+        StoreLow::Bit(index) => known_index(index),
+        StoreLow::Part { index, back } => known_index(index).map(|index| index - i64::from(*back)),
+    }
+}
+
 /// A C literal of `value` as `int64_t`.
 fn int64_literal(value: i64) -> String {
     if value == i64::MIN {
@@ -1751,7 +1774,9 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// `llg_net_store_bits_v` with the words of a known constant or of a
     /// narrow tree that needs no test; otherwise `llg_net_store_bits` with a
     /// descriptor, which a narrow or wide tree writes from both its
-    /// renderings and storage is read through in place. A select's position
+    /// renderings and storage is read through in place. Bits of at most 64
+    /// at a known position inside the net take `llg_net_store_in_v` and
+    /// `llg_net_store_in` instead, which apply no window. A select's position
     /// is pure (plain groups are driven at constant positions), so evaluating
     /// it before the value moves no effect. `Ok(false)`: not such a store,
     /// and nothing was emitted; the general store takes it with the same
@@ -1791,7 +1816,7 @@ impl<'a, 'm> Frame<'a, 'm> {
             _ => return Err("a plain net store lost its target".to_owned()),
         };
         let cancellation_mark = self.cancellation_mark();
-        let low = self.store_low(match lhs {
+        let low = match lhs {
             IrLhs::Whole(_) => StoreLow::Known(0),
             IrLhs::Part(_, _, right, _) => StoreLow::Known(*right),
             IrLhs::Bit(_, idx, _) => StoreLow::Bit(idx),
@@ -1800,13 +1825,26 @@ impl<'a, 'm> Frame<'a, 'm> {
                 back: if *negative { count - 1 } else { 0 },
             },
             _ => return Err("a plain net store lost its select".to_owned()),
-        })?;
+        };
+        let inside = count <= u64::BITS
+            && known_store_low(&low).is_some_and(|low| {
+                low >= 0
+                    && low
+                        .checked_add(i64::from(count))
+                        .is_some_and(|end| end <= i64::from(group.width))
+            });
+        let entry = if inside {
+            "llg_net_store_in"
+        } else {
+            "llg_net_store_bits"
+        };
+        let low = self.store_low(low)?;
         let output = self.comb_net_output(&name);
         let consumer = WordsConsumer::new(
-            format!("llg_net_store_bits_v(&{name}, {low}, {count}u, "),
+            format!("{entry}_v(&{name}, {low}, {count}u, "),
             format!(", {output});"),
             (
-                format!("llg_net_store_bits(&{name}, {low}, {count}u, "),
+                format!("{entry}(&{name}, {low}, {count}u, "),
                 format!(", {output});"),
             ),
         );
@@ -1847,16 +1885,6 @@ impl<'a, 'm> Frame<'a, 'm> {
     /// for an unknown index), so no select plan is built. The entries apply
     /// the window rule of IEEE 1800-2009 11.5.1 to bits outside the target.
     fn store_low(&mut self, low: StoreLow<'_>) -> Result<String, String> {
-        let constant = |expr: &IrExpr| match &expr.kind {
-            IrExprKind::Const(constant)
-                if expr.width == constant.width && expr.signed == constant.signed =>
-            {
-                narrow::known_constant(constant)
-                    .filter(|value| !constant.signed || value >> (constant.width - 1) & 1 == 0)
-                    .and_then(|value| i64::try_from(value).ok())
-            }
-            _ => None,
-        };
         match low {
             StoreLow::Known(low) => Ok(int64_literal(low)),
             // A low bit that is the select's index is spelled as the index's
@@ -1864,12 +1892,12 @@ impl<'a, 'm> Frame<'a, 'm> {
             // record field its other uses of the index read
             // (`model/sharing.rs`).
             StoreLow::Bit(index) | StoreLow::Part { index, back: 0 }
-                if constant(index).is_some() =>
+                if known_index(index).is_some() =>
             {
-                Ok(format!("(int64_t){}ULL", constant(index).unwrap_or(0)))
+                Ok(format!("(int64_t){}ULL", known_index(index).unwrap_or(0)))
             }
-            StoreLow::Part { index, back } if constant(index).is_some() => Ok(int64_literal(
-                constant(index).unwrap_or(0) - i64::from(back),
+            StoreLow::Part { index, back } if known_index(index).is_some() => Ok(int64_literal(
+                known_index(index).unwrap_or(0) - i64::from(back),
             )),
             StoreLow::Bit(index) => {
                 let index = self.index(index)?;

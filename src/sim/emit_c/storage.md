@@ -130,7 +130,9 @@ A value of 1 to 64 bits costs its native operations and one descriptor store
   narrow tree whose native rendering needs no test, otherwise
   `llg_net_store_bits` with a descriptor, which a narrow tree fills from both
   its branches (`narrow_consume_assigned_once`), a wide tree binds
-  (`llg_class_view`) and storage is read through in place. Instance bodies
+  (`llg_class_view`) and storage is read through in place. Bits of at most
+  64 at a known position wholly inside the net take `llg_net_store_in_v` and
+  `llg_net_store_in`, the same forms without the window. Instance bodies
   share with the low bit as a record field (`model/sharing.rs`).
 - A blocking store of 1 to 64 bits into a bit, a part whose bits do not
   reverse, an indexed part or a one-step packed select of a variable, a

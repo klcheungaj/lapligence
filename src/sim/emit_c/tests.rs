@@ -323,15 +323,33 @@ fn plain_net_driver_converts_two_state_select() {
         },
     );
     let rendered = render(&model).unwrap();
-    let store = "llg_net_store_bits(&net, 4LL, 4u, &_llg_t[0], LLG_COMB_PUBLISH);";
+    // The part lies inside the net: the entry applies no window.
+    let store = "llg_net_store_in(&net, 4LL, 4u, &_llg_t[0], LLG_COMB_PUBLISH);";
     let conversion = rendered.find("sv4_to_two_state_to(&_llg_t[0], ").unwrap();
     assert!(conversion < rendered.find(store).unwrap(), "{rendered}");
     assert_eq!(
-        rendered.matches("llg_net_store_bits").count(),
+        rendered.matches("llg_net_store_in").count(),
         1,
         "{rendered}"
     );
+    assert!(!rendered.contains("llg_net_store_bits"), "{rendered}");
     assert!(!rendered.contains("llg_net_write_selected"), "{rendered}");
+    // A part partly outside the net keeps the windowed entry.
+    let mut model = plain_model();
+    add_test_process(
+        &mut model,
+        IrStmt::Assign {
+            lhs: IrLhs::Part(0, 9, 6, true),
+            rhs: IrExpr::try_new(IrExprKind::Fill(2), 4, false, Some(2)).unwrap(),
+            nba: false,
+        },
+    );
+    let rendered = render(&model).unwrap();
+    assert!(
+        rendered.contains("llg_net_store_bits(&net, 6LL, 4u, &_llg_t[0], LLG_COMB_PUBLISH);"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("llg_net_store_in"), "{rendered}");
     // A signal may hold X or Z: its tree's exact branch converts to two
     // states, and the one store takes the descriptor both branches wrote.
     let mut model = plain_model();
@@ -346,11 +364,11 @@ fn plain_net_driver_converts_two_state_select() {
     let rendered = render(&model).unwrap();
     let body = &rendered[rendered.find("llg_comb_describe").unwrap_or(0)..];
     assert_eq!(
-        body.matches("llg_net_store_bits(&net, 4LL, 4u, &").count(),
+        body.matches("llg_net_store_in(&net, 4LL, 4u, &").count(),
         1,
         "{rendered}"
     );
-    assert!(!body.contains("llg_net_store_bits_v("), "{rendered}");
+    assert!(!body.contains("llg_net_store_in_v("), "{rendered}");
     // On the compact backend in line: the signal's known ones, no unknown
     // bit (`narrow/xforms.rs`).
     assert!(!rendered.contains("sv4_to_two_state"), "{rendered}");

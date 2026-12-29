@@ -315,7 +315,9 @@ driver slot: its drivers store their bits into `resolved` through
 `llg_net_store_bits_v` (a value of at most 64 bits as its words) and
 `llg_net_store_bits` (a descriptor) at the select's low bit, which may place
 the bits partly or wholly outside the net, keeping only those inside
-(IEEE 1800-2009 11.5.1; "Plain groups" in `combinational.c`). They take the
+(IEEE 1800-2009 11.5.1; "Plain groups" in `combinational.c`), or through
+`llg_net_store_in_v` and `llg_net_store_in`, the same stores without that
+window for bits the emitter places wholly inside the net. They take the
 same rule for a part (`comb_plain_part`, marking only the readers of the
 changed bits, by a word mask for a narrow part), set a narrow part in the
 words of `resolved` where no B plane appears or goes, publish the part

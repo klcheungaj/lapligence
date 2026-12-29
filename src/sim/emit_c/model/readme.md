@@ -172,7 +172,8 @@ in generate-instance bodies so may the constant bounds of `sv4_part_select` and
 `sv4_part_select_to` (a genvar-dependent part-select actual folded per
 iteration), the same bound in the select's native form (`LLG_NV_PART`,
 `LLG_NV_SLICE_A`, `LLG_NV_SLICE_B`) and the low bit of a plain net group's
-store (`llg_net_store_bits`, `llg_net_store_bits_v`), as `int64_t` operands,
+store (`llg_net_store_bits`, `llg_net_store_bits_v`, `llg_net_store_in`,
+`llg_net_store_in_v`), as `int64_t` operands,
 and so may a decimal cell subscript of a model array operand (`array[3]`) or
 the cell argument of `llg_fixed_array_cell(&array, 3)` (an iteration's own
 cells, in its wait dependencies and outputs), as `size_t` operands. Operands of one

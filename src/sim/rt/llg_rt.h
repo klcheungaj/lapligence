@@ -2969,11 +2969,17 @@ LLG_INTERNAL void llg_comb_store_cells(sv4_t* cells, uint64_t count, const sv4_t
 // (value/class.h); llg_net_store_bits takes `value`, a descriptor of exactly
 // `count` bits. `output` is a member's output index of `&net->resolved`,
 // whose store takes the plain-store rule as llg_comb_store does, or
-// LLG_COMB_PUBLISH.
+// LLG_COMB_PUBLISH. llg_net_store_in_v and llg_net_store_in are the same
+// stores of 1 to 64 bits the emitter places wholly inside the net (`low` at
+// least 0, `low + count` at most its width), so they apply no window.
 LLG_INTERNAL void llg_net_store_bits_v(llg_net_t* net, int64_t low, uint32_t count, uint64_t a,
                                        uint64_t b, uint32_t output);
 LLG_INTERNAL void llg_net_store_bits(llg_net_t* net, int64_t low, uint32_t count,
                                      const sv4_t* value, uint32_t output);
+LLG_INTERNAL void llg_net_store_in_v(llg_net_t* net, int64_t low, uint32_t count, uint64_t a,
+                                     uint64_t b, uint32_t output);
+LLG_INTERNAL void llg_net_store_in(llg_net_t* net, int64_t low, uint32_t count,
+                                   const sv4_t* value, uint32_t output);
 // Current process while the scheduler is inside one llg_co_run call or a
 // plain final call; NULL during initialization, scheduler bookkeeping, and
 // callbacks without a process. The scheduler sets and clears this around
