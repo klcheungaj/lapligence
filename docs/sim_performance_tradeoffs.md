@@ -4298,6 +4298,52 @@ processes or clock edges, at the cost of a few bytes per object.
   wins, spreads 13% to 28%), ambiguous. Peak RSS: `tb03` +0.4 MB (0.4%),
   `tb01` +0.25 MB (0.2%), the rows unchanged.
 
+### Narrow change records in their rows; wide plain commits
+
+- **Trade-off:** the first deferred write of a turn to a storage opened a
+  full change record (`llg_change_t`, from a pool) with its
+  value before, a cursor in the row, a serial and the fields bound markers,
+  contents markers, late cells and watches need, and the check closed and
+  returned it. In `tb01`, `tb03` and `tb08` most records are of packed
+  values of at most 64 bits whose row has only waiters and the members'
+  fanout. Separately, a nonblocking commit into a row only members read was
+  a plain store only up to 64 bits; a wider value took the ordinary write
+  and a record (56.7 million of the 59 million wide records of `tb03`).
+- **Decision:** such a storage's row keeps a narrow record of one 64-byte
+  line from its first record until the row is freed
+  (`llg_change_narrow_t`, "Narrow records" in `dependencies.c`, blocks of
+  64 lines, memory on use). A deferred write stores the value's two words,
+  a serial and the cursor and appends a tagged entry to the turn's list;
+  the check settles it with the same cursor and serial as a packed
+  record's check (`sig_settle`), so edges, waits, the members' marks,
+  sampled values, clocking and waves see the same values and order. Bound
+  or contents markers, late cells, write walkers, value watches (VPI
+  value-change callbacks) and a rowless record to move keep the full
+  record; a marker bound, an array marked or a watch added while narrow
+  records are open turns them into full records in place, keeping their
+  position, serial and value before, so a subscriber added in the turn
+  sees what it saw before. The commit into a row only members read is a
+  plain store at any width under the plain-store rule. No per-target
+  tunable.
+  - Not taken: dropping the before-image when no subscriber needs an edge:
+    every row with waiters still needs the value before to tell a change
+    from a write undone in the turn (T1-D11), so the record keeps it.
+  - Open: `tb01` writes 111 million times per run through bound markers and
+    rowless storage (marker rows only members read); those keep full
+    records.
+- **Evidence:** CPU time of five alternating rounds per row, base the dev
+  head it merges, on one CPU per row (load 9 falling to 2): `tb03` 1.05x
+  (5/5), `tb01` 1.03x (5/5), `tb08` 1.02x (3/5; five more rounds under load
+  up to 26 pool to 1.08x, 6/10), `tb19` 0.99x (3/5). Profiles (997 Hz): the
+  publication share of `tb03` 9.8% -> 6.7%, `tb08` 10.6% -> 9.1%, `tb01`
+  11.9% -> 11.4%. Outputs are the same on the 38 design testbenches (also
+  with `LLG_CO_DEBUG`), the perf rows and 233 fixtures in the default,
+  `--no-opt`, `--vpi` and `--wave` modes. Perf rows: millisecond rows move
+  within their spread; `assertions.sv` x100 +3.2% after ten rounds (3/10
+  wins, its publication share 11.9% -> 8.8%), ambiguous. Peak RSS: the
+  design testbenches unchanged (`tb03` -0.2%), small rows by at most one
+  256 kB step.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
