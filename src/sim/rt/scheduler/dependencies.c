@@ -1207,6 +1207,8 @@ static LLG_HOT void change_narrow_open(llg_wait_source_t* row, const sv4_t* targ
 #endif
     llg_change_narrow_t* narrow = row->narrow;
     if (LLG_CO_UNLIKELY(narrow == NULL)) narrow = change_narrow_attach(row);
+    // The shape only feeds LLG_CO_DEBUG's check of the read.
+    (void)target;
     narrow->before_a = LLG_NV_A(before, llg_sv4_width(*target), llg_sv4_signed(*target));
     narrow->before_b = LLG_NV_B(before, llg_sv4_width(*target), llg_sv4_signed(*target));
     narrow->serial = ++g.change_serial;
