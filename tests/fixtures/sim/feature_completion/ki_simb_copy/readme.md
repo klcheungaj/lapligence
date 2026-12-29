@@ -19,6 +19,11 @@ refer to `docs/specification/SystemVerilog-1800-2009.txt`.
 - `cells.sv`: the cells of one net array, each a copy of a lane's register,
   read at constant indices, one through a chain of two copies; the cells of
   a second array are also read at a run-time index and keep their copies.
+- `cell_parts.sv`: bit ranges of constant cells of net arrays. A copy the
+  testbench reads waits on part of a forwarded cell, so its sensitivity
+  moves to the cell's source; `always @*` and an event control wait on parts
+  of cells in their bodies, which keeps those cells' copies; `always_comb`
+  and a chain of copies read parts of cells; the source takes x and z.
 - `forced.sv`: the testbench forces and releases a copy, which keeps its
   process; a copy of it reads it, and a copy nothing forces is forwarded.
 - `observers.sv`: `$monitor`, a hierarchical name, a function, a concurrent

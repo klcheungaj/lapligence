@@ -68,6 +68,25 @@ fn constant_cells_of_a_net_array_are_read_at_their_source() {
     }
 }
 
+/// Readers of bit ranges of forwarded cells wait on the cells' source: a
+/// copy the testbench reads, whose sensitivity names part of a cell, and
+/// `always @*`, `always_comb` and a chain of copies inside the instance. The
+/// testbench's own cell copy goes; the inverting one and `slot` stay.
+#[test]
+fn readers_of_parts_of_cells_wait_on_their_source() {
+    assert_eq!(members("cell_parts", "tb.assign"), (2, 3));
+    for args in MODES {
+        sim_cli::run_case_with_args(
+            SUITE,
+            "cell_parts",
+            include_str!("../fixtures/sim/feature_completion/ki_simb_copy/cell_parts.out"),
+            "INFO: cell_parts.sv:40:5: [SIM-001] (tb @ 4 ns) $finish called\n",
+            &[],
+            args,
+        );
+    }
+}
+
 /// A forced copy keeps its process; the copy of it reads it, and the copy
 /// nothing forces reads its source.
 #[test]

@@ -427,6 +427,12 @@ fn a_long_chain_collapses() {
 /// The outcome of each copy of `source` (top `tb`), forwarded as a model without the VPI
 /// catalog, by its process label, in process order.
 fn outcomes_of(source: &str) -> Vec<(String, CopyOutcome)> {
+    forwarded(source).1
+}
+
+/// The model of `source` (top `tb`) after forwarding without the VPI catalog, with
+/// [`outcomes_of`].
+fn forwarded(source: &str) -> (IrModel, Vec<(String, CopyOutcome)>) {
     let compiled = crate::core::compile::compile_sources_checked(
         &[crate::core::compile::OwnedSource::compilation_unit(
             "copies.sv",
@@ -447,7 +453,62 @@ fn outcomes_of(source: &str) -> Vec<(String, CopyOutcome)> {
         .map(|copy| model.processes[copy.process].label.clone())
         .collect::<Vec<_>>();
     let outcomes = forward_copies(&mut model, &lowered.copy_facts);
-    labels.into_iter().zip(outcomes).collect()
+    let outcomes = labels.into_iter().zip(outcomes).collect();
+    (model, outcomes)
+}
+
+/// A dependency on a bit range of a net-array cell names the cell inside its range: a reader
+/// kept apart that waits on part of a forwarded cell waits on the cell's source instead, and a
+/// procedure that waits on part of a cell in its body keeps the cell's copy.
+#[test]
+fn readers_of_a_part_of_a_cell_wait_on_the_source_or_keep_the_copy() {
+    let (model, outcomes) = forwarded(
+        "module m(input logic [3:0][7:0] w, input logic [3:0][7:0] v, output wire [15:0] slot,
+                  output logic [7:0] seen);
+           wire [3:0][7:0] na [0:1];
+           assign na[1] = w;
+           assign slot = na[1][3:2];
+           assign na[0] = v;
+           always @(na[0][1:0]) seen = seen + 8'd1;
+         endmodule
+         module tb;
+           logic [3:0][7:0] w, v;
+           wire [15:0] slot;
+           wire [7:0] seen;
+           m u(.w, .v, .slot, .seen);
+           always @(slot) $display(\"%h\", slot);
+         endmodule",
+    );
+    let outcomes = outcomes
+        .into_iter()
+        .map(|(_, outcome)| outcome)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes[..2],
+        [CopyOutcome::Forwarded, CopyOutcome::OtherInstance],
+        "{outcomes:?}"
+    );
+    assert_ne!(outcomes[2], CopyOutcome::Forwarded, "{outcomes:?}");
+    let array = model
+        .arrays
+        .iter()
+        .position(|array| array.net.is_some())
+        .expect("the net array");
+    let names_the_array = |dependency: &IrDependency| {
+        let mut whole = dependency;
+        while let IrDependency::PackedRange { storage, .. } = whole {
+            whole = storage;
+        }
+        matches!(whole, IrDependency::ArrayElement { array: named, index: 1 } if *named == array)
+    };
+    for process in &model.processes {
+        if let IrShape::SensLoop { reads } = &process.shape {
+            assert!(!reads.iter().any(names_the_array), "{reads:?}");
+        }
+        if let Some(reads) = &process.member_reads {
+            assert!(!reads.iter().any(names_the_array), "{reads:?}");
+        }
+    }
 }
 
 /// The cells of a net array that the design reads only at constant indices are forwarded, each

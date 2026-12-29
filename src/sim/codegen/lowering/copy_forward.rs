@@ -375,7 +375,8 @@ fn rewrite_readers(
         );
     }
     let signals = &model.signals;
-    let dependency_target = |dependency: &IrDependency| match dependency {
+    // A bit range of a forwarded target maps to all of its source's dependencies.
+    let dependency_target = |dependency: &IrDependency| match whole_dependency(dependency) {
         IrDependency::ArrayElement { array, index } => {
             refs.cells.signal(*array, *index).and_then(forwarded)
         }
@@ -428,6 +429,15 @@ fn rewrite_readers(
             remap(reads);
         }
     }
+}
+
+/// The storage `dependency` names, inside any bit range of it.
+fn whole_dependency(dependency: &IrDependency) -> &IrDependency {
+    let mut whole = dependency;
+    while let IrDependency::PackedRange { storage, .. } = whole {
+        whole = storage;
+    }
+    whole
 }
 
 /// Drop the processes of the forwarded copies in `by_storage` and the storage of their targets,
@@ -837,7 +847,7 @@ impl StorageRefs for Recorder<'_> {
 
     fn dependency(&mut self, dependency: &IrDependency) {
         self.refs.pending = None;
-        match dependency {
+        match whole_dependency(dependency) {
             IrDependency::ArrayElement { array, index } if self.refs.cells.holds(*array) => {
                 match self.refs.cells.signal(*array, *index) {
                     Some(signal) => {
