@@ -2354,10 +2354,13 @@ processes or clock edges, at the cost of a few bytes per object.
   constant indices. Generate iterations that shared a copy as an
   intermediate no longer join one group through it (T1-D19): each
   statement that stores a target forms a group of its own.
-- **Evidence:** copies forwarded: 5,632 in `tb04` (about 47 % of its
-  member evaluations by the per-member counts of the gap review), 5,329 in
-  `tb02` (39 %) and `tb06` (28 %), 5,356 in `tb05` (35 %), 12,260 in `tb03`
-  (26 %), 2,315 in `tb07`. Alternating runs on one CPU, 5 rounds: `tb04`
+- **Evidence:** copies forwarded: 16,200 in `tb10`, 10,724 in `tb03`,
+  5,408 in `tb04`, 4,636 in `tb05`, 4,609 in `tb02` and `tb06`, 2,219 in
+  `tb07`; most copies kept are named by a hierarchical name, an assertion
+  or a sampled value, or read through a port. Member evaluations, counted
+  per member over a run: `tb07` 296.5M to 127.0M (-57 %), `tb04` 686.9M to
+  364.2M (-47 %), `tb02` 660.6M to 440.5M (-33 %), `tb05` 143.1M to 101.9M
+  (-29 %). Alternating runs on one CPU, 5 rounds: `tb04`
   1.29x (5/5 faster), `tb02` 1.23x (5/5), `tb07` 1.25x (5/5), `tb05` 1.14x
   (4/5), `tb06` 1.14x (5/5), `tb03` 1.08x (5/5); `tb19` 0.97x over 10
   rounds (4/10 faster, its fastest run the tip's) with 0.06 % fewer
