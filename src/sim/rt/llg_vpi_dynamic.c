@@ -836,18 +836,22 @@ static LLG_OUTLYING int32_t dyn_assoc_step(const dyn_place_t* place, size_t posi
     int32_t string_key;
     if (place->shape->values) {
         const llg_assoc_value_t* array = (const llg_assoc_value_t*)place->storage;
-        if (position >= array->size) return 0;
+        const llg_assoc_value_entry_t* entry =
+            llg_assoc_tree_at(&array->entries, sizeof(*entry), position);
+        if (!entry) return 0;
         string_key = array->key_kind == LLG_ASSOC_STRING;
-        key = &array->entries[position].integral_key;
-        text = array->entries[position].string_key;
-        length = array->entries[position].string_length;
+        key = &entry->key.integral;
+        text = entry->key.string;
+        length = entry->key.length;
     } else {
         const llg_assoc_t* array = (const llg_assoc_t*)place->storage;
-        if (position >= array->size) return 0;
+        const llg_assoc_entry_t* entry =
+            llg_assoc_tree_at(&array->entries, sizeof(*entry), position);
+        if (!entry) return 0;
         string_key = array->key_kind == LLG_ASSOC_STRING;
-        key = &array->entries[position].integral_key;
-        text = array->entries[position].string_key;
-        length = array->entries[position].string_length;
+        key = &entry->key.integral;
+        text = entry->key.string;
+        length = entry->key.length;
     }
     memset(step, 0, sizeof(*step));
     if (string_key) {

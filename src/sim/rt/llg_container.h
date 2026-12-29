@@ -1173,18 +1173,55 @@ uint64_t llg_queue_ref_identity(const llg_queue_t* queue, uint64_t index);
 sv4_t llg_queue_ref_read(const llg_queue_t* queue, uint64_t identity);
 int32_t llg_queue_ref_write(llg_queue_t* queue, uint64_t identity, sv4_t value);
 
+/* The key of an associative entry: an integral or class-handle key, or the
+ * bytes of a string key; the part the index type does not use is empty. */
+typedef struct {
+    sv4_t integral;
+    uint8_t* string;
+    size_t length;
+} llg_assoc_key_t;
+
+/* The entries of an associative array in key order (container/assoc_tree.c):
+ * a B+ tree whose leaves hold the entries, each starting with its
+ * llg_assoc_key_t, so insert, delete and lookup by key take O(log n) and
+ * appending in key order fills whole leaves. An array of at most one leaf
+ * keeps it as its root, grown as a single block. Internal nodes count the
+ * entries below each child, so the entry at a position (key order) is found
+ * in O(log n). An entry pointer stays valid until the next insert or delete. */
+typedef struct {
+    void* root;
+    size_t size;
+    uint32_t height;
+} llg_assoc_tree_t;
+
+/* A position in key order for llg_assoc_tree_first/last and
+ * llg_assoc_iter_next/prev. */
+typedef struct {
+    void* leaf;
+    uint32_t index;
+    uint32_t stride;
+} llg_assoc_iter_t;
+
+/* The first or last entry (entries of `stride` bytes), or NULL when empty;
+ * `iter` then steps from it. */
+void* llg_assoc_tree_first(const llg_assoc_tree_t* tree, size_t stride,
+                           llg_assoc_iter_t* iter);
+void* llg_assoc_tree_last(const llg_assoc_tree_t* tree, size_t stride,
+                          llg_assoc_iter_t* iter);
+void* llg_assoc_iter_next(llg_assoc_iter_t* iter);
+void* llg_assoc_iter_prev(llg_assoc_iter_t* iter);
+/* The entry at `index` in key order, or NULL past the end. */
+void* llg_assoc_tree_at(const llg_assoc_tree_t* tree, size_t stride,
+                        size_t index);
+
 /* Associative storage for recursive/non-packed elements. */
 typedef struct {
-    sv4_t integral_key;
-    uint8_t* string_key;
-    size_t string_length;
+    llg_assoc_key_t key;
     llg_value_t value;
 } llg_assoc_value_entry_t;
 
 struct llg_assoc_value_t {
-    llg_assoc_value_entry_t* entries;
-    size_t size;
-    size_t capacity;
+    llg_assoc_tree_t entries;
     const llg_value_desc_t* element;
     uint8_t key_kind;
     /* See llg_assoc_t.key_class. */
@@ -1315,16 +1352,12 @@ enum {
 };
 
 typedef struct {
-    sv4_t integral_key;
-    uint8_t* string_key;
-    size_t string_length;
+    llg_assoc_key_t key;
     sv4_t value;
 } llg_assoc_entry_t;
 
 typedef struct llg_assoc_t {
-    llg_assoc_entry_t* entries;
-    size_t size;
-    size_t capacity;
+    llg_assoc_tree_t entries;
     uint32_t element_width;
     int8_t element_signed;
     uint8_t element_two_state;

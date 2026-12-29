@@ -44,15 +44,54 @@ void llg_assoc_value_init_class(llg_assoc_value_t* array,
     array->key_class = 1;
 }
 
-void llg_assoc_value_delete(llg_assoc_value_t* array) {
-    int32_t changed = array->size != 0;
-    llg_native_refs_outdate_all(&array->references);
-    for (size_t i = 0; i < array->size; ++i) {
-        sv4_destroy(&array->entries[i].integral_key);
-        free(array->entries[i].string_key);
-        llg_value_drop(&array->entries[i].value);
+static uint8_t llg_assoc_value_order(const llg_assoc_value_t* array) {
+    return llg_assoc_order_of(array->key_kind, array->key_class);
+}
+
+static llg_assoc_value_entry_t* llg_assoc_value_find(const llg_assoc_value_t* array,
+                                                     const llg_assoc_key_t* key) {
+    return llg_assoc_tree_find(&array->entries, sizeof(llg_assoc_value_entry_t),
+                               llg_assoc_value_order(array), key);
+}
+
+static llg_assoc_value_entry_t* llg_assoc_value_find_integral(
+    const llg_assoc_value_t* array, sv4_t key) {
+    llg_assoc_key_t probe = llg_assoc_integral_probe(key);
+    return llg_assoc_value_find(array, &probe);
+}
+
+static llg_assoc_value_entry_t* llg_assoc_value_find_string(
+    const llg_assoc_value_t* array, const void* key, size_t key_length) {
+    llg_assoc_key_t probe = llg_assoc_string_probe(key, key_length);
+    return llg_assoc_value_find(array, &probe);
+}
+
+static llg_assoc_value_entry_t* llg_assoc_value_first_entry(
+    const llg_assoc_value_t* array, llg_assoc_iter_t* iter) {
+    return llg_assoc_tree_first(&array->entries, sizeof(llg_assoc_value_entry_t), iter);
+}
+
+static const llg_assoc_value_entry_t* llg_assoc_value_entry_at(
+    const llg_assoc_value_t* array, size_t position) {
+    return llg_assoc_tree_at(&array->entries, sizeof(llg_assoc_value_entry_t), position);
+}
+
+/* Destroy every entry and free the tree. */
+static void llg_assoc_value_entries_clear(llg_assoc_tree_t* entries) {
+    llg_assoc_iter_t iter;
+    for (llg_assoc_value_entry_t* entry =
+             llg_assoc_tree_first(entries, sizeof(*entry), &iter);
+         entry; entry = llg_assoc_iter_next(&iter)) {
+        llg_assoc_key_destroy(&entry->key);
+        llg_value_drop(&entry->value);
     }
-    array->size = 0;
+    llg_assoc_tree_clear(entries);
+}
+
+void llg_assoc_value_delete(llg_assoc_value_t* array) {
+    int32_t changed = array->entries.size != 0;
+    llg_native_refs_outdate_all(&array->references);
+    llg_assoc_value_entries_clear(&array->entries);
     if (changed) llg_assoc_value_invalidate_refs(array);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency,
@@ -67,27 +106,11 @@ void llg_assoc_value_destroy(llg_assoc_value_t* array) {
     llg_assoc_value_delete(array);
     array->notify = notify;
     llg_value_drop(&array->default_value);
-    free(array->entries);
     memset(array, 0, sizeof(*array));
 }
 
-static void llg_assoc_value_reserve(llg_assoc_value_t* array, size_t needed) {
-    if (needed <= array->capacity) return;
-    size_t capacity = array->capacity ? array->capacity : 4;
-    while (capacity < needed) {
-        if (capacity > SIZE_MAX / 2) {
-            capacity = needed;
-            break;
-        }
-        capacity *= 2;
-    }
-    array->entries = llg_realloc_items(array->entries, capacity,
-                                       sizeof(*array->entries));
-    array->capacity = capacity;
-}
-
 size_t llg_assoc_value_count(const llg_assoc_value_t* array) {
-    return array->size;
+    return array->entries.size;
 }
 
 static int32_t llg_assoc_value_normalize_key(const llg_assoc_value_t* array,
@@ -97,80 +120,35 @@ static int32_t llg_assoc_value_normalize_key(const llg_assoc_value_t* array,
                                       array->key_two_state, output);
 }
 
-static size_t llg_assoc_value_integral_position(
-    const llg_assoc_value_t* array, sv4_t key, int32_t* found) {
-    if (array->key_class)
-        return llg_class_key_position(array->entries, sizeof(*array->entries),
-                                      array->size, key, found);
-    size_t low = 0, high = array->size;
-    while (low < high) {
-        size_t mid = low + (high - low) / 2;
-        int32_t cmp = llg_integral_compare(array->entries[mid].integral_key, key);
-        if (cmp < 0)
-            low = mid + 1;
-        else
-            high = mid;
-    }
-    *found = low < array->size &&
-             llg_integral_compare(array->entries[low].integral_key, key) == 0;
-    return low;
+static int32_t llg_assoc_value_set_source(llg_assoc_value_t* array,
+                                          const llg_assoc_key_t* key,
+                                          const llg_value_t* source, int32_t* change) {
+    int32_t inserted;
+    llg_assoc_value_entry_t* entry = llg_assoc_tree_insert(
+        &array->entries, sizeof(*entry), llg_assoc_value_order(array), key, &inserted);
+    int32_t contents_changed = inserted || !llg_value_equal(&entry->value, source);
+    if (contents_changed)
+        llg_value_copy(&entry->value, array->element, source);
+    if (inserted) llg_assoc_value_invalidate_refs(array);
+    *change |= (contents_changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0) |
+                   (inserted ? LLG_CONTAINER_CHANGED_SHAPE : 0);
+    return 1;
 }
 
-static int32_t llg_assoc_value_set_source(llg_assoc_value_t* array,
-                                      sv4_t* integral_key,
-                                      const void* string_key,
-                                      size_t string_length,
-                                      const llg_value_t* source, int32_t* change) {
-    int32_t found;
-    size_t position;
-    if (array->key_kind == LLG_ASSOC_INTEGRAL) {
-        position = llg_assoc_value_integral_position(array, *integral_key,
-                                                      &found);
-    } else {
-        position = 0;
-        while (position < array->size) {
-            int32_t cmp = llg_assoc_string_compare(
-                array->entries[position].string_key,
-                array->entries[position].string_length,
-                string_key, string_length);
-            if (cmp >= 0) break;
-            ++position;
-        }
-        found = position < array->size &&
-                llg_assoc_string_compare(array->entries[position].string_key,
-                                         array->entries[position].string_length,
-                                         string_key, string_length) == 0;
-    }
-    int32_t shape_changed = !found;
-    int32_t contents_changed = !found ||
-                           !llg_value_equal(&array->entries[position].value,
-                                            source);
-    if (!found) {
-        if (array->size == SIZE_MAX)
-            llg_container_fatal("recursive associative-array size overflow");
-        uint8_t* key_copy = NULL;
-        if (array->key_kind == LLG_ASSOC_STRING && string_length) {
-            key_copy = llg_alloc_items(string_length, 1);
-            memcpy(key_copy, string_key, string_length);
-        }
-        llg_assoc_value_reserve(array, array->size + 1);
-        if (position < array->size)
-            memmove(array->entries + position + 1, array->entries + position,
-                    (array->size - position) * sizeof(*array->entries));
-        memset(&array->entries[position], 0, sizeof(*array->entries));
-        array->entries[position].integral_key = integral_key
-            ? sv4_clone(integral_key) : (sv4_t)SV4_EMPTY;
-        array->entries[position].string_key = key_copy;
-        array->entries[position].string_length = string_length;
-        ++array->size;
-        llg_value_copy(&array->entries[position].value, array->element, source);
-    } else if (contents_changed) {
-        llg_value_copy(&array->entries[position].value, array->element, source);
-    }
-    if (shape_changed) llg_assoc_value_invalidate_refs(array);
-    *change |= (contents_changed ? LLG_CONTAINER_CHANGED_CONTENTS : 0) |
-                   (shape_changed ? LLG_CONTAINER_CHANGED_SHAPE : 0);
-    return 1;
+static int32_t llg_assoc_value_set_integral_source(llg_assoc_value_t* array,
+                                                   sv4_t key,
+                                                   const llg_value_t* source,
+                                                   int32_t* change) {
+    llg_assoc_key_t probe = llg_assoc_integral_probe(key);
+    return llg_assoc_value_set_source(array, &probe, source, change);
+}
+
+static int32_t llg_assoc_value_set_string_source(llg_assoc_value_t* array,
+                                                 const void* key, size_t key_length,
+                                                 const llg_value_t* source,
+                                                 int32_t* change) {
+    llg_assoc_key_t probe = llg_assoc_string_probe(key, key_length);
+    return llg_assoc_value_set_source(array, &probe, source, change);
 }
 
 static llg_value_t llg_assoc_value_packed_source(
@@ -182,13 +160,11 @@ sv4_t llg_assoc_value_get_integral(const llg_assoc_value_t* array, sv4_t key) {
     sv4_t normalized = SV4_EMPTY;
     sv4_t result_value;
 
-    int32_t found = 0;
     int32_t valid = llg_assoc_value_normalize_key(array, key, &normalized);
     if (valid) {
-        size_t position = llg_assoc_value_integral_position(array, normalized,
-                                                             &found);
-        if (found && array->entries[position].value.desc->kind == LLG_VALUE_PACKED)
-            do { result_value = sv4_clone(&array->entries[position].value.value.packed); goto cleanup_key; } while (0);
+        const llg_assoc_value_entry_t* entry = llg_assoc_value_find_integral(array, normalized);
+        if (entry && entry->value.desc->kind == LLG_VALUE_PACKED)
+            do { result_value = sv4_clone(&entry->value.value.packed); goto cleanup_key; } while (0);
     }
     llg_assoc_read_miss(valid, array->has_default_value);
     do { result_value = array->default_value.desc &&
@@ -205,13 +181,11 @@ double llg_assoc_value_get_integral_real(const llg_assoc_value_t* array,
     sv4_t normalized = SV4_EMPTY;
     double result_value;
 
-    int32_t found = 0;
     int32_t valid = llg_assoc_value_normalize_key(array, key, &normalized);
     if (valid) {
-        size_t position = llg_assoc_value_integral_position(array, normalized,
-                                                             &found);
-        if (found && array->entries[position].value.desc->kind == LLG_VALUE_REAL)
-            do { result_value = array->entries[position].value.value.real; goto cleanup_key; } while (0);
+        const llg_assoc_value_entry_t* entry = llg_assoc_value_find_integral(array, normalized);
+        if (entry && entry->value.desc->kind == LLG_VALUE_REAL)
+            do { result_value = entry->value.value.real; goto cleanup_key; } while (0);
     }
     llg_assoc_read_miss(valid, array->has_default_value);
     do { result_value = array->default_value.desc &&
@@ -228,13 +202,11 @@ llg_string_t llg_assoc_value_get_integral_string(
     sv4_t normalized = SV4_EMPTY;
     llg_string_t result_value;
 
-    int32_t found = 0;
     int32_t valid = llg_assoc_value_normalize_key(array, key, &normalized);
     if (valid) {
-        size_t position = llg_assoc_value_integral_position(array, normalized,
-                                                             &found);
-        if (found && array->entries[position].value.desc->kind == LLG_VALUE_STRING)
-            do { result_value = llg_string_clone(&array->entries[position].value.value.string); goto cleanup_key; } while (0);
+        const llg_assoc_value_entry_t* entry = llg_assoc_value_find_integral(array, normalized);
+        if (entry && entry->value.desc->kind == LLG_VALUE_STRING)
+            do { result_value = llg_string_clone(&entry->value.value.string); goto cleanup_key; } while (0);
     }
     llg_assoc_read_miss(valid, array->has_default_value);
     do { result_value = array->default_value.desc &&
@@ -251,13 +223,11 @@ void* llg_assoc_value_get_integral_chandle(
     sv4_t normalized = SV4_EMPTY;
     void* result_value;
 
-    int32_t found = 0;
     int32_t valid = llg_assoc_value_normalize_key(array, key, &normalized);
     if (valid) {
-        size_t position = llg_assoc_value_integral_position(array, normalized,
-                                                             &found);
-        if (found && llg_value_is_handle_kind(array->entries[position].value.desc))
-            do { result_value = array->entries[position].value.value.handle; goto cleanup_key; } while (0);
+        const llg_assoc_value_entry_t* entry = llg_assoc_value_find_integral(array, normalized);
+        if (entry && llg_value_is_handle_kind(entry->value.desc))
+            do { result_value = entry->value.value.handle; goto cleanup_key; } while (0);
     }
     llg_assoc_read_miss(valid, array->has_default_value);
     do { result_value = array->default_value.desc &&
@@ -282,27 +252,25 @@ static llg_value_t* llg_assoc_value_write_path_integral(
 
     if (!indices || count == 0 || array->key_kind != LLG_ASSOC_INTEGRAL)
         do { result_value = NULL; goto cleanup_key; } while (0);
-    int32_t found = 0;
     if (!llg_assoc_value_normalize_key(array, indices[0], &normalized))
         do { result_value = NULL; goto cleanup_key; } while (0);
-    size_t position = llg_assoc_value_integral_position(array, normalized,
-                                                         &found);
-    if (!found) {
+    llg_assoc_value_entry_t* entry = llg_assoc_value_find_integral(array, normalized);
+    if (!entry) {
         /* As llg_assoc_value_create_entry: the `default:` value, else the
          * element's initial value. */
         llg_value_t initial = {0};
         if (!array->has_default_value &&
             !llg_value_try_default_mode(&initial, array->element, 1))
             llg_msg_abort_allocation("container", 0, 0);
-        llg_assoc_value_set_source(
-            array, &normalized, NULL, 0,
+        llg_assoc_value_set_integral_source(
+            array, normalized,
             array->has_default_value ? &array->default_value : &initial, change);
         llg_value_drop(&initial);
-        position = llg_assoc_value_integral_position(array, normalized, &found);
-        if (!found) do { result_value = NULL; goto cleanup_key; } while (0);
+        entry = llg_assoc_value_find_integral(array, normalized);
+        if (!entry) do { result_value = NULL; goto cleanup_key; } while (0);
     }
     /* A nested queue level takes a position at its size as an append. */
-    llg_value_t* value = &array->entries[position].value;
+    llg_value_t* value = &entry->value;
     for (size_t index = 1; value && index < count; ++index)
         value = llg_nested_seq_write_at(value, indices[index], change);
     do { result_value = value; goto cleanup_key; } while (0);
@@ -329,15 +297,14 @@ static const llg_value_t* llg_assoc_value_read_path_integral(
         return NULL;
     sv4_t normalized = SV4_EMPTY;
     const llg_value_t* value = NULL;
-    int32_t found = 0;
     int32_t valid = llg_assoc_value_normalize_key(array, indices[0], &normalized);
     if (valid) {
-        size_t position = llg_assoc_value_integral_position(array, normalized,
-                                                             &found);
-        if (found) value = &array->entries[position].value;
+        const llg_assoc_value_entry_t* entry =
+            llg_assoc_value_find_integral(array, normalized);
+        if (entry) value = &entry->value;
     }
     sv4_destroy(&normalized);
-    if (!found) {
+    if (!value) {
         llg_assoc_read_miss(valid, array->has_default_value);
         value = &array->default_value;
     }
@@ -426,7 +393,7 @@ int32_t llg_assoc_value_set_integral(llg_assoc_value_t* array, sv4_t key,
 
     if (!llg_assoc_value_normalize_key(array, key, &normalized)) do { llg_invalid_key_access("associative-array write", "invalid associative-array key write"); result_value = 0; goto cleanup_key; } while (0);
     llg_value_t source = llg_assoc_value_packed_source(array, value);
-    int32_t result = llg_assoc_value_set_source(array, &normalized, NULL, 0, &source, &change);
+    int32_t result = llg_assoc_value_set_integral_source(array, normalized, &source, &change);
     llg_value_drop(&source);
     do { result_value = result; goto cleanup_key; } while (0);
 cleanup_key:
@@ -445,7 +412,7 @@ int32_t llg_assoc_value_set_integral_real(llg_assoc_value_t* array, sv4_t key,
 
     if (!llg_assoc_value_normalize_key(array, key, &normalized)) do { llg_invalid_key_access("associative-array write", "invalid associative-array key write"); result_value = 0; goto cleanup_key; } while (0);
     llg_value_t source = llg_value_from_real(array->element, value);
-    int32_t result = llg_assoc_value_set_source(array, &normalized, NULL, 0, &source, &change);
+    int32_t result = llg_assoc_value_set_integral_source(array, normalized, &source, &change);
     llg_value_drop(&source);
     do { result_value = result; goto cleanup_key; } while (0);
 cleanup_key:
@@ -468,7 +435,7 @@ int32_t llg_assoc_value_set_integral_string(llg_assoc_value_t* array, sv4_t key,
         do { result_value = 0; goto cleanup_key; } while (0);
     }
     llg_value_t source = llg_value_from_string(array->element, value);
-    int32_t result = llg_assoc_value_set_source(array, &normalized, NULL, 0, &source, &change);
+    int32_t result = llg_assoc_value_set_integral_source(array, normalized, &source, &change);
     llg_value_drop(&source);
     do { result_value = result; goto cleanup_key; } while (0);
 cleanup_key:
@@ -489,7 +456,7 @@ int32_t llg_assoc_value_set_integral_chandle(llg_assoc_value_t* array, sv4_t key
     llg_value_t source = llg_value_from_chandle(array->element, value);
     /* The entry copies the handle; a counted (process) source owns one more
      * reference that must not outlive the call. */
-    result_value = llg_assoc_value_set_source(array, &normalized, NULL, 0, &source, &change);
+    result_value = llg_assoc_value_set_integral_source(array, normalized, &source, &change);
     llg_value_drop(&source);
 cleanup_key:
     sv4_destroy(&normalized);
@@ -524,7 +491,7 @@ int32_t llg_assoc_value_set_nested_integral_container(
     llg_value_t value = llg_value_from_container(target_desc, source);
     int32_t result;
     if (count == 1) {
-        result = llg_assoc_value_set_source(array, &normalized, NULL, 0, &value, &change);
+        result = llg_assoc_value_set_integral_source(array, normalized, &value, &change);
     } else {
         result = 0;
         if (target && target->desc->kind == LLG_VALUE_CONTAINER) {
@@ -574,7 +541,7 @@ int32_t llg_assoc_value_set_nested_integral_container_from_packed(
     llg_value_t value = llg_value_from_packed_container(target_desc, source);
     int32_t result;
     if (count == 1) {
-        result = llg_assoc_value_set_source(array, &normalized, NULL, 0, &value, &change);
+        result = llg_assoc_value_set_integral_source(array, normalized, &value, &change);
     } else {
         result = 0;
         llg_value_t* target = llg_assoc_value_nested_target_integral(

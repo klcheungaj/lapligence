@@ -621,11 +621,13 @@ void llg_gc_trace_queue_values(const void* payload, llg_gc_tracer_t* tracer) {
 void llg_gc_trace_assoc_values(const void* payload, llg_gc_tracer_t* tracer) {
     const llg_assoc_value_t* assoc = (const llg_assoc_value_t*)payload;
     if (!assoc) return;
-    for (size_t i = 0; i < assoc->size; ++i) {
+    llg_assoc_iter_t iter;
+    for (const llg_assoc_value_entry_t* entry =
+             llg_assoc_tree_first(&assoc->entries, sizeof(*entry), &iter);
+         entry; entry = llg_assoc_iter_next(&iter)) {
         if (assoc->key_class)
-            llg_gc_visit(tracer, (const void*)(uintptr_t)sv4_to_u64(
-                                     assoc->entries[i].integral_key));
-        llg_gc_visit_value(tracer, &assoc->entries[i].value);
+            llg_gc_visit(tracer, (const void*)(uintptr_t)sv4_to_u64(entry->key.integral));
+        llg_gc_visit_value(tracer, &entry->value);
     }
     if (assoc->has_default_value) llg_gc_visit_value(tracer, &assoc->default_value);
 }
@@ -633,9 +635,11 @@ void llg_gc_trace_assoc_values(const void* payload, llg_gc_tracer_t* tracer) {
 void llg_gc_trace_assoc(const void* payload, llg_gc_tracer_t* tracer) {
     const llg_assoc_t* assoc = (const llg_assoc_t*)payload;
     if (!assoc || !assoc->key_class) return;
-    for (size_t i = 0; i < assoc->size; ++i)
-        llg_gc_visit(tracer,
-                     (const void*)(uintptr_t)sv4_to_u64(assoc->entries[i].integral_key));
+    llg_assoc_iter_t iter;
+    for (const llg_assoc_entry_t* entry =
+             llg_assoc_tree_first(&assoc->entries, sizeof(*entry), &iter);
+         entry; entry = llg_assoc_iter_next(&iter))
+        llg_gc_visit(tracer, (const void*)(uintptr_t)sv4_to_u64(entry->key.integral));
 }
 
 static void gc_trace_native_value(const void* payload, llg_gc_tracer_t* tracer) {

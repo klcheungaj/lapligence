@@ -12,6 +12,7 @@
 #include "container/queues.c"
 #include "container/methods.c"
 #include "container/queue_references.c"
+#include "container/assoc_tree.c"
 #include "container/associative_arrays.c"
 #include "container/element_references.c"
 #include "container/associative_values.c"

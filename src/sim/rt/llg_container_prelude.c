@@ -14,7 +14,8 @@
  * or removed (container/element_references.c). `position` SIZE_MAX outdates
  * every associative entry. */
 static void llg_dyn_outdate_references(llg_dyn_array_t* array);
-static void llg_assoc_outdate_references(llg_assoc_t* array, size_t position);
+static void llg_assoc_outdate_references(llg_assoc_t* array,
+                                         const llg_assoc_entry_t* removed);
 /* Native element references (container/native_references.c). `live` counts
  * every reference and every record watch: only then can a record slot be
  * aliased or a store be followed, so copies keep their fast replacing form

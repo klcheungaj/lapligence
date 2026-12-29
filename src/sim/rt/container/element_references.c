@@ -159,18 +159,18 @@ static void llg_dyn_outdate_references(llg_dyn_array_t* array) {
     }
 }
 
-static void llg_assoc_outdate_references(llg_assoc_t* array, size_t position) {
+/* Outdate the cells naming `removed` (every cell when NULL), snapshotting
+ * the element each names. */
+static void llg_assoc_outdate_references(llg_assoc_t* array,
+                                         const llg_assoc_entry_t* removed) {
     struct llg_element_cell** link = &array->references;
     while (*link) {
         struct llg_element_cell* cell = *link;
-        const llg_assoc_entry_t* entry = NULL;
-        int32_t found = 0;
-        size_t at = cell->kind == LLG_ELEMENT_CELL_ASSOC_STRING
-                        ? llg_assoc_string_position(array, cell->string_key,
-                                                    cell->string_length, &found)
-                        : llg_assoc_integral_position(array, cell->key, &found);
-        if (found) entry = &array->entries[at];
-        if (position != SIZE_MAX && (!found || at != position)) {
+        llg_assoc_key_t probe = cell->kind == LLG_ELEMENT_CELL_ASSOC_STRING
+            ? llg_assoc_string_probe(cell->string_key, cell->string_length)
+            : llg_assoc_integral_probe(cell->key);
+        const llg_assoc_entry_t* entry = llg_assoc_find(array, &probe);
+        if (removed && entry != removed) {
             link = &cell->next;
             continue;
         }

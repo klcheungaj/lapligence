@@ -40,8 +40,11 @@ static int32_t llg_inside_items(const llg_inside_selector_t* selector,
 static int32_t llg_inside_entries(const llg_inside_selector_t* selector,
                                   const llg_assoc_value_t* array) {
     int32_t result = LLG_VALUE_UNEQUAL;
-    for (size_t i = 0; i < array->size && result != LLG_VALUE_EQUAL; ++i)
-        result = llg_inside_fold(result, llg_value_inside(&array->entries[i].value, *selector));
+    llg_assoc_iter_t iter;
+    for (const llg_assoc_value_entry_t* entry =
+             llg_assoc_tree_first(&array->entries, sizeof(*entry), &iter);
+         entry && result != LLG_VALUE_EQUAL; entry = llg_assoc_iter_next(&iter))
+        result = llg_inside_fold(result, llg_value_inside(&entry->value, *selector));
     return result;
 }
 
@@ -50,9 +53,11 @@ static int32_t llg_inside_nested_assoc(const llg_inside_selector_t* selector,
     if (nested->desc->element->kind != LLG_VALUE_PACKED)
         return llg_inside_entries(selector, &nested->array.values);
     int32_t result = LLG_VALUE_UNEQUAL;
-    const llg_assoc_t* array = &nested->array.packed;
-    for (size_t i = 0; i < array->size && result != LLG_VALUE_EQUAL; ++i)
-        result = llg_inside_fold(result, llg_inside_packed(selector, array->entries[i].value));
+    llg_assoc_iter_t iter;
+    for (const llg_assoc_entry_t* entry = llg_assoc_tree_first(
+             &nested->array.packed.entries, sizeof(*entry), &iter);
+         entry && result != LLG_VALUE_EQUAL; entry = llg_assoc_iter_next(&iter))
+        result = llg_inside_fold(result, llg_inside_packed(selector, entry->value));
     return result;
 }
 

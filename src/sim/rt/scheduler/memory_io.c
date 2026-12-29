@@ -1475,10 +1475,12 @@ static void llg_assoc_memory_write(llg_string_t path, const llg_assoc_t* array,
     char* key_digits = (char*)llg_checked_malloc(key_capacity, 1, "memory file address");
     char* digits = (char*)llg_checked_malloc(word_capacity, 1, "memory file word");
     char conversion = radix == 2 ? 'b' : 'h';
-    for (size_t step = 0; step < array->size; ++step) {
-        const llg_assoc_entry_t* entry =
-            &array->entries[descending ? array->size - 1u - step : step];
-        sv4_t key = entry->integral_key;
+    llg_assoc_iter_t iter;
+    for (const llg_assoc_entry_t* entry =
+             descending ? llg_assoc_tree_last(&array->entries, sizeof(*entry), &iter)
+                        : llg_assoc_tree_first(&array->entries, sizeof(*entry), &iter);
+         entry; entry = descending ? llg_assoc_iter_prev(&iter) : llg_assoc_iter_next(&iter)) {
+        sv4_t key = entry->key.integral;
         if (has_finish ? !llg_assoc_memory_in_range(key, first, last)
                        : has_start && llg_assoc_memory_less(key, first)) {
             continue;

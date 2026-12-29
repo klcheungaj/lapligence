@@ -577,12 +577,15 @@ static void llg_pattern_container(llg_pattern_out_t* out,
     if (storage == LLG_PATTERN_FROM_PACKED_CONTAINER) {
         if (assoc) {
             const llg_assoc_t* array = container;
-            printed = array->size;
-            for (size_t i = 0; i < array->size && !out->truncated; ++i) {
-                const llg_assoc_entry_t* entry = &array->entries[i];
+            printed = array->entries.size;
+            llg_assoc_iter_t iter;
+            size_t i = 0;
+            for (const llg_assoc_entry_t* entry =
+                     llg_assoc_tree_first(&array->entries, sizeof(*entry), &iter);
+                 entry && !out->truncated; entry = llg_assoc_iter_next(&iter), ++i) {
                 if (i) llg_pattern_separator(out);
-                llg_pattern_assoc_key(out, type, array->key_kind, array->key_class, &entry->integral_key,
-                                      entry->string_key, entry->string_length);
+                llg_pattern_assoc_key(out, type, array->key_kind, array->key_class, &entry->key.integral,
+                                      entry->key.string, entry->key.length);
                 llg_pattern_put(out, ":", 1);
                 out->at = LLG_PATTERN_AT_CONTAINED;
                 llg_pattern_flat(out, element, entry->value, 0);
@@ -603,12 +606,15 @@ static void llg_pattern_container(llg_pattern_out_t* out,
         }
     } else if (assoc) {
         const llg_assoc_value_t* array = container;
-        printed = array->size;
-        for (size_t i = 0; i < array->size && !out->truncated; ++i) {
-            const llg_assoc_value_entry_t* entry = &array->entries[i];
+        printed = array->entries.size;
+        llg_assoc_iter_t iter;
+        size_t i = 0;
+        for (const llg_assoc_value_entry_t* entry =
+                 llg_assoc_tree_first(&array->entries, sizeof(*entry), &iter);
+             entry && !out->truncated; entry = llg_assoc_iter_next(&iter), ++i) {
             if (i) llg_pattern_separator(out);
-            llg_pattern_assoc_key(out, type, array->key_kind, array->key_class, &entry->integral_key,
-                                  entry->string_key, entry->string_length);
+            llg_pattern_assoc_key(out, type, array->key_kind, array->key_class, &entry->key.integral,
+                                  entry->key.string, entry->key.length);
             llg_pattern_put(out, ":", 1);
             out->at = LLG_PATTERN_AT_CONTAINED;
             llg_pattern_value(out, element, &entry->value);

@@ -170,15 +170,20 @@ void llg_assoc_method_assign(llg_queue_t* dst, const llg_assoc_t* src,
         llg_container_fatal(
             "string-keyed associative index result requires a string queue");
 
-    sv4_t* values = llg_alloc_items(src->size, sizeof(*values));
+    size_t count = src->entries.size;
+    sv4_t* values = llg_alloc_items(count, sizeof(*values));
     sv4_t* indices = src->key_kind == LLG_ASSOC_INTEGRAL
-        ? llg_alloc_items(src->size, sizeof(*indices))
+        ? llg_alloc_items(count, sizeof(*indices))
         : NULL;
-    for (size_t index = 0; index < src->size; ++index) {
-        values[index] = src->entries[index].value;
-        if (indices) indices[index] = src->entries[index].integral_key;
+    llg_assoc_iter_t iter;
+    size_t index = 0;
+    for (const llg_assoc_entry_t* entry =
+             llg_assoc_tree_first(&src->entries, sizeof(*entry), &iter);
+         entry; entry = llg_assoc_iter_next(&iter), ++index) {
+        values[index] = entry->value;
+        if (indices) indices[index] = entry->key.integral;
     }
-    llg_method_assign_values(dst, values, indices, src->size, method, eval,
+    llg_method_assign_values(dst, values, indices, count, method, eval,
                              context);
     free(indices);
     free(values);

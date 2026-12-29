@@ -116,9 +116,7 @@ LLG_INTERNAL LLG_COLD LLG_OUTLYING void llg_queue_value_store_miss(
 /* Insert a missing outer entry with its Table 6-7 initial value, as a write
  * through a missing key does (SV 7.8). Returns 0 for an invalid key. */
 static int32_t llg_assoc_value_create_entry(llg_assoc_value_t* array,
-                                        sv4_t* integral_key,
-                                        const void* string_key,
-                                        size_t string_length) {
+                                        const llg_assoc_key_t* key) {
     /* A new entry starts as a read of its missing key gives it: the array's
      * `default:` value when it has one (SV 7.9.11), so a method or element
      * write of the entry changes that value. */
@@ -128,8 +126,7 @@ static int32_t llg_assoc_value_create_entry(llg_assoc_value_t* array,
         llg_msg_abort_allocation("container", 0, 0);
     int32_t change = 0;
     int32_t result = llg_assoc_value_set_source(
-        array, integral_key, string_key, string_length,
-        array->has_default_value ? &array->default_value : &initial, &change);
+        array, key, array->has_default_value ? &array->default_value : &initial, &change);
     llg_value_drop(&initial);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency, change);
@@ -146,14 +143,11 @@ llg_value_t* llg_assoc_value_element_integral(llg_assoc_value_t* array,
     llg_value_t* value = NULL;
     int32_t valid = llg_assoc_value_normalize_key(array, indices[0], &normalized);
     if (valid) {
-        int32_t found = 0;
-        size_t position =
-            llg_assoc_value_integral_position(array, normalized, &found);
-        if (!found && create &&
-            llg_assoc_value_create_entry(array, &normalized, NULL, 0))
-            position = llg_assoc_value_integral_position(array, normalized,
-                                                         &found);
-        if (found) value = &array->entries[position].value;
+        llg_assoc_key_t probe = llg_assoc_integral_probe(normalized);
+        llg_assoc_value_entry_t* entry = llg_assoc_value_find(array, &probe);
+        if (!entry && create && llg_assoc_value_create_entry(array, &probe))
+            entry = llg_assoc_value_find(array, &probe);
+        if (entry) value = &entry->value;
     }
     if (!value) {
         if (create) {
@@ -180,14 +174,12 @@ llg_value_t* llg_assoc_value_element_string(llg_assoc_value_t* array,
                                             const void* key, size_t length,
                                             int32_t create) {
     if (!array || array->key_kind != LLG_ASSOC_STRING) return NULL;
-    int32_t found = 0;
-    size_t position =
-        llg_assoc_value_string_position(array, key, length, &found);
-    if (!found && create &&
-        llg_assoc_value_create_entry(array, NULL, key, length))
-        position = llg_assoc_value_string_position(array, key, length, &found);
-    if (!found && !create) llg_assoc_read_miss(1, array->has_default_value);
-    return found ? &array->entries[position].value : NULL;
+    llg_assoc_key_t probe = llg_assoc_string_probe(key, length);
+    llg_assoc_value_entry_t* entry = llg_assoc_value_find(array, &probe);
+    if (!entry && create && llg_assoc_value_create_entry(array, &probe))
+        entry = llg_assoc_value_find(array, &probe);
+    if (!entry && !create) llg_assoc_read_miss(1, array->has_default_value);
+    return entry ? &entry->value : NULL;
 }
 
 llg_value_t* llg_nested_seq_write_at(llg_value_t* owner, sv4_t index,
@@ -466,8 +458,8 @@ int32_t llg_assoc_value_set_element_integral(llg_assoc_value_t* array,
         if (!result)
             llg_invalid_key_access("associative-array write", "invalid associative-array key write");
         else
-            result = llg_assoc_value_set_source(array, &normalized, NULL, 0,
-                                                value, &change);
+            result = llg_assoc_value_set_integral_source(array, normalized,
+                                                         value, &change);
         sv4_destroy(&normalized);
     } else {
         result = llg_value_element_store(
@@ -486,8 +478,8 @@ int32_t llg_assoc_value_set_element_string(llg_assoc_value_t* array,
     if (!value || !llg_value_desc_compatible(array->element, value->desc))
         llg_container_fatal("associative write has an incompatible value type");
     int32_t change = 0;
-    int32_t result = llg_assoc_value_set_source(array, NULL, key, length, value,
-                                            &change);
+    int32_t result = llg_assoc_value_set_string_source(array, key, length, value,
+                                                   &change);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency, change);
     return result;
@@ -749,25 +741,25 @@ static LLG_OUTLYING void llg_value_item_assoc_settle(llg_value_t* item,
 LLG_OUTLYING void llg_value_item_from_assoc(llg_value_t* item,
                                             const llg_assoc_t* src) {
     llg_nested_assoc_t* nested = llg_value_item_assoc_target(
-        item, 1, !src->size && !src->has_default_value);
+        item, 1, !src->entries.size && !src->has_default_value);
     if (!nested) return;
     llg_assoc_t* array = &nested->array.packed;
     llg_container_notify_fn forward = array->notify;
     array->notify = NULL;
     llg_assoc_copy(array, src);
     array->notify = forward;
-    llg_value_item_assoc_settle(item, array->size, array->has_default_value);
+    llg_value_item_assoc_settle(item, array->entries.size, array->has_default_value);
 }
 
 LLG_OUTLYING void llg_value_item_from_assoc_value(llg_value_t* item,
                                                   const llg_assoc_value_t* src) {
     llg_nested_assoc_t* nested = llg_value_item_assoc_target(
-        item, 0, !src->size && !src->has_default_value);
+        item, 0, !src->entries.size && !src->has_default_value);
     if (!nested) return;
     llg_assoc_value_t* array = &nested->array.values;
     llg_container_notify_fn forward = array->notify;
     array->notify = NULL;
     llg_assoc_value_copy(array, src);
     array->notify = forward;
-    llg_value_item_assoc_settle(item, array->size, array->has_default_value);
+    llg_value_item_assoc_settle(item, array->entries.size, array->has_default_value);
 }

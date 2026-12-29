@@ -70,9 +70,9 @@ void llg_assoc_gather(llg_queue_t* dst, const llg_assoc_t* src,
     size_t used = 0;
     for (size_t slot = 0; slot < positions->size; ++slot) {
         size_t position;
-        if (!llg_method_position(positions, slot, src->size, &position)) continue;
-        values[used++] = keys ? src->entries[position].integral_key
-                              : src->entries[position].value;
+        if (!llg_method_position(positions, slot, src->entries.size, &position)) continue;
+        const llg_assoc_entry_t* entry = llg_assoc_entry_at(src, position);
+        values[used++] = keys ? entry->key.integral : entry->value;
     }
     // Borrowed views: assignment converts copies into the destination.
     llg_queue_assign_values(dst, values, used);
@@ -101,9 +101,10 @@ void llg_assoc_gather_string_keys(llg_queue_value_array_t* dst,
     size_t used = 0;
     for (size_t slot = 0; slot < positions->size; ++slot) {
         size_t position;
-        if (!llg_method_position(positions, slot, src->size, &position)) continue;
-        keys[used] = src->entries[position].string_key;
-        lengths[used++] = src->entries[position].string_length;
+        if (!llg_method_position(positions, slot, src->entries.size, &position)) continue;
+        const llg_assoc_entry_t* entry = llg_assoc_entry_at(src, position);
+        keys[used] = entry->key.string;
+        lengths[used++] = entry->key.length;
     }
     llg_method_gather_string_keys(dst, keys, lengths, used);
     free(lengths);
@@ -166,8 +167,8 @@ void llg_assoc_value_gather(llg_queue_value_array_t* dst,
     size_t used = 0;
     for (size_t slot = 0; slot < positions->size; ++slot) {
         size_t position;
-        if (llg_method_position(positions, slot, src->size, &position))
-            items[used++] = &src->entries[position].value;
+        if (llg_method_position(positions, slot, src->entries.size, &position))
+            items[used++] = &llg_assoc_value_entry_at(src, position)->value;
     }
     llg_method_gather_values(dst, items, used);
     free(items);
@@ -182,8 +183,8 @@ void llg_assoc_value_gather_keys(llg_queue_t* dst, const llg_assoc_value_t* src,
     size_t used = 0;
     for (size_t slot = 0; slot < positions->size; ++slot) {
         size_t position;
-        if (llg_method_position(positions, slot, src->size, &position))
-            keys[used++] = src->entries[position].integral_key;
+        if (llg_method_position(positions, slot, src->entries.size, &position))
+            keys[used++] = llg_assoc_value_entry_at(src, position)->key.integral;
     }
     llg_queue_assign_values(dst, keys, used);
     free(keys);
@@ -201,9 +202,10 @@ void llg_assoc_value_gather_string_keys(llg_queue_value_array_t* dst,
     size_t used = 0;
     for (size_t slot = 0; slot < positions->size; ++slot) {
         size_t position;
-        if (!llg_method_position(positions, slot, src->size, &position)) continue;
-        keys[used] = src->entries[position].string_key;
-        lengths[used++] = src->entries[position].string_length;
+        if (!llg_method_position(positions, slot, src->entries.size, &position)) continue;
+        const llg_assoc_value_entry_t* entry = llg_assoc_value_entry_at(src, position);
+        keys[used] = entry->key.string;
+        lengths[used++] = entry->key.length;
     }
     llg_method_gather_string_keys(dst, keys, lengths, used);
     free(lengths);

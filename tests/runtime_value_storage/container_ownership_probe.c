@@ -82,7 +82,7 @@ static void check_associative_owners(void) {
     probe_set_bits(&value, 0, 17);
     CHECK(llg_assoc_set_integral(&array, wide_key, value));
     CHECK(llg_assoc_count(&array) == 1);
-    CHECK(array.entries[0].integral_key.width < 65);
+    CHECK(llg_assoc_entry_at(&array, 0)->key.integral.width < 65);
     expect_number(llg_assoc_get_integral(&array, short_key), 17);
     CHECK(llg_assoc_set_integral(&array, positive, value));
     CHECK(llg_assoc_count(&array) == 2);

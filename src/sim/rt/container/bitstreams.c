@@ -220,8 +220,11 @@ void llg_bitstream_append_queue(llg_bitstream_t* stream,
  * the order their entries are kept in. */
 void llg_bitstream_append_assoc(llg_bitstream_t* stream,
                                 const llg_assoc_t* array) {
-    for (size_t index = 0; index < array->size; ++index)
-        llg_bitstream_append_value(stream, array->entries[index].value);
+    llg_assoc_iter_t iter;
+    for (const llg_assoc_entry_t* entry =
+             llg_assoc_tree_first(&array->entries, sizeof(*entry), &iter);
+         entry; entry = llg_assoc_iter_next(&iter))
+        llg_bitstream_append_value(stream, entry->value);
 }
 
 /* One recursive value in stream order. A null value, or an aggregate or

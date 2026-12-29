@@ -78,7 +78,7 @@ multi-event contexts adopt each field before any evaluation, even shared pointer
 
 Containers require paired init/destroy. Preserve resize prefixes/default growth,
 queue bounds/discard rules, ordered integral/byte-string/class associative keys, and
-invalid-index default-read/no-op-write semantics. X/Z integral keys: `container/associative_arrays.c`. Allocation overflow/exhaustion is fatal. Descriptor-backed dynamic
+invalid-index default-read/no-op-write semantics. X/Z integral keys: `container/associative_arrays.c`. Both associative storages keep their entries in an `llg_assoc_tree_t` (`container/assoc_tree.c`): reach entries through its lookup, iterator and position calls, never by index, and keep no entry pointer across an insert or delete. Allocation overflow/exhaustion is fatal. Descriptor-backed dynamic
 array elements use type operations; do not apply packed-only queue/associative
 paths to other types. Packed `sort`/`rsort` evaluate each `with` key once, merge-sort
 an index permutation without recursion, then permute data and queue element

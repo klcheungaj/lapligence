@@ -121,13 +121,11 @@ static llg_value_t* llg_native_ref_element(const llg_native_ref_t* ref) {
         return &((llg_queue_value_array_t*)ref->owner)->data[ref->index];
     default: {
         llg_assoc_value_t* array = ref->owner;
-        int32_t found = 0;
-        size_t position = ref->kind == LLG_NATIVE_REF_ASSOC_STRING
-            ? llg_assoc_value_string_position(array, ref->string_key,
-                                              ref->string_length, &found)
-            : llg_assoc_value_integral_position(array, ref->key, &found);
-        if (!found) llg_container_fatal("element reference lost its entry");
-        return &array->entries[position].value;
+        llg_assoc_value_entry_t* entry = ref->kind == LLG_NATIVE_REF_ASSOC_STRING
+            ? llg_assoc_value_find_string(array, ref->string_key, ref->string_length)
+            : llg_assoc_value_find_integral(array, ref->key);
+        if (!entry) llg_container_fatal("element reference lost its entry");
+        return &entry->value;
     }
     }
 }
@@ -271,9 +269,9 @@ static int32_t llg_native_ref_same_entry(const llg_native_ref_t* ref,
                                      const llg_assoc_value_entry_t* entry) {
     if (ref->kind == LLG_NATIVE_REF_ASSOC_STRING)
         return llg_assoc_string_compare(ref->string_key, ref->string_length,
-                                        entry->string_key,
-                                        entry->string_length) == 0;
-    return llg_integral_compare(ref->key, entry->integral_key) == 0;
+                                        entry->key.string,
+                                        entry->key.length) == 0;
+    return llg_integral_compare(ref->key, entry->key.integral) == 0;
 }
 
 static void llg_native_refs_assoc_removed(llg_native_ref_t** list,
