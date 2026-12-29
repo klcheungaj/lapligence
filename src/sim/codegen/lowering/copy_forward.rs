@@ -110,7 +110,7 @@ pub(in crate::sim) fn forward_copies(model: &mut IrModel, facts: &CopyFacts) -> 
             .filter(|(at, _)| outcomes[*at] == CopyOutcome::Forwarded)
             .map(|(at, copy)| (copy.storage, at))
             .collect::<HashMap<_, _>>();
-        let resolved = resolve_chains(model, &copies, &by_storage);
+        let resolved = resolve_chains(&copies, &by_storage);
         let mut changed = false;
         for (&storage, &at) in &by_storage {
             let looped = resolved[at].as_ref().is_none_or(|resolved| {
@@ -247,11 +247,7 @@ struct Resolved {
 
 /// The resolution of each copy in `by_storage` (by position in `copies`); `None` for a copy of
 /// a cycle of copies and for every copy that is not forwarded.
-fn resolve_chains(
-    model: &IrModel,
-    copies: &[Copy],
-    by_storage: &HashMap<u32, usize>,
-) -> Vec<Option<Resolved>> {
+fn resolve_chains(copies: &[Copy], by_storage: &HashMap<u32, usize>) -> Vec<Option<Resolved>> {
     const UNSEEN: u8 = 0;
     const OPEN: u8 = 1;
     const DONE: u8 = 2;
@@ -292,21 +288,18 @@ fn resolve_chains(
             if source(at).is_some() && through.is_none() {
                 continue;
             }
-            resolved[at] = Some(resolve_one(model, &copies[at], through));
+            resolved[at] = Some(resolve_one(&copies[at], through));
         }
     }
     resolved
 }
 
 /// The resolution of `copy`, whose source is the forwarded copy resolved as `through`, if any.
-fn resolve_one(model: &IrModel, copy: &Copy, through: Option<&Resolved>) -> Resolved {
-    let IrShape::SensLoop { reads } = &model.processes[copy.process].shape else {
-        unreachable!("a copy waits on its sensitivity list");
-    };
+fn resolve_one(copy: &Copy, through: Option<&Resolved>) -> Resolved {
     let Some(through) = through else {
         return Resolved {
             value: copy.value.clone(),
-            dependencies: reads.clone(),
+            dependencies: copy.reads.clone(),
             sources: copy.source.into_iter().collect(),
         };
     };
@@ -477,6 +470,8 @@ struct Copy {
     process: usize,
     storage: u32,
     value: IrExpr,
+    /// The sensitivity list the copy's process waits on.
+    reads: Vec<IrDependency>,
     source: Option<u32>,
 }
 
@@ -497,9 +492,14 @@ fn find_copies(model: &IrModel) -> Vec<Copy> {
             || process.program.is_some()
             || process.checker
             || !process.pre_fns.is_empty()
-            || !matches!(&process.shape, IrShape::SensLoop { reads } if !reads.is_empty())
             || !spawned.contains(process.c_name.as_str())
         {
+            continue;
+        }
+        let IrShape::SensLoop { reads } = &process.shape else {
+            continue;
+        };
+        if reads.is_empty() {
             continue;
         }
         let [statement] = process.body.as_slice() else {
@@ -524,6 +524,7 @@ fn find_copies(model: &IrModel) -> Vec<Copy> {
             process: index,
             storage: model.signals[first].alias.unwrap_or(first) as u32,
             value: rhs.clone().stored_as(&signal.ty),
+            reads: reads.clone(),
             source: None,
         });
     }
