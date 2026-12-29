@@ -16,7 +16,7 @@ static int32_t llg_assoc_value_remove(llg_assoc_value_t* array,
     llg_assoc_value_entry_t removed;
     (void)llg_assoc_tree_remove(&array->entries, sizeof(removed),
                                 llg_assoc_value_order(array), key, &removed);
-    llg_assoc_key_destroy(&removed.key);
+    llg_assoc_key_destroy(&removed.key, llg_assoc_value_order(array));
     llg_value_drop(&removed.value);
     llg_assoc_value_invalidate_refs(array);
     return LLG_CONTAINER_CHANGED_CONTENTS | LLG_CONTAINER_CHANGED_SHAPE;

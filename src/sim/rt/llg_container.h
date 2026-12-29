@@ -1174,20 +1174,27 @@ sv4_t llg_queue_ref_read(const llg_queue_t* queue, uint64_t identity);
 int32_t llg_queue_ref_write(llg_queue_t* queue, uint64_t identity, sv4_t value);
 
 /* The key of an associative entry: an integral or class-handle key, or the
- * bytes of a string key; the part the index type does not use is empty. */
+ * bytes of a string key. The index type tells which member is live; a zeroed
+ * key is empty for both. */
 typedef struct {
-    sv4_t integral;
-    uint8_t* string;
-    size_t length;
+    union {
+        sv4_t integral;
+        struct {
+            uint8_t* string;
+            size_t length;
+        };
+    };
 } llg_assoc_key_t;
 
 /* The entries of an associative array in key order (container/assoc_tree.c):
  * a B+ tree whose leaves hold the entries, each starting with its
  * llg_assoc_key_t, so insert, delete and lookup by key take O(log n) and
  * appending in key order fills whole leaves. An array of at most one leaf
- * keeps it as its root, grown as a single block. Internal nodes count the
- * entries below each child, so the entry at a position (key order) is found
- * in O(log n). An entry pointer stays valid until the next insert or delete. */
+ * keeps it as its root. A leaf grows in steps up to its full size and the
+ * halves of a split are sized to their entries, so leaves stay mostly full
+ * whatever the key order. Internal nodes count the entries below each child,
+ * so the entry at a position (key order) is found in O(log n). An entry
+ * pointer stays valid until the next insert or delete. */
 typedef struct {
     void* root;
     size_t size;

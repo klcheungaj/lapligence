@@ -77,21 +77,21 @@ static const llg_assoc_value_entry_t* llg_assoc_value_entry_at(
 }
 
 /* Destroy every entry and free the tree. */
-static void llg_assoc_value_entries_clear(llg_assoc_tree_t* entries) {
+static void llg_assoc_value_entries_clear(llg_assoc_tree_t* entries, uint8_t order) {
     llg_assoc_iter_t iter;
     for (llg_assoc_value_entry_t* entry =
              llg_assoc_tree_first(entries, sizeof(*entry), &iter);
          entry; entry = llg_assoc_iter_next(&iter)) {
-        llg_assoc_key_destroy(&entry->key);
+        llg_assoc_key_destroy(&entry->key, order);
         llg_value_drop(&entry->value);
     }
-    llg_assoc_tree_clear(entries);
+    llg_assoc_tree_clear(entries, order);
 }
 
 void llg_assoc_value_delete(llg_assoc_value_t* array) {
     int32_t changed = array->entries.size != 0;
     llg_native_refs_outdate_all(&array->references);
-    llg_assoc_value_entries_clear(&array->entries);
+    llg_assoc_value_entries_clear(&array->entries, llg_assoc_value_order(array));
     if (changed) llg_assoc_value_invalidate_refs(array);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency,

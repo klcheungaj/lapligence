@@ -62,8 +62,9 @@ size_t llg_nested_assoc_size(const llg_nested_assoc_t* nested) {
 }
 
 static int32_t llg_nested_assoc_key_equal(const llg_assoc_key_t* left,
-                                          const llg_assoc_key_t* right) {
-    if (left->string || right->string)
+                                          const llg_assoc_key_t* right,
+                                          int32_t string_key) {
+    if (string_key)
         return left->length == right->length &&
                (left->length == 0 ||
                 memcmp(left->string, right->string, left->length) == 0);
@@ -105,7 +106,8 @@ int32_t llg_nested_assoc_equal(const llg_nested_assoc_t* a,
         const llg_assoc_entry_t* right =
             llg_assoc_tree_first(&b->array.packed.entries, sizeof(*right), &bi);
         for (; left; left = llg_assoc_iter_next(&ai), right = llg_assoc_iter_next(&bi)) {
-            if (!llg_nested_assoc_key_equal(&left->key, &right->key) ||
+            if (!llg_nested_assoc_key_equal(&left->key, &right->key,
+                                            a->array.packed.key_kind == LLG_ASSOC_STRING) ||
                 !sv4_same(left->value, right->value))
                 return 0;
         }
@@ -116,7 +118,8 @@ int32_t llg_nested_assoc_equal(const llg_nested_assoc_t* a,
     const llg_assoc_value_entry_t* right =
         llg_assoc_tree_first(&b->array.values.entries, sizeof(*right), &bi);
     for (; left; left = llg_assoc_iter_next(&ai), right = llg_assoc_iter_next(&bi)) {
-        if (!llg_nested_assoc_key_equal(&left->key, &right->key) ||
+        if (!llg_nested_assoc_key_equal(&left->key, &right->key,
+                                        a->array.values.key_kind == LLG_ASSOC_STRING) ||
             !llg_value_equal(&left->value, &right->value))
             return 0;
     }
@@ -132,7 +135,8 @@ static int32_t llg_assoc_equality(const llg_assoc_t* a, const llg_assoc_t* b,
     const llg_assoc_entry_t* left = llg_assoc_tree_first(&a->entries, sizeof(*left), &ai);
     const llg_assoc_entry_t* right = llg_assoc_tree_first(&b->entries, sizeof(*right), &bi);
     for (; left; left = llg_assoc_iter_next(&ai), right = llg_assoc_iter_next(&bi)) {
-        if (!llg_nested_assoc_key_equal(&left->key, &right->key))
+        if (!llg_nested_assoc_key_equal(&left->key, &right->key,
+                                        a->key_kind == LLG_ASSOC_STRING))
             return LLG_VALUE_UNEQUAL;
     }
     int32_t result = LLG_VALUE_EQUAL;
@@ -155,7 +159,8 @@ static int32_t llg_assoc_value_equality(const llg_assoc_value_t* a,
     const llg_assoc_value_entry_t* right =
         llg_assoc_tree_first(&b->entries, sizeof(*right), &bi);
     for (; left; left = llg_assoc_iter_next(&ai), right = llg_assoc_iter_next(&bi)) {
-        if (!llg_nested_assoc_key_equal(&left->key, &right->key))
+        if (!llg_nested_assoc_key_equal(&left->key, &right->key,
+                                        a->key_kind == LLG_ASSOC_STRING))
             return LLG_VALUE_UNEQUAL;
     }
     int32_t result = LLG_VALUE_EQUAL;

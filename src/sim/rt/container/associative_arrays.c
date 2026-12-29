@@ -50,12 +50,15 @@ static uint8_t llg_assoc_order(const llg_assoc_t* array) {
 }
 
 static llg_assoc_key_t llg_assoc_integral_probe(sv4_t key) {
-    llg_assoc_key_t probe = {key, NULL, 0};
+    llg_assoc_key_t probe;
+    probe.integral = key;
     return probe;
 }
 
 static llg_assoc_key_t llg_assoc_string_probe(const void* key, size_t length) {
-    llg_assoc_key_t probe = {SV4_EMPTY, (uint8_t*)(uintptr_t)key, length};
+    llg_assoc_key_t probe;
+    probe.string = (uint8_t*)(uintptr_t)key;
+    probe.length = length;
     return probe;
 }
 
@@ -76,21 +79,21 @@ static const llg_assoc_entry_t* llg_assoc_entry_at(const llg_assoc_t* array,
 }
 
 /* Destroy every entry and free the tree. */
-static void llg_assoc_entries_clear(llg_assoc_tree_t* entries) {
+static void llg_assoc_entries_clear(llg_assoc_tree_t* entries, uint8_t order) {
     llg_assoc_iter_t iter;
     for (llg_assoc_entry_t* entry =
              llg_assoc_tree_first(entries, sizeof(*entry), &iter);
          entry; entry = llg_assoc_iter_next(&iter)) {
-        llg_assoc_key_destroy(&entry->key);
+        llg_assoc_key_destroy(&entry->key, order);
         sv4_destroy(&entry->value);
     }
-    llg_assoc_tree_clear(entries);
+    llg_assoc_tree_clear(entries, order);
 }
 
 void llg_assoc_delete(llg_assoc_t* array) {
     llg_assoc_outdate_references(array, NULL);
     int32_t changed = array->entries.size != 0;
-    llg_assoc_entries_clear(&array->entries);
+    llg_assoc_entries_clear(&array->entries, llg_assoc_order(array));
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency,
                changed ? LLG_CONTAINER_CHANGED_CONTENTS |
@@ -246,7 +249,7 @@ static int32_t llg_assoc_remove(llg_assoc_t* array, const llg_assoc_key_t* key) 
     llg_assoc_entry_t removed;
     (void)llg_assoc_tree_remove(&array->entries, sizeof(removed),
                                 llg_assoc_order(array), key, &removed);
-    llg_assoc_key_destroy(&removed.key);
+    llg_assoc_key_destroy(&removed.key, llg_assoc_order(array));
     sv4_destroy(&removed.value);
     llg_notify(array->notify, array->contents_dependency,
                array->shape_dependency,
@@ -430,7 +433,8 @@ int32_t llg_assoc_prev_string(const llg_assoc_t* array, const void* current,
 /* Flag a difference in the keys (shape and contents) or the elements
  * (contents) of two trees of one index type. */
 static void llg_assoc_entries_compare(const llg_assoc_tree_t* a, const llg_assoc_tree_t* b,
-                                      int32_t* shape_changed, int32_t* contents_changed) {
+                                      uint8_t order, int32_t* shape_changed,
+                                      int32_t* contents_changed) {
     if (a->size != b->size) {
         *shape_changed = *contents_changed = 1;
         return;
@@ -439,10 +443,10 @@ static void llg_assoc_entries_compare(const llg_assoc_tree_t* a, const llg_assoc
     const llg_assoc_entry_t* x = llg_assoc_tree_first(a, sizeof(*x), &ai);
     const llg_assoc_entry_t* y = llg_assoc_tree_first(b, sizeof(*y), &bi);
     for (; x && y; x = llg_assoc_iter_next(&ai), y = llg_assoc_iter_next(&bi)) {
-        int32_t key_changed =
-            !sv4_same(x->key.integral, y->key.integral) ||
-            x->key.length != y->key.length ||
-            (x->key.length && memcmp(x->key.string, y->key.string, x->key.length) != 0);
+        int32_t key_changed = order != LLG_ASSOC_ORDER_STRING
+            ? !sv4_same(x->key.integral, y->key.integral)
+            : x->key.length != y->key.length ||
+                  (x->key.length && memcmp(x->key.string, y->key.string, x->key.length) != 0);
         if (key_changed) {
             *shape_changed = *contents_changed = 1;
             return;
@@ -480,7 +484,7 @@ void llg_assoc_copy(llg_assoc_t* dst, const llg_assoc_t* src) {
     if (!sv4_same(dst->default_value, default_value) ||
         dst->has_default_value != src->has_default_value)
         contents_changed = 1;
-    llg_assoc_entries_compare(&dst->entries, &entries, &shape_changed,
+    llg_assoc_entries_compare(&dst->entries, &entries, order, &shape_changed,
                               &contents_changed);
     llg_container_notify_fn notify = dst->notify;
     sv4_t* contents_dependency = dst->contents_dependency;

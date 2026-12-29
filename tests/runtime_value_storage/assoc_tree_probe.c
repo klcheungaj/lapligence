@@ -7,6 +7,7 @@
  * kind. */
 #include "llg_container.c"
 #include "probe.h"
+#include <inttypes.h>
 #include <string.h>
 
 static uint64_t rng_state = UINT64_C(0x9E3779B97F4A7C15);
@@ -82,6 +83,19 @@ static size_t leaf_count(const llg_assoc_tree_t* tree) {
         last = iter.leaf;
     }
     return leaves;
+}
+
+/* Entry slots allocated in the leaves. */
+static size_t leaf_slots(const llg_assoc_tree_t* tree) {
+    size_t slots = 0;
+    llg_assoc_iter_t iter;
+    const void* last = NULL;
+    for (const void* entry = llg_assoc_tree_first(tree, sizeof(llg_assoc_entry_t), &iter);
+         entry; entry = llg_assoc_iter_next(&iter)) {
+        if (iter.leaf != last) slots += ((const llg_assoc_leaf_t*)iter.leaf)->capacity;
+        last = iter.leaf;
+    }
+    return slots;
 }
 
 static sv4_t key_of(int64_t key) { return sv4_from_i64(key, 32); }
@@ -198,20 +212,25 @@ static void check_random_integral(void) {
     llg_assoc_destroy(&array);
 }
 
-/* Fills in key order keep leaves full; any fill and drain keeps the tree
- * valid and ends empty. */
+/* Pattern 3: runs of 16 ascending keys from scattered bases. */
+static uint64_t fill_key(int32_t pattern, size_t count, size_t i) {
+    if (pattern == 0) return i;
+    if (pattern == 1) return count - i;
+    if (pattern == 2) return (i * UINT64_C(2654435761)) % UINT64_C(1000003);
+    return ((i / 16u) * UINT64_C(2654435761)) % UINT64_C(1000003) * 32u + i % 16u;
+}
+
+/* Fills in key order keep leaves full, other orders keep most leaf slots in
+ * use; any fill and drain keeps the tree valid and ends empty. */
 static void check_fills(void) {
     const size_t count = 100000;
     size_t capacity = llg_assoc_leaf_capacity(sizeof(llg_assoc_entry_t));
-    for (int32_t pattern = 0; pattern < 3; ++pattern) {
+    for (int32_t pattern = 0; pattern < 4; ++pattern) {
         llg_assoc_t array;
         llg_assoc_init_integral(&array, 16, 0, 1, 64, 0, 1);
         sv4_t value = sv4_from_u64(7, 16, 0);
         for (size_t i = 0; i < count; ++i) {
-            uint64_t k = pattern == 0 ? i
-                         : pattern == 1 ? count - i
-                                        : (i * UINT64_C(2654435761)) % UINT64_C(1000003);
-            sv4_t key = sv4_from_u64(k, 64, 0);
+            sv4_t key = sv4_from_u64(fill_key(pattern, count, i), 64, 0);
             CHECK(llg_assoc_set_integral(&array, key, value));
             sv4_destroy(&key);
         }
@@ -220,6 +239,10 @@ static void check_fills(void) {
         size_t leaves = leaf_count(&array.entries);
         if (pattern < 2) CHECK(leaves <= count / capacity + 2u);
         else CHECK(leaves <= count / (capacity / 2u) + 2u);
+        size_t slots = leaf_slots(&array.entries);
+        printf("assoc_tree fill pattern %" PRId32 ": %zu leaves, %.3f of %zu slots used\n",
+               pattern, leaves, (double)count / (double)slots, slots);
+        CHECK(slots * 4u <= count * 5u + 2u * capacity);
         for (size_t i = 0; i < count; i += 3) {
             const llg_assoc_entry_t* entry = llg_assoc_entry_at(&array, i);
             CHECK(entry);
@@ -230,10 +253,7 @@ static void check_fills(void) {
         /* Drain every other entry, then the rest. */
         for (int32_t pass = 0; pass < 2; ++pass) {
             for (size_t i = (size_t)pass; i < count; i += 2) {
-                uint64_t k = pattern == 0 ? i
-                             : pattern == 1 ? count - i
-                                            : (i * UINT64_C(2654435761)) % UINT64_C(1000003);
-                sv4_t key = sv4_from_u64(k, 64, 0);
+                sv4_t key = sv4_from_u64(fill_key(pattern, count, i), 64, 0);
                 CHECK(llg_assoc_delete_integral(&array, key));
                 sv4_destroy(&key);
             }
@@ -372,9 +392,34 @@ static void check_strings(void) {
     llg_assoc_value_destroy(&values_array);
 }
 
+/* The probe's comparison of keys of at most 64 bits agrees with the general
+ * one for every width and signedness pair. */
+static void check_narrow_compare(void) {
+    static const uint32_t widths[] = {0, 1, 7, 8, 31, 32, 33, 63, 64, 65, 100};
+    const size_t kinds = sizeof(widths) / sizeof(widths[0]);
+    for (int32_t round = 0; round < 20000; ++round) {
+        uint32_t wa = widths[rng_below(kinds)], wb = widths[rng_below(kinds)];
+        int8_t sa = (int8_t)rng_below(2), sb = (int8_t)rng_below(2);
+        uint64_t va = rng_below(4) ? rng_next() : rng_below(3);
+        uint64_t vb = rng_below(4) ? va ^ rng_below(4) : rng_next();
+        llg_assoc_key_t a, b;
+        a.integral = wa > 64u ? sv4_zero(wa, sa) : sv4_from_u64(va, wa, sa);
+        b.integral = wb > 64u ? sv4_zero(wb, sb) : sv4_from_u64(vb, wb, sb);
+        if (wa > 64u) llg_sv4_set_word(&a.integral, 0, va, 0, 0);
+        if (wb > 64u) llg_sv4_set_word(&b.integral, 0, vb, 0, 0);
+        llg_assoc_probe_t probe = llg_assoc_probe(LLG_ASSOC_ORDER_INTEGRAL, &b);
+        int32_t general = llg_integral_compare(a.integral, b.integral);
+        CHECK(llg_assoc_entry_vs_probe(&a, &probe) == general);
+        CHECK(llg_assoc_separator_vs_probe(&a, &probe) == general);
+        sv4_destroy(&a.integral);
+        sv4_destroy(&b.integral);
+    }
+}
+
 int main(void) {
     size_t live = value_test_live();
     check_random_integral();
+    check_narrow_compare();
     check_fills();
     check_copy_merge_equal();
     check_wide_and_wildcard();

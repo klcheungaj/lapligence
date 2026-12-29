@@ -71,21 +71,24 @@ static int32_t llg_assoc_key_compare(uint8_t order, const llg_assoc_key_t* a,
     return llg_integral_compare(a->integral, b->integral);
 }
 
-static void llg_assoc_key_clone(llg_assoc_key_t* dst, const llg_assoc_key_t* src) {
-    dst->integral = sv4_clone(&src->integral);
-    dst->length = src->length;
-    dst->string = NULL;
-    if (src->length) {
+static void llg_assoc_key_clone(llg_assoc_key_t* dst, uint8_t order,
+                                const llg_assoc_key_t* src) {
+    memset(dst, 0, sizeof(*dst));
+    if (order != LLG_ASSOC_ORDER_STRING) {
+        dst->integral = sv4_clone(&src->integral);
+    } else if (src->length) {
         dst->string = llg_alloc_items(src->length, 1);
         memcpy(dst->string, src->string, src->length);
+        dst->length = src->length;
     }
 }
 
-static void llg_assoc_key_destroy(llg_assoc_key_t* key) {
-    sv4_destroy(&key->integral);
-    free(key->string);
-    key->string = NULL;
-    key->length = 0;
+static void llg_assoc_key_destroy(llg_assoc_key_t* key, uint8_t order) {
+    if (order != LLG_ASSOC_ORDER_STRING)
+        sv4_destroy(&key->integral);
+    else
+        free(key->string);
+    memset(key, 0, sizeof(*key));
 }
 
 /* Tunables. A leaf holds about LLG_ASSOC_LEAF_BYTES of entries (an insert or
@@ -128,9 +131,15 @@ typedef struct {
     uint8_t last;
 } llg_assoc_step_t;
 
+/* A key to look up, with what its comparisons reuse: the order value of a
+ * class key, and the sign and extended low word of an integral key of at
+ * most 64 bits (`narrow`). */
 typedef struct {
     const llg_assoc_key_t* key;
     uint64_t class_order;
+    uint64_t word;
+    int32_t negative;
+    uint8_t narrow;
     uint8_t order;
 } llg_assoc_probe_t;
 
@@ -140,11 +149,24 @@ static llg_assoc_probe_t llg_assoc_probe(uint8_t order, const llg_assoc_key_t* k
     probe.order = order;
     probe.class_order = order == LLG_ASSOC_ORDER_CLASS
         ? llg_class_key_order(key->integral) : 0;
+    probe.narrow = order == LLG_ASSOC_ORDER_INTEGRAL && llg_sv4_width(key->integral) <= 64u;
+    probe.negative = probe.narrow ? llg_key_negative(key->integral) : 0;
+    probe.word = probe.narrow ? llg_key_word(key->integral, 0, probe.negative) : 0;
     return probe;
+}
+
+/* llg_integral_compare(key, probe key) when both have at most 64 bits. */
+static int32_t llg_assoc_narrow_vs_probe(sv4_t key, const llg_assoc_probe_t* probe) {
+    int32_t negative = llg_key_negative(key);
+    if (negative != probe->negative) return negative ? -1 : 1;
+    uint64_t word = llg_key_word(key, 0, negative);
+    return word < probe->word ? -1 : word > probe->word;
 }
 
 static int32_t llg_assoc_entry_vs_probe(const llg_assoc_key_t* entry,
                                         const llg_assoc_probe_t* probe) {
+    if (probe->narrow && llg_sv4_width(entry->integral) <= 64u)
+        return llg_assoc_narrow_vs_probe(entry->integral, probe);
     if (probe->order == LLG_ASSOC_ORDER_CLASS) {
         uint64_t order = llg_class_key_order(entry->integral);
         return order < probe->class_order ? -1 : order > probe->class_order;
@@ -154,6 +176,8 @@ static int32_t llg_assoc_entry_vs_probe(const llg_assoc_key_t* entry,
 
 static int32_t llg_assoc_separator_vs_probe(const llg_assoc_key_t* separator,
                                             const llg_assoc_probe_t* probe) {
+    if (probe->narrow && llg_sv4_width(separator->integral) <= 64u)
+        return llg_assoc_narrow_vs_probe(separator->integral, probe);
     if (probe->order == LLG_ASSOC_ORDER_CLASS) {
         uint64_t order = sv4_to_u64(separator->integral);
         return order < probe->class_order ? -1 : order > probe->class_order;
@@ -163,13 +187,10 @@ static int32_t llg_assoc_separator_vs_probe(const llg_assoc_key_t* separator,
 
 static void llg_assoc_separator_make(llg_assoc_key_t* separator, uint8_t order,
                                      const llg_assoc_key_t* key) {
-    if (order == LLG_ASSOC_ORDER_CLASS) {
+    if (order == LLG_ASSOC_ORDER_CLASS)
         separator->integral = sv4_from_u64(llg_class_key_order(key->integral), 64, 0);
-        separator->string = NULL;
-        separator->length = 0;
-    } else {
-        llg_assoc_key_clone(separator, key);
-    }
+    else
+        llg_assoc_key_clone(separator, order, key);
 }
 
 static void* llg_assoc_leaf_entry(const llg_assoc_leaf_t* leaf, size_t stride,
@@ -181,6 +202,13 @@ static uint32_t llg_assoc_leaf_capacity(size_t stride) {
     size_t capacity = LLG_ASSOC_LEAF_BYTES / stride;
     return capacity < LLG_ASSOC_LEAF_MIN_CAPACITY ? LLG_ASSOC_LEAF_MIN_CAPACITY
                                                   : (uint32_t)capacity;
+}
+
+/* The capacity for `count` entries with room to grow: doubling while small,
+ * then a quarter more, at most `maximum`. */
+static uint32_t llg_assoc_leaf_room(uint32_t count, uint32_t maximum) {
+    uint32_t room = count < 4u ? 4u : count < 32u ? 2u * count : count + count / 4u;
+    return room < maximum ? room : maximum;
 }
 
 static llg_assoc_leaf_t* llg_assoc_leaf_resize(llg_assoc_leaf_t* leaf, size_t stride,
@@ -195,6 +223,20 @@ static llg_assoc_leaf_t* llg_assoc_leaf_resize(llg_assoc_leaf_t* leaf, size_t st
     }
     resized->capacity = capacity;
     return resized;
+}
+
+/* Resize `leaf` to `capacity` (not below its count); `slot` is the parent's
+ * child pointer (or the root) to update when the leaf moves. */
+static llg_assoc_leaf_t* llg_assoc_leaf_refit(llg_assoc_leaf_t* leaf, size_t stride,
+                                              uint32_t capacity, void** slot) {
+    if (capacity == leaf->capacity) return leaf;
+    llg_assoc_leaf_t* moved = llg_assoc_leaf_resize(leaf, stride, capacity);
+    if (moved != leaf) {
+        if (moved->prev) moved->prev->next = moved;
+        if (moved->next) moved->next->prev = moved;
+        *slot = moved;
+    }
+    return moved;
 }
 
 static llg_assoc_branch_t* llg_assoc_branch_new(void) {
@@ -338,18 +380,21 @@ static void llg_assoc_tree_link(llg_assoc_tree_t* tree, llg_assoc_step_t* path,
 }
 
 /* A new entry at `position` of `leaf` (reached through `path`), its key a
- * clone of `key` and the rest zeroed. */
+ * clone of `key` and the rest zeroed. A full leaf grows until it has its
+ * maximum capacity, then splits. */
 static void* llg_assoc_tree_place(llg_assoc_tree_t* tree, size_t stride, uint8_t order,
                                   llg_assoc_step_t* path, llg_assoc_leaf_t* leaf,
                                   uint32_t position, const llg_assoc_key_t* key) {
     if (tree->size == SIZE_MAX)
         llg_container_fatal("associative-array size overflow");
-    uint32_t capacity = llg_assoc_leaf_capacity(stride);
-    if (leaf->count == leaf->capacity && tree->height == 0 && leaf->capacity < capacity) {
-        uint32_t grown = leaf->capacity < capacity / 2u ? leaf->capacity * 2u : capacity;
-        leaf = llg_assoc_leaf_resize(leaf, stride, grown);
-        tree->root = leaf;
-    }
+    uint32_t maximum = llg_assoc_leaf_capacity(stride);
+    void** parent_slot = tree->height
+        ? &path[tree->height - 1u].node->children[path[tree->height - 1u].index]
+        : &tree->root;
+    if (leaf->count == leaf->capacity && leaf->capacity < maximum)
+        leaf = llg_assoc_leaf_refit(leaf, stride,
+                                    llg_assoc_leaf_room(leaf->capacity + 1u, maximum),
+                                    parent_slot);
     char* slot;
     llg_assoc_leaf_t* right = NULL;
     if (leaf->count < leaf->capacity) {
@@ -357,39 +402,57 @@ static void* llg_assoc_tree_place(llg_assoc_tree_t* tree, size_t stride, uint8_t
         memmove(slot + stride, slot, (size_t)(leaf->count - position) * stride);
         ++leaf->count;
     } else {
+        /* Ascending or descending inserts at an end of the array leave the
+         * old leaf full and start a full-size leaf for the ones to come;
+         * other splits halve the leaf and size each half to its entries. */
         uint32_t count = leaf->count;
         uint32_t split = (count + 1u) / 2u;
-        if (position == count && !leaf->next)
+        int32_t at_end = position == count && !leaf->next;
+        int32_t at_start = position == 0 && !leaf->prev;
+        if (at_end)
             split = count;
-        else if (position == 0 && !leaf->prev)
+        else if (at_start)
             split = 1u;
-        right = llg_assoc_leaf_resize(NULL, stride, capacity);
+        uint32_t right_count = count + 1u - split;
+        right = llg_assoc_leaf_resize(
+            NULL, stride, at_end ? maximum : llg_assoc_leaf_room(right_count, maximum));
+        llg_assoc_leaf_t* target = leaf;
+        uint32_t at = position;
         if (position < split) {
-            right->count = count - (split - 1u);
+            right->count = right_count;
             memcpy(right->entries, llg_assoc_leaf_entry(leaf, stride, split - 1u),
-                   (size_t)right->count * stride);
-            slot = llg_assoc_leaf_entry(leaf, stride, position);
-            memmove(slot + stride, slot, (size_t)(split - 1u - position) * stride);
+                   (size_t)right_count * stride);
+            memmove(llg_assoc_leaf_entry(leaf, stride, position + 1u),
+                    llg_assoc_leaf_entry(leaf, stride, position),
+                    (size_t)(split - 1u - position) * stride);
         } else {
-            uint32_t at = position - split;
+            at = position - split;
             memcpy(right->entries, llg_assoc_leaf_entry(leaf, stride, split),
                    (size_t)at * stride);
             memcpy(llg_assoc_leaf_entry(right, stride, at + 1u),
                    llg_assoc_leaf_entry(leaf, stride, position),
                    (size_t)(count - position) * stride);
-            right->count = count + 1u - split;
-            slot = llg_assoc_leaf_entry(right, stride, at);
+            right->count = right_count;
+            target = right;
         }
         leaf->count = split;
         right->prev = leaf;
         right->next = leaf->next;
         if (leaf->next) leaf->next->prev = right;
         leaf->next = right;
+        if (!at_end && !at_start) {
+            int32_t moved_target = target == leaf;
+            leaf = llg_assoc_leaf_refit(leaf, stride, llg_assoc_leaf_room(split, maximum),
+                                        parent_slot);
+            if (moved_target) target = leaf;
+        }
+        slot = llg_assoc_leaf_entry(target, stride, at);
     }
     memset(slot, 0, stride);
-    llg_assoc_key_clone((llg_assoc_key_t*)(void*)slot, key);
+    llg_assoc_key_clone((llg_assoc_key_t*)(void*)slot, order, key);
     ++tree->size;
-    llg_assoc_key_t separator = {SV4_EMPTY, NULL, 0};
+    llg_assoc_key_t separator;
+    memset(&separator, 0, sizeof(separator));
     if (right)
         llg_assoc_separator_make(&separator, order, (const llg_assoc_key_t*)(void*)right->entries);
     llg_assoc_tree_link(tree, path, tree->height, leaf, right, separator);
@@ -456,15 +519,19 @@ static int32_t llg_assoc_leaves_balance(llg_assoc_branch_t* parent, uint32_t at,
                                         size_t stride, uint8_t order) {
     llg_assoc_leaf_t* left = parent->children[at];
     llg_assoc_leaf_t* right = parent->children[at + 1u];
+    uint32_t maximum = llg_assoc_leaf_capacity(stride);
     uint32_t total = left->count + right->count;
-    if (total <= left->capacity) {
+    if (total <= maximum) {
+        if (left->capacity < total)
+            left = llg_assoc_leaf_refit(left, stride, llg_assoc_leaf_room(total, maximum),
+                                        &parent->children[at]);
         memcpy(llg_assoc_leaf_entry(left, stride, left->count), right->entries,
                (size_t)right->count * stride);
         left->count = total;
         left->next = right->next;
         if (right->next) right->next->prev = left;
         free(right);
-        llg_assoc_key_destroy(&parent->keys[at]);
+        llg_assoc_key_destroy(&parent->keys[at], order);
         llg_assoc_branch_remove(parent, at + 1u, at);
         parent->sizes[at] = total;
         return 1;
@@ -472,6 +539,9 @@ static int32_t llg_assoc_leaves_balance(llg_assoc_branch_t* parent, uint32_t at,
     uint32_t target = total / 2u;
     if (left->count < target) {
         uint32_t moved = target - left->count;
+        if (left->capacity < target)
+            left = llg_assoc_leaf_refit(left, stride, llg_assoc_leaf_room(target, maximum),
+                                        &parent->children[at]);
         memcpy(llg_assoc_leaf_entry(left, stride, left->count), right->entries,
                (size_t)moved * stride);
         memmove(right->entries, llg_assoc_leaf_entry(right, stride, moved),
@@ -480,6 +550,10 @@ static int32_t llg_assoc_leaves_balance(llg_assoc_branch_t* parent, uint32_t at,
         right->count -= moved;
     } else {
         uint32_t moved = left->count - target;
+        if (right->capacity < right->count + moved)
+            right = llg_assoc_leaf_refit(right, stride,
+                                         llg_assoc_leaf_room(right->count + moved, maximum),
+                                         &parent->children[at + 1u]);
         memmove(llg_assoc_leaf_entry(right, stride, moved), right->entries,
                 (size_t)right->count * stride);
         memcpy(right->entries, llg_assoc_leaf_entry(left, stride, target),
@@ -487,7 +561,7 @@ static int32_t llg_assoc_leaves_balance(llg_assoc_branch_t* parent, uint32_t at,
         left->count -= moved;
         right->count += moved;
     }
-    llg_assoc_key_destroy(&parent->keys[at]);
+    llg_assoc_key_destroy(&parent->keys[at], order);
     llg_assoc_separator_make(&parent->keys[at], order,
                              (const llg_assoc_key_t*)(void*)right->entries);
     parent->sizes[at] = left->count;
@@ -564,7 +638,7 @@ static void llg_assoc_tree_rebalance(llg_assoc_tree_t* tree, size_t stride, uint
                 parent->count = 0;
             } else {
                 uint32_t key = index > 0 ? index - 1u : 0u;
-                llg_assoc_key_destroy(&parent->keys[key]);
+                llg_assoc_key_destroy(&parent->keys[key], order);
                 llg_assoc_branch_remove(parent, index, key);
             }
         } else if (parent->count == 1u) {
@@ -643,20 +717,20 @@ static void* llg_assoc_tree_neighbor(const llg_assoc_tree_t* tree, size_t stride
                       : NULL;
 }
 
-static void llg_assoc_node_free(void* node, uint32_t height) {
+static void llg_assoc_node_free(void* node, uint32_t height, uint8_t order) {
     if (height) {
         llg_assoc_branch_t* branch = node;
         for (uint32_t i = 0; i < branch->count; ++i)
-            llg_assoc_node_free(branch->children[i], height - 1u);
+            llg_assoc_node_free(branch->children[i], height - 1u, order);
         for (uint32_t i = 0; i + 1u < branch->count; ++i)
-            llg_assoc_key_destroy(&branch->keys[i]);
+            llg_assoc_key_destroy(&branch->keys[i], order);
     }
     free(node);
 }
 
 /* Free the nodes; the caller has destroyed the entries. */
-static void llg_assoc_tree_clear(llg_assoc_tree_t* tree) {
-    if (tree->root) llg_assoc_node_free(tree->root, tree->height);
+static void llg_assoc_tree_clear(llg_assoc_tree_t* tree, uint8_t order) {
+    if (tree->root) llg_assoc_node_free(tree->root, tree->height, order);
     tree->root = NULL;
     tree->size = 0;
     tree->height = 0;
