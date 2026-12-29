@@ -4390,6 +4390,88 @@ processes or clock edges, at the cost of a few bytes per object.
   the other millisecond rows move within their spread. Peak RSS: `tb01`
   -0.2%, `tb03` +0.1%, the rows unchanged or one 256 kB step.
 
+### Member marks from rank rings and fanouts that carry their first reader
+
+- **Trade-off:** a write to storage that combinational members read walks
+  its fanout: for each reader the bits it reads, the writer, the member's
+  state and, for an idle member, the queue of its rank. Profiles (997 Hz,
+  leaf lines) put the walk at 15.8% of the samples of `tb08`, 14.7% of
+  `tb03`, 12.3% of `tb01` and 7.6% of `tb02`. Its largest part was the
+  enqueue (26% to 35% of the walk): the member's rank from its link, the
+  rank's head and tail, and a store into the previous tail's link, a line
+  of its own. Then the reader table (about 20%), the call of a walk for an
+  output no member reads (22% to 40% of the member stores), the state test,
+  and in `tb08` the readers of clock domain members, which compared the
+  bits of every reader with a general word loop (5% of its samples).
+  A routine per storage generated with its readers would remove only the
+  table loads: it costs code for every storage with readers (6,453 in
+  `tb03`), an indirect call per write instead of the loop, and instance
+  bodies that share code would still need a table per instance, as code
+  that does not share them grows by an order of magnitude
+  ([combinational members](#combinational-members)).
+- **Decision:** each rank's queue is a ring of slots with room for every
+  member of the rank (a power of two; a member is queued once), so a mark
+  appends to the ring and a take reads the next slot, and both read the
+  counts before the slot is written (a slot may alias them). Each reader
+  names its member's rank. A fanout fills one 64-byte line and carries a
+  copy of its first reader, so a write with one reader reads no reader
+  table; the count test of a fanout without readers is in line in the
+  stores and the walk out of line. The readers of clock domain members of a
+  value of at most 64 bits test their bits against one word of changed
+  bits. The members' state keeps its size, so no field of the runtime's
+  context behind it moves: the fanouts' block keeps its address in the
+  slack in front of them. The order of marks is the same (T1-D15, T1-D17).
+  No tunable.
+- **Evidence:** CPU time of alternating base and tip runs, base the dev head
+  it builds on, with the plain net stores below, one row per physical core
+  while other work loaded the host (load 3 to 18; rounds of the same row
+  spread by up to 5%). First form, whose state was 8 bytes larger: `tb03`
+  1.12x (4/5 wins), `tb08` 1.06x (3/5), `tb01` 0.98x (1/5); `-g` profiles of
+  `tb01` on idle cores gave the walk 11% fewer samples but the settle pass
+  40% and the clock domain turns 20% more, as every field of the runtime's
+  context behind the state had moved. With the size kept (as built): `tb01`
+  1.01x (8/10 wins), `tb03` 1.02x (4/5), `tb08` 1.00x by median (8/10
+  wins), `tb02` 1.02x (4/5), `tb04` 0.94x (2/5, at load 18); three rounds on
+  idle cores gave `tb03` 1.07x and `tb01` 1.02x. A hint at the next member's
+  slot in the settle pass gained nothing (`tb03` 1.07x with and without it,
+  `tb01` 1.00x with it and 1.02x without) and was dropped. Outputs are the
+  same on the 38 design testbenches (base, tip and `LLG_CO_DEBUG`) and 371
+  fixtures in the default, `--no-opt`, `--vpi` and `--wave` modes. Peak
+  RSS: `tb02` +1.6% (16-byte readers, 64-byte fanouts), the others within
+  0.5%. Perf rows: `v_scheduler_x10` +2.1%
+  (0/10 wins) in the first form and +1.1% as built, a row without members
+  (placement of the hot code); `v_assertions_x100` -9.7% (5/5), `d_prio_mux`
+  -4.1% (4/5); the other rows within their spread.
+
+### Plain net stores inside the net without the window
+
+- **Trade-off:** a driver's store into a plain group clips its bits to the
+  net (`llg_nv_window`, 11.5.1) at every write, although almost every
+  driver names bits the emitter knows to lie inside the net: in `tb03` 78
+  of 86 store sites (the rest are wider than 64 bits), at a literal or a
+  per-instance record field of a shared body. The window took 0.9% of the
+  samples of `tb03` and the descriptor entry, a call around the words
+  entry, 1.2%. Storing such parts in line in the generated code, with the
+  change test and a masked store, would repeat at every site the
+  plain-store rule, the marks of the readers of the changed bits, the
+  alias refresh and the publication the runtime entry holds once.
+- **Decision:** a store of at most 64 bits at a known position inside the
+  net takes `llg_net_store_in_v` or `llg_net_store_in` (the descriptor
+  form), which mask the words to the part and store without the window;
+  the others keep `llg_net_store_bits_v` and `llg_net_store_bits`. Both
+  pairs share one body in line (`net_store_inside`), and `LLG_CO_DEBUG`
+  checks the position. Groups with several drivers or strengths keep their
+  resolution; instance bodies share the low bit as before.
+- **Evidence:** measured with the member marks above (`tb03`, the design
+  with plain net stores on its path: 1.02x to 1.12x over three passes).
+  Profiles of `tb03` put the window at 0.9% and the descriptor entry at 1.2%
+  of the samples before. The generated C of 182 fixtures changes (the entry
+  names), with the same outputs in all four modes; executables grow by 4 kB
+  (the inside entries in the runtime). Model build time over two
+  alternating rounds without the compiler cache (load 7 to 12): `tb03` 77.6
+  and 68.4 s base, 74.5 and 70.9 s tip; `tb01` 6.4 and 5.4 s base, 7.8 and
+  5.4 s tip.
+
 ## Rejected or deferred
 
 | Option | Effect | Decision |
